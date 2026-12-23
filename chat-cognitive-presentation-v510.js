@@ -590,7 +590,7 @@
       route_unavailable:'Held because the required execution route is unavailable',
       observe_only:'Observed on a source-check pass',next_scan:'No assignment selected for this finding on this pass',
       transcript_history:'Kept in Transcriptions because the saved analysis is older',
-      question_spacing:'Another question is open. Rechecking within five minutes',
+      question_spacing:'Another question is open. Independent questions can follow after a minute in focused Chat',
       transcript_pacing:'Waiting after a recent Transcriptions post'
     },
     post_source: {initiative:'Top of Mind',gmail:'Gmail',coding:'Coding'},
@@ -618,7 +618,7 @@
       delivery_held:'Waiting to retry delivery',
       public_topic_unavailable:'The topic could not be turned into a public research query',
       transcript_history:'Kept in Transcriptions because the saved analysis is older',
-      question_spacing:'Another question is open. Rechecking within five minutes',
+      question_spacing:'Another question is open. Independent questions can follow after a minute in focused Chat',
       transcript_pacing:'Waiting after a recent Transcriptions post'
     }
   };
@@ -1350,6 +1350,10 @@
         opened:'Opened on this device',not_displayed:'Display failed',failed:'Delivery failed',expired:'Expired',
         retry:'Retry pending',unconfirmed:'Opening unconfirmed'};
       lines.push('Main Feed push on this browser · '+(push.subscribed?'Subscribed':'Not subscribed'));
+      const steps={blocked:'Allow VP3 notifications in this browser, then open Activity Center.',
+        permission:'In Activity Center, turn on Main Feed notifications and allow browser permission.',
+        reconnect:'Reconnect Main Feed notifications in Activity Center.',off:'Turn on Main Feed notifications in Activity Center.'};
+      if(!push.subscribed&&Object.hasOwn(steps,push.reason))lines.push('Gmail device alerts · '+steps[push.reason]);
       if(push.subscribed&&Object.hasOwn(states,push.stage)&&Number.isSafeInteger(push.seconds)&&push.seconds>=0&&push.seconds<=86400)
         lines.push('Main Feed test · '+states[push.stage]+' · '+push.seconds+' seconds since test');
     }

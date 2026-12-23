@@ -2763,7 +2763,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             &&in_array($e->diagnostic,['response_empty','response_too_large','invalid_response'],true)
             &&!isset($payload['followthrough'])&&!isset($payload['followup'])
             &&in_array($payload['tool']??null,['tasks.read','tasks.lists.read','reminders.read'],true);
-        $publicSearchUnavailable=$failurePhase==='tool'&&$e instanceof Vp3InitiativePublicSearchUnavailableV1;
+        $publicSearchUnavailable=$failurePhase==='tool'&&$e instanceof Vp3InitiativePublicSearchUnavailableV1&&$e->retryable();
         $retryable=(($e instanceof Vp3InitiativeTransientInferenceV1||$officeResponseRejected||$publicSearchUnavailable)
             &&$toolResult===[])||$sourceUnavailable;
         if($retryable){

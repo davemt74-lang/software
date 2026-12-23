@@ -56,6 +56,7 @@ export async function testMainPanel(browser){
     await page.addScriptTag({content:script});
     await page.locator('[data-main-alert-check]').waitFor();
     assert.deepEqual(actions,['status']);
+    assert.equal(await page.evaluate(()=>window.VP3MainPushHealthV1().reason),'permission');
     assert.equal(await page.evaluate(()=>window.asks),0);
     const open=()=>page.evaluate(()=>{const a=document.querySelector('aside');a.hidden=false;window.VP3MainPushOpenV1(a);});
     await open();

@@ -630,7 +630,19 @@ try{
     canvas_pipeline_check($decisions===['ready','duplicate','question_spacing','duplicate','question_spacing']
         &&$gate($later,300)==='ready'&&$gate($later,120,['coordination_priority'=>'high'])==='ready'
         &&$gate($later,120,['followthrough'=>[]])==='ready'&&$gate(['evidence_revisions'=>['office:task:11'=>'v2']]+$finding,300)==='ready',
-        'five routine arrivals produce one question, two related repeats and two holds. Priority and owner replies bypass the hold');
+        'without an active Chat, routine questions retain the previous interval and priority and owner replies bypass it');
+    coordination_fixture_presence('quiet',$historyChat);
+    $focused=static fn(array $out,int $age):string=>vp3_coordination_question_gate_v1($pdo,$candidate,$out,$clock+$age,$owner);
+    canvas_pipeline_check($focused($later,59)==='question_spacing' && $focused($later,60)==='ready'
+        && $focused($finding,105)==='duplicate' && $focused(['situation_id'=>'followup','question'=>'New detail?']+$finding,105)==='question_spacing',
+        'focused Chat permits independent evidence at 60 seconds and keeps the related-question guard');
+    foreach(['busy','away'] as $presence){
+        coordination_fixture_presence($presence,$historyChat);
+        canvas_pipeline_check($focused($later,61)==='question_spacing','the focused cadence does not apply while '.$presence);
+    }
+    coordination_fixture_presence('quiet',11);
+    canvas_pipeline_check($focused($later,61)==='question_spacing','another Chat cannot accelerate this conversation');
+
 }finally{$pdo->rollBack();}
 
 // Move an untouched question beyond the newest six reports and the first older page.
@@ -779,15 +791,24 @@ $secondStarter = $starterRuns()[1]??null;
 $secondStarterResult = $secondStarter!==null?coordination_fixture_receipt($secondStarter['id']):[];
 canvas_pipeline_check(($secondStarterResult['initiative_delivery_reason']??null)==='question_spacing',
     'the second starter waits instead of interrupting the first unanswered question');
-$pdo->prepare('UPDATE chat_messages SET created_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',time()-310),$starterId]);
-$pdo->prepare('UPDATE agent_workflow_actions SET updated_at=? WHERE run_id=?')->execute([gmdate('Y-m-d H:i:s',time()-310),$secondStarter['id']]);
-vp3_initiative_deliver_pending_v1($pdo,$owner,$agentId);
+$pdo->prepare('UPDATE chat_messages SET created_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',time()-61),$starterId]);
+$pdo->prepare('UPDATE agent_workflow_actions SET updated_at=? WHERE run_id=?')->execute([gmdate('Y-m-d H:i:s',time()-31),$secondStarter['id']]);
+coordination_fixture_presence('quiet',$starterChat);
+$tickStarter();
 $secondStarterResult=coordination_fixture_receipt($secondStarter['id']);
 $secondStarterId = (int)($secondStarterResult['initiative_message_id']??0);
 canvas_pipeline_check(count($starterRuns())===2 && $secondStarter['goal']['primary']!==$runStarter['goal']['primary']
     && ($secondStarterResult['initiative_delivery']??null)==='delivered'
     && $openState($starterId)==='open' && $openState($secondStarterId)==='open',
-    'a distinct eligible starter can advance while the original remains open without repeating its specialist');
+    'the foreground pump posts a different eligible specialist after one minute while the first remains unanswered');
+require_once dirname(__DIR__).'/includes/agent-top-of-mind-v1.php';
+require_once dirname(__DIR__).'/includes/agent-specialist-task-history-v1.php';
+$starterHistory=vp3_specialist_recent_tasks_v1($pdo,$owner,$agentId,$starterChat,[],time());
+foreach([$runStarter,$secondStarter] as $deliveredStarter){
+    $role=vp3_casual_starter_specialist_v1($deliveredStarter['goal']['primary']);
+    canvas_pipeline_check(in_array((int)$deliveredStarter['id'],array_column($starterHistory[$role]??[],'run_id'),true),
+        'the same posted assignment appears in Recent tasks for '.$role);
+}
 $starterState = json_decode(coordination_fixture_message($starterId)['context_json'],true)['initiative_work']['followthrough'];
 $starterReply = vp3_agent_chat_send_v2160($pdo,$owner,vp3_agent_chat_resolve_agent_v380($pdo,$owner,$agentId),$principal,
     ['message'=>'yes','conversation_id'=>$starterChat,'initiative_reply'=>[

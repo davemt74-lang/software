@@ -338,7 +338,7 @@ function agent_connection_gmail_inbox_priority_history_v1(PDO $pdo,array $scope,
 }
 
 /** Run inside the same private Inbox transaction that owns these unposted batches. */
-function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $agentId,int $conversationId,?array &$delivered=null): int
+function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $agentId,int $conversationId,?array &$delivered=null,?array &$postedIds=null): int
 {
     if (!agent_connection_gmail_inbox_chat_target_v1($pdo,$scope,$agentId,$conversationId,true)) return 0;
     $posted = 0;
@@ -383,6 +383,7 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
             $messageId = (int)$pdo->lastInsertId();
             if ($messageId<1) throw new RuntimeException('Priority Gmail Chat post could not be verified.',503);
             $priorityPosts[$index] = $messageId;
+            if ($postedIds!==null) $postedIds[]=$messageId;
             $trackPhone($report['items'][$index]);
             if ($bound !== null && isset($alerts[$item['provider_id']]) && agent_email_matters_ready_v1($pdo)) {
                 require_once __DIR__.'/agent-email-triage-v1.php';
@@ -436,6 +437,7 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
         $insert->execute([$conversationId,$intro,json_encode($context,JSON_THROW_ON_ERROR),$now]);
         $message = (int)$pdo->lastInsertId();
         if ($message < 1) throw new RuntimeException('Gmail update post could not be verified.',503);
+        if ($postedIds!==null) $postedIds[]=$message;
         $attach->execute([$agentId,$conversationId,$message,$row['id'],$scope['owner']]);
         if ($attach->rowCount() !== 1) throw new RuntimeException('Gmail update changed.',409);
         foreach ($report['items'] as $index=>$item) {

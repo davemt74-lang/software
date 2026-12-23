@@ -228,6 +228,10 @@ $researchGoal=json_decode((string)end($researchRuns)['goal'],true,24,JSON_THROW_
 pipeline_check($researchGoal['tool']==='topic.research'&&$researchGoal['primary']===$researchRef
     &&array_keys($researchGoal['sources'])===[$researchRef], 'research binds the one authorized topic source in the canonical queue');
 $researchRunId=(int)end($researchRuns)['id'];
+pipeline_check(!(new Vp3InitiativePublicSearchUnavailableV1('provider_refused'))->retryable()
+    &&!(new Vp3InitiativePublicSearchUnavailableV1('missing_extension'))->retryable()
+    &&(new Vp3InitiativePublicSearchUnavailableV1('timeout'))->retryable(),
+    'a provider refusal or missing dependency cannot spin the same assignment through three attempts');
 $publicUrl='https://oven.example/heat-recovery';
 $leadUrl='https://baking.example/oven-guide';
 $quote='A well insulated oven recovers heat faster after the door closes.';

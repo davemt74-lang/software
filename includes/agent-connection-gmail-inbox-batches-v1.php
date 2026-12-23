@@ -112,7 +112,6 @@ function agent_connection_gmail_inbox_batch_save_v1(PDO $pdo,array $policy,strin
     $digest = ($report['routine_digest'] ?? false) === true;
     $quiet = !$digest && empty($report['arrival_list']) && !agent_connection_gmail_inbox_report_needs_alert_v1($report);
     if ($quiet && !$retainArrivals) return;
-    if ($digest) $notificationId = null;
     $generation = agent_connection_gmail_inbox_notice_generation_v1($policy);
     if (!$pdo->inTransaction() || $generation === null) throw new LogicException('Inbox batches require a current Inbox Review transaction.');
     $id = agent_connection_gmail_inbox_batch_id_v1($policy,$raw);

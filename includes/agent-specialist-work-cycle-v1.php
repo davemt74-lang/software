@@ -125,12 +125,37 @@ function vp3_specialist_cycle_complete_v1(PDO $pdo,array $user,array $binding,in
 
 /** Read-only presentation, after the caller's native owner/Agent/conversation checks. */
 function vp3_specialist_cycle_present_v1(PDO $pdo,array $user,int $agentId,int $cid,array $policy,array $specialists,
-    array $items,int $now,bool $includeTasks): array
+    array $items,int $now,bool $includeTasks,array &$issues=[]): array
 {
+    require_once __DIR__.'/agent-top-of-mind-specialists-v1.php';
+    // Check access once, before either independent read. A failed grant
+    // check must never fall back to previous tasks or a cached checkpoint.
     $access=vp3_specialist_cycle_access_v1($pdo,$user,false);
+    $rows=array_column($specialists,null,'id');
+    foreach($access as $id=>$permission){
+        if(!$permission['allowed']){unset($rows[$id]);continue;}
+        $rows[$id]??=['id'=>$id,'state'=>'idle','detail'=>'','progress'=>null];
+    }
+    $tasks=[];
+    if($includeTasks&&$cid>0){
+        $tasks=vp3_work_projection_v1('task_history',static fn()=>
+            vp3_specialist_recent_tasks_v1($pdo,$user,$agentId,$cid,$items,$now),$issues);
+    }
+    if($includeTasks)foreach($rows as $id=>&$row){
+        if($tasks===null)$row['task_history_unavailable']=true;
+        elseif($id==='ob1'||!empty($access[$id]['allowed']))$row['recent_tasks']=$tasks[$id]??[];
+    }
+    unset($row);
+    $progress=vp3_work_projection_v1('cycle',static fn()=>
+        vp3_specialist_cycle_progress_v1($pdo,$user,$agentId,$cid,$policy,$access,$rows,$now,$tasks!==null&&$includeTasks),$issues);
+    return array_values($progress??$rows);
+}
+
+function vp3_specialist_cycle_progress_v1(PDO $pdo,array $user,int $agentId,int $cid,array $policy,array $access,
+    array $rows,int $now,bool $includeTasks):array
+{
     $cycle=vp3_specialist_cycle_read_v1($pdo,(int)$user['id'],$agentId);
     $activity=$includeTasks?vp3_specialist_task_activity_v1($pdo,(int)$user['id'],$agentId,$access,$policy):[];
-    $rows=array_column($specialists,null,'id');
     $reviews=[];
     foreach($cycle['specialists']??[] as $row){
         if(is_int($row['assessment_run_id']??null)&&$row['assessment_run_id']>0)$reviews[$row['assessment_run_id']]=true;
@@ -144,14 +169,8 @@ function vp3_specialist_cycle_present_v1(PDO $pdo,array $user,int $agentId,int $
         $q->execute([(int)$user['id'],(string)$agentId,...array_keys($reviews)]);
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $run)$reviewStates[(int)$run['id']]=$run;
     }
-    $tasks=[];
-    if($includeTasks&&$cid>0){
-        require_once __DIR__.'/agent-specialist-task-history-v1.php';
-        $tasks=vp3_specialist_recent_tasks_v1($pdo,$user,$agentId,$cid,$items,$now);
-    }
     foreach($access as $id=>$permission){
-        if(!$permission['allowed']){unset($rows[$id]);continue;}
-        $rows[$id]??=['id'=>$id,'state'=>'idle','detail'=>'','progress'=>null];
+        if(!$permission['allowed'])continue;
         $checkpoint=$cycle['specialists'][$id]??null;
         if(is_array($checkpoint)&&($checkpoint['stamp']!==vp3_specialist_runtime_stamp_v1($permission)
             ||(!empty($cycle['binding_revision'])&&($policy['revision']??'')!==$cycle['binding_revision'])))$checkpoint=null;
@@ -181,10 +200,9 @@ function vp3_specialist_cycle_present_v1(PDO $pdo,array $user,int $agentId,int $
             &&$activity[$id]['last_work_epoch']<=$now){
             $rows[$id]['work_cycle']['idle_since_epoch']=$activity[$id]['last_work_epoch'];
         }
-        if($includeTasks)$rows[$id]['recent_tasks']=$tasks[$id]??[];
         if(in_array($rows[$id]['state'],['working','thinking'],true)){
             $rows[$id]['work_cycle']['idle_since_epoch']=null;
-            foreach($tasks[$id]??[] as $task){
+            foreach($rows[$id]['recent_tasks']??[] as $task){
                 if($task['state']==='working'){$rows[$id]['work_phase']=$task['phase'];break;}
             }
         }
@@ -196,6 +214,5 @@ function vp3_specialist_cycle_present_v1(PDO $pdo,array $user,int $agentId,int $
             if(!empty($summary['waiting_inspection'])&&isset($rows[$id]['work_cycle']))$rows[$id]['work_cycle']['awaiting_ob1']=true;
         }
     }
-    if(isset($rows['ob1'])&&$includeTasks)$rows['ob1']['recent_tasks']=$tasks['ob1']??[];
-    return array_values($rows);
+    return $rows;
 }

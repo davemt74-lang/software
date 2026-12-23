@@ -352,6 +352,8 @@ try {
   });
   await suite('Expanded wireframe',async check=>{
     const stage=locator('.ddd-stage'),before=await stage.boundingBox();
+    const header=locator('.chat-initiative-debug.ddd > header');
+    assert.ok(await header.isVisible(),'normal dashboard has its header');
     const controls=locator('.ddd-motion :is([data-camera],[data-pipe],[data-animation],[data-angle],[data-editor]):visible');
     const bubbles=locator('.ddd-bubble');
     const dimmed=()=>bubbles.evaluateAll(nodes=>nodes.length===4 && nodes.every(n=>Number(getComputedStyle(n).opacity)<1));
@@ -364,6 +366,9 @@ try {
     for(const [width,height] of [[1536,1024],[390,844],[320,568]]) {
       await page.setViewportSize({width,height});await settle(520);await draws();
       const view=await measure();
+      assert.ok(await header.isHidden() && await locator('[data-do=expand]').isVisible() &&
+        await dashboard.evaluate(el=>el.getBoundingClientRect().height>=innerHeight-1),
+        'expanded ticker uses the full height and retains restore at '+width);
       assert.equal(await controls.count(),5,'camera, tracking, motion, view and Pose Studio at '+width);
       assert.equal(await locator('.ddd-metrics > :visible').count(),8,'status bar at '+width);
       check(view.overflow<=1 && view.height<=1 && !view.clipped && !view.overlap && view.joins===4 &&
@@ -416,6 +421,7 @@ try {
       try{return getComputedStyle(n).opacity==='1';}finally{entry.finish();}
     }),'keyboard focus restores contrast, including the first frame');
     await click('expand');await settle(500);await draws();
+    assert.ok(await header.isVisible() && await locator('[data-initiative-debug-copy]').isVisible(),'restore the header and its original actions');
     check(await locator('.ddd-replay').isVisible() && await locator('[data-do=motion]').isVisible() &&
       await locator('.ddd-tile span').first().isVisible() && await locator('.ddd-wave').first().isVisible(),'restore replay, names and waveforms');
     check(await controls.count()===5 && await bubbles.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).opacity==='1')) &&
@@ -1138,7 +1144,14 @@ try {
     await page.setViewportSize({width:390,height:844});
     await room.scrollIntoViewIfNeeded();
     check(await room.evaluate(el=>{const box=el.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth&&el.scrollWidth<=el.clientWidth+1}),'mobile control fits');
-    await room.click();await viewer.waitFor();
+    await page.route('**/modules/ddd-room-view-v1.js*',route=>route.abort('failed'),{times:1});
+    await room.click();
+    await viewer.getByText('Room mapping could not load.').waitFor();
+    await page.evaluate(()=>window.dispatchEvent(new Event('vp3:eyes-diagnostics-changed')));
+    assert.ok(await viewer.getByText('Room mapping could not load.').isVisible());
+    assert.equal(await page.evaluate(()=>probe.frames),before[1]);
+    await viewer.locator('[data-cancel]').click();
+    await room.click();await viewer.locator('[data-now]').waitFor();
     check(await viewer.locator('[role=status]').innerText().then(t=>t.includes('Snapshot in')),'visible countdown');
     await page.keyboard.press('Escape');await viewer.waitFor({state:'detached'});
     check(await dashboard.isVisible()&&await room.isEnabled(),'Escape leaves dashboard and camera open');
@@ -1226,7 +1239,7 @@ try {
     check(await panel.evaluate(n=>n.scrollWidth<=n.clientWidth+1 && n.getBoundingClientRect().right<=innerWidth),'phone modal fit');
     bad=true;await locator('[data-refresh-connections]').click();await inside.getByText(/records are unavailable/).waitFor();
     check(!await inside.locator('a').count(),'failed read never offers products');
-    bad=false;await click('dismiss');await locator('[data-initiative-debug-close]').click();
+    bad=false;await click('dismiss');await click('expand');await locator('[data-initiative-debug-close]').click();
     const picker=locator('#vp3AgentChatModel'),menu=locator('.vp3-model-menu');
     await picker.click();await menu.getByText('large:14b',{exact:true}).click();
     const selection=()=>page.evaluate(()=>VP3ChatModelV1.selection());

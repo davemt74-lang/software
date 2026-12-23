@@ -84,7 +84,7 @@ function vp3_catch_up_reminders_v1(PDO $pdo,array $user,array $principal,DateTim
     if(!function_exists('reminder_ready_v1')||!reminder_ready_v1($pdo))return ['unavailable',[]];
     $timezone=user_calendar_default_timezone_v1300($pdo,$user);
     $zone=new DateTimeZone(reminder_zone_v1($timezone));
-    $rows=reminder_list_rows_v1($pdo,(int)$user['id'],'open',$zone->getName(),$now);
+    $rows=reminder_list_rows_v1($pdo,(int)$user['id'],'open',$zone->getName(),$now,true);
     $items=[];
     $holds=$rows?vp3_task_review_holds_v1($pdo,(int)$user['id'],(int)($principal['agent_id']??0),$now):[];
     foreach($rows as $row){

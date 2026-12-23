@@ -47,6 +47,12 @@ final class Vp3InitiativeTransientInferenceV1 extends Vp3InitiativeModelDiagnost
 final class Vp3InitiativePublicSearchUnavailableV1 extends RuntimeException
 {
     public const CAUSES=['missing_extension','timeout','transport','rate_limit','provider_refused','http_error','unverified_page'];
+    public function retryable(): bool
+    {
+        // Replaying a refused automated request or a missing runtime dependency
+        // cannot recover this assignment. A temporary transport failure can.
+        return !in_array($this->failure,['provider_refused','missing_extension'],true);
+    }
     public function __construct(public readonly string $failure='unverified_page')
     {
         parent::__construct('Public search is temporarily unavailable.',503);

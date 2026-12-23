@@ -425,6 +425,11 @@ try{
     $postId=(int)$pdo->query("SELECT MAX(id) FROM chat_messages WHERE context_json LIKE '%phone_arrival_v1%'")->fetchColumn();
     pas_check($postId>0,'the live inbox creates an identifiable Chat post for the phone');
     $pdo->prepare('UPDATE chat_messages SET created_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',$clock+30),$postId]);
+    vp3_phone_gmail_alerts_v1($pdo,1,7,[$postId],$clock+32);
+    pas_check((int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 o JOIN vp3_phone_agent_items_v1 i
+        ON i.item_ref=o.source_id WHERE i.source_kind='gmail_arrival'")->fetchColumn()===1,
+        'a committed Gmail scan queues a subscribed phone without waiting for a periodic workspace sweep');
+    vp3_phone_gmail_alerts_v1($pdo,1,7,[$postId],$clock+32);
     vp3_phone_agent_workspace_sweep_v1($pdo,$clock+32,1);
     vp3_phone_agent_workspace_sweep_v1($pdo,$clock+33,1);
     $arrivals=$pdo->query("SELECT o.* FROM vp3_phone_push_outbox_v1 o JOIN vp3_phone_agent_items_v1 i
@@ -434,6 +439,8 @@ try{
     $feed=vp3_saved_main_feed_v1($pdo,1);
     pas_check(vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$clock+33)==='New email in Gmail.',
         'Main Feed identifies routine Gmail without exposing its subject or sender');
+    pas_check(vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$clock+33,true)==='New email in Gmail.',
+        'enabling Chat previews does not expose email contents on the lock screen');
     if(PHP_VERSION_ID>=80200){
         $wires=[];
         $exchange=static function(array $wire)use(&$wires):array{

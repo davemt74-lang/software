@@ -59,9 +59,18 @@ $pdo->exec("INSERT INTO agent_reminders_v1(id,owner_user_id,title,timezone,start
  VALUES(901,1,'2026-12-01T06:59:00Z','2026-12-01T06:59:00Z'),(901,1,'2026-12-02T06:59:00Z','2026-12-02T06:59:00Z')");
 $first=$liveCard();
 $done=$act(['action'=>'attention_execute','source_key'=>$first['key'],'choice'=>'done','request_id'=>'done-repeat']);
-ck($done['record']['status']==='active'&&$liveCard()['key']!==$first['key']
-    &&$pdo->query('SELECT status FROM agent_reminder_occurrences_v1 WHERE reminder_id=901 ORDER BY scheduled_at')->fetchAll(PDO::FETCH_COLUMN)===['done','pending'],
-    'two overdue repeats finish only the displayed occurrence and preserve the series');
+ck($done['record']['status']==='active'&&$liveCard()===null
+    &&$pdo->query('SELECT status FROM agent_reminder_occurrences_v1 WHERE reminder_id=901 ORDER BY scheduled_at')->fetchAll(PDO::FETCH_COLUMN)===['pending','done'],
+    'Done closes the latest due repeat without marking older payments done or cycling through the backlog');
+ck(reminder_tick_v1($pdo,1,$now)===0&&$liveCard()===null,'the worker cannot replay the old installment after Done');
+rejects(fn()=>$act(['action'=>'attention_execute','source_key'=>$first['key'],'choice'=>'done','request_id'=>'old-repeat']), 'a stale card cannot advance the series',409);
+$beforeRepeat=$now;$now=new DateTimeImmutable('2026-12-05T06:59:00Z');
+ck(reminder_tick_v1($pdo,1,$now)===1&&reminder_tick_v1($pdo,1,$now)===0&&$liveCard()['key']!==$first['key'],
+    'the next real scheduled repeat appears exactly once');
+$act(['action'=>'attention_execute','source_key'=>$liveCard()['key'],'choice'=>'done','request_id'=>'done-repeat-new']);
+ck($liveCard()===null&&$pdo->query("SELECT status FROM agent_reminder_occurrences_v1 WHERE reminder_id=901 ORDER BY scheduled_at DESC LIMIT 1")->fetchColumn()==='done',
+    'the displayed occurrence and the receipt target the same new installment');
+$now=$beforeRepeat;
 $pdo->exec("UPDATE agent_reminders_v1 SET status='cancelled' WHERE id=901");
 $urgent=$act(['action'=>'save','kind'=>'task','title'=>'Payment due','priority_rating'=>10,'request_id'=>'urgent-payment'])['record'];
 ck($liveCard()['control_kind']==='task','urgent Brain task uses the same action row');

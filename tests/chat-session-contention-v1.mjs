@@ -29,6 +29,18 @@ async function serve(){
 }
 try{
   const user=prepareMainFeedSite(process.cwd(),site,sessions,php,tmp);
+  // Trigger the real task-maintenance hook on a regular page. No slow task
+  // may execute while that page owns the session, including on Profile.
+  const closure=join(site,'includes/agent-task-outcome-closure-v314.php');
+  const before=readFileSync(closure,'utf8');
+  const fixtureClosure=before.replace("if(!table_exists('agent_proactive_events')||!table_exists('agent_memory_items'))return;",
+    "if(!isset($_SERVER['HTTP_X_TEST_TASKS']))return;")
+    .replace('    $summary=',"    file_put_contents(dirname(__DIR__).'/closure',(string)session_status()); $summary=");
+  assert.notEqual(before,fixtureClosure);
+  writeFileSync(closure,fixtureClosure);
+  writeFileSync(join(site,'profile-v900.php'),`<?php require __DIR__.'/includes/bootstrap.php';
+    if (!isset($_SESSION['user_id'])){http_response_code(403);exit;}
+    $GLOBALS['STONEFELLOW_BACKGROUND_DRAIN_V125']=true;echo 'ready';`);
   const read=join(site,'includes/agent-chat-read-v1.php');
   const original=readFileSync(read,'utf8');
   const fixture=original.replace(/(function vp3_chat_read_acknowledge_v1[^\n]+\s*\{)/,`$1
@@ -48,6 +60,10 @@ try{
   writeFileSync(auth,stalled);
   const writer=await serve(),shell=await serve(),music=await serve();
   browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
+  const profile=await fetch(writer+'/profile-v900.php',{method:'POST',headers:{cookie:'PHPSESSID='+user.session,'X-Test-Tasks':'1'}});
+  assert.equal(await profile.text(),'ready');
+  for(let i=0;i<200&&!existsSync(join(site,'closure'));i++)await sleep(25);
+  assert.equal(readFileSync(join(site,'closure'),'utf8'),'1','task outcomes must run outside the session');
   const write=fetch(writer+'/api/agent-chat-read-v1.php',{method:'POST',
     headers:{cookie:'PHPSESSID='+user.session,'content-type':'application/json','X-Test-Hold':'1','X-VP3-Working-Attention':user.binding},
     body:JSON.stringify({action:'acknowledge',csrf_token:user.csrf,agent_id:7,conversation_id:8,message_ids:[102]})})

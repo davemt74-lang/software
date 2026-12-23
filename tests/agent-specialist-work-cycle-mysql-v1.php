@@ -30,7 +30,7 @@ $pdo->exec('CREATE TABLE agent_memory_items(id BIGINT UNSIGNED AUTO_INCREMENT PR
     memory_type VARCHAR(40) NOT NULL,subject VARCHAR(190) NOT NULL,memory_text TEXT NOT NULL,memory_hash CHAR(40) NOT NULL,memory_scope_version INT NOT NULL,
     source_archive_id BIGINT NULL,confidence DOUBLE NOT NULL,occurrence_count INT NOT NULL,first_seen_at DATETIME NOT NULL,last_seen_at DATETIME NOT NULL,
     is_active TINYINT NOT NULL,metadata_json MEDIUMTEXT NOT NULL,UNIQUE(user_id,memory_hash))');
-$pdo->exec('CREATE TABLE agent_image_generations_v1(generation_id CHAR(36) PRIMARY KEY,owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,
+$pdo->exec('CREATE TABLE agent_image_generations_v1(generation_id CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci PRIMARY KEY,owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,
     conversation_id BIGINT NOT NULL,run_id BIGINT NOT NULL UNIQUE,config_json TEXT NOT NULL)');
 $pdo->exec('CREATE TABLE ai_execution_ledger(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,user_id INT UNSIGNED NOT NULL,
     agent_id BIGINT NULL,conversation_id BIGINT NULL,run_id BIGINT NULL,specialist_key VARCHAR(40) NOT NULL,
@@ -44,6 +44,13 @@ vp3_initiative_in_scope_v1($user,7,static function()use($pdo,$user,$initial):voi
     $pdo->beginTransaction();vp3_specialist_cycle_write_v1($pdo,$user,7,$initial);$pdo->commit();
 });
 $saved=vp3_specialist_cycle_read_v1($pdo,1,7);
+// An account upgraded from a host with a different DB default has both
+// collations. One image join serves both discovery and the task panel.
+$collations=$pdo->query("SELECT COLLATION_NAME FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE()
+    AND ((TABLE_NAME='agent_workflow_runs' AND COLUMN_NAME='source_key')
+      OR (TABLE_NAME='agent_image_generations_v1' AND COLUMN_NAME='generation_id'))")->fetchAll(PDO::FETCH_COLUMN);
+cycle_mysql_check(count(array_unique($collations))===2,'legacy and current key collations differ');
+
 cycle_mysql_check($saved['specialists']['research']['idle_since_epoch']===$now&&$saved['next_review_epoch']===$now+300,
     'native memory writer and reader preserve per-specialist timestamps without a new table');
 cycle_mysql_check(vp3_specialist_cycle_read_v1($pdo,1,0)===[]&&vp3_specialist_cycle_read_v1($pdo,2,7)===[],
@@ -98,6 +105,7 @@ cycle_mysql_check($task['state']==='working'&&$task['phase']==='coding','actual 
 $pdo->prepare('UPDATE agent_workflow_runs SET lease_expires_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',$now-1),$coding]);
 cycle_mysql_check(vp3_specialist_recent_tasks_v1($pdo,$user,7,42,[],$now)['coding'][0]['state']==='interrupted',
     'expired leases do not stay Working on the native database');
+$pdo->exec("SET SESSION sql_mode='STRICT_TRANS_TABLES,ONLY_FULL_GROUP_BY'");
 $activity=vp3_specialist_task_activity_v1($pdo,1,7);
 cycle_mysql_check($activity['coding']['last_work_epoch']>0&&$activity['coding']['pending']&&$activity['planning']['pending'],
     'native aggregate reads actual work and pending queues for the correct Agent');

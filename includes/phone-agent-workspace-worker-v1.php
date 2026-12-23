@@ -57,10 +57,19 @@ function vp3_phone_agent_workspace_worker_enrollment_v1(PDO $pdo,array $expected
         catch(RuntimeException|DomainException|JsonException $error){if($error instanceof PDOException)throw $error;continue;}
         if($candidate!==null&&hash_equals($hint['source_revision'],$candidate['source_revision']))$discovery['items'][]=$candidate;
     }
+    return vp3_phone_agent_worker_queue_v1($pdo,$expected,$now,$discovery['items'])
+        +['coverage'=>$discovery['coverage'],'has_more'=>$discovery['has_more']];
+}
+
+/** The ordinary sweep and the post-commit path share the same grants,
+ * source rechecks, receipt revisions, notification opt-in and outbox keys. */
+function vp3_phone_agent_worker_queue_v1(PDO $pdo,array $expected,int $now,array $items): array
+{
+    $owner=(int)$expected['owner_user_id'];$agent=(int)$expected['selected_agent_id'];
     vp3_phone_agent_workspace_worker_scope_v1($pdo,$expected,$now);
-    $stored=vp3_phone_agent_workspace_ingest_v1($pdo,$owner,$agent,$discovery['items'],$now);
+    $stored=vp3_phone_agent_workspace_ingest_v1($pdo,$owner,$agent,$items,$now);
     $candidates=[];
-    foreach($discovery['items'] as $candidate)$candidates[$candidate['source_kind'].':'.$candidate['source_id']]=$candidate;
+    foreach($items as $candidate)$candidates[$candidate['source_kind'].':'.$candidate['source_id']]=$candidate;
     $queue=vp3_phone_transaction_v1($pdo,static function()use($pdo,$expected,$now,$owner,$agent,$stored,$candidates):array{
         $current=vp3_phone_agent_workspace_worker_scope_v1($pdo,$expected,$now,true);
         $since=(int)$current['enrollment']['notifications_since_epoch'];$queued=0;$drafts=[];
@@ -89,7 +98,32 @@ function vp3_phone_agent_workspace_worker_enrollment_v1(PDO $pdo,array $expected
         $queued-=vp3_phone_draft_bundle_queue_v1($pdo,$current['device'],$current['enrollment'],$drafts,$now);
         return ['eligible_events'=>$queued];
     });
-    return ['indexed'=>count($stored),'eligible_events'=>$queue['eligible_events'],'coverage'=>$discovery['coverage'],'has_more'=>$discovery['has_more']];
+    return ['indexed'=>count($stored),'eligible_events'=>$queue['eligible_events']];
+}
+
+/** Only the saved post IDs from this scan. No mailbox reads or provider sends. */
+function vp3_phone_gmail_alerts_v1(PDO $pdo,int $owner,int $agent,array $messages,int $now): void
+{
+    if(!$messages||$pdo->inTransaction()||vp3_phone_transaction_active_v1($pdo)
+        ||!vp3_phone_agent_workspace_worker_ready_v1($pdo))return;
+    $q=$pdo->prepare("SELECT * FROM vp3_phone_agent_enrollments_v1 WHERE owner_user_id=? AND selected_agent_id=?
+        AND enabled=1 AND notifications_enabled=1 AND notifications_since_epoch>0
+        ORDER BY device_id LIMIT 10");
+    $q->execute([$owner,$agent]);
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $expected){
+        try{
+            $scope=vp3_phone_agent_workspace_worker_scope_v1($pdo,$expected,$now);
+            $items=[];
+            foreach(array_slice(array_unique($messages),0,10) as $id){
+                $item=vp3_phone_agent_workspace_source_v1($pdo,$scope['user'],$agent,'gmail_arrival',(string)$id,$now);
+                if($item!==null)$items[]=$item;
+            }
+            if($items)vp3_phone_agent_worker_queue_v1($pdo,$expected,$now,$items);
+        }catch(Throwable $error){
+            // One expired device cannot block another. The normal sweep is the retry path.
+            if(!in_array($error->getCode(),[403,404,409],true))error_log('VP3 Gmail phone notification deferred to workspace sweep.');
+        }
+    }
 }
 
 /** Bounded rotating background ingestion. This does not dispatch push HTTP, inference, Gmail, or calls. */

@@ -1,5 +1,5 @@
 // Shared viewer for estimated geometry and the separately labelled sample scene.
-import {roomTracking} from './ddd-room-motion-v1.js';
+const {roomTracking}=await import('./ddd-room-motion-v1.js'+new URL(import.meta.url).search);
 export function roomView(root,file,paths,signal,close,openPhoto,motion){
  root.innerHTML=`<style>
 *{box-sizing:border-box}:host,.screen{display:block;height:100%;margin:0;background:#080f19;color:#e7f1fc;font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}.screen{display:flex;flex-direction:column;overflow:hidden;user-select:none;-webkit-user-select:none;--line:rgba(157,191,232,.19);--ink:#97abc3;--accent:#63f2d0}

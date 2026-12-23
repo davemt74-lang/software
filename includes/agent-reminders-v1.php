@@ -126,7 +126,16 @@ function reminder_rows_v1(PDO $pdo,int $uid): array
 {
     $q=$pdo->prepare("SELECT * FROM agent_reminders_v1 WHERE owner_user_id=? ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END,next_at,id DESC LIMIT 100");$q->execute([$uid]);return $q->fetchAll(PDO::FETCH_ASSOC);
 }
-function reminder_list_rows_v1(PDO $pdo,int $uid,string $view,string $timezone,DateTimeImmutable $now): array
+// Historical installments stay available for manual review. Never notify a user
+// about an older installment once a later one from this series is complete.
+// Compare wake times so an explicit snooze into the future still comes due.
+function reminder_current_alert_sql_v1(string $alias): string
+{
+    return " AND NOT EXISTS (SELECT 1 FROM agent_reminder_occurrences_v1 newer
+        WHERE newer.owner_user_id=$alias.owner_user_id AND newer.reminder_id=$alias.reminder_id
+        AND newer.status='done' AND newer.wake_at>=$alias.wake_at AND newer.scheduled_at>=$alias.scheduled_at)";
+}
+function reminder_list_rows_v1(PDO $pdo,int $uid,string $view,string $timezone,DateTimeImmutable $now,bool $attention=false): array
 {
     if(!in_array($view,['open','today','overdue','all'],true))throw new InvalidArgumentException('Choose open, today, overdue or all reminders.');
     $zone=new DateTimeZone(reminder_zone_v1($timezone));$local=$now->setTimezone($zone);
@@ -135,7 +144,15 @@ function reminder_list_rows_v1(PDO $pdo,int $uid,string $view,string $timezone,D
     if($view==='today'){$sql.=' AND ((wake_at>=? AND wake_at<?) OR (scheduled_at>=? AND scheduled_at<?))';$args=[...$args,$from,$to,$from,$to];}
     else $sql.=" AND status='pending'";
     if($view==='overdue'){$sql.=' AND wake_at<?';$args[]=$stamp;}
-    $q=$pdo->prepare($sql.' ORDER BY wake_at,id LIMIT 1000');$q->execute($args);$occurrences=[];
+    $order=' ORDER BY wake_at,id';
+    if($attention){
+        // Retain a future snooze when it is the only pending occurrence.
+        // Otherwise the original schedule can reappear before the snooze ends.
+        $sql.=reminder_current_alert_sql_v1('agent_reminder_occurrences_v1');
+        $args[]=$stamp;
+        $order=' ORDER BY CASE WHEN wake_at<=? THEN 0 ELSE 1 END,wake_at DESC,id DESC';
+    }
+    $q=$pdo->prepare($sql.$order.' LIMIT 1000');$q->execute($args);$occurrences=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $o)$occurrences[(int)$o['reminder_id']]??=$o;
     $out=[];
     foreach(reminder_rows_v1($pdo,$uid) as $r){
@@ -144,6 +161,7 @@ function reminder_list_rows_v1(PDO $pdo,int $uid,string $view,string $timezone,D
         if($delivered&&in_array($view,['open','overdue'],true))continue;
         if(!empty($r['followup_condition_json'])&&!$delivered&&in_array($view,['today','overdue'],true))continue;
         $o=$occurrences[(int)$r['id']]??null;$next=$r['next_at']??null;
+        if($attention&&$o&&$next!==null&&$next<=$stamp&&$next>$o['wake_at'])$o=null;
         if($view==='today'&&!$o&&!($next!==null&&$next>=$from&&$next<$to))continue;
         if($view==='overdue'&&!$o)continue;
         if(isset($GLOBALS['VP3_TASK_REMINDER_CHAT_SCOPE_V1'])&&!reminder_initiative_agent_visible_v1($pdo,$r,$GLOBALS['VP3_TASK_REMINDER_CHAT_SCOPE_V1']))continue;
@@ -216,12 +234,12 @@ function reminder_tick_v1(PDO $pdo,?int $owner=null,?DateTimeImmutable $now=null
             $pdo->commit();
         }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     }
-    $q=$pdo->prepare("SELECT id,owner_user_id,reminder_id FROM agent_reminder_occurrences_v1 WHERE status='pending' AND notified_at IS NULL AND wake_at<=? AND (lease_until IS NULL OR lease_until<=?) AND EXISTS (SELECT 1 FROM users u WHERE u.id=agent_reminder_occurrences_v1.owner_user_id AND u.is_active=1)".($owner!==null?' AND owner_user_id=?':'').' ORDER BY wake_at,id LIMIT '.$limit);$q->execute($owner!==null?[$stamp,$stamp,$owner]:[$stamp,$stamp]);
+    $q=$pdo->prepare("SELECT id,owner_user_id,reminder_id FROM agent_reminder_occurrences_v1 WHERE status='pending' AND notified_at IS NULL AND wake_at<=? AND (lease_until IS NULL OR lease_until<=?) AND EXISTS (SELECT 1 FROM users u WHERE u.id=agent_reminder_occurrences_v1.owner_user_id AND u.is_active=1)".reminder_current_alert_sql_v1('agent_reminder_occurrences_v1').($owner!==null?' AND owner_user_id=?':'').' ORDER BY wake_at,id LIMIT '.$limit);$q->execute($owner!==null?[$stamp,$stamp,$owner]:[$stamp,$stamp]);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $candidate){
         $oid=(int)$candidate['id'];$pdo->beginTransaction();try{
             if(!reminder_owner_lock_v1($pdo,(int)$candidate['owner_user_id'])){$pdo->commit();continue;}
             $q=$pdo->prepare('SELECT * FROM agent_reminders_v1 WHERE id=? AND owner_user_id=?'.reminder_lock_v1($pdo));$q->execute([$candidate['reminder_id'],$candidate['owner_user_id']]);$r=$q->fetch(PDO::FETCH_ASSOC);
-            $q=$pdo->prepare('SELECT * FROM agent_reminder_occurrences_v1 WHERE id=? AND reminder_id=? AND owner_user_id=?'.reminder_lock_v1($pdo));$q->execute([$oid,$candidate['reminder_id'],$candidate['owner_user_id']]);$o=$q->fetch(PDO::FETCH_ASSOC);
+            $q=$pdo->prepare('SELECT * FROM agent_reminder_occurrences_v1 WHERE id=? AND reminder_id=? AND owner_user_id=?'.reminder_current_alert_sql_v1('agent_reminder_occurrences_v1').reminder_lock_v1($pdo));$q->execute([$oid,$candidate['reminder_id'],$candidate['owner_user_id']]);$o=$q->fetch(PDO::FETCH_ASSOC);
             if(!$o||!$r){$pdo->commit();continue;}
             if(!vp3_task_controls_reminder_current_v1($pdo,$r)){$pdo->prepare("UPDATE agent_reminders_v1 SET status='paused',revision=revision+1 WHERE id=?")->execute([(int)$r['id']]);reminder_close_occurrences_v1($pdo,(int)$r['owner_user_id'],(int)$r['id']);$pdo->commit();continue;}
             if($o['status']!=='pending'||$o['notified_at']!==null||$o['wake_at']>$stamp||($o['lease_until']!==null&&$o['lease_until']>$stamp)||!$r||$r['status']!=='active'){$pdo->commit();continue;}
@@ -477,7 +495,7 @@ function reminder_present_v1(PDO $pdo,int $uid,array $input,?DateTimeImmutable $
     // could be claimed. Recheck every predicate and permission under lock below.
     $possible=$pdo->prepare("SELECT 1 FROM agent_reminder_occurrences_v1
         WHERE owner_user_id=? AND status='pending' AND notified_at IS NOT NULL
-        AND presented_at IS NULL AND wake_at<=? AND (lease_until IS NULL OR lease_until<?) LIMIT 1");
+        AND presented_at IS NULL AND wake_at<=? AND (lease_until IS NULL OR lease_until<?)".reminder_current_alert_sql_v1('agent_reminder_occurrences_v1')." LIMIT 1");
     $possible->execute([$uid,$stamp,$stamp]);
     if(!$possible->fetchColumn())return ['ok'=>true,'item'=>null];
     $possible->closeCursor();
@@ -505,7 +523,7 @@ function reminder_present_v1(PDO $pdo,int $uid,array $input,?DateTimeImmutable $
             if(($researchAgent??false)===false)$linkedFilter.=' AND NOT EXISTS(SELECT 1 FROM agent_task_reminder_links_v1 tl WHERE tl.reminder_id=r.id AND tl.owner_user_id=r.owner_user_id)';
             else{$linkedFilter.=' AND NOT EXISTS(SELECT 1 FROM agent_task_reminder_links_v1 tl WHERE tl.reminder_id=r.id AND tl.owner_user_id=r.owner_user_id AND tl.agent_scope_id<>?)';$claimArgs[]=(int)$researchAgent;}
         }
-        $q=$pdo->prepare("SELECT o.*,r.title,r.id AS reminder_id,r.conversation_id FROM agent_reminder_occurrences_v1 o JOIN agent_reminders_v1 r ON r.id=o.reminder_id WHERE o.owner_user_id=? AND o.status='pending' AND o.notified_at IS NOT NULL AND o.presented_at IS NULL AND o.wake_at<=? AND (o.lease_until IS NULL OR o.lease_until<?) AND r.status='active' $linkedFilter ORDER BY o.wake_at,o.id LIMIT 1".reminder_lock_v1($pdo));$q->execute($claimArgs);$o=$q->fetch(PDO::FETCH_ASSOC);
+        $q=$pdo->prepare("SELECT o.*,r.title,r.id AS reminder_id,r.conversation_id FROM agent_reminder_occurrences_v1 o JOIN agent_reminders_v1 r ON r.id=o.reminder_id WHERE o.owner_user_id=? AND o.status='pending' AND o.notified_at IS NOT NULL AND o.presented_at IS NULL AND o.wake_at<=? AND (o.lease_until IS NULL OR o.lease_until<?) AND r.status='active' $linkedFilter".reminder_current_alert_sql_v1('o')." ORDER BY o.wake_at,o.id LIMIT 1".reminder_lock_v1($pdo));$q->execute($claimArgs);$o=$q->fetch(PDO::FETCH_ASSOC);
         if(!$o){$pdo->commit();return ['ok'=>true,'item'=>null];}
         $q=$pdo->prepare('SELECT * FROM agent_reminders_v1 WHERE id=? AND owner_user_id=?');$q->execute([$o['reminder_id'],$uid]);$current=$q->fetch(PDO::FETCH_ASSOC);
         if(!$current||!empty($current['followup_action_id'])){$pdo->commit();return ['ok'=>true,'item'=>null];}

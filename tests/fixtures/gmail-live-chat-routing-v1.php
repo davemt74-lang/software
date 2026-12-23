@@ -65,7 +65,14 @@ $pdo->prepare("INSERT INTO agent_activity_state (user_id,surface,details_json) V
 $pdo->exec("UPDATE chat_conversations SET updated_at='2092-01-01' WHERE id=11");
 $next = $mailMeta('new-main-chat','news@other.test','New in the main Chat');
 $more = $mailMeta('second-in-scan','other@other.test','Second in the same scan');
+$beforeDigestNotices=count($notices());
 $group = $commitArrivals(['new-main-chat'=>$next,'second-in-scan'=>$more],11);
+$digestNotices=$notices();
+$lastDigestNotice=end($digestNotices);
+inbox_check(count($digestNotices)===$beforeDigestNotices+1
+    &&str_ends_with($lastDigestNotice['target_url'],'&message_id='.$group[0]['id'])
+    &&!str_contains($lastDigestNotice['body'],'news@other.test'),
+    'a grouped live digest makes one owner alert linked to its exact Main Feed post without mailbox details');
 $list = json_decode($group[0]['context_json'] ?? '{}',true)['gmail_inbox_review_v1'] ?? [];
 inbox_check(count($group)===1 && array_column($list['review']['items'] ?? [],'subject')===[$next['subject'],$more['subject']]
     && agent_connection_gmail_inbox_item_v1($pdo,$owner,$list['review']['items'][1]['item_ref'])['message_id']===$more['message_id'],

@@ -105,6 +105,17 @@ cycle_check(array_column($history['planning'],'run_id')===array_reverse(array_sl
     'each specialist returns exactly its five newest assignments in stable chronological order');
 cycle_check(!str_contains(json_encode($history),'PRIVATE')&&$history['planning'][0]['last_engagement_epoch']===null,
     'unverified objectives stay private and a task with no engagement is reported honestly');
+// A failed progress read must leave independently verified, permitted tasks readable.
+$pdo->beginTransaction();
+try{
+    $pdo->exec("DELETE FROM agent_memory_items WHERE subject LIKE 'specialist-review-v2:%' AND user_id=1");
+    $pdo->exec("UPDATE agent_memory_items SET metadata_json='bad' WHERE subject='specialist-work-cycle' AND user_id=1");
+    $issues=[];
+    $visible=array_column(vp3_specialist_cycle_present_v1($pdo,$user,0,42,$policy,[],[],$now+700,true,$issues),null,'id');
+    cycle_check(isset($issues['cycle']) && !isset($visible['planning']['work_cycle'])
+        && array_column($visible['planning']['recent_tasks'],'run_id')===array_reverse(array_slice($ids,-5)),
+        'a failed specialist checkpoint leaves scoped history readable without fabricating an inspection');
+}finally{$pdo->rollBack();}
 $engaged=$ids[4];
 agent_workflow_event_v1400($pdo,1,$engaged,'initiative_owner_decision','completed','completed','owner','Actual linked owner decision.');
 $eventId=(int)$pdo->lastInsertId();

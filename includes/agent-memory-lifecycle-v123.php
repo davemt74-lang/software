@@ -147,6 +147,9 @@ function agent_memory_v123_reconcile_user(array $user): array
     $activityTask=(string)($activity['task_title']??'');
 
     foreach($rows as $row){
+        // Revision-bound policy and worker checkpoints are owned by the
+        // scheduler. Never overwrite them with an earlier reconciliation snapshot.
+        if(in_array($row['memory_type']??'',['initiative_sweep','initiative_policy'],true))continue;
         if(isset($projectTasks[(int)$row['id']]))continue;
         if(in_array($row['memory_type']??'',['task','commitment'],true)&&function_exists('vp3_task_controls_active_v1')&&!vp3_task_controls_active_v1($pdo,$uid,(int)($row['user_agent_id']??0),'task',(int)$row['id']))continue;
         $id=(int)$row['id'];$type=(string)$row['memory_type'];$subject=(string)$row['subject'];$text=(string)$row['memory_text'];$meta=agent_memory_v123_metadata($row);
