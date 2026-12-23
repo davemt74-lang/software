@@ -129,12 +129,35 @@ while($pending){
         &&!vp3_response_due_v1($pdo,1,18,$policy,$run),'one lease for '.$name);
     $work=$name==='ob1'?['effect_state'=>'idle','jobs'=>0]:
         ['effect_state'=>'private_draft_ready','initiative_delivery'=>'private','initiative_message_id'=>0];
+    // Move the database clock forward between the two writes for one real
+    // claim. The final action and its run must still carry the same proof.
+    if($name==='coding'){
+        $offset=0;
+        $pdo->sqliteCreateFunction('UTC_TIMESTAMP',static function()use(&$offset):string{
+            return gmdate('Y-m-d H:i:s',time()+$offset);
+        });
+        $pdo->sqliteCreateFunction('advance_completion_clock',static function()use(&$offset):int{
+            return $offset=1;
+        });
+        $pdo->exec("CREATE TEMP TRIGGER advance_after_coding AFTER UPDATE OF status ON agent_workflow_actions
+            WHEN NEW.run_id=$run AND NEW.status='completed' BEGIN SELECT advance_completion_clock(); END");
+    }
     agent_worker_cloud_result_v1910($pdo,$one,$claim,true,'Controlled result',$work);
+    if($name==='coding'){
+        scope_check($offset===1,'the database clock crossed a second after recording the final action');
+        $offset=0;
+        $pdo->exec('DROP TRIGGER advance_after_coding');
+    }
     $row=agent_workflow_row_v1400($pdo,1,$run);
     $item=vp3_response_timeline_v1($pdo,1,18,180,[$row],time())[0];
     scope_check($item['receipt']&&$item['specialist']===$name&&$item['attempts']===1
         &&$item['state']==='completed'&&($name==='ob1'||$item['delivery']==='private'),
         'verified result and execution identity for '.$name);
+    if($name==='coding'){
+        $row['completed_at']=gmdate('Y-m-d H:i:s',agent_job_utc_timestamp_v1900($row['completed_at'])+1);
+        $mismatch=vp3_response_timeline_v1($pdo,1,18,180,[$row],time())[0];
+        scope_check(!$mismatch['receipt'],'a mismatched completion timestamp still fails receipt verification');
+    }
     unset($pending[$run]);
 }
 $ids=implode(',',array_map('intval',array_keys($batch)));
