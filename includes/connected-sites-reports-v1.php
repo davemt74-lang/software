@@ -203,8 +203,9 @@ function vp3_connected_sites_material_v1(array $findings): array
 
 /** Read outside locks, then commit only while the active job and the exact paired grant still match. */
 function vp3_connected_sites_scan_v1(PDO $pdo, array $user, ?DateTimeImmutable $now = null,
-    ?callable $transport = null, ?array $target = null, ?callable $commitAuthority = null): array
+    ?callable $transport = null, ?array $target = null, ?callable $commitAuthority = null, ?string &$phase = null): array
 {
+    $phase = 'sources';
     $owner = vp3_connected_sites_report_owner_v1($user);
     if ($pdo->inTransaction()) throw new LogicException('Connected site reads must run outside a database transaction.');
     require_once __DIR__.'/agent-specialist-native-v1.php';
@@ -227,7 +228,7 @@ function vp3_connected_sites_scan_v1(PDO $pdo, array $user, ?DateTimeImmutable $
         throw new RuntimeException('The connected site read permission changed.',403);
     }
     if ($sales) {
-        return vp3_connected_sites_sales_scan_v1($pdo,$user,$id,$locationScope,$grant,$target['checked_at'],$now,$transport,$commitAuthority);
+        return vp3_connected_sites_sales_scan_v1($pdo,$user,$id,$locationScope,$grant,$target['checked_at'],$now,$transport,$commitAuthority,$phase);
     }
     $checked = $now->getTimestamp();
     $before = vp3_connected_sites_report_row_v1($pdo,$owner,$id,$location);
@@ -235,7 +236,9 @@ function vp3_connected_sites_scan_v1(PDO $pdo, array $user, ?DateTimeImmutable $
     if ($expectedChecked >= $checked || ($target['checked_at'] ?? $expectedChecked) !== $expectedChecked) return ['state'=>'superseded'];
     try {
         $specialist->assertCurrent();
+        $phase = 'tool';
         $result = vp3_gelato_operation_v1($pdo,$owner,$id,'tickets.open.read',$location,request:$transport,limit:50);
+        $phase = 'validation';
         $specialist->assertCurrent();
         $snapshot = vp3_connected_sites_ticket_snapshot_v1($result,$id,$location,$checked);
     } catch (RuntimeException $error) {
@@ -243,6 +246,7 @@ function vp3_connected_sites_scan_v1(PDO $pdo, array $user, ?DateTimeImmutable $
         $snapshot = ['state'=>$error->getCode()===403?'authorization_required':'unavailable'];
     }
 
+    $phase = 'commit';
     return agent_commerce_atomic_pa2($pdo,static function () use ($pdo,$owner,$id,$location,$grant,$checked,$expectedChecked,$snapshot,$commitAuthority,$specialist): array {
         vp3_gelato_knowledge_lock_owner_v1($pdo,$owner);
         $specialist->assertCurrent();

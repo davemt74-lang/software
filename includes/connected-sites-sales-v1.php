@@ -121,8 +121,9 @@ function vp3_connected_sites_sales_snapshot_v1(array $result, array $location, s
 
 /** This read has its own checkpoint and never changes the open POS snapshot. */
 function vp3_connected_sites_sales_scan_v1(PDO $pdo, array $user, string $id, array $location, string $grant,
-    int $expectedChecked, DateTimeImmutable $now, ?callable $transport, ?callable $commitAuthority): array
+    int $expectedChecked, DateTimeImmutable $now, ?callable $transport, ?callable $commitAuthority, ?string &$phase = null): array
 {
+    $phase = 'sources';
     $owner = vp3_connected_sites_report_owner_v1($user);
     if ($pdo->inTransaction()) throw new LogicException('Connected site reads must run outside a database transaction.');
     require_once __DIR__.'/agent-specialist-native-v1.php';
@@ -145,7 +146,9 @@ function vp3_connected_sites_sales_scan_v1(PDO $pdo, array $user, string $id, ar
     }
     try {
         $specialist->assertCurrent();
+        $phase = 'tool';
         $result = vp3_gelato_operation_v1($pdo,$owner,$id,'sales.daily.read',$local,$date,$transport);
+        $phase = 'validation';
         $specialist->assertCurrent();
         $snapshot = vp3_connected_sites_sales_snapshot_v1($result,$location,$date,$checked);
     } catch (RuntimeException|JsonException $error) {
@@ -153,6 +156,7 @@ function vp3_connected_sites_sales_scan_v1(PDO $pdo, array $user, string $id, ar
         if ($error->getCode() === 404) return ['state'=>'superseded'];
         $snapshot = ['state'=>$error->getCode() === 403 ? 'authorization_required' : 'unavailable'];
     }
+    $phase = 'commit';
     return agent_commerce_atomic_pa2($pdo,static function() use (
         $pdo,$owner,$id,$local,$grant,$date,$checked,$expectedChecked,$snapshot,$commitAuthority,$specialist
     ): array {

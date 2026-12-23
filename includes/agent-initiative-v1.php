@@ -747,7 +747,7 @@ function vp3_initiative_coordination_failure_v1(Throwable $error,string $phase):
         if($number!==false)$failure['database_code']=$number;
         $failure['code']=match($number){
             1054,1146=>'storage_schema',
-            1205,1213=>'storage_contention',
+            1205,1213,3572=>'storage_contention',
             1062=>'storage_duplicate',
             1267=>'storage_collation',
             default=>'storage_error',
@@ -1994,8 +1994,12 @@ function vp3_initiative_execute_v1(PDO $pdo,array $user,array $claim,?callable $
     if(!$run||$run['source_kind']!=='agent_initiative'||!in_array($run['action_capability_key'],['initiative.plan','initiative.prepare'],true)){
         return ['ok'=>false,'reason'=>'execution_no_longer_active','receipt'=>null];
     }
+    $failurePhase='binding';
+    $siteScan=false;
     try{
         $payload=json_decode((string)$run['goal'],true,16,JSON_THROW_ON_ERROR);
+        $siteScan=($payload['tool']??null)==='connected-sites.scan';
+        if($siteScan)$failurePhase='site_access';
         if(!is_array($payload)||!is_array($payload['binding']??null)||!is_array($payload['sources']??null))throw new RuntimeException('Initiative binding changed.',403);
         $agentId=vp3_initiative_binding_agent_v1($payload['binding']);
         $specialist=vp3_initiative_goal_specialist_v1($payload);
@@ -2003,18 +2007,21 @@ function vp3_initiative_execute_v1(PDO $pdo,array $user,array $claim,?callable $
             vp3_initiative_specialist_background_v1($payload),$payload['_specialist_management']??null,true);
         vp3_role_assert_v3($pdo,$user,$payload,$run['action_capability_key']);
         if(($run['agent_id']===null?0:(int)$run['agent_id'])!==$agentId)throw new RuntimeException('Initiative Agent changed.',403);
-        return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$claim,$model,$run,$payload,$researchTransport,$allowDelivery,$connectedSitesTransport):array{
-            if(($payload['tool']??null)==='connected-sites.scan'){
+        return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$claim,$model,$run,$payload,$researchTransport,$allowDelivery,$connectedSitesTransport,$siteScan,&$failurePhase):array{
+            if($siteScan){
                 require_once __DIR__.'/agent-initiative-connected-sites-v1.php';
-                return vp3_initiative_connected_sites_execute_v1($pdo,$user,$claim,$run,$payload,$connectedSitesTransport);
+                return vp3_initiative_connected_sites_execute_v1($pdo,$user,$claim,$run,$payload,$connectedSitesTransport,$failurePhase);
             }
             return vp3_initiative_execute_scoped_v1($pdo,$user,$claim,$model,$run,$payload,$researchTransport,$allowDelivery);
         });
     }catch(Throwable $e){
         if(!agent_worker_cloud_active_row_v1910($pdo,$user,$claim))return ['ok'=>false,'reason'=>'execution_no_longer_active','receipt'=>null];
         $reason=vp3_initiative_failure_reason_v1($e);
+        // Keep only the bounded category. Driver details, queries and site data stay out of receipts.
+        $cause=$siteScan&&$e instanceof PDOException
+            ?vp3_initiative_coordination_failure_v1($e,$failurePhase)['code']:vp3_initiative_failure_cause_v1($e);
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,false,'Initiative work could not be verified.',
-            ['failure_phase'=>'binding','failure_cause'=>vp3_initiative_failure_cause_v1($e)],$reason,false);
+            ['failure_phase'=>$failurePhase,'failure_cause'=>$cause],$reason,false);
         return ['ok'=>false,'reason'=>$reason,'receipt'=>$receipt];
     }
 }

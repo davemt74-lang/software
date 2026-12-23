@@ -49,4 +49,56 @@ vp3_initiative_connected_sites_schedule_v1($pdo,$one,$binding);
 scope_check(count(scope_runs(1,17,'initiative.prepare'))===1&&!scope_messages(),'no second scan or Chat post before the deadline');
 $pdo->exec("UPDATE vp3_connected_site_reports_v1 SET state='unavailable' WHERE owner_user_id=1");
 scope_check(!trial_site_receipt_v7($pdo,$claim,$goal,$result),'a saved completion cannot verify an unavailable report');
+
+// Compare the same scan failing before a read and after a successful POS response.
+// The scheduled job, failed receipt, rollback and DDD projection are all real.
+$failedScan=static function(bool $blockSave)use($pdo,$one,$binding):array{
+    $pdo->exec('UPDATE vp3_connected_site_reports_v1 SET checked_at=checked_at-601 WHERE owner_user_id=1');
+    $before=$pdo->query('SELECT * FROM vp3_connected_site_reports_v1 WHERE owner_user_id=1')->fetchAll();
+    vp3_initiative_connected_sites_schedule_v1($pdo,$one,$binding);
+    $runs=scope_runs(1,17,'initiative.prepare');
+    $run=end($runs);
+    $claim=scope_claim($one,(int)$run['id']);
+    if($blockSave)$pdo->exec("CREATE TEMP TRIGGER block_pos_write BEFORE UPDATE ON vp3_connected_site_reports_v1
+        BEGIN SELECT RAISE(ABORT,'PRIVATE POS WRITE'); END");
+    $calls=0;
+    try{
+        $result=vp3_initiative_execute_v1($pdo,$one,$claim,allowDelivery:false,
+            connectedSitesTransport:static function(...$args)use(&$calls,$blockSave){
+                ++$calls;
+                if(!$blockSave){
+                    $error=new PDOException('PRIVATE POS READ');
+                    $error->errorInfo=['HY000',1205,'PRIVATE DRIVER DETAIL'];
+                    throw $error;
+                }
+                return trial_site_transport_v7(...$args);
+            });
+    }finally{
+        if($blockSave)$pdo->exec('DROP TRIGGER block_pos_write');
+    }
+    $runs=scope_runs(1,17,'initiative.prepare');
+    $run=end($runs);
+    $failure=vp3_initiative_runtime_failure_v1($pdo,1,$run,true);
+    $proof=$pdo->prepare('SELECT result_json FROM agent_workflow_receipts WHERE run_id=? AND status=\'failed\'');
+    $proof->execute([$run['id']]);
+    $receipts=$proof->fetchAll(PDO::FETCH_COLUMN);
+    scope_check(!$result['ok']&&$calls===($blockSave?2:1)&&count($receipts)===1&&$failure['evidence']==='receipt'
+        &&!str_contains($receipts[0].json_encode($failure),'PRIVATE')&&!$pdo->inTransaction()
+        &&$before===$pdo->query('SELECT * FROM vp3_connected_site_reports_v1 WHERE owner_user_id=1')->fetchAll()
+        &&!scope_messages(),'a failed scan leaves one safe receipt, preserves the report and does not repeat the site call');
+    return [$failure,$run];
+};
+[$readFailure]=$failedScan(false);
+scope_check($readFailure['phase']==='Reading the connected site'&&$readFailure['reason_code']==='storage_contention',
+    'a database lock during the read is distinguished from a failed report save');
+[$saveFailure,$failedRun]=$failedScan(true);
+scope_check($saveFailure['phase']==='Saving the site report'&&$saveFailure['reason_code']==='storage_error',
+    'a failed POS report update after a successful read is attributed to the save');
+foreach(['agent_workflow_actions','agent_workflow_receipts'] as $table){
+    $pdo->prepare("UPDATE $table SET result_json=? WHERE run_id=? AND status='failed'")
+        ->execute([json_encode(['failure_phase'=>'binding','failure_cause'=>'storage_error']),$failedRun['id']]);
+}
+$legacy=vp3_initiative_runtime_failure_v1($pdo,1,$failedRun,true);
+scope_check($legacy['phase']==='Connected site scan (exact phase unavailable)'&&$legacy['evidence']==='receipt',
+    'legacy failures do not attribute an unknown phase to Chat access');
 echo "TRIAL_INPUTS_V7=PASS\n";

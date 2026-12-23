@@ -62,8 +62,10 @@ function vp3_initiative_connected_sites_key_v1(array $target): string
     ],JSON_THROW_ON_ERROR));
 }
 
-function vp3_initiative_connected_sites_execute_v1(PDO $pdo,array $user,array $claim,array $run,array $goal,?callable $transport=null): array
+function vp3_initiative_connected_sites_execute_v1(PDO $pdo,array $user,array $claim,array $run,array $goal,
+    ?callable $transport=null,?string &$phase=null): array
 {
+    $phase='site_access';
     $target=$goal['connected_site_target']??null;
     $stoneward=($target['provider']??null)==='stoneward';
     $sales=($target['dataset']??null)==='sales';
@@ -77,13 +79,19 @@ function vp3_initiative_connected_sites_execute_v1(PDO $pdo,array $user,array $c
         ||$run['source_key']!==vp3_initiative_connected_sites_key_v1($target)){
         throw new RuntimeException('Connected Sites assignment changed.',403);
     }
-    $authorize=static function()use($pdo,$user,$claim,$goal):array{
+    // This check runs before the read, inside the write and before recording the result.
+    // Restore the surrounding phase only if all checks succeed.
+    $authorize=static function()use($pdo,$user,$claim,$goal,&$phase):array{
+        $resume=$phase;
+        $phase='site_access';
         $live=vp3_initiative_access_v1($pdo,$user,$goal['binding']);
         vp3_role_assert_v3($pdo,$live,$goal,'initiative.prepare');
         vp3_specialist_runtime_assert_v1($pdo,$live,vp3_initiative_goal_specialist_v1($goal),true,$goal['_specialist_management']??null,true);
+        $phase='site_lease';
         if(!agent_worker_cloud_active_row_v1910($pdo,$live,$claim,$pdo->inTransaction())){
             throw new RuntimeException('Connected Sites assignment lease changed.',409);
         }
+        $phase=$resume;
         return $live;
     };
     $live=$authorize();
@@ -92,18 +100,21 @@ function vp3_initiative_connected_sites_execute_v1(PDO $pdo,array $user,array $c
         $sales=>'Checking FoodMonster daily sales.',
         default=>'Checking the connected POS location.',
     };
+    $phase='site_lease';
     if(!agent_job_heartbeat_v1900($pdo,$live,(int)$claim['run_id'],(int)$claim['action']['id'],
         (string)$claim['lease_token'],0,$progress,120)){
         throw new RuntimeException('Connected Sites assignment lease changed.',409);
     }
+    $phase='sources';
     if($stoneward){
         require_once __DIR__.'/agent-media-stoneward-v1.php';
-        $scan=vp3_stoneward_media_scan_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),$target,$transport,$authorize);
+        $scan=vp3_stoneward_media_scan_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),$target,$transport,$authorize,$phase);
     }else{
         require_once __DIR__.'/connected-sites-reports-v1.php';
-        $scan=vp3_connected_sites_scan_v1($pdo,$live,transport:$transport,target:$target,commitAuthority:$authorize);
+        $scan=vp3_connected_sites_scan_v1($pdo,$live,transport:$transport,target:$target,commitAuthority:$authorize,phase:$phase);
     }
     $live=$authorize();
+    $phase='site_receipt';
     $coverage=match($scan['state']??null){
         'ready','on_demand'=>'ready','partial','missing'=>'limited','authorization_required'=>'access_changed',
         'superseded','no_due_source'=>'already_checked','upgrade_required'=>'upgrade_required',default=>'unavailable',
