@@ -684,10 +684,10 @@ function theme(item) {
     item.level === 'error' ? red : item.level === 'waiting' ? amber : channel?.[2] || row?.[1] || blue];
 }
 
-function renderEvent(item,slot=null) {
+function renderEvent(item,slot=null,existing=null) {
   const [label,symbol,color]=theme(item);
   const chat = slot!==null;
-  const node=el('button',chat?'ddd-bubble':'ddd-event');
+  const node=existing || el('button',chat?'ddd-bubble':'ddd-event');
   node.type='button';
   node.dataset.event=item.key;
   if (chat) node.dataset.slot=String(slot);
@@ -701,6 +701,20 @@ function renderEvent(item,slot=null) {
   node.innerHTML='<i>'+icon(symbol)+'</i>';
   node.append(heading,time,text);
   return node;
+}
+function paintBubbles(chats,events) {
+  // Keep each occupied slot's button in the document. Replacing or moving
+  // a focused button sends keyboard focus back to the page on a live poll.
+  const bubbles=latestChannels(events);
+  let index=0;
+  for (let slot=0;slot<4;slot++) {
+    const item=bubbles[slot];
+    const node=chats.querySelector('[data-slot="'+slot+'"]');
+    if (!item) { node?.remove(); continue; }
+    if (!node) chats.insertBefore(renderEvent(item,slot),chats.children[index] || null);
+    else if (node.dataset.event!==item.key) renderEvent(item,slot,node);
+    index++;
+  }
 }
 function showProfile(root, frame, cid, links) {
   const $ = selector=>root.querySelector(selector);
@@ -765,10 +779,18 @@ function showProfile(root, frame, cid, links) {
       label.type='button';label.dataset.do=key;label.setAttribute('aria-haspopup','dialog');
       label.setAttribute('aria-label',title+' · '+(state||tooltip));
     }
-    label.title=tooltip;label.innerHTML=icon(symbol);label.append(title);
+    label.title=tooltip;
+    // A live update can run during pointerdown. Keep each equipment button's
+    // icon and status mounted so the browser can finish the same click.
+    if(!connection || !label.parentNode){
+      label.innerHTML=icon(symbol);
+      label.append(title);
+      if(connection)label.append(el('small','',state));
+    }
     if(connection){
       label.dataset.connected=String(connection==='home'?links.home.connected===true:parseInt(state,10)>0&&state.includes('/'));
-      label.append(el('small','',state));
+      const status=label.lastElementChild;
+      if(status.textContent!==state)status.textContent=state;
     }
     if (!label.parentNode) metrics.append(label);
   });
@@ -891,7 +913,7 @@ export function mount(panel,options) {
     .map((row,index)=>({...row,index}));
   let current=null, paused=null, playing=false, timer=0, raf=0, animate=true;
   let frames=[], events=[], known=new Set(), filter='', seq=0;
-  let lastSignature='', selection=[], logItems=[];
+  let lastSignature='', logItems=[];
   function requestDraw() {
     if (raf || signal.aborted) return;
     raf=requestAnimationFrame(()=>{ raf=0; drawWires(root,strip,current); });
@@ -953,12 +975,7 @@ export function mount(panel,options) {
     strip.update(frame,seek);
     showProfile(root,frame,options.conversationId,links);
     if (seek || frame.events!==before?.events) {
-      const chats=$('.ddd-chats');
-      const bubbles=latestChannels(frame.events);
-      if (selection.join()!==bubbles.map(e=>e.key).join()) {
-        selection=bubbles.map(e=>e.key);
-        chats.replaceChildren(...bubbles.map((e,i)=>renderEvent(e,i)));
-      }
+      paintBubbles($('.ddd-chats'),frame.events);
       displayList();
     }
     timeline(root,frames,current,!paused,playing);

@@ -389,8 +389,32 @@ try {
     await page.setViewportSize({width:1536,height:1024});await draws();
     await bubbles.first().hover();
     check(await bubbles.first().evaluate(n=>getComputedStyle(n).opacity==='1'),'hover restores contrast');
-    await page.mouse.move(2,2);await page.keyboard.press('Tab');await bubbles.first().focus();
-    check(await bubbles.first().evaluate(n=>getComputedStyle(n).opacity==='1'),'keyboard focus restores contrast');
+    await page.mouse.move(2,2);
+    await bubbles.first().focus();
+    await page.keyboard.press('Shift+Tab');await page.keyboard.press('Tab');
+    // Refresh without taking focus. This fixture sends a new assessment
+    // on every poll, so keeping a stale card cannot pass the check.
+    const focused=await bubbles.first().elementHandle();
+    const previousKey=await focused.evaluate(n=>{
+      const key=n.dataset.event;
+      document.querySelector('[data-initiative-debug-refresh]').click();
+      return key;
+    });
+    await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]').disabled);
+    assert.ok(await focused.evaluate((n,key)=>n===document.activeElement &&
+      n.dataset.event!==key && n.matches(':focus-visible') && getComputedStyle(n).opacity==='1',previousKey),
+      'a live update must preserve keyboard focus and full contrast on the refreshed card');
+    // Exercise the first frame as well as a settled card. A refresh can
+    // insert a new bubble just before the keyboard reaches it.
+    check(await bubbles.first().evaluate(n=>{
+      if(!n.matches(':focus-visible')||getComputedStyle(n).opacity!=='1')return false;
+      n.style.animationName='none';void n.offsetWidth;
+      n.style.removeProperty('animation-name');
+      const entry=n.getAnimations().find(a=>a.animationName==='ddd-enter');
+      if(!entry)return getComputedStyle(n).opacity==='1';
+      entry.pause();entry.currentTime=0;
+      try{return getComputedStyle(n).opacity==='1';}finally{entry.finish();}
+    }),'keyboard focus restores contrast, including the first frame');
     await click('expand');await settle(500);await draws();
     check(await locator('.ddd-replay').isVisible() && await locator('[data-do=motion]').isVisible() &&
       await locator('.ddd-tile span').first().isVisible() && await locator('.ddd-wave').first().isVisible(),'restore replay, names and waveforms');
@@ -1173,10 +1197,25 @@ try {
     await locator('.pose-dots').waitFor();await click('expand');await settle(600);
     check(await locator('.ddd-metrics > :visible').count()===8 && await locator('.ddd-motion').isVisible() && inventories===0,'live status without inventory traffic');
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/connected.png'});
-    await click('home');await inside.getByText('Update available').waitFor();
+    // Repaint the live footer between press and release, as Chat diagnostics
+    // can do on pointerdown. Exercise the status itself, not the button edge.
+    const pressStatus=async key=>{
+      const status=locator('[data-do="'+key+'"] small');
+      await status.hover();
+      await page.mouse.down();
+      try{
+        await page.evaluate(()=>{
+          const pause=document.querySelector('.ddd-viz [data-do=pause]');
+          pause.click();
+          pause.click();
+        });
+      }finally{await page.mouse.up();}
+      await panel.waitFor({state:'visible',timeout:4000});
+    };
+    await pressStatus('home');await inside.getByText('Update available').waitFor();
     check((await inside.innerText()).includes('1.4.1')&&await inside.locator('a').getAttribute('href')===origin+'/settings-homeserver.php','installed version and latest release');
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/server.png'});
-    await click('dismiss');await click('hardware');await inside.getByText('Audio starter kit').waitFor();
+    await click('dismiss');await pressStatus('hardware');await inside.getByText('Audio starter kit').waitFor();
     check((await inside.locator('a.ddd-product').evaluateAll(all=>all.map(n=>n.getAttribute('href')))).join()===origin+'/shop.php?item=kit,'+origin+'/chat.php?hardware_store=1&hardware_item=camera','actual product destinations');
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/store.png'});
     owned=true;await locator('[data-refresh-connections]').click();await inside.getByText('1.2.3').waitFor();
