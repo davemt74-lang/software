@@ -77,6 +77,38 @@ function vp3_attention_facts_v8(array $item):array
     return [$capture,$capture?max(0,(int)($item['due_epoch']??0)):0];
 }
 
+/** Use one of OB1's two slots for the nearest new verified deadline.
+ * Keep the other slot in durable arrival order. A second specialist seeing
+ * the same capture must not put a previously posted choice back in front. */
+function vp3_attention_first_v8(PDO $db,array $scope,array $keys,array $native,int $now):?string
+{
+    $candidates=[];
+    foreach($keys as $key){
+        $item=$native[$key];
+        [$choice,$deadline]=vp3_attention_facts_v8($item);
+        if(!$choice||$deadline<=$now||$deadline>$now+3600||empty($item['source_revision']))continue;
+        $topic=vp3_role_hash_v3([$scope,'capture','report',$item['shot_key']]);
+        $candidates[$key]=[$topic,$deadline];
+    }
+    if(!$candidates||!vp3_attention_ready_v8($db))return null;
+    $topics=array_values(array_unique(array_column($candidates,0)));
+    $slots=implode(',',array_fill(0,count($topics),'?'));
+    $posted=$db->prepare("SELECT d.topic,a.deadline_epoch FROM vp3_owner_decisions_v6 d
+        JOIN vp3_report_attention_v8 a ON a.decision_id=d.decision_id
+        WHERE d.owner_id=? AND d.agent_id=? AND d.chat_id=? AND d.policy_revision=?
+        AND d.message_id>0 AND d.expiry_epoch>? AND d.topic IN ($slots)
+        ORDER BY d.changed_epoch DESC,d.message_id DESC");
+    $posted->execute([...$scope,$now,...$topics]);
+    $seen=[];
+    foreach($posted as $row)$seen[$row['topic']]??=(int)$row['deadline_epoch'];
+    $first=null;
+    foreach($candidates as $key=>[$topic,$deadline]){
+        if(($seen[$topic]??0)===$deadline)continue;
+        if($first===null||$deadline<$candidates[$first][1])$first=$key;
+    }
+    return $first;
+}
+
 function vp3_attention_busy_v8(PDO $db,array $user,int $conversation):bool
 {
     if(!schema_metadata_table_exists($db,'agent_activity_state'))return false;

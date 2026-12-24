@@ -134,6 +134,19 @@ function vp3_review_next_v2(array $rows,int $now):int
     return $times?min($times):$now+VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1;
 }
 
+/** A change can advance a review, never prove that a source was read. */
+function vp3_review_capture_checkpoint_v8(array $roles):array
+{
+    foreach(['production','video'] as $id){
+        $row=$roles[$id]??null;
+        if(!$row||empty($row['next_review_epoch'])||in_array($row['outcome'],['paused','on_request'],true))continue;
+        // Leave an outstanding reservation or retry on its own clock.
+        if(isset($row['lease'])||!empty($row['retry_epoch']))break;
+        return [$id,(int)($row['attempt_epoch']??0)];
+    }
+    return ['',-1];
+}
+
 function vp3_review_save_v2(PDO $pdo,array $user,int $agentId,array $state):void
 {
     if(!$pdo->inTransaction()||vp3_agent_memory_scope_current_v410($user)!==$agentId||$pdo!==db())
@@ -155,6 +168,7 @@ function vp3_review_save_v2(PDO $pdo,array $user,int $agentId,array $state):void
             'next_review_epoch','outcome','assessment_run_id']));
     }
     $record=['contract'=>'vp3.specialist-cycle.v1','owner_user_id'=>$owner,'agent_id'=>$agentId,
+        'capture_after_v8'=>vp3_review_capture_checkpoint_v8($state['specialists'])[1],
         'split'=>2,'quarantined'=>$prior['invalid']??[],'binding_revision'=>$state['binding_revision']??'','specialists'=>$index,'next_review_epoch'=>$state['next_review_epoch']];
     if(agent_brain_v122_upsert_system_memory($user,'initiative_sweep','specialist-work-cycle','Specialist work discovery checkpoint.',$record)<1)
         throw new RuntimeException('Specialist review checkpoint could not be saved.',503);
@@ -274,15 +288,22 @@ function vp3_review_assignment_v2(array &$row,int $runId,bool $admitted):void
     unset($row['assessment_run_id']);
 }
 /** Reserve a bounded slice under the native owner lock. No source or model call runs here. */
-function vp3_review_reserve_v2(PDO $pdo,array $user,array $policy,array $omit=[]):array
+function vp3_review_reserve_v2(PDO $pdo,array $user,array $policy,array $omit=[],array $capture=[]):array
 {
     require_once __DIR__.'/agent-initiative-followthrough-v1.php';
-    return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$omit){
+    return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$omit,$capture){
         vp3_initiative_owner_lock_v1($pdo,$user);
         $live=vp3_initiative_access_v1($pdo,$user,$policy);
         $agent=vp3_initiative_binding_agent_v1($policy);
         $now=time();
         $cycle=vp3_specialist_cycle_tick_v1($pdo,$live,$policy,$now,false);
+        // Compare against the locked checkpoint. Never reset another worker's
+        // lease, a retry, a disabled reader or the order of older due work.
+        if($capture&&$capture===vp3_review_capture_checkpoint_v8($cycle['specialists'])
+            &&$capture[1]>=0&&$capture[1]<$now&&!in_array($capture[0],$cycle['due'],true)){
+            $cycle['specialists'][$capture[0]]['next_review_epoch']=$now;
+            $cycle['due'][]=$capture[0];
+        }
         $claims=[];
         foreach(array_diff($cycle['due'],$omit) as $id){
             if(count($claims)>=VP3_REVIEW_BATCH_V2)break;

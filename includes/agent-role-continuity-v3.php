@@ -149,14 +149,20 @@ function vp3_role_stage_v3(PDO $db,array $user,array $policy,array $authority,in
     $expired->execute([$now]);
     $ids=$expired->fetchAll(PDO::FETCH_COLUMN);
     if($ids)$db->exec('DELETE FROM vp3_role_journal_v3 WHERE id IN ('.implode(',',array_map('intval',$ids)).')');
-    return vp3_ob1_report_order_v4($waiting,$authority['report_keys']);
+    return vp3_ob1_report_order_v4($waiting,$authority['report_keys'],$db,$scope,$now);
 }
 
 /** The native mailbox scan may accelerate a private read. This never authorizes Chat or a tool.
  * Reserve the other place for the oldest unread receipt, including after a worker restart.
  */
-function vp3_ob1_report_order_v4(array $keys,array $native):array
+function vp3_ob1_report_order_v4(array $keys,array $native,PDO $db,array $scope,int $now):array
 {
+    require_once __DIR__.'/agent-report-attention-v8.php';
+    $urgent=vp3_attention_first_v8($db,$scope,$keys,$native,$now);
+    if($urgent!==null){
+        unset($keys[array_search($urgent,$keys,true)]);
+        return [$urgent,...array_values($keys)];
+    }
     // A verified time-sensitive customer decision gets one place. Keep the other
     // in arrival order so repeated business activity cannot starve other roles.
     foreach($keys as $index=>$key){
@@ -187,7 +193,7 @@ function vp3_role_select_v3(PDO $db,array $user,array $policy,array $native,arra
     }
     if($limit<1)return [];
     if($reader==='ob1'&&$limit>1){
-        $keys=vp3_ob1_report_order_v4(array_keys($batch),$native);
+        $keys=vp3_ob1_report_order_v4(array_keys($batch),$native,$db,vp3_role_scope_v3($user,$policy),time());
         $batch=array_replace(array_fill_keys($keys,''),$batch);
     }
     return array_slice($batch,0,$limit,true);

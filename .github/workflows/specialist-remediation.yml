@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
+      - 'includes/production-workspace-v1.php'
       - 'includes/agent-report-attention-v8.php'
       - 'agent-worker-v1910.php'
       - 'tests/specialist-minute-v8.php'
@@ -48,6 +49,7 @@ on:
     paths:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
+      - 'includes/production-workspace-v1.php'
       - 'includes/agent-report-attention-v8.php'
       - 'agent-worker-v1910.php'
       - 'tests/specialist-minute-v8.php'
@@ -114,6 +116,9 @@ jobs:
           php -d allow_url_fopen=0 tests/specialist-attention-v8.php
           php -d allow_url_fopen=0 tests/specialist-pace-v8.php --open
           php -d allow_url_fopen=0 tests/specialist-pace-v8.php --closed
+          php -d allow_url_fopen=0 tests/specialist-pace-v8.php --first --closed
+          php -d allow_url_fopen=0 tests/specialist-pace-v8.php --sweep --open
+          php -d allow_url_fopen=0 tests/specialist-pace-v8.php --burst --closed
           php -d allow_url_fopen=0 tests/agent-coordination-pipeline-v1.php
           node tests/specialist-occurrences-v8.cjs
           for suite in specialist-delivery-upgrade-v8 specialist-obligations-v8 specialist-occurrences-v8 agent-initiative-followups-v1 agent-role-continuity-v3 agent-reminders-v1 agent-task-controls-v1 task-daily-controls-v2 agent-catch-up-v1 agent-initiative-followthrough-v1 phone-push-cancellation-v8 specialist-chat-writers-v8; do

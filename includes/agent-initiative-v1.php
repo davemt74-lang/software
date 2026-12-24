@@ -1021,6 +1021,7 @@ function vp3_initiative_sweep_v1(PDO $pdo,int $limit,bool $reviewsOnly=false): a
     require_once __DIR__.'/agent-ob1-executive-v1.php';
     $parameters=[$databaseNow,$changedBefore];
     $executiveDue=vp3_ob1_due_clause_v4($pdo,$databaseNow,$changedBefore,$parameters);
+    $executiveDue.=vp3_review_capture_clause_v8($pdo,$databaseNow,$parameters);
     $candidates="SELECT p.user_id,COALESCE(p.user_agent_id,0) AS agent_id FROM agent_memory_items p
         JOIN users u ON u.id=p.user_id AND u.is_active=1
         LEFT JOIN agent_memory_items s ON s.user_id=p.user_id AND COALESCE(s.user_agent_id,0)=COALESCE(p.user_agent_id,0)
