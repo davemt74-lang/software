@@ -206,7 +206,7 @@ try{
     echo 'observed';
   `);
   writeFileSync(join(root,'fault.php'),`<?php require __DIR__.'/includes/bootstrap.php';require __DIR__.'/includes/sample-fault.php';`);
-  // Track PHP entry and exit on the single browser worker. Record filenames
+  // Track PHP entry and exit on the disposable workers. Record filenames
   // only, so failures show the active request without dumping private input.
   const fileProbe=join(temp,'browser-probe.php');
   if(phase2)writeFileSync(fileProbe,`<?php
@@ -214,10 +214,15 @@ try{
     file_put_contents(__DIR__.'/browser-probe.log','start '.$route8.PHP_EOL,FILE_APPEND);
     register_shutdown_function(static function()use($route8){
       file_put_contents(__DIR__.'/browser-probe.log','end '.$route8.PHP_EOL,FILE_APPEND);
+      $last=error_get_last();
+      if($last&&in_array($last['type'],[E_ERROR,E_PARSE,E_COMPILE_ERROR,E_CORE_ERROR],true)){
+        preg_match('/no such (?:column|table|function): [a-z0-9_.]+|syntax error|database is locked|undefined function [a-z0-9_]+/i',$last['message'],$match);
+        file_put_contents(__DIR__.'/browser-fatal.log',$route8.' '.basename($last['file']).':'.$last['line'].' '.($match[0]??'').PHP_EOL,FILE_APPEND);
+      }
     });`);
   for(let i=0;i<4;i++){
     const port=await localPort();
-    servers.push(spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0',...(i===3&&phase2?['-d','auto_prepend_file='+fileProbe]:[]),'-S','127.0.0.1:'+port,'-t',root],{stdio:process.env.VP3_TEST_VERBOSE?'inherit':'ignore'}));
+    servers.push(spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0',...(phase2?['-d','auto_prepend_file='+fileProbe]:[]),'-S','127.0.0.1:'+port,'-t',root],{stdio:process.env.VP3_TEST_VERBOSE?'inherit':'ignore'}));
     urls.push('http://127.0.0.1:'+port+'/');
   }
   await Promise.all(urls.map(async u=>{
@@ -554,5 +559,7 @@ try{
   console.log('PASS session overlap attribution, access fences, duplicate prevention, release, read-only Upgrade and scoped DDD');
 }finally{
   for(const s of servers)s.kill();
+  const fatal=join(temp,'browser-fatal.log');
+  if(existsSync(fatal))console.log('PHP8',Array.from(new Set(readFileSync(fatal,'utf8').trim().split('\n'))).slice(-6));
   rmSync(temp,{recursive:true,force:true});
 }
