@@ -1,0 +1,112 @@
+name: Phase 7 short rehearsal
+on:
+  push:
+    branches: [vp3-specialist-remediation]
+    paths:
+      - '.github/workflows/specialist-*.yml'
+      - 'tests/phase7/**'
+      - 'tests/*.php'
+      - 'tests/*.mjs'
+      - 'tests/fixtures/**'
+      - 'includes/*.php'
+      - 'api/*.php'
+      - '*.js'
+      - '*.php'
+      - 'tests/autonomous-trial-v7.py'
+permissions:
+  contents: read
+jobs:
+  teams:
+    runs-on: ubuntu-latest
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - name: Verify isolation and the day guard
+        run: python3 -B tests/phase7/test_guards.py
+      - name: Run the two populations with open and closed Chat
+        run: python3 -B tests/phase7/paired-v8.py "$RUNNER_TEMP/paired"
+      - name: Retain expectations and observations without databases or message bodies
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/paired/*.json
+          if-no-files-found: error
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: disposable
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - name: Replay the 75 audit entries and retain every first outcome
+        run: python3 -B tests/phase7/baseline-v8.py "$RUNNER_TEMP/baseline" --disposable-mariadb-port "${{ job.services.mariadb.ports[3306] }}"
+      - name: Retain all recorded outcomes including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/baseline/*.json
+          if-no-files-found: error
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the pinned browser outside the checkout
+        run: |
+          cd ..
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          bash "$GITHUB_WORKSPACE/tools/install-ci-chromium.sh"
+      - name: Verify the original quiet worker, fault cases and browser timings
+        run: python3 -B tests/autonomous-trial-v7.py rehearse ../short
+      - name: Audit closure, observer, measurements and dashboard
+        if: always()
+        run: |
+          if [ -s ../short/rehearsal.json ]; then
+            python3 -B tests/phase7/verify-kit.py ../short ../audit.json
+          else
+            tail -50 ../short/*.err || true
+            exit 1
+          fi
+      - name: Retain the rehearsal report and audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ../short/rehearsal.json
+            ../audit.json
+          if-no-files-found: error

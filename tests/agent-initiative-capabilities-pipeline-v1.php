@@ -539,8 +539,8 @@ try{
     db()->exec("UPDATE agent_activity_state SET context_key='chat:170',details_json='{\"visible\":true,\"conversation_id\":170}',last_heartbeat_at=NOW() WHERE user_id=1");
     $delivered=vp3_initiative_deliver_pending_v1(db(),$user,17);$held=capability_pipeline_stored($meeting['id']);
     capability_pipeline_check(!$delivered&&count(scope_messages())===$messages&&count($GLOBALS['scopeInference'])===$models
-        &&$held===array_replace($beforeOutage,['initiative_delivery_reason'=>'result_unavailable']),
-        'actual pending meeting work survives a paired-policy503 with only the bounded retry reason added to its matching action and receipt');
+        &&$held===array_replace($beforeOutage,['initiative_delivery_reason'=>'result_unavailable','initiative_delivery_checked'=>1]),
+        'a policy 503 preserves pending meeting work with an exact bounded retry reason and first-check marker on action and receipt');
     $reads=$GLOBALS['capabilityPipelinePolicyReads'];
     capability_pipeline_check(!vp3_initiative_deliver_pending_v1(db(),$user,17)
         &&$GLOBALS['capabilityPipelinePolicyReads']===$reads&&count(scope_messages())===$messages

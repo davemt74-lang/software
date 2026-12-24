@@ -26,8 +26,13 @@ class Controls(unittest.TestCase):
     def cards(self,t):
         return self.book.finish(t,False,{r:0 for r in self.roles},[],self.faults,set())
 
+    def test_remediation_cannot_start_a_day(self):
+        self.check_day_blocked('vp3-specialist-remediation')
+
     def test_room_candidate_cannot_start_a_day(self):
-        branch = 'phase7/combined-room-motion-1345'
+        self.check_day_blocked('phase7/combined-room-motion-1345')
+
+    def check_day_blocked(self, branch):
         self.assertIn(branch, T['REHEARSAL_BRANCHES'])
         with tempfile.TemporaryDirectory() as parent:
             out = Path(parent) / 'unused'

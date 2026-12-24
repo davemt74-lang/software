@@ -23,6 +23,11 @@ foreach($definitions as $id=>$definition)si_edit($id,['enabled'=>true,'activity_
 vp3_agent_memory_scope_set_current_v410(1,17);
 $binding=vp3_initiative_policy_v1($one,17);
 $scope=vp3_role_scope_v3($one,$binding);
+// The general image fixture supplies only the project identity. A real
+// unassigned production task also makes Video verify cut dependencies.
+$pdo->exec('ALTER TABLE video_editor_projects ADD COLUMN title TEXT;
+    ALTER TABLE video_editor_projects ADD COLUMN settings_json TEXT;
+    ALTER TABLE video_editor_projects ADD COLUMN timeline_json TEXT');
 vp3_specialist_events_install_v1($pdo);
 vp3_discovery_install_v1($pdo);
 if(!defined('VP3_TRIAL_RECOVERY_V7'))require __DIR__.'/business-profile-v5.php';

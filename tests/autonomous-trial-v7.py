@@ -25,6 +25,7 @@ from phase7.score import Book, TEAM
 from phase7.watch import make_pulse
 
 REHEARSAL_BRANCHES = (
+    'vp3-specialist-remediation',
     'phase7/testing-certification',
     'phase7/combined-certification-1345',
     'phase7/combined-room-motion-1345',

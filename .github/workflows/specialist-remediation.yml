@@ -3,6 +3,9 @@ on:
   push:
     branches: [vp3-specialist-remediation]
     paths:
+      - 'tests/phase7/**'
+      - 'tests/fixtures/autonomous-owner-v7.php'
+      - '.github/workflows/specialist-phase7.yml'
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
       - 'includes/agent-owner-*.php'

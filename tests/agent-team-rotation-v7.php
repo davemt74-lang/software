@@ -20,6 +20,16 @@ trial_github_list_v7($pdo,$one);
 $scope=vp3_role_scope_v3($one,$binding);
 $roles=array_keys(vp3_specialist_catalog_v1());
 sort($roles);
+$rehearsal=in_array('--paired',$argv,true);
+$delivery=$rehearsal&&in_array('--delivery',$argv,true);
+$open=in_array('--open',$argv,true);
+if($rehearsal){
+    if(!in_array('--phase2',$argv,true)||$open===in_array('--closed',$argv,true)
+        ||$delivery===in_array('--quiet',$argv,true))throw new InvalidArgumentException('Choose one population and one Chat state');
+    require __DIR__.'/phase7/team-v8.php';
+    $trial=phase7_begin($pdo,$open,$delivery,$ids(11),$pid,$sid);
+}
+
 $history=$latest=[];
 for($turn=0;$turn<VP3_INSPECTION_BATCH_V7;$turn++){
     if($turn)sleep(30);
@@ -57,7 +67,15 @@ for($turn=0;$turn<VP3_INSPECTION_BATCH_V7;$turn++){
             scope_check(count($sample)===3&&array_unique(array_values($sample))===['ready'],'First three native sources verified');
             $remaining(25);
         }
-        if(!in_array('--closed',$argv,true))$pdo->exec("UPDATE agent_activity_state SET last_heartbeat_at=NOW() WHERE user_id=1");
+        // The isolated owner starts with no activity rows. UPDATE alone used to
+        // exercise the closed path twice. Verify the same presence the planner reads.
+        if(!in_array('--closed',$argv,true)){
+            $pdo->prepare("INSERT OR REPLACE INTO agent_activity_state VALUES(1,'chat','chat:170','paused',NOW(),NULL,?)")
+                ->execute([json_encode(['visible'=>true,'conversation_id'=>170,'chat_focused'=>true,'chat_busy'=>false])]);
+        }
+        $presence=vp3_initiative_owner_context_v1($pdo,$one,$binding,false);
+        scope_check(!empty($presence['text_delivery_available'])&&
+            !empty($presence['quiet_chat'])===!in_array('--closed',$argv,true),'Planner sees the selected Chat state');
         $service=vp3_initiative_sweep_v1($pdo,1,true);
         if($service['failed'])throw new RuntimeException('Review failure '.json_encode($service));
         if(!$turn){
@@ -87,6 +105,7 @@ for($turn=0;$turn<VP3_INSPECTION_BATCH_V7;$turn++){
         $pending=array_diff_key(array_flip($roles),array_filter($latest,static fn($s)=>$s==='ready'));
         foreach($pending as $role=>$index)printf("Incomplete %s, %d receipts\n",$role,count($history[$role]??[]));
     }
+    if($rehearsal)phase7_turn($pdo,$trial,$turn,$latest,$scope);
     ksort($latest);
     $ready=count(array_filter($latest,static fn($s)=>$s==='ready'));
     printf("Turn %d: %d complete inspections, %d pending\n",$turn+1,$ready,count($roles)-$ready);
@@ -124,7 +143,7 @@ $result=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$run),
             if(isset($spec['inspection_history']))$offered[$role]=array_column($spec['inspection_history'],'coverage');
         }
         return '{"jobs":[]}';
-    },allowDelivery:false);
+    },allowDelivery:$delivery);
 ksort($offered);
 scope_check($result['ok']&&$offered===$history&&!scope_messages(),
     'OB1 received every partial and complete observation without posting');
@@ -135,4 +154,5 @@ foreach($journal as $row){
     $after[$row['entry_key']]=[$row['role_id'],$row['status']];
 }
 scope_check($before===$after,'The same OB1 run acknowledged exactly the original receipt set');
+if($rehearsal)phase7_close($pdo,$trial,$one,$binding,$scope,$run,$before);
 echo 'TEAM_ROTATION_V7=PASS roles='.count($roles).' receipts='.count($after)."\n";
