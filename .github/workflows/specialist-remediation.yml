@@ -1,0 +1,46 @@
+name: Specialist remediation
+on:
+  push:
+    branches: [vp3-specialist-remediation]
+    paths:
+      - '.github/workflows/specialist-remediation.yml'
+      - 'includes/agent-review-*.php'
+      - 'includes/agent-specialist-review-v2.php'
+      - 'includes/agent-initiative-v1.php'
+      - 'tests/agent-team-rotation-v7.php'
+  pull_request:
+    paths:
+      - '.github/workflows/specialist-remediation.yml'
+      - 'includes/agent-review-*.php'
+      - 'tests/agent-team-rotation-v7.php'
+permissions:
+  contents: read
+jobs:
+  reviews:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom, curl
+          coverage: none
+      - name: Verify open and closed Chat with competing agents
+        run: |
+          php -d allow_url_fopen=0 tests/agent-team-rotation-v7.php --phase2 --open > "$RUNNER_TEMP/open.log" 2>&1 &
+          opened=$!
+          php -d allow_url_fopen=0 tests/agent-team-rotation-v7.php --phase2 --closed > "$RUNNER_TEMP/closed.log" 2>&1 &
+          closed=$!
+          status=0
+          wait "$opened" || status=1
+          wait "$closed" || status=1
+          cat "$RUNNER_TEMP/open.log" "$RUNNER_TEMP/closed.log"
+          exit "$status"
+      - name: Verify access, leases, worker behavior and phone receipts
+        run: |
+          for suite in agent-specialist-isolation-v2 specialist-remediation-v8 agent-initiative-worker-v1 agent-initiative-scope-v1 agent-ob1-executive-v1 agent-ob1-commitments-v4 phone-push-delivery-v1 phone-push-worker-v1; do
+            php -d allow_url_fopen=0 "tests/$suite.php"
+          done

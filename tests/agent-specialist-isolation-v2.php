@@ -68,13 +68,24 @@ foreach($all as $id=>$permission){
     $backlog=vp3_specialist_cycle_reduce_v1($roster['specialists'],[$id=>$permission],[$id=>['pending'=>true,'last_work_epoch'=>$clock-1]],$clock);
     isolation_check($backlog['due']===[$id]&&$backlog['specialists'][$id]['next_review_epoch']===$clock,"$id is still due with pending work");
     $row=$backlog['specialists'][$id];
+    foreach([-1,0,1] as $offset){
+        $probe=$row;
+        $lease=vp3_review_claim_v2($probe,$clock+$offset);
+        isolation_check(($offset<0)===($lease===null),"$id boundary");
+    }
     $old=vp3_review_claim_v2($row,$clock);
     $new=vp3_review_claim_v2($row,$clock+120);
+    isolation_check($row['attempt_due_epoch']===$clock&&$row['attempt_gap_seconds']===120
+        &&$row['eligible_delay_seconds']===30,"$id separates old deadline from expired lease and service delay");
     $empty=vp3_review_result_v2($id,['coverage'=>[$id=>'ready'],'items'=>[]]);
     isolation_check($new!==null&&$old!==$new&&!vp3_review_finish_v2($row,$old,$empty,$clock+121),"expired claimant rejected for $id");
     $partial=vp3_review_result_v2($id,['coverage'=>[$id=>'limited'],'items'=>[]]);
     isolation_check(vp3_review_finish_v2($row,$new,$partial,$clock+121)&&$row['checked_epoch']===0
         &&$row['next_review_epoch']===$clock&&$row['retry_epoch']>$clock+121,"$id partial check retains its original deadline");
+    $probe=$row;
+    isolation_check(!vp3_review_claim_v2($probe,$row['retry_epoch']-1)
+        &&vp3_review_claim_v2($probe,$row['retry_epoch'])!==null
+        &&$probe['attempt_due_epoch']===$clock&&$probe['eligible_delay_seconds']===0,"$id resumes at its retry deadline");
     foreach(['on_request_only','user_disabled'] as $reason){
         $revoked=vp3_specialist_cycle_reduce_v1([$id=>$row],[$id=>array_replace($permission,['allowed'=>false,'reason'=>$reason])],[],$clock+800);
         isolation_check(!$revoked['due']&&vp3_review_claim_v2($revoked['specialists'][$id],$clock+800)===null,"$id respects $reason");
@@ -114,9 +125,10 @@ $active=agent_job_claim_run_v1900($pdo,$user,$runId,'cloud',agent_worker_cloud_w
 isolation_check(!empty($active)&&vp3_ob1_assessment_pending_v1($pdo,$user,$policy,true),'OB1 has an actual outstanding claim');
 $pdo->exec("UPDATE agent_memory_items SET metadata_json='{}' WHERE subject='specialist-review-v2:research' AND user_id=1");
 $before=(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();
-for($pass=0;$pass<5;$pass++){
-    vp3_initiative_schedule_v1($pdo,$user,0);
-}
+$browser=vp3_initiative_schedule_v1($pdo,$user,0,false);
+isolation_check($browser['attempted']===0&&$browser['verified']===0,'Open Chat cannot certify server review coverage');
+$service=vp3_initiative_schedule_v1($pdo,$user,0);
+isolation_check($service['attempted']>VP3_REVIEW_BATCH_V2&&!$service['failed'],'A single worker turn goes beyond the first reservation');
 $state=vp3_specialist_cycle_read_v1($pdo,1,0);
 isolation_check(array_keys($state['invalid'])===['research']&&count($state['specialists'])===27,'damaged Research does not poison the roster');
 $attempts=0;$proofs=0;$queued=0;
@@ -132,6 +144,7 @@ foreach($state['specialists'] as $id=>$row){
         $proofs++;
     }else isolation_check(!$row['checked_epoch']&&$row['next_review_epoch']<=$clock&&$row['retry_epoch']>$clock,"$id incomplete coverage visibly outstanding");
 }
+isolation_check($service['attempted']===$attempts&&$service['verified']===$proofs,'Service counters reflect actual committed coverage');
 isolation_check($proofs>0&&$queued>0&&$attempts>VP3_REVIEW_BATCH_V2,'at least one native inspection, deferred handoff and fair rotation');
 isolation_check(vp3_ob1_assessment_pending_v1($pdo,$user,$policy,true),'discovery preserves the busy OB1 claim');
 isolation_check((int)$pdo->query("SELECT COUNT(*) FROM agent_workflow_runs WHERE capability_key='initiative.plan' AND status='executing'")->fetchColumn()===1,'no second executive');

@@ -33,6 +33,9 @@ function vp3_review_valid_v2(string $id,mixed $row,bool $legacy=false):bool
         ||(isset($row['assessment_run_id'])&&(!is_int($row['assessment_run_id'])||$row['assessment_run_id']<1)))return false;
     if(!in_array($row['outcome'],['paused','on_request'],true)&&$row['next_review_epoch']<1)return false;
     if($legacy)return true;
+    foreach(['attempt_due_epoch','eligible_delay_seconds','attempt_gap_seconds'] as $field){
+        if(isset($row[$field])&&(!is_int($row[$field])||$row[$field]<0))return false;
+    }
     foreach(['source_pages','creative_pages'] as $field){
         if(!isset($row[$field]))continue;
         if(!is_array($row[$field])||count($row[$field])>2)return false;
@@ -161,6 +164,9 @@ function vp3_review_claim_v2(array &$row,int $now):?string
 {
     $at=vp3_review_eligible_at_v2($row);
     if(!$at||$at>$now||in_array($row['outcome'],['on_request','paused'],true))return null;
+    $row['attempt_due_epoch']=$row['next_review_epoch'];
+    $row['eligible_delay_seconds']=$now-$at;
+    if($row['attempt_epoch'])$row['attempt_gap_seconds']=max(0,$now-$row['attempt_epoch']);
     $row['attempt_epoch']=$now;
     $row['lease_until']=$now+VP3_REVIEW_LEASE_V2;
     $row['lease']=bin2hex(random_bytes(16));
@@ -227,7 +233,7 @@ function vp3_review_finish_v2(array &$row,string $lease,array $result,int $now):
         }
         $row['brief_positions']=$result['brief_positions'];
         $row['brief_scan']=$result['brief_scan']??null;
-    }elseif($result['role']==='brainstorm'){
+    }elseif($result['role']==='brainstorm'&&$result['coverage']!=='unavailable'){
         unset($row['brief_positions'],$row['brief_scan']);
     }
     unset($row['lease'],$row['lease_until']);
@@ -268,17 +274,18 @@ function vp3_review_assignment_v2(array &$row,int $runId,bool $admitted):void
     unset($row['assessment_run_id']);
 }
 /** Reserve a bounded slice under the native owner lock. No source or model call runs here. */
-function vp3_review_reserve_v2(PDO $pdo,array $user,array $policy):array
+function vp3_review_reserve_v2(PDO $pdo,array $user,array $policy,array $omit=[]):array
 {
     require_once __DIR__.'/agent-initiative-followthrough-v1.php';
-    return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy){
+    return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$omit){
         vp3_initiative_owner_lock_v1($pdo,$user);
         $live=vp3_initiative_access_v1($pdo,$user,$policy);
         $agent=vp3_initiative_binding_agent_v1($policy);
         $now=time();
         $cycle=vp3_specialist_cycle_tick_v1($pdo,$live,$policy,$now,false);
         $claims=[];
-        foreach(array_slice($cycle['due'],0,VP3_REVIEW_BATCH_V2) as $id){
+        foreach(array_diff($cycle['due'],$omit) as $id){
+            if(count($claims)>=VP3_REVIEW_BATCH_V2)break;
             $stamp=$cycle['specialists'][$id]['stamp'];
             try{$epoch=vp3_role_epoch_v3($live,$id,$stamp);}
             catch(RuntimeException $error){
@@ -381,6 +388,9 @@ function vp3_review_commit_v2(PDO $pdo,array $user,array $policy,array $claims,a
                 continue;
             }
             $due=$row['next_review_epoch'];
+            if(($row['role_epoch']??null)!==$epoch){
+                unset($row['brief_positions'],$row['brief_scan'],$row['review_offset']);
+            }
             [$results[$id],$scan]=vp3_review_scan_v7($row,$results[$id],$epoch,$now);
             if(vp3_review_finish_v2($row,$claim['token'],$results[$id],$now)){
                 if($scan!==null)$row['scan_v7']=$scan;
@@ -525,6 +535,10 @@ function vp3_review_diagnostics_v2(PDO $pdo,array $user,array $policy,int $now,?
         foreach(['attempt_epoch'=>'attempt','checked_epoch'=>'checked','next_review_epoch'=>'due','retry_epoch'=>'retry'] as $field=>$label){
             if($row[$field]>0)$role[$label]=gmdate(DATE_ATOM,$row[$field]);
         }
+        foreach(['eligible_delay_seconds','attempt_gap_seconds'] as $field){
+            if(isset($row[$field]))$role[$field]=$row[$field];
+        }
+        if(isset($row['attempt_due_epoch']))$role['attempt_due']=gmdate(DATE_ATOM,$row['attempt_due_epoch']);
         if(is_array($row['coverage_detail']??null))$role['coverage_detail']=vp3_review_detail_v7($row['coverage_detail']);
         if(isset($progress[$id]))$role['report_progress']=$progress[$id];
         if(!empty($progress[$id]['waiting_inspection']))$role['awaiting_ob1']=true;

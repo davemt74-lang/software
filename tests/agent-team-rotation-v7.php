@@ -26,19 +26,73 @@ for($turn=0;$turn<VP3_INSPECTION_BATCH_V7;$turn++){
     // Keep the observation current during pagination using the normal watch
     // transport. A stale listing must never receive credit for a complete read.
     if($turn&&$turn%4===0)$refresh();
-    for($batch=0;$batch<5;$batch++){
-        $claims=vp3_review_reserve_v2($pdo,$one,$binding);
-        if(!$claims)break;
-        foreach(vp3_review_discover_v2($pdo,$one,$binding,$claims,[]) as $role=>$status){
-            if(!in_array($status,['limited','ready'],true))throw new RuntimeException("Unexpected $role status $status");
-            $history[$role][]=$latest[$role]=$status;
+    if(in_array('--phase2',$argv,true)){
+        // Keep the planner occupied. Compare the same three admissions with
+        // three actual source reads and with the complete rotation.
+        if(!$turn){
+            // Mirror the account used to provision this isolated fixture.
+            // Keep the other agents enabled so they compete for service.
+            if(!$pdo->query("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='role'")->fetchColumn())
+                $pdo->exec('ALTER TABLE users ADD COLUMN role TEXT');
+            $pdo->exec("UPDATE users SET role='admin' WHERE id=1");
+            if(in_array('--closed',$argv,true))$pdo->exec("DELETE FROM agent_activity_state");
+            $controls=['tasks','planning','profile'];
+            $state=vp3_specialist_cycle_read_v1($pdo,1,17);
+            foreach($controls as $role){
+                $state['specialists'][$role]['assessment_run_id']=133;
+                vp3_review_assignment_v2($state['specialists'][$role],133,true);
+            }
+            $pdo->beginTransaction();
+            vp3_initiative_owner_lock_v1($pdo,$one);
+            vp3_specialist_cycle_write_v1($pdo,$one,17,$state);
+            $pdo->commit();
+            $claims=vp3_review_reserve_v2($pdo,$one,$binding,array_diff($roles,$controls));
+            $sample=vp3_review_discover_v2($pdo,$one,$binding,$claims,[]);
+            $remaining=static function(int $expected)use($pdo):void{
+                $rows=vp3_specialist_cycle_read_v1($pdo,1,17)['specialists'];
+                $admitted=count(array_filter($rows,static fn($r)=>$r['assignment']==='admitted'));
+                $due=count(array_filter($rows,static fn($r)=>$r['next_review_epoch']<=time()));
+                scope_check($admitted===3&&$due===$expected,"Three recorded admissions with $expected reviews still due");
+            };
+            scope_check(count($sample)===3&&array_unique(array_values($sample))===['ready'],'First three native sources verified');
+            $remaining(25);
         }
+        if(!in_array('--closed',$argv,true))$pdo->exec("UPDATE agent_activity_state SET last_heartbeat_at=NOW() WHERE user_id=1");
+        $service=vp3_initiative_sweep_v1($pdo,1,true);
+        if($service['failed'])throw new RuntimeException('Review failure '.json_encode($service));
+        if(!$turn){
+            $other=vp3_specialist_cycle_read_v1($pdo,2,19);
+            scope_check($service['visited']>=2&&array_filter(array_column($other['specialists'],'attempt_epoch')),
+                'A second account receives service with one planner slot');
+        }
+        $entries=$pdo->prepare('SELECT role_id,status FROM vp3_role_journal_v3 WHERE '.VP3_ROLE_WHERE_V3." AND kind='inspection' ORDER BY id");
+        $entries->execute($scope);
+        $latest=$history=[];
+        foreach($entries as $entry){
+            $role=$entry['role_id'];
+            $history[$role][]=$latest[$role]=$entry['status'];
+        }
+        $entries->closeCursor();
+    }else{
+        for($batch=0;$batch<5;$batch++){
+            $claims=vp3_review_reserve_v2($pdo,$one,$binding);
+            if(!$claims)break;
+            foreach(vp3_review_discover_v2($pdo,$one,$binding,$claims,[]) as $role=>$status){
+                if(!in_array($status,['limited','ready'],true))throw new RuntimeException("Unexpected $role status $status");
+                $history[$role][]=$latest[$role]=$status;
+            }
+        }
+    }
+    if(isset($remaining)){
+        $pending=array_diff_key(array_flip($roles),array_filter($latest,static fn($s)=>$s==='ready'));
+        foreach($pending as $role=>$index)printf("Incomplete %s, %d receipts\n",$role,count($history[$role]??[]));
     }
     ksort($latest);
     $ready=count(array_filter($latest,static fn($s)=>$s==='ready'));
     printf("Turn %d: %d complete inspections, %d pending\n",$turn+1,$ready,count($roles)-$ready);
     if($ready===count($roles))break;
 }
+if(isset($remaining))$remaining(0);
 ksort($history);
 scope_check(count($roles)===28&&array_keys($latest)===$roles&&$ready===28,
     'All 28 specialists completed their own inspections on one account');

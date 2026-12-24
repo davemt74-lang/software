@@ -37,10 +37,47 @@ function request_performance_interactive_agent_request(): bool
         return in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','POST'], true);
     }
     return match ($_SERVER['REQUEST_METHOD'] ?? '') {
-        'POST' => in_array($script, [STONEFELLOW_ROOT.'/api/chat-email-v1.php', STONEFELLOW_ROOT.'/api/chat-image-studio-v1.php'], true),
+        'POST' => in_array($script, [STONEFELLOW_ROOT.'/api/chat.php', STONEFELLOW_ROOT.'/api/chat-v236.php', STONEFELLOW_ROOT.'/api/chat-email-v1.php', STONEFELLOW_ROOT.'/api/chat-image-studio-v1.php'], true),
         'GET' => in_array($script, [STONEFELLOW_ROOT.'/chat.php', STONEFELLOW_ROOT.'/api/agent-chat-read-v1.php', STONEFELLOW_ROOT.'/api/agent-top-of-mind-v1.php', STONEFELLOW_ROOT.'/api/agent-activity-hub-v1.php'], true),
         default => false,
     };
+}
+
+final class Vp3ChatSessionExceptionV8 extends RuntimeException {}
+
+/**
+ * Some tools issue a one-use grant after routing. Commit the last mutation,
+ * let other requests proceed during inference, and reacquire the live session
+ * before interpreting the result. Never write a stale copy back after logout.
+ */
+function request_performance_chat_route_v8(PDO $pdo,callable $infer):array
+{
+    if($pdo->inTransaction())throw new Vp3ChatSessionExceptionV8('Chat routing cannot run inside a transaction.',503);
+    $resume=session_status()===PHP_SESSION_ACTIVE;
+    $identity=static fn()=>[$_SESSION['user_id']??null,$_SESSION['auth_password_fingerprint']??null,$_SESSION['csrf_token']??null];
+    if($resume){
+        $before=$identity();
+        $id=session_id();
+        if(headers_sent()||!session_write_close())throw new Vp3ChatSessionExceptionV8('Chat session unavailable.',503);
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
+    }
+    $start=hrtime(true);
+    try{return $infer();}
+    finally{
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('provider.routing',$start);
+        if($resume){
+            $_SESSION=[];
+            $recheck=hrtime(true);
+            $opened=session_start(['use_cookies'=>false,'use_trans_sid'=>false,'use_strict_mode'=>true,'cache_limiter'=>'']);
+            if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('session.routing',$recheck);
+            if(!$opened||session_id()!==$id||$identity()!==$before){
+                if($opened)session_abort();
+                $_SESSION=[];
+                if(function_exists('reset_current_user_cache'))reset_current_user_cache();
+                throw new Vp3ChatSessionExceptionV8('Chat session changed. Refresh before trying again.',$opened?403:503);
+            }
+        }
+    }
 }
 
 /** Saved Phone tabs must not wait on unrelated request-driven queues. */
@@ -173,6 +210,7 @@ function request_performance_account_snapshot_v1(): bool
         header('Content-Type: application/json; charset=UTF-8');
         header('Cache-Control: private, no-store');
         if($status===503)header('Retry-After: 3');
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue($status===503?'account_unavailable':'session_changed');
         echo json_encode(['ok'=>false,'error'=>$status===503?'Account check temporarily unavailable.':'Session changed.']);
         exit;
     };

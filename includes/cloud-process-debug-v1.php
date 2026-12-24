@@ -10,7 +10,7 @@ final class Vp3CloudProcessV1
     private static array $clock=[];
     private static array $durations=[];
     private const SPANS=['db.owner_lock','db.chat_access','db.review_save','db.find_owners','db.schema',
-        'db.phone_owner','coordination','ob1','followups','inbox','initiative'];
+        'provider.routing','session.routing','provider.voice','db.phone_owner','coordination','ob1','followups','inbox','initiative'];
     private static string $prior='';
     private static array $locations=[];
     private static int $startedAt=0;
@@ -135,7 +135,7 @@ final class Vp3CloudProcessV1
     }
     public static function issue(string $code):void
     {
-        if(in_array($code,['partial','failed','busy','timeout','stale','unavailable'],true))self::$issue=$code;
+        if(in_array($code,['partial','failed','busy','timeout','stale','unavailable','account_unavailable','session_changed','activity_busy','activity_changed','activity_unavailable'],true))self::$issue=$code;
     }
     /** Admin only. Never persist a path, exception message, identity or stack. */
     public static function faultLocation(string $part,Throwable $error):void

@@ -158,7 +158,9 @@ scope_check($prepare['ok']&&($ctx['initiative_run_id']??0)===$jobId,'The approve
 $mid=(int)$post['id'];
 $draft=$post['message'];
 $body=$caption($ctx,[],$mid);
-scope_check(!empty($body)&&!str_contains(json_encode($body),$draft),'A verified open receipt enables a privacy-safe push.');
+$expected=vp3_specialist_catalog_v1()[vp3_initiative_goal_specialist_v1($goal)]['label']??null;
+scope_check($expected!==null&&$body===$expected.' has an update for you.'&&!str_contains(json_encode($body),$draft),
+    'A verified open receipt enables a privacy-safe push using its actual role label.');
 
 scope_check(!$caption($ctx,['agent_id'=>18],$mid)&&!$caption($ctx,['conversation_id'=>180],$mid)
     &&!$caption($ctx,[],$mid+1)&&!$caption($ctx+['unexpected'=>true],[],$mid)

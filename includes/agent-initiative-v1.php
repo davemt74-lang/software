@@ -19,6 +19,7 @@ require_once __DIR__.'/agent-initiative-eyes-v1.php';
 require_once __DIR__.'/agent-initiative-specialist-evidence-v1.php';
 require_once __DIR__.'/agent-initiative-result-evidence-v1.php';
 require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
+require_once __DIR__.'/agent-review-scheduler-v8.php';
 
 /** Compatibility: callers that only dispatch work retain the original jobs array. */
 function vp3_initiative_plan_v1(string $answer,array $evidence,array $allowedTools=['work.prepare_private']): array
@@ -649,15 +650,15 @@ function vp3_initiative_owner_lock_v1(PDO $pdo,array $user): void
     }finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.owner_lock',$start);}
 }
 
-function vp3_initiative_schedule_v1(PDO $pdo,array $user,?int $agentId=null,bool $discoverSpecialists=true): array
+function vp3_initiative_schedule_v1(PDO $pdo,array $user,?int $agentId=null,bool $discoverSpecialists=true,bool $reviewed=false): array
 {
     $agentId??=vp3_agent_memory_scope_current_v410($user);
     $service=['failed'=>0,'attempted'=>0,'verified'=>0];
-    vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$discoverSpecialists,&$service){
+    vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$discoverSpecialists,$reviewed,&$service){
         // Only structural metadata is reused, for this owner pass. No grant,
         // live row, conversation, policy or source result survives its check.
-        schema_metadata_review_v1($pdo,static function()use($pdo,$user,$discoverSpecialists,&$service){
-            vp3_initiative_schedule_scoped_v1($pdo,$user,null,$discoverSpecialists,$service);
+        schema_metadata_review_v1($pdo,static function()use($pdo,$user,$discoverSpecialists,$reviewed,&$service){
+            vp3_initiative_schedule_scoped_v1($pdo,$user,null,$discoverSpecialists,$service,$reviewed);
         });
     });
     return $service;
@@ -803,7 +804,7 @@ function vp3_initiative_schedule_office_entries_v1(PDO $pdo,array $live,array $p
     }
 }
 
-function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selectedRefs=null,bool $discoverSpecialists=true,?array &$service=null): void
+function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selectedRefs=null,bool $discoverSpecialists=true,?array &$service=null,bool $reviewed=false): void
 {
     if($pdo->inTransaction())return;
     require_once __DIR__.'/agent-live-context-v1.php';
@@ -817,29 +818,9 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
     $policy=vp3_initiative_policy_v1($user);
     if(empty($policy['enabled']))return;
     $live=vp3_initiative_access_v1($pdo,$user,$policy);
-    $cycleDue=$selectedRefs===null&&$discoverSpecialists
-        &&vp3_specialist_cycle_due_v1($pdo,$live,vp3_initiative_binding_agent_v1($policy),time());
     if($selectedRefs===null&&$discoverSpecialists){
-        $claims=[];
-        if($cycleDue){
-            try{$claims=vp3_review_reserve_v2($pdo,$live,$policy);}
-            catch(Throwable $error){
-                if($service!==null)$service['failed']=1;
-                if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('initiative.review_reservation_failed',['error_class'=>get_class($error)]);
-            }
-        }
-        if($service!==null)$service['attempted']=count($claims);
-        $observations=$claims||vp3_role_ready_v3($pdo)?[]:null;
-        $scanned=vp3_initiative_schedule_coordination_v1($pdo,$live,$policy,observations:$observations);
-        if($claims){
-            try{
-                $accepted=vp3_review_discover_v2($pdo,$live,$policy,$claims,$scanned?$observations:[]);
-                if($service!==null)$service['verified']=count(array_filter($accepted,static fn($coverage)=>$coverage==='ready'));
-            }
-            catch(Throwable $error){
-                if($service!==null)$service['failed']=1;
-                if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('initiative.review_commit_failed',['error_class'=>get_class($error)]);
-            }
+        if(!$reviewed){
+            $service=vp3_review_rounds_v8($pdo,[['user'=>$live,'agent'=>vp3_initiative_binding_agent_v1($policy),'coordinate'=>true]]);
         }
         vp3_initiative_schedule_office_entries_v1($pdo,$live,$policy);
         require_once __DIR__.'/agent-initiative-connected-sites-v1.php';
@@ -1009,21 +990,23 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
     finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('ob1',$assessmentStart);}
 }
 
-function vp3_initiative_sweep_v1(PDO $pdo,int $limit): array
+function vp3_initiative_sweep_v1(PDO $pdo,int $limit,bool $reviewsOnly=false): array
 {
     $service=['visited'=>0,'failed'=>0,'attempted'=>0,'verified'=>0];
-    // Cache cleanup is independent of an owner's enabled Initiative policy.
-    // A crashed client or disabled policy must not keep a sensory packet.
-    require_once __DIR__.'/agent-live-context-v1.php';
-    try{vp3_live_context_expire_all_v1($pdo,max(1,min(100,$limit)));}
-    catch(Throwable $error){if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('live_context.cleanup_unavailable',['error_class'=>get_class($error)]);}
-    if(function_exists('homeserver_https_v1300_scrub_transient')){
-        try{homeserver_https_v1300_scrub_transient($pdo,max(1,min(100,$limit)));}
-        catch(Throwable $error){if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('transient_inference.cleanup_unavailable',['error_class'=>get_class($error)]);}
+    if(!$reviewsOnly){
+        // Cache cleanup is independent of an owner's enabled Initiative policy.
+        // A crashed client or disabled policy must not keep a sensory packet.
+        require_once __DIR__.'/agent-live-context-v1.php';
+        try{vp3_live_context_expire_all_v1($pdo,max(1,min(100,$limit)));}
+        catch(Throwable $error){if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('live_context.cleanup_unavailable',['error_class'=>get_class($error)]);}
+        if(function_exists('homeserver_https_v1300_scrub_transient')){
+            try{homeserver_https_v1300_scrub_transient($pdo,max(1,min(100,$limit)));}
+            catch(Throwable $error){if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('transient_inference.cleanup_unavailable',['error_class'=>get_class($error)]);}
+        }
     }
     if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo))return $service;
     $limit=max(1,min(25,$limit));
-    vp3_initiative_delivery_sweep_v1($pdo,$limit);
+    if(!$reviewsOnly)vp3_initiative_delivery_sweep_v1($pdo,$limit);
     $databaseNow=vp3_initiative_sql_timestamp_v1($pdo->query('SELECT CURRENT_TIMESTAMP')->fetchColumn());
     $changedBefore=gmdate('Y-m-d H:i:s',$databaseNow-30);
     $cycleNext="JSON_EXTRACT(CASE WHEN JSON_VALID(c.metadata_json) THEN c.metadata_json ELSE '{}' END,'$.next_review_epoch')";
@@ -1031,7 +1014,7 @@ function vp3_initiative_sweep_v1(PDO $pdo,int $limit): array
     require_once __DIR__.'/agent-ob1-executive-v1.php';
     $parameters=[$databaseNow,$changedBefore];
     $executiveDue=vp3_ob1_due_clause_v4($pdo,$databaseNow,$changedBefore,$parameters);
-    $sql="SELECT p.user_id,COALESCE(p.user_agent_id,0) AS agent_id FROM agent_memory_items p
+    $candidates="SELECT p.user_id,COALESCE(p.user_agent_id,0) AS agent_id FROM agent_memory_items p
         JOIN users u ON u.id=p.user_id AND u.is_active=1
         LEFT JOIN agent_memory_items s ON s.user_id=p.user_id AND COALESCE(s.user_agent_id,0)=COALESCE(p.user_agent_id,0)
             AND s.memory_type='initiative_sweep' AND s.subject='last-review' AND s.is_active=1
@@ -1039,27 +1022,65 @@ function vp3_initiative_sweep_v1(PDO $pdo,int $limit): array
             AND c.memory_type='initiative_sweep' AND c.subject='specialist-work-cycle' AND c.is_active=1
         WHERE p.memory_type='initiative_policy' AND p.subject='owner-opt-in'
             AND p.is_active=1 AND JSON_VALID(p.metadata_json)
-            AND JSON_UNQUOTE(JSON_EXTRACT(p.metadata_json,'$.enabled'))='true'
+            AND JSON_UNQUOTE(JSON_EXTRACT(p.metadata_json,'$.enabled'))='true'";
+    $sql=$candidates."
             AND (s.id IS NULL OR c.id IS NULL OR COALESCE(CAST($cycleNext AS UNSIGNED),0)<=?
                 OR s.last_seen_at<DATE_SUB(NOW(),INTERVAL 5 MINUTE)
                 OR (s.last_seen_at<? AND JSON_EXTRACT(CASE WHEN JSON_VALID(s.metadata_json)
                     THEN s.metadata_json ELSE '{}' END,'$.specialist_source_changed')=1) $executiveDue)
         ORDER BY COALESCE(c.last_seen_at,s.last_seen_at,p.last_seen_at),p.user_id,p.id";
+    // Select overdue inspections independently of executive plans. Even a
+    // single planning slot must not rotate past an entire account or a
+    // long-overdue role because a different agent has no plan yet.
+    $deadline="COALESCE(CAST($cycleNext AS UNSIGNED),0)";
+    $due=$candidates." AND (c.id IS NULL OR $deadline<=?)";
+    $order=" ORDER BY CASE WHEN c.id IS NULL THEN $databaseNow ELSE $deadline END,
+        COALESCE(c.last_seen_at,p.last_seen_at),p.user_id,p.id";
     $findStart=hrtime(true);
-    try{$rows=agent_job_fair_owners_v2($pdo,$sql,$parameters,$limit,'initiative-policies');}
-    finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.find_owners',$findStart);}
-    foreach($rows as $row){
-        $owner=(int)$row['user_id'];$agentId=(int)$row['agent_id'];
+    try{
+        $rows=$reviewsOnly?[]:agent_job_fair_owners_v2($pdo,$sql,$parameters,$limit,'initiative-policies');
+        $plannerCount=count($rows);
+        // Reserve four scope slots for short checks even with a single job slot.
+        // A pending traversal competes with newly initialized agents on each pass.
+        $inspections=agent_job_fair_owners_v2($pdo,$due.$order,[$databaseNow],max(4,$limit),'initiative-reviews');
+        if($inspections&&count(array_unique(array_column($inspections,'user_id')))===1){
+            $other=$pdo->prepare($due." AND p.user_id<>?".$order." LIMIT 1");
+            $other->execute([$databaseNow,(int)$inspections[0]['user_id']]);
+            if($row=$other->fetch(PDO::FETCH_ASSOC))array_splice($inspections,1,0,[$row]);
+            $other->closeCursor();
+        }
+        $seen=[];
+        foreach($rows as $r)$seen[$r['user_id'].':'.$r['agent_id']]=true;
+        foreach($inspections as $r){
+            $key=$r['user_id'].':'.$r['agent_id'];
+            if(!isset($seen[$key]))$rows[]=$r;
+            $seen[$key]=true;
+        }
+    }finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.find_owners',$findStart);}
+    $targets=[];
+    foreach($rows as $index=>$row){
+        $owner=(int)$row['user_id'];
         $service['visited']++;
         try{
             $user=agent_cognitive_loop_v310_user($owner);
             if(!$user){$service['failed']++;continue;}
-            $progress=vp3_initiative_schedule_v1($pdo,$user,$agentId);
-            foreach(['failed','attempted','verified'] as $key)$service[$key]+=$progress[$key];
+            $targets[]=['user'=>$user,'agent'=>(int)$row['agent_id'],'coordinate'=>$index<$plannerCount];
         }catch(Throwable $e){
             if($pdo->inTransaction())throw $e;
             $service['failed']++;
-            agent_runtime_v125_trace('initiative.schedule_failed',['user_id'=>$owner,'error_class'=>get_class($e)]);
+            agent_runtime_v125_trace('initiative.owner_unavailable',['user_id'=>$owner,'error_class'=>get_class($e)]);
+        }
+    }
+    $progress=vp3_review_rounds_v8($pdo,$targets);
+    foreach(['failed','attempted','verified'] as $key)$service[$key]+=$progress[$key];
+    foreach($targets as $target){
+        if(!$target['coordinate'])continue;
+        try{
+            vp3_initiative_schedule_v1($pdo,$target['user'],$target['agent'],reviewed:true);
+        }catch(Throwable $e){
+            if($pdo->inTransaction())throw $e;
+            $service['failed']++;
+            agent_runtime_v125_trace('initiative.schedule_failed',['user_id'=>(int)$target['user']['id'],'error_class'=>get_class($e)]);
         }
     }
     return $service;

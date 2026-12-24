@@ -414,7 +414,13 @@ if ($action === 'warm') {
     // and before any upstream I/O. Never restore a stale copy of session data.
     $warmSession=session_id();
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-    $verification = stonefellow_voice_v244_verify($apiKey, $voiceId);
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
+    $providerStart=hrtime(true);
+    try{
+        $verification = stonefellow_voice_v244_verify($apiKey, $voiceId);
+    }finally{
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('provider.voice',$providerStart);
+    }
     $ready = !empty($verification['ready']);
     $verified=!empty($verification['verified']);
     $upstreamStatus=(int)($verification['status']??0);

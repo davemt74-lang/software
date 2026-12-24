@@ -33,9 +33,12 @@
     const coverage={ready:'Complete',limited:'Partial',unconfigured:'Source inactive',unavailable:'Read failed',
       invalid:'Record unavailable',queue_only:'Work queue only',unobserved:'Awaiting first inspection'};
     const pairs=[['Coverage',Object.hasOwn(coverage,check.coverage)?coverage[check.coverage]:'Unknown']];
-    for(const [k,label] of [['attempt','Last attempt'],['checked','Last verified inspection'],['due','Original deadline'],['retry','Retry']]){
+    for(const [k,label] of [['attempt','Last attempt'],['attempt_due','Deadline for that attempt'],['checked','Last verified inspection'],['due','Next inspection due'],['retry','Retry']]){
       const value=check[k]&&initiativeDebugTime(check[k]);
       if(value&&value!=='—')pairs.push([label,value]);
+    }
+    for(const [field,label] of [['eligible_delay_seconds','Wait after becoming eligible'],['attempt_gap_seconds','Time between attempts']]){
+      if(Number.isSafeInteger(check[field])&&check[field]>=0)pairs.push([label,check[field]+'s']);
     }
     if(check.checking===true)pairs.push(['Inspection','In progress']);
     if(check.awaiting_ob1===true)pairs.push(['Handoff','Waiting for OB1']);

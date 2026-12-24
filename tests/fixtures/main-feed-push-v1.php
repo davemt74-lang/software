@@ -116,10 +116,12 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         foreach(vp3_specialist_catalog_v1() as $key=>$spec){
             vp3_phone_sql_v1($db,'INSERT OR REPLACE INTO agent_workflow_runs VALUES(42,1,?)',
                 [json_encode(['coordination_route'=>['specialist'=>$key],'private'=>'do not disclose'])]);
-            ppd_check($caption($initiative)===$spec['label'].' has an update for you.','published initiative uses the '.$key.' label only');
+            // A role label in an unverified goal is insufficient. The positive
+            // path uses a persisted open receipt in specialist-remediation-v8.php.
+            ppd_check($caption($initiative)===null,'unverified '.$key.' goal cannot create a push');
         }
         $db->exec('UPDATE agent_workflow_runs SET owner_user_id=2');
-        ppd_check($caption($initiative)==='A new agent result is ready in Main Feed.'&&$caption($initiative,'user')===null,
+        ppd_check($caption($initiative)===null&&$caption($initiative,'user')===null,
             'private workflow details from another owner and user text cannot supply a caption');
         foreach(['phone_feed_reference','agent_initiative_morning_brief','advertising_budget_notice','agent_coding_canvas',
             'music_folder_review_v1','agent_curiosity_activity','improvement_review_v1'] as $source){

@@ -267,6 +267,17 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
                 if($busy){
                     $counts['initiative_deferred']=true;
                     agent_worker_runner_observe_v1910('initiative_busy');
+                    // The planner lock does not own role leases. Keep due
+                    // reviews moving without a second planner or delivery.
+                    try{
+                        $service=vp3_initiative_sweep_v1($pdo,$ownerLimit,true);
+                        $counts['initiative_reviews']=$service;
+                        $counts['failed']+=$service['failed'];
+                    }catch(Throwable $e){
+                        if($pdo->inTransaction())throw $e;
+                        $counts['failed']++;
+                        agent_runtime_v125_trace('initiative.review_failed',['error_class'=>get_class($e)]);
+                    }
                 }else{
                     $counts['failed']++;
                     agent_worker_runner_observe_v1910('initiative_unavailable','unavailable');

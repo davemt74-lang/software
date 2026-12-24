@@ -122,9 +122,15 @@
         body:JSON.stringify({action:'heartbeat',csrf_token:pageCsrf,surface:cfg.surface||'chat',state,reason,context:{...sentContext,...observation()}})});
       const d=await r.json().catch(()=>null);
       if(controller.signal.aborted){publishCoreError('timeout',sentContext,sentKey);return;}
-      if(r.status===409&&d?.code==='activity_busy'){
+      if(r.status===409&&d?.code==='activity_changed'){
+        // A stale tab may never send a new observation under a different owner.
+        closed=true;clearTimeout(liveTimer);return;
+      }
+      if((r.status===409&&d?.code==='activity_busy')||r.status===503){
         busyCount=busyAvailability===sentAvailability?Math.min(busyCount+1,4):1;
-        const delay=Math.min(12000,2000*2**(busyCount-1));
+        const retrySeconds=Number(r.headers?.get?.('Retry-After'));
+        const minimum=Number.isFinite(retrySeconds)&&retrySeconds>0?Math.min(300,retrySeconds)*1000:0;
+        const delay=Math.max(minimum,Math.min(12000,2000*2**(busyCount-1)));
         busyUntil=performance.now()+delay;busyAvailability=sentAvailability;
         // Generate the observation again (including current sensory state).
         // After three retries the regular heartbeat is the recovery path.

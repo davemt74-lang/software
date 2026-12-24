@@ -342,9 +342,33 @@ function vp3_phone_push_delivery_enqueue_v1(PDO $pdo,array $d,array $source,int 
 function vp3_phone_push_delivery_cancel_where_v1(PDO $pdo,string $where,array $params,int $now,string $reason):void
 {
     $code=in_array($reason,['permission_changed','configuration_changed','subscription_changed','source_unavailable','delivery_disabled'],true)?$reason:'permission_changed';
-    vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET lease_token=CASE WHEN state='sending' THEN lease_token ELSE NULL END,
-        lease_expires_epoch=CASE WHEN state='sending' THEN lease_expires_epoch ELSE 0 END,state='cancelled',last_code=?,updated_epoch=?
-        WHERE ($where) AND state IN ('queued','retry','claimed','sending')",[$code,$now,...$params]);
+    // A device lookup may have opened an older snapshot. After locking the
+    // account/device or configuration, take a current read in primary key
+    // order. Never replay the caller's subscription or preference changes.
+    $active="($where) AND state IN ('queued','retry','claimed','sending')";
+    $after='';
+    do{
+        for($attempt=1;;$attempt++){
+            try{
+                $q=vp3_phone_sql_v1($pdo,"SELECT event_ref FROM vp3_phone_push_outbox_v1
+                    WHERE $active AND event_ref>? ORDER BY event_ref LIMIT 64".vp3_phone_lock_v1($pdo),[...$params,$after]);
+                $refs=$q->fetchAll(PDO::FETCH_COLUMN);
+                $q->closeCursor();
+                if(!$refs)return;
+                $keys=implode(',',array_fill(0,count($refs),'?'));
+                vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET
+                    lease_token=CASE WHEN state='sending' THEN lease_token ELSE NULL END,
+                    lease_expires_epoch=CASE WHEN state='sending' THEN lease_expires_epoch ELSE 0 END,
+                    state='cancelled',last_code=?,updated_epoch=?
+                    WHERE event_ref IN ($keys) AND $active",[$code,$now,...$refs,...$params]);
+                break;
+            }catch(PDOException $e){
+                if($attempt>=3||!$pdo->inTransaction()||$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'
+                    ||(int)($e->errorInfo[1]??0)!==1020)throw $e;
+            }
+        }
+        $after=end($refs);
+    }while(count($refs)===64);
 }
 
 function vp3_phone_push_delivery_cancel_device_v1(PDO $pdo,array $d,int $now,string $reason='permission_changed'):void
@@ -475,7 +499,7 @@ function vp3_phone_push_delivery_finish_v1(PDO $pdo,array $claim,mixed $result,i
 {
     vp3_phone_push_delivery_need_v1(!vp3_phone_transaction_active_v1($pdo),409);
     $r=vp3_phone_push_delivery_result_v1($result);
-    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$claim,$r,$now,$testKey):array{
+    $record=static function()use($pdo,$claim,$r,$now,$testKey):array{
         $ctx=vp3_phone_push_delivery_context_v1($pdo,(int)$claim['owner_user_id'],$claim['device_id'],$now,$testKey);
         $e=vp3_phone_push_delivery_event_v1($pdo,$claim['event_ref'],true);
         if(!$e)return [];
@@ -503,7 +527,17 @@ function vp3_phone_push_delivery_finish_v1(PDO $pdo,array $claim,mixed $result,i
             [$state,$available,$code,$r['state'],$r['http_status'],$accepted,$now,$e['event_ref']]);
         vp3_phone_push_delivery_observe_source_v1($pdo,array_replace($e,['state'=>$state,'last_code'=>$code,'provider_accepted_epoch'=>$accepted]));
         return vp3_phone_push_delivery_public_v1(array_replace($e,['state'=>$state,'available_epoch'=>$available,'last_code'=>$code,'provider_accepted_epoch'=>$accepted]));
-    })?:null;
+    };
+    // Retry only local writes. Re-lock the current grant and check the exact
+    // sending lease with the same provider response on every attempt.
+    for($attempt=1;;$attempt++){
+        try{return vp3_phone_transaction_v1($pdo,$record)?:null;}
+        catch(PDOException $e){
+            if($attempt>=3||vp3_phone_transaction_active_v1($pdo)||$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'
+                ||!in_array((int)($e->errorInfo[1]??0),[1020,1205,1213],true))throw $e;
+            usleep(10000*$attempt);
+        }
+    }
 }
 
 /** The CLI MUST preflight transport readiness before calling. No vendor is loaded

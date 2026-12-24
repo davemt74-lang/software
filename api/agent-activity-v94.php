@@ -106,8 +106,15 @@ try{
     'owner_user_id'=>(int)$user['id'],'trace_id'=>agent_runtime_v125_trace_id()]+$core,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
 }catch(Throwable $e){
   if($e instanceof PDOException&&request_performance_poll_busy_v1($e)){
-    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('busy');
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('activity_busy');
     http_response_code(409);header('Retry-After: 2');
     echo json_encode(['ok'=>false,'code'=>'activity_busy']);exit;
   }
-  agent_runtime_v125_trace('activity.error',['error_class'=>get_class($e)]);http_response_code(in_array($e->getCode(),[403,409,503],true)?$e->getCode():400);echo json_encode(['ok'=>false,'error'=>$e->getMessage(),'trace_id'=>agent_runtime_v125_trace_id()]);}
+  $status=in_array($e->getCode(),[403,409,503],true)?$e->getCode():400;
+  $reason=match($status){409=>'activity_changed',503=>'activity_unavailable',default=>null};
+  if($reason&&class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue($reason);
+  if($status===503)header('Retry-After: 3');
+  agent_runtime_v125_trace('activity.error',['error_class'=>get_class($e)]);
+  http_response_code($status);
+  echo json_encode(['ok'=>false,'error'=>$e->getMessage(),'trace_id'=>agent_runtime_v125_trace_id()]+($reason?['code'=>$reason]:[]));
+}

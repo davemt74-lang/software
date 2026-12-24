@@ -444,7 +444,11 @@ function vp3_capability_chat_v1(PDO $pdo,array $user,array $principal,string $qu
     $marketingCanvas=vp3_marketing_canvas_request_v1($query);
     $interpretFailure='provider_unavailable';$plan=null;
     for($attempt=1;$attempt<=2;$attempt++){
-        $out=$model?$model($prompt):ai_generate_chat_response($prompt,[],[],$user,'main_ai',['surface'=>'tool_json','protocol'=>'vp3.capability-plan.v1']);
+        require_once __DIR__.'/request-performance.php';
+        $out=request_performance_chat_route_v8($pdo,static function()use($model,$prompt,$user){
+            $out=$model?$model($prompt):ai_generate_chat_response($prompt,[],[],$user,'main_ai',['surface'=>'tool_json','protocol'=>'vp3.capability-plan.v1']);
+            return $out;
+        });
         if(empty($out['ok'])){$interpretFailure='provider_unavailable';break;}
         try{
             $candidate=vp3_capability_plan_v1(trim((string)($out['answer']??'')),$snapshot,$query);
