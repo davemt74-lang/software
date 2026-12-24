@@ -28,6 +28,15 @@ function vp3_role_install_v3(PDO $db):void
     vp3_owner_install_v6($db);
 }
 
+/** Upgrade preflight only. Existing readers can still run during a rolling update. */
+function vp3_role_delivery_schema_ready_v8(PDO $db):bool
+{
+    return schema_metadata_column_exists($db,'vp3_main_receipts_v2','source_ref')
+        &&schema_metadata_index_exists($db,'vp3_main_receipts_v2','main_receipt_source')
+        &&schema_metadata_index_exists($db,'vp3_role_journal_v3','role_objective_v8')
+        &&schema_metadata_index_exists($db,'vp3_role_journal_v3','role_delivery_v8');
+}
+
 function vp3_role_ready_v3(PDO $db):bool
 {
     return schema_metadata_table_exists($db,'vp3_role_journal_v3')

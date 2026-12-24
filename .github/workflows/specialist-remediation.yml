@@ -16,6 +16,8 @@ on:
       - 'includes/task-reminder-followthrough-v2.php'
       - 'includes/main-feed-push-*.php'
       - 'task-chat-actions-v1.js'
+      - 'upgrade.php'
+      - 'tests/specialist-delivery-upgrade-v8.php'
       - 'tests/specialist-obligations-v8.php'
       - 'tests/specialist-occurrences-v8.*'
       - 'tests/agent-initiative-followups-v1.php'
@@ -39,6 +41,8 @@ on:
       - 'includes/task-reminder-followthrough-v2.php'
       - 'includes/main-feed-push-*.php'
       - 'task-chat-actions-v1.js'
+      - 'upgrade.php'
+      - 'tests/specialist-delivery-upgrade-v8.php'
       - 'tests/specialist-obligations-v8.php'
       - 'tests/specialist-occurrences-v8.*'
       - 'tests/agent-initiative-followups-v1.php'
@@ -62,8 +66,9 @@ jobs:
           coverage: none
       - name: Check report recovery, saved actions and notification attempts
         run: |
+          php -l upgrade.php
           node tests/specialist-occurrences-v8.cjs
-          for suite in specialist-obligations-v8 specialist-occurrences-v8 agent-initiative-followups-v1 agent-role-continuity-v3 agent-reminders-v1 agent-task-controls-v1 task-daily-controls-v2 agent-catch-up-v1 agent-initiative-followthrough-v1 phone-push-cancellation-v8 specialist-chat-writers-v8; do
+          for suite in specialist-delivery-upgrade-v8 specialist-obligations-v8 specialist-occurrences-v8 agent-initiative-followups-v1 agent-role-continuity-v3 agent-reminders-v1 agent-task-controls-v1 task-daily-controls-v2 agent-catch-up-v1 agent-initiative-followthrough-v1 phone-push-cancellation-v8 specialist-chat-writers-v8; do
             php -d allow_url_fopen=0 "tests/$suite.php"
           done
   reviews:

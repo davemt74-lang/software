@@ -560,6 +560,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && schema_metadata_table_exists($schemaConnection,'vp3_specialist_events_v1')
         && schema_metadata_column_exists($schemaConnection,'vp3_ob1_decisions_v4','due_epoch')
         && schema_metadata_column_exists($schemaConnection,'vp3_role_journal_v3','superseded_by')
+        && vp3_role_delivery_schema_ready_v8($schemaConnection)
         && vp3_owner_ready_v6($schemaConnection)
         && schema_metadata_table_exists($schemaConnection,'vp3_finding_deferrals_v1')
         && vp3_pickup_ready_v1($schemaConnection)
