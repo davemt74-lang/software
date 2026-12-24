@@ -14,6 +14,7 @@ on:
       - 'includes/agent-initiative-creative-feedback-v1.php'
       - 'includes/agent-opportunity-board.php'
       - 'tests/specialist-decisions-v8.php'
+      - 'tests/specialist-annotation-v8.php'
       - 'tests/specialist-diagnostics-v8.cjs'
       - 'chat-cognitive-presentation-v510.js'
       - 'tests/agent-creative-feedback-v1.php'
@@ -74,6 +75,7 @@ on:
       - 'includes/agent-initiative-creative-feedback-v1.php'
       - 'includes/agent-opportunity-board.php'
       - 'tests/specialist-decisions-v8.php'
+      - 'tests/specialist-annotation-v8.php'
       - 'tests/specialist-diagnostics-v8.cjs'
       - 'chat-cognitive-presentation-v510.js'
       - 'tests/agent-creative-feedback-v1.php'
@@ -137,6 +139,8 @@ jobs:
       - name: Compare all directions with Chat open and closed
         run: |
           node tests/specialist-diagnostics-v8.cjs
+          php -d allow_url_fopen=0 tests/specialist-annotation-v8.php --report
+          php -d allow_url_fopen=0 tests/specialist-annotation-v8.php --withdraw
           php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --open --trace
           php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --closed --trace
       - name: Exercise native sources, work receipts and Chat controls

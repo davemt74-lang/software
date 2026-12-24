@@ -9,6 +9,7 @@ require_once __DIR__.'/agent-review-domains-v8.php';
  */
 const VP3_PEER_SECONDS_V8=55;
 const VP3_PEER_LIMIT_V8=2;
+const VP3_PEER_CONFLICTS_V8=['venue_conflict','deadline_conflict','venue_and_deadline_conflict','different_build','separate_revisions'];
 const VP3_PEER_OUTCOMES_V8=['solo','missing','unneeded','late','denied','cycle','budget','shared','changed','qualified','dissent','unverified'];
 
 function vp3_review_bound_sources_v8(array $sent,array $current):array
@@ -44,7 +45,11 @@ function vp3_review_observations_v8(array $packet):array
             ||($review['state']??null)!=='possible_conflict'
             ||($items[$a]['revision']??null)!==$review['written']['revision']
             ||($items[$b]['revision']??null)!==$review['spoken']['revision'])continue;
-        $items[$a]['disputed'][$b]=$items[$b]['disputed'][$a]=true;
+        $fields=$review['differences'];
+        if(!is_array($fields)||(!isset($fields['room'])&&!isset($fields['deadline'])))continue;
+        $reason=isset($fields['room'],$fields['deadline'])?'venue_and_deadline_conflict'
+            :(isset($fields['room'])?'venue_conflict':'deadline_conflict');
+        $items[$a]['disputed'][$b]=$items[$b]['disputed'][$a]=$reason;
     }
     return $items;
 }
@@ -116,7 +121,7 @@ function vp3_peer_reviews_v8(array $checks,array $packet,int $started,int $now):
         $peer=$solo[$id]['peer'];
         if(isset($solo[$peer])&&($solo[$peer]['inspection']['gap']==='conflict'
             ||$solo[$id]['inspection']['gap']==='conflict'
-            ||in_array($relations[$id],['venue_conflict','different_build','separate_revisions'],true)))return 0;
+            ||in_array($relations[$id],VP3_PEER_CONFLICTS_V8,true)))return 0;
         return in_array($solo[$id]['basis'],['deadline','obligation','missing','conflict'],true)?1:2;
     };
     usort($requests,static fn($a,$b)=>$rank($a)<=>$rank($b)?:strcmp($a,$b));
@@ -148,7 +153,7 @@ function vp3_peer_reviews_v8(array $checks,array $packet,int $started,int $now):
             $relation==='unlinked'||$reply['basis']==='unchanged'=>'unneeded',
             $reply['basis']==='no_evidence'=>'unverified',
             $budget<1=>'budget',
-            in_array($relation,['venue_conflict','different_build','separate_revisions'],true)=>'dissent',
+            in_array($relation,VP3_PEER_CONFLICTS_V8,true)=>'dissent',
             $reply['inspection']['gap']==='conflict'||$request['inspection']['gap']==='conflict'=>'dissent',
             in_array($relation,['setup_margin','replacement_choice','verify_resolution'],true)=>'changed',
             in_array($reply['inspection']['gap'],['incomplete','missing','unconfirmed','stop'],true)
@@ -198,8 +203,8 @@ function vp3_review_detail_safe_v8(string $id,array $record):?array
         $peer=$c['advisor']??null;
         if(!is_string($peer)||$peer===$id||!isset(VP3_REVIEW_DOMAINS_V8[$peer])
             ||!is_string($c['authority']??null)||!preg_match('/^[a-f0-9]{64}$/D',$c['authority']))return null;
-        if(!in_array($c['effect']??null,['setup_margin','venue_conflict','same_build','different_build','replacement_choice',
-            'verify_resolution','original_passage','separate_revisions','related'],true))return null;
+        if(!in_array($c['effect']??null,[...VP3_PEER_CONFLICTS_V8,'setup_margin','same_build','replacement_choice',
+            'verify_resolution','original_passage','related'],true))return null;
         $origins=$c['origins']??null;
         if(!is_array($origins)||!array_is_list($origins)||count($origins)!==2||$origins[0]===$origins[1])return null;
         foreach($origins as $value)if(!is_string($value)||!preg_match('/^[a-f0-9]{64}$/D',$value))return null;
@@ -217,11 +222,15 @@ function vp3_peer_relation_v8(string $owner,string $advisor,array $a,array $b):s
     $same=static fn(string $key):bool=>isset($a[$key],$b[$key])&&$a[$key]===$b[$key]
         &&(is_int($a[$key])?$a[$key]>0:is_string($a[$key])&&trim($a[$key])!=='');
     $pair=$owner.'/'.$advisor;
-    if(isset($a['ref'],$b['ref'])&&!empty($a['disputed'][$b['ref']])&&!empty($b['disputed'][$a['ref']]))return 'venue_conflict';
-    if($pair==='planning/location'&&$same('occurrence_id')&&($b['consent_active']??false)===true
-        &&($b['delayed_fix']??false)===false&&is_int($b['delay_minutes']??null)&&$b['delay_minutes']>=0
-        &&is_int($a['setup_margin_minutes']??null)&&$b['delay_minutes']>$a['setup_margin_minutes'])return 'setup_margin';
-    if($pair==='planning/location'&&(($b['consent_active']??null)!==true||($b['delayed_fix']??true)!==false))return 'unlinked';
+    if(isset($a['ref'],$b['ref'])){
+        $reason=$a['disputed'][$b['ref']]??null;
+        if(in_array($reason,VP3_PEER_CONFLICTS_V8,true)&&($b['disputed'][$a['ref']]??null)===$reason)return $reason;
+    }
+    if($pair==='planning/location'){
+        if(($b['consent_active']??null)!==true||($b['delayed_fix']??null)!==false)return 'unlinked';
+        if($same('occurrence_id')&&is_int($b['delay_minutes']??null)&&$b['delay_minutes']>=0
+            &&is_int($a['setup_margin_minutes']??null)&&$b['delay_minutes']>$a['setup_margin_minutes'])return 'setup_margin';
+    }
     if($pair==='transcripts/gmail'&&$same('event_ref')){
         if(!$same('event_date')||empty($a['conditional'])||empty($b['latest_turn'])
             ||empty($a['room'])||empty($b['room']))return 'unlinked';

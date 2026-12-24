@@ -277,6 +277,27 @@ foreach($handoffs as [$lead,$peer,$a,$b,$effect,$outcome]){
     scope_check(!isset($after[$lead])&&!isset($after[$peer]),"Revoking $peer retires the linked receipt from diagnostics");
 }
 
+// A delayed trip and a missing freshness check are both inadequate for a live estimate.
+$trip=$pairPacket('planning','location',$handoffs[0][2],$handoffs[0][3]);
+$tripAnswers=['planning'=>$proposals['planning'],'location'=>$proposals['location']];
+$tripAnswers['planning'][6]='location';
+foreach(['consent_active','delayed_fix'] as $required){
+    $unknown=$trip;unset($unknown['evidence'][1][$required]);
+    $alone=decide8($unknown,$tripAnswers,$now)['planning'];
+    scope_check($alone['peer']===null&&$alone['next']==='review',"A trip without $required cannot change the planning decision");
+}
+$linked=$pairPacket('research','transcripts');
+[$written,$spoken]=$linked['evidence'];
+$linked['evidence_disagreements']=[['state'=>'possible_conflict','written'=>$written,'spoken'=>$spoken,
+    'differences'=>['deadline'=>['written'=>'friday','spoken'=>'thursday']]]];
+$proposed=['research'=>$proposals['research'],'transcripts'=>$proposals['transcripts']];
+$proposed['research'][6]='transcripts';
+$dated=decide8($linked,$proposed,$now)['research'];
+$linked['evidence_disagreements'][0]['written']['revision']=hash('sha256','retracted');
+scope_check($dated['comparison']['effect']==='deadline_conflict'&&$dated['next']==='verify'
+    &&decide8($linked,$proposed,$now)['research']['peer']===null,
+    'A deadline disagreement does not imply a different room and expires when the source revision changes');
+
 // An opportunity brought forward by three roles can still be a single observation.
 $team=$packet;
 $reports=[];

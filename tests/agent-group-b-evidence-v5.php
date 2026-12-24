@@ -170,7 +170,7 @@ scope_check($review['ok']&&$attempt===1&&count($journal)===1&&count(scope_runs(1
 $decisionRows=json_decode($pdo->query("SELECT result_json FROM agent_workflow_actions WHERE run_id=$planner")->fetchColumn(),true)['role_reviews_v8'];
 $comparison=$decisionRows['transcripts']['comparison']??[];
 scope_check(($comparison['outcome']??null)==='dissent'&&$comparison['advisor']==='research'
-    &&$comparison['effect']==='venue_conflict'&&$decisionRows['transcripts']['next']==='verify'
+    &&$comparison['effect']==='venue_and_deadline_conflict'&&$decisionRows['transcripts']['next']==='verify'
     &&$decisionRows['research']['inspection']['gap']==='conflict',
     'OB1 retains the precise native passage and speaker disagreement even when both reviews suggest proceeding');
 
