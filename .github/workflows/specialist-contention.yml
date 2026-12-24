@@ -14,12 +14,20 @@ on:
       - 'api/agent-voice-v117.php'
       - 'includes/agent-capability-chat-v1.php'
       - 'includes/request-performance.php'
+      - 'tests/agent-worker-cadence-v8.php'
+      - 'tests/phone-push-cancellation-v8.php'
+      - 'includes/phone-push-delivery-v1.php'
+      - 'includes/agent-worker-interval-v1.php'
   pull_request:
     paths:
       - '.github/workflows/specialist-contention.yml'
       - 'tests/cloud-session-recovery-v1.mjs'
       - 'tests/fixtures/specialist-performance-v8.mjs'
       - 'includes/request-performance.php'
+      - 'tests/agent-worker-cadence-v8.php'
+      - 'tests/phone-push-cancellation-v8.php'
+      - 'includes/phone-push-delivery-v1.php'
+      - 'includes/agent-worker-interval-v1.php'
 permissions:
   contents: read
 jobs:
@@ -46,3 +54,33 @@ jobs:
         run: node tests/agent-activity-recovery-v8.mjs
       - name: Send and reload during a 125-second voice stall
         run: node tests/cloud-session-recovery-v1.mjs --phase2
+  cancellation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl
+          coverage: none
+      - name: Exercise four competing launchers and the SQLite outbox
+        run: |
+          php tests/agent-worker-cadence-v8.php
+          php -d allow_url_fopen=0 tests/phone-push-cancellation-v8.php
+      - name: Exercise cancellation and provider reconciliation on MariaDB
+        run: |
+          export MARIADB_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$MARIADB_ROOT_PASSWORD"
+          docker run -d --rm --name vp3-cancellation -p 127.0.0.1:33306:3306 -e MARIADB_ROOT_PASSWORD mariadb:11.8
+          trap 'docker stop vp3-cancellation' EXIT
+          for attempt in {1..60}; do
+            if docker exec vp3-cancellation healthcheck.sh --connect --innodb_initialized; then break; fi
+            sleep 1
+          done
+          export VP3_TEST_MYSQL_DSN='mysql:host=127.0.0.1;port=33306;charset=utf8mb4'
+          export VP3_TEST_MYSQL_USER=root VP3_TEST_MYSQL_PASS="$MARIADB_ROOT_PASSWORD"
+          php -d allow_url_fopen=0 tests/phone-push-cancellation-v8.php
+          php -d allow_url_fopen=0 tests/phone-push-delivery-v1.php
