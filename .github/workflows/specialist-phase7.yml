@@ -70,6 +70,28 @@ jobs:
           name: baseline-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/baseline/*.json
           if-no-files-found: error
+  diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the pinned browser outside the checkout
+        run: |
+          cd ..
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          bash "$GITHUB_WORKSPACE/tools/install-ci-chromium.sh"
+      - name: Check the live DDD panel independently on the Cloud workflow runtime
+        run: node tests/chat-ddd-live-browser-v1.mjs
   rehearsal:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -96,17 +118,34 @@ jobs:
         if: always()
         run: |
           if [ -s ../short/rehearsal.json ]; then
+            python3 -B - <<'PY'
+          import json, pathlib, re
+          folder = pathlib.Path('../short')
+          report = json.loads((folder / 'rehearsal.json').read_text())
+          for case in report['scenarios']:
+              if not case['rc'] or not re.fullmatch(r'case-[0-9]+\.log', case['file']):
+                  continue
+              print('Failed case', case['case'], case['rc'])
+              lines = (folder / case['file']).read_text(errors='replace').splitlines()
+              for line in lines[-24:]:
+                  print('  |', line[:240])
+          PY
             python3 -B tests/phase7/verify-kit.py ../short ../audit.json
           else
             tail -50 ../short/*.err || true
             exit 1
           fi
+      - name: Collect the short audit summaries outside the checkout
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/summary"
+          for report in ../short/rehearsal.json ../audit.json; do
+            if [ -s "$report" ]; then cp "$report" "$RUNNER_TEMP/summary/"; fi
+          done
       - name: Retain the rehearsal report and audit
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: rehearsal-evidence-${{ github.sha }}-${{ github.run_attempt }}
-          path: |
-            ../short/rehearsal.json
-            ../audit.json
+          path: ${{ runner.temp }}/summary/*.json
           if-no-files-found: error

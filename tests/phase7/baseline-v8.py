@@ -15,6 +15,8 @@ MYSQL = {
     'agent-specialist-work-cycle-mysql-v1', 'agent-group-e-refund-mysql-v5',
     'agent-operator-owner-email-v1', 'agent-specialist-gmail-v1',
     'agent-connection-gmail-inbox-v1', 'agent-specialist-invitations-v1',
+    # Its shared setup defaults to SQLite, but invitation routing also exercises MODIFY.
+    'specialist-invitations-pipeline-v1',
     'phone-agent-workspace-sources-v1', 'agent-reminders-mysql', 'agent-initiative-delivery-mysql',
 }
 ROTATION = 'tests/agent-team-rotation-v7.php'
@@ -39,7 +41,7 @@ def exercise(case, out, revision, port):
             rc, data = 124, error.stdout or b''
     log = data.decode('utf-8', 'replace')
     ok = rc == 0 and bool(log.strip()) and not re.search(
-        r'^(?:SKIP(?:PED)?\b|FAIL\b|(?:PHP )?(?:Fatal error|Parse error|Warning|Notice):)', log, re.M | re.I)
+        r'^\s*(?:(?:[A-Z0-9_]+=)?(?:SKIP(?:PED)?|FAIL(?:ED)?)\b|(?:PHP )?(?:Fatal error|Parse error|Warning|Notice):)', log, re.M | re.I)
     row = dict(test=case, revision=revision, driver=driver, elapsed_ms=round((time.monotonic()-start)*1000),
                rc=rc, ok=ok, sha256=hashlib.sha256(data).hexdigest())
     with (out/(Path(case).stem+'.json')).open('x') as stream:
