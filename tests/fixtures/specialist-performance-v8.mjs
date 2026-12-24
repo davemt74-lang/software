@@ -72,7 +72,15 @@ export async function contention({origin,owner,alternate,request,headers,php,tem
     // Check the actual controls separately from the API response timings.
     // The disposable schema check is read-only. Never submit an upgrade.
     for(let sample=1;sample<=3;sample++){
+      // Take independent samples on a fresh Chat document after each
+      // separate Upgrade tab. Wait for restoration before using the shortcut.
+      await page.bringToFront();
+      if(sample>1)await page.reload({waitUntil:'domcontentloaded'});
       await page.locator('[data-chat-message-id="103"]').waitFor({timeout:5000});
+      await page.waitForFunction(()=>{
+        const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87;
+        return chat?.conversationId?.()===8&&chat.isReady()&&!chat.isRestoring();
+      },null,{timeout:5000});
       await page.evaluate(()=>document.activeElement?.blur());
       const diagnostics=page.waitForResponse(r=>{
         const url=new URL(r.url());
