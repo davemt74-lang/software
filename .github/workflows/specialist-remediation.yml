@@ -26,6 +26,7 @@ on:
       - 'includes/agent-initiative-creative-feedback-v1.php'
       - 'includes/agent-opportunity-board.php'
       - 'tests/specialist-decisions-v8.php'
+      - 'tests/fixtures/role-channels-v8.php'
       - 'tests/specialist-annotation-v8.php'
       - 'tests/specialist-diagnostics-v8.cjs'
       - 'chat-cognitive-presentation-v510.js'
@@ -99,6 +100,7 @@ on:
       - 'includes/agent-initiative-creative-feedback-v1.php'
       - 'includes/agent-opportunity-board.php'
       - 'tests/specialist-decisions-v8.php'
+      - 'tests/fixtures/role-channels-v8.php'
       - 'tests/specialist-annotation-v8.php'
       - 'tests/specialist-diagnostics-v8.cjs'
       - 'chat-cognitive-presentation-v510.js'
@@ -171,6 +173,8 @@ jobs:
           php -d allow_url_fopen=0 tests/specialist-annotation-v8.php --withdraw
           php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --open --trace
           php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --closed --trace
+          php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --open --channels
+          php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --closed --channels
       - name: Exercise native sources, work receipts and Chat controls
         run: |
           for suite in agent-coordination-routing-pipeline-v1 agent-coordination-scheduling-v1 agent-coordination-source-triggers-v1 \

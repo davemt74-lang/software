@@ -441,7 +441,7 @@ try{
     $channel8=static fn()=>vp3_owner_channels_v6($pdo,$scope8,[$postId],[],$attempts8())[$postId]??[];
     $stream=$attempts8();
     pas_check(in_array('gmail_arrival',array_column($stream['events'],'kind'),true)
-        &&($channel8()['phone_push']??null)===['queued']&&$channel8()['main_push']===[]
+        &&($channel8()['phone_push']??null)===['queued']&&$channel8()['main_push']===[]&&$channel8()['main_reason']==='no_matching_attempt'
         &&!str_contains(json_encode($stream),$deviceId)&&!str_contains(json_encode($stream),'Delivery confirmed'),
         'Gmail has a grant-bound phone attempt without inventing a browser receipt or leaking content');
     $pdo->beginTransaction();
@@ -498,6 +498,10 @@ try{
             &&$channel8()['phone_push']===['accepted'],'Separate recipient receipts bind to one Gmail post');
         $pdo->beginTransaction();
         try{
+            $pdo->prepare("UPDATE vp3_main_receipts_v2 SET outcome='failed',accepted_epoch=0 WHERE message_id=?")->execute([$postId]);
+            pas_check($channel8()['main_push']===['failed']&&$channel8()['phone_push']===['accepted'],
+                'Phone success does not conceal a browser failure on the same post');
+            $pdo->prepare("UPDATE vp3_main_receipts_v2 SET outcome='accepted',accepted_epoch=? WHERE message_id=?")->execute([$clock+33,$postId]);
             $pdo->prepare("UPDATE vp3_phone_push_outbox_v1 SET preview_result='display_failed' WHERE event_ref=?")
                 ->execute([$arrivals[0]['event_ref']]);
             $event8=array_values(array_filter($attempts8()['events'],static fn($e)=>$e['message']===$postId))[0];

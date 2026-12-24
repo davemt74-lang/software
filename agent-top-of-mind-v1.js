@@ -879,7 +879,8 @@
     const button=(action,label)=>'<button type="button" data-owner-choice="'+action+'"'+
       (stale||!current.csrf||ownerSaving?' disabled':'')+'>'+label+'</button>';
     const items=view.items.filter(item=>/^[a-f0-9]{64}$/.test(item.id)&&Number.isSafeInteger(item.version));
-    const device=(label,list)=>label+' · '+(list?.length?list.map((v,i)=>'#'+(i+1)+' '+terms(v)).join(', '):'no receipt');
+    const device=(label,list,reason)=>label+' · '+(list?.length?list.map((v,i)=>'#'+(i+1)+' '+terms(v)).join(', '):terms(reason||'no receipt'));
+    const bell=c=>terms(c.bell==='unconfirmed'?c.bell_reason||c.bell:c.bell);
     const receipt=view.companion;
     const attempts=receipt?'<details data-owner-fold="receipts"><summary>Connected phone · '+terms(receipt.reason)+'</summary>'+
       (Number.isSafeInteger(receipt.oldest_unsent)?'<small>Oldest pending alert · '+elapsedLabel(receipt.oldest_unsent)+'</small>':'')+
@@ -888,7 +889,8 @@
         ' · '+Number(e.attempts)+' attempt(s) · display '+terms(e.display)+' · '+esc(new Date(e.queued*1000).toLocaleString())+'</small>').join('')+'</details>':'';
     const phones=(view.phone||[]).map(entry=>'<details data-owner-fold="phone-'+Number(entry.message)+'">'+
       '<summary>Notifications · Message '+Number(entry.message)+'</summary><small>'+
-      device('Main Feed push',entry.channels.main_push)+'</small><small>'+device('Paired phone',entry.channels.phone_push)+' · Bell · '+terms(entry.channels.bell)+
+      device('Main Feed push',entry.channels.main_push,entry.channels.main_reason)+'</small><small>'+
+      device('Paired phone',entry.channels.phone_push,entry.channels.phone_reason)+' · Bell · '+bell(entry.channels)+
       '</small>'+sourceLink(current,{message_id:entry.message,conversation_id:snapshot.conversation_id,chat_url:entry.chat_url},'Open exact post')+'</details>').join('');
     const cards=items.map(item=>{
       const role=item.role==='ob1'?'OB1':specialistNames[item.role]||'Specialist';
@@ -896,8 +898,9 @@
           chat_url:item.chat_url},item.kind==='work'?'Review work in Chat':'Open exact post'):'';
       const channels=item.channels;
       const work=item.execution?'<small>Preparation · '+terms(item.execution)+' · '+(item.verified?'Result verified':'Result unconfirmed')+'</small>':'';
-      const proof=channels?'<small>Chat · '+terms(channels.chat)+' · Bell · '+terms(channels.bell)+' · Voice · '+terms(channels.voice)+(channels.voice_reason?' ('+terms(channels.voice_reason)+')':'')+'</small><small>'+
-        device('Main Feed push',channels.main_push)+'</small><small>'+(channels.phone_push?.length?device('Paired phone',channels.phone_push):'Paired phone · '+terms(channels.phone_reason))+'</small>':'';
+      const proof=channels?'<small>Chat · '+terms(channels.chat)+' · Bell · '+bell(channels)+' · Voice · '+terms(channels.voice)+(channels.voice_reason?' ('+terms(channels.voice_reason)+')':'')+'</small><small>'+
+        device('Main Feed push',channels.main_push,channels.main_reason)+'</small><small>'+
+        device('Paired phone',channels.phone_push,channels.phone_reason)+'</small>':'';
       const until=item.until>0&&item.until>view.observed?' until '+esc(new Date(item.until*1000).toLocaleString()):'';
       return '<details data-owner-fold="'+item.id+'" data-version="'+item.version+'"><summary><b>'+esc(role)+'</b> · '+
         terms(item.priority)+' · '+terms(item.route)+'<span>'+esc(item.summary)+'</span></summary>'+

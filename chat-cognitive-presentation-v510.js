@@ -2202,7 +2202,8 @@
     const lines=['','OB1 review · '+status.replaceAll('_',' ')+(view.quiet===true?' · Quiet hours':'')];
     if(!Array.isArray(view.items))return lines;
     const valid=value=>/^[a-z_]{2,25}$/.test(value||'')?value.replaceAll('_',' '):'unknown';
-    const devices=items=>Array.isArray(items)&&items.length?items.map(valid).join(', '):'no receipt';
+    const devices=(items,reason)=>Array.isArray(items)&&items.length?items.map(valid).join(', '):valid(reason||'no_receipt');
+    const bell=c=>valid(c?.bell==='unconfirmed'?c.bell_reason||c.bell:c?.bell);
     if(view.companion){
       const receipt=view.companion;
       lines.push('Phone dispatch · '+valid(receipt.reason)+(Number.isSafeInteger(receipt.oldest_unsent)?
@@ -2215,14 +2216,15 @@
     }
     for(const phone of (Array.isArray(view.phone)?view.phone:[]).slice(0,8)){
       if(Number.isSafeInteger(phone?.message)&&phone.message>0)lines.push('Message '+phone.message+' · Main push '+
-        devices(phone.channels?.main_push)+' · Paired phone '+devices(phone.channels?.phone_push)+' · Bell '+valid(phone.channels?.bell));
+        devices(phone.channels?.main_push,phone.channels?.main_reason)+' · Paired phone '+
+        devices(phone.channels?.phone_push,phone.channels?.phone_reason)+' · Bell '+bell(phone.channels));
     }
     for(const item of view.items.slice(0,64)){
       if(!/^[a-f0-9]{12}$/.test(item?.id)||!debugSpecialists.some(([id])=>id===item.role))continue;
       const c=item.channels;
       lines.push([item.id,item.role,valid(item.priority),valid(item.route),valid(item.stage),valid(item.response),valid(item.outcome),
         ...(item.execution?['Preparation '+valid(item.execution),item.verified?'Result verified':'Result unconfirmed']:[]),
-        ...(c?['Bell '+valid(c.bell),'Voice '+valid(c.voice)+(c.voice_reason?' ('+valid(c.voice_reason)+')':''),'Main push '+devices(c.main_push),'Phone '+devices(c.phone_push)]:[])].join(' · '));
+        ...(c?['Bell '+bell(c),'Voice '+valid(c.voice)+(c.voice_reason?' ('+valid(c.voice_reason)+')':''),'Main push '+devices(c.main_push,c.main_reason),'Phone '+devices(c.phone_push,c.phone_reason)]:[])].join(' · '));
     }
     return lines;
   }

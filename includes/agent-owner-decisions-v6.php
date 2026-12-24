@@ -370,7 +370,15 @@ function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paire
                 &&is_array($voice))$out[$mid]=vp3_voice_outcome_v8($voice,time())+$out[$mid];
         }
     }
-    if(schema_metadata_table_exists($db,'vp3_main_receipts_v2')&&schema_metadata_column_exists($db,'vp3_main_receipts_v2','message_id')){
+    $mainReason='not_configured';
+    if(schema_metadata_table_exists($db,'vp3_main_push_v1')){
+        $q=$db->prepare('SELECT 1 FROM vp3_main_push_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? LIMIT 1');
+        $q->execute([$scope[0],$scope[1],$scope[2]]);
+        $mainReason=$q->fetchColumn()?'unavailable':'no_subscription';
+    }
+    if($mainReason==='unavailable'&&schema_metadata_table_exists($db,'vp3_main_receipts_v2')
+        &&schema_metadata_column_exists($db,'vp3_main_receipts_v2','message_id')){
+        $mainReason='no_matching_attempt';
         // Retain the most recent attempt separately per installation, even
         // when another recipient has already acknowledged the same message.
         $q=$db->prepare("SELECT r.message_id,r.installation,r.outcome,r.accepted_epoch,r.observed_epoch,r.opened_epoch
@@ -395,6 +403,10 @@ function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paire
     catch(PDOException){$bells=array_fill_keys(array_keys($out),'unavailable');}
     foreach($out as $mid=>&$state){
         $state['bell']=$bells[$mid]??'unconfirmed';
+        $state['bell_reason']=isset($bells[$mid])?($bells[$mid]==='unavailable'?'unavailable':'linked'):'no_linked_bell';
+        $state['main_reason']=$state['main_push']?'recorded':$mainReason;
+        if($state['voice']==='unconfirmed')$state['voice_reason']=($state['work']??'')==='unconfirmed'
+            ?'work_unverified':'no_verified_claim';
         $state['phone_reason']=$state['phone_push']?'recorded':($companion['events']?'no_matching_attempt':$companion['reason']);
     }
     unset($state);

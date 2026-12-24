@@ -149,6 +149,7 @@ $save=static function(string $name,array $results,bool $interrupt=false)use($pdo
     return $run;
 };
 $eligibleRun=$save('eligible',$eligible);
+if(in_array('--channels',$argv,true)){require __DIR__.'/fixtures/role-channels-v8.php';exit;}
 $save('unchanged',$quietRows);
 $recoveredRun=$save('interrupted',decide8($interrupted,$alternative,$now+360),true);
 $save('denied',$deniedRows);
