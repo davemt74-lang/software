@@ -85,7 +85,10 @@ export async function contention({origin,owner,alternate,request,headers,php,tem
       assert.equal(report.status(),200);
       assert.equal((await report.json()).diagnostics.conversation_id,8);
       const dialog=page.locator('dialog.chat-initiative-debug[open]');
-      await dialog.locator('[data-initiative-debug-specialist]').first().waitFor({timeout:5000});
+      // The live dashboard hides the legacy grid once it mounts.
+      const ob1=dialog.locator('.ddd-rail .ddd-tile[data-id="ob1"][aria-label]');
+      await ob1.waitFor({state:'visible',timeout:5000});
+      assert.match(await ob1.getAttribute('aria-label'),/OB1/i);
       await dialog.locator('[data-initiative-debug-close]').click({timeout:5000});
       await dialog.waitFor({state:'hidden',timeout:5000});
       const elapsed=Math.ceil(performance.now()-start);
