@@ -174,6 +174,48 @@ function vp3_response_brief_retry_v1(PDO $pdo,array $user,array $row):?array
     return [$user,$policy,0,$id];
 }
 
+/** On an otherwise unused scheduled continuation, look for one older job
+ * that never reached a worker. Do not advance retries or repeat attempts.
+ * Use SQL wall time for creation dates and UTC for leases and both due dates.
+ * The ordinary claimant still checks permissions, dependencies and ownership. */
+function vp3_response_waiting_candidate_v1(PDO $pdo):?array
+{
+    if(PHP_SAPI!=='cli'||!defined('VP3_SCHEDULE_SECONDS_V1')||$pdo->inTransaction()
+        ||!agent_job_engine_schema_ready_v1900($pdo))return null;
+    require_once __DIR__.'/agent-coordination-schedule-v1.php';
+    $cutoff=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+        ?"datetime(CURRENT_TIMESTAMP,'-120 seconds')":"DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 120 SECOND)";
+    $due=vp3_initiative_job_due_sql_v1($pdo);
+    $filter="r.source_kind='agent_initiative' AND r.workflow_type='initiative' AND r.execution_target='cloud'
+        AND r.capability_key IN ('initiative.plan','initiative.prepare') AND r.status='approved'
+        AND r.attempt_count=0 AND r.created_at<=$cutoff
+        AND COALESCE(r.lease_owner,'')='' AND $due";
+    // Rotate owners, even if the oldest one is currently blocked or offline.
+    $owners=agent_job_fair_owners_v2($pdo,"SELECT r.owner_user_id,MIN(r.created_at) AS oldest FROM agent_workflow_runs r
+        WHERE $filter GROUP BY r.owner_user_id ORDER BY oldest,r.owner_user_id",[],1,'initiative-waiting-owner');
+    $id=(int)($owners[0]['owner_user_id']??0);
+    if($id<1||!($user=agent_cognitive_loop_v310_user($id))||!has_permission('chat.access',$user))return null;
+    $q=$pdo->prepare("SELECT r.id,r.agent_id,r.status,r.goal FROM agent_workflow_runs r
+        WHERE r.owner_user_id=? AND $filter ORDER BY r.created_at,r.id LIMIT 8");
+    $q->execute([$id]);
+    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    if(function_exists('vp3_cognitive_budget_filter_claim_candidates_v2560')){
+        $rows=vp3_cognitive_budget_filter_claim_candidates_v2560($pdo,$user,'cloud',$rows);
+    }
+    foreach($rows as $row){
+        $agent=(int)$row['agent_id'];
+        $goal=json_decode((string)$row['goal'],true);
+        // As for a direct child, keep live voice and multi-call research on their own turns.
+        if(in_array($goal['tool']??null,['chat.check_in','topic.research'],true))continue;
+        $binding=$goal['binding']??null;
+        if(!is_array($binding)||empty($binding['enabled'])||!is_int($binding['conversation_id']??null)
+            ||!is_string($binding['revision']??null)||$binding!==vp3_initiative_policy_v1($user,$agent))continue;
+        $run=(int)$row['id'];
+        if(vp3_response_due_v1($pdo,$id,$agent,$binding,$run)===$run)return [$user,$binding,$run];
+    }
+    return null;
+}
+
 /**
  * Keep one continuation per runner pass. A new private replacement takes
  * precedence over a general OB1 hint. On the scheduled CLI, use the same
@@ -189,17 +231,38 @@ function vp3_response_minute_v1(PDO $pdo,?array $user=null,?array $binding=null,
             $candidate=[$user,$binding,$parent,$replacement];
         return;
     }
+    $child=null;
+    if($candidate&&$immediate&&!$candidate[3]&&defined('VP3_SCHEDULE_SECONDS_V1')){
+        // A completed assessment can legitimately create no eligible child.
+        [$live,$policy,$id]=$candidate;
+        $child=vp3_response_assignment_v1($pdo,(int)$live['id'],vp3_initiative_binding_agent_v1($policy),$policy,$id);
+        if(!$child){$candidate=null;$child=null;}
+    }
     if(!$candidate&&$immediate&&defined('VP3_SCHEDULE_SECONDS_V1')){
         foreach(vp3_response_brief_candidates_v1($pdo) as $row){
             $owner=agent_cognitive_loop_v310_user((int)$row['owner_user_id']);
             if($owner&&($candidate=vp3_response_brief_retry_v1($pdo,$owner,$row)))break;
+        }
+        if(!$candidate&&($waiting=vp3_response_waiting_candidate_v1($pdo))){
+            [$owner,$scope,$run]=$waiting;
+            $agent=vp3_initiative_binding_agent_v1($scope);
+            $guard=request_performance_tick_guard_v1((int)$owner['id'],$agent,$scope['conversation_id'],false);
+            if(!$guard)return;
+            try{
+                vp3_response_execute_v1($pdo,$owner,$agent,$scope['conversation_id'],$scope['revision'],$run,false);
+            }finally{
+                // Newly assigned children retain their own ordinary queue turns.
+                fclose($guard);
+                $candidate=null;
+            }
+            return;
         }
     }
     if(!$candidate)return;
     [$live,$policy,$id,$replacement]=$candidate;
     $candidate=null;
     $agent=vp3_initiative_binding_agent_v1($policy);
-    $child=$replacement?:vp3_response_assignment_v1($pdo,(int)$live['id'],$agent,$policy,$id);
+    $child??=$replacement?:vp3_response_assignment_v1($pdo,(int)$live['id'],$agent,$policy,$id);
     if(!$child)return;
     $cid=$policy['conversation_id'];
     if($immediate&&$replacement){

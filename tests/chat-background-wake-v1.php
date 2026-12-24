@@ -241,4 +241,46 @@ $pdo->exec("INSERT INTO agent_workflow_actions(run_id,owner_user_id,status,execu
 $worker=agent_worker_cloud_worker_id_v1910(1);
 $claim=agent_job_claim_next_v1900($pdo,$one,'cloud',$worker,1);
 scope_check(($claim['run_id']??0)===$legacy,'the next Cloud claim also ages a priority-zero brief left over from an earlier release');
+// Reproduce the deployed queue where a healthy minute sweep and repeated
+// newer arrivals left approved assessments and specialist jobs at zero attempts.
+$scopeModel=static function(string $prompt,string $protocol):string{
+    if($protocol==='vp3.initiative-draft.v1')return '{"draft":"Check the updated planning milestones."}';
+    $ref=json_decode($prompt,true,16,JSON_THROW_ON_ERROR)['evidence'][0]['ref'];
+    return json_encode(['jobs'=>[['tool'=>'work.prepare_private','primary'=>$ref,'refs'=>[$ref],
+        'focus'=>'Prepare calendar milestones from this evidence','report'=>false]]],JSON_THROW_ON_ERROR);
+};
+$overdue=scope_make_plan($one,17,'Overdue planning assessment');
+$calls=count($scopeInference);
+$posts=count(scope_messages());
+$attempts=static fn(int $id)=>(int)db()->query("SELECT attempt_count FROM agent_workflow_runs WHERE id=$id")->fetchColumn();
+vp3_response_minute_v1($pdo,immediate:true);
+scope_check(!$attempts($overdue),'normal pickup gets the first two minutes');
+$pdo->exec("UPDATE agent_workflow_runs SET created_at=datetime('now','-750 seconds') WHERE id=$overdue");
+$pdo->exec("UPDATE agent_workflow_actions SET available_at=datetime('now','+10 minutes') WHERE run_id=$overdue");
+vp3_response_minute_v1($pdo,immediate:true);
+scope_check(!$attempts($overdue),'overdue pickup respects individual action backoff');
+$pdo->exec("UPDATE agent_workflow_actions SET available_at=UTC_TIMESTAMP() WHERE run_id=$overdue");
+$guard=request_performance_tick_guard_v1(1,17,170,false);
+vp3_response_minute_v1($pdo,immediate:true);
+fclose($guard);
+scope_check(!$attempts($overdue),'overdue pickup does not race a live Chat tick');
+$scopeRouteBlocked=true;
+vp3_response_minute_v1($pdo,immediate:true);
+$scopeRouteBlocked=false;
+scope_check(!$attempts($overdue)&&count($scopeInference)===$calls,'a blocked provider never spends an overdue attempt');
+// A completed parent with no remaining child must not consume this slot.
+vp3_response_minute_v1($pdo,$one,$binding,$scheduled);
+vp3_response_minute_v1($pdo,immediate:true);
+scope_check($attempts($overdue)===1&&count($scopeInference)===$calls+1&&!empty($read()[$overdue]['receipt']),
+    'an unused continuation slot picks up a 750-second-old assessment with zero attempts');
+$waitingChild=vp3_response_assignment_v1($pdo,1,17,$binding,$overdue);
+scope_check($waitingChild>0&&!$attempts($waitingChild),'the additional pass is bounded to one job');
+$pdo->exec("UPDATE agent_workflow_runs SET created_at=datetime('now','-394 seconds'),pause_requested_at=CURRENT_TIMESTAMP WHERE id=$waitingChild");
+vp3_response_minute_v1($pdo,immediate:true);
+scope_check(!$attempts($waitingChild),'a paused specialist remains paused');
+$pdo->exec("UPDATE agent_workflow_runs SET pause_requested_at=NULL WHERE id=$waitingChild");
+vp3_response_minute_v1($pdo,immediate:true);
+vp3_response_minute_v1($pdo,immediate:true);
+scope_check($attempts($waitingChild)===1&&count($scopeInference)===$calls+2&&count(scope_messages())===$posts
+    &&($read()[$waitingChild]['delivery']??null)==='private','a waiting specialist runs once without posting or repeating the assessment');
 echo "CHAT_BACKGROUND_WAKE_V1=PASS ($checks cases)\n";
