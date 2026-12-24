@@ -710,7 +710,7 @@
         rows.push(['Worker queue',count(reviews.worker_overdue)+' eligible now · '+count(reviews.oldest_worker_wait_seconds)+'s longest delay · '+
           count(reviews.inspecting)+' checking · '+count(reviews.retrying)+' scheduled retries']);
       }
-      rows.push(['Specialist reviews',count(reviews.overdue)+' awaiting full coverage · '+count(reviews.oldest_wait_seconds)+'s oldest coverage gap · '+
+      rows.push(['Specialist reviews',count(reviews.overdue)+' awaiting full coverage · '+count(reviews.oldest_wait_seconds)+'s oldest wait for full coverage · '+
         count(reviews.awaiting_ob1)+' awaiting OB1 · '+count(reviews.invalid)+' damaged records']);
       for(const [family] of debugSpecialists){
         const check=reviews.roles[family];
