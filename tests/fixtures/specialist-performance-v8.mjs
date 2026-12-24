@@ -69,6 +69,43 @@ export async function contention({origin,owner,alternate,request,headers,php,tem
     `,join(temp,'data.sqlite'),marker,'Offline acknowledgment 817'],{encoding:'utf8'});
     assert.equal(counts,'11');
     console.log('PASS one submission and one saved response after reload');
+    // Measure only the last mile here. The PHP pace fixture verifies actual
+    // source selection, OB1 review and the independent minute worker.
+    await page.bringToFront();
+    await page.waitForFunction(()=>document.hasFocus()&&document.visibilityState==='visible'
+      &&window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.()===8
+      &&window.STONEFELLOW_CHAT_CONTINUITY_V87?.isReady?.()&&!document.querySelector('#chatInput')?.value);
+    const question='A shot is due soon. Review who can take it?';
+    const mid=Number(execFileSync(php,['-r',`
+      require 'includes/specialist-events-v1.php';
+      $db=new PDO('sqlite:'.$argv[1]);
+      $db->exec('PRAGMA busy_timeout=2500');
+      vp3_specialist_events_install_v1($db);
+      $db->beginTransaction();
+      vp3_specialist_event_record_v1($db,1,'tasks','test','browser-check','browser-check',
+        ['agent'=>7,'chat'=>8,'revision'=>str_repeat('a',32)]);
+      $event=$db->query("SELECT * FROM vp3_specialist_events_v1 WHERE source_key='browser-check'")->fetch(PDO::FETCH_ASSOC);
+      $mid=vp3_specialist_event_chat_v1($db,$event,$argv[2]);
+      $db->prepare("UPDATE vp3_specialist_events_v1 SET state='posted',message_id=? WHERE id=?")->execute([$mid,$event['id']]);
+      vp3_role_event_v3($db,$event,$mid);
+      $db->commit();
+      echo $mid;
+    `,join(temp,'data.sqlite'),question],{encoding:'utf8'}));
+    const savedAt=performance.now();
+    assert.ok(mid>103);
+    const decision=page.locator('[data-chat-message-id="'+mid+'"]').filter({hasText:question});
+    await decision.waitFor({state:'visible',timeout:5000});
+    const elapsed=Math.ceil(performance.now()-savedAt);
+    const box=await decision.boundingBox();
+    assert.ok(box&&box.y<page.viewportSize().height&&box.y+box.height>0);
+    assert.ok(elapsed<=5000);
+    assert.equal(await decision.count(),1);
+    console.log('VISIBLE8 live specialist question',elapsed,'ms');
+    await page.reload({waitUntil:'domcontentloaded'});
+    await decision.waitFor({state:'visible',timeout:5000});
+    assert.equal(await decision.count(),1);
+    console.log('PASS saved specialist question retained its message ID after reload');
+
     // Check the actual controls separately from the API response timings.
     // The disposable schema check is read-only. Never submit an upgrade.
     page.on('response',r=>{
