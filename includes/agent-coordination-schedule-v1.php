@@ -105,7 +105,9 @@ function vp3_coordination_pending_v1(PDO $pdo,array $user,array $binding,bool $s
     $specialist=$json('$.coordination_route.specialist');
     $action=$json('$.coordination_route.action');
     $saved=$savedOnly?' AND CAST('.$json('$.coordination_saved').' AS CHAR) IN (\'true\',\'1\')':'';
-    $handoff=$chatOnly?" AND $specialist IN ('gmail','planning','tasks','canvas','connected-sites','transcripts','marketing','profile') AND $action IN ('ask','report')
+    $trigger=$json('$.coordination_route.trigger');
+    $handoff=$chatOnly?" AND (($specialist='annotation' AND $trigger='saved_finding' AND $action='report')
+        OR ($specialist IN ('gmail','planning','tasks','canvas','connected-sites','transcripts','marketing','profile') AND $action IN ('ask','report')))
         AND ".$json('$.coordination_work')." IS NULL AND ".$json('$.followthrough')." IS NULL":'';
     $familyFilter=$specialistOnly===null?" AND COALESCE($specialist,'') NOT IN ('casual','curiosity')":" AND $specialist=?";
     $due=vp3_initiative_job_due_sql_v1($pdo);

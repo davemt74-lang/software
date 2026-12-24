@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-specialist-catalog-v1.php';
+require_once __DIR__.'/agent-review-peers-v8.php';
 
 /** Review codes can only narrow discretionary planning. They never authorize an action or close a request. */
 const VP3_ROLE_REVIEW_CODES_V8=[
@@ -67,7 +68,7 @@ function vp3_review_inputs_v8(array $roles,array $evidence,array $reports):array
 
 function vp3_review_contract_v8(array $inputs):array
 {
-    return ['roles'=>$inputs,'codes'=>VP3_ROLE_REVIEW_CODES_V8,
+    return ['roles'=>$inputs,'criteria'=>vp3_review_domain_rules_v8($inputs),'codes'=>VP3_ROLE_REVIEW_CODES_V8,
         'instructions'=>'For each listed role apply its own objective, scope and private owner_soul_preferences only to its own work. '
             .'Compare current evidence with unfinished commitments, older needs and one feasible alternative. '
             .'Use independent peer evidence where available. Verify contradictions or high consequences. '
@@ -75,14 +76,17 @@ function vp3_review_contract_v8(array $inputs):array
             .'A private preference cannot grant tools, permission, contact, spending or publication. No filler work. '
             .'Return role_reviews keyed by role ID. Each value is a seven-item JSON array in this order '
             .'[depth,basis,preference,alternative,next,source,peer]. Use the code lists. Source is one exact current_sources ref, '
-            .'an evidence ref for ob1, or null. Peer is a contributing listed role ID or null. '
+            .'an evidence ref for ob1, @report:N for a current ready specialist_report numbered from 1, or null. '
+            .'Use criteria to test the minimum fact. Missing evidence requires verification. Respect the stop and fallback. '
+            .'Peer is null unless an independent observation changes or qualifies the same decision. Name its role and supply '
+            .'that role’s own solo review and exact separate source. At most two such requests. Never delegate delivery or request a cycle. '
             .'No explanations or quotations. Use hold or verify when that exact item must not be assigned.'];
 }
 
 /** Parse only the optional extension requested in this assessment. The original strict job validation
  * still runs on the entire remaining response. An absent review remains visibly unverified.
  */
-function vp3_review_split_v8(string $answer,array $input):array
+function vp3_review_split_v8(string $answer,array $input,?int $started=null,?int $now=null):array
 {
     if(empty($input['review_contract']['roles'])||strlen($answer)>vp3_initiative_limits_v1()['max_plan_bytes'])return [$answer,[]];
     $raw=trim($answer);
@@ -93,24 +97,23 @@ function vp3_review_split_v8(string $answer,array $input):array
     unset($obj->role_reviews);
     $rest=json_encode($obj,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
     if(!$reviews instanceof stdClass)return [$rest,[]];
-    $out=[];
+    $out=[];$now??=time();
     foreach($input['review_contract']['roles'] as $id=>$summary){
         $record=$reviews->{$id}??null;
         if(!is_array($record)||!array_is_list($record)||count($record)!==7)continue;
         $r=array_combine([...array_keys(VP3_ROLE_REVIEW_CODES_V8),'source','peer'],$record);
         foreach(VP3_ROLE_REVIEW_CODES_V8 as $name=>$allowed)if(!in_array($r[$name]??null,$allowed,true))continue 2;
         $ref=$r['source'];$peer=$r['peer'];
-        if($ref!==null&&(!is_string($ref)||!in_array($ref,array_column($input['evidence'],'ref'),true)
-            ||($id!=='ob1'&&!in_array($ref,$input['specialists'][$id]['current_sources']??[],true))))continue;
-        if($peer!==null&&(!is_string($peer)||$peer===$id||!isset($input['review_contract']['roles'][$peer])
-            ||empty($input['review_contract']['roles'][$peer]['evidence_count'])&&empty($input['review_contract']['roles'][$peer]['report_count'])))continue;
+        if($ref!==null&&!is_string($ref))continue;
+        // A missing advisor must not discard a valid solo hold.
+        if($peer!==null&&(!is_string($peer)||!isset(VP3_REVIEW_DOMAINS_V8[$peer])))continue;
         if($r['preference']==='applied'&&!$summary['customized'])continue;
         if($r['basis']==='preference'&&$r['preference']!=='applied')continue;
-        if($r['basis']==='conflict'){$r['depth']='verify';$r['next']='verify';}
+        if($r['basis']==='conflict'&&$r['next']!=='hold'){$r['depth']='verify';$r['next']='verify';}
         if($ref===null&&in_array($r['next'],['hold','verify'],true))continue;
         $out[$id]=$r;
     }
-    return [$rest,$out];
+    return [$rest,vp3_peer_reviews_v8($out,$input,$started??$now,$now)];
 }
 
 /** A hold affects only its exact primary. Native events and user-requested continuations bypass this filter. */
@@ -136,6 +139,14 @@ function vp3_review_receipts_v8(array $inputs,array $checks,array $admitted,arra
             $item+=array_intersect_key($r,VP3_ROLE_REVIEW_CODES_V8);
             $item['source_bound']=$r['source']!==null;
             $item['peer_input']=$r['peer']!==null;
+            if(isset($r['inspection'],$r['comparison'])){
+                $item['inspection']=$r['inspection'];
+                $item['comparison']=$r['comparison'];
+                if($r['peer']!==null){
+                    if(!isset($epochs[$r['peer']]))continue;
+                    $item['comparison']+=['advisor'=>$r['peer'],'authority'=>hash('sha256',$epochs[$r['peer']].':'.$rules)];
+                }
+            }
         }
         if(!isset($epochs[$id]))continue;
         $item['fence']=hash('sha256',$epochs[$id].':'.$rules);
@@ -170,6 +181,11 @@ function vp3_review_safe_v8(array $rows):array
                 $safe[$key]=$row[$key];
             }
         }
+        if(isset($row['inspection'])||isset($row['comparison'])){
+            $details=vp3_review_detail_safe_v8($id,$row);
+            if(!$details||!isset($row['depth']))continue;
+            $safe+=$details;
+        }
         $out[$id]=$safe;
     }
     return $out;
@@ -181,7 +197,11 @@ function vp3_review_prompt_v8(array &$packet):string
     try{return vp3_role_prompt_v3($packet);}
     catch(Vp3RoleContextLimitV3 $error){
         if(!isset($packet['review_contract']))throw $error;
-        unset($packet['review_contract']);
+        // Keep the compact review contract when only the explanatory criteria
+        // exceeded the limit. Server-side checks still apply to those reviews.
+        unset($packet['review_contract']['criteria']);
+        try{return vp3_role_prompt_v3($packet);}
+        catch(Vp3RoleContextLimitV3 $overflow){unset($packet['review_contract']);}
         foreach(array_keys($packet['specialists']) as $id)unset($packet['specialists'][$id]['review_access']);
         unset($packet['specialists']['ob1']['operating_outline']);
         return vp3_role_prompt_v3($packet);
@@ -194,7 +214,7 @@ function vp3_review_prompt_v8(array &$packet):string
 function vp3_review_latest_v8(PDO $db,array $user,array $policy,array $access,string $revision,array $proof):array
 {
     if(empty($proof['run']))return [];
-    $q=$db->prepare("SELECT a.result_json,p.result_json AS receipt_json
+    $q=$db->prepare("SELECT r.goal,a.result_json,p.result_json AS receipt_json
         FROM agent_workflow_runs r JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
         JOIN agent_workflow_receipts p ON p.action_id=a.id AND p.run_id=a.run_id AND p.owner_user_id=a.owner_user_id
         WHERE r.id=? AND r.owner_user_id=? AND COALESCE(r.agent_id,0)=CAST(? AS SIGNED) AND r.source_kind='agent_initiative'
@@ -204,6 +224,8 @@ function vp3_review_latest_v8(PDO $db,array $user,array $policy,array $access,st
     $q->execute([$proof['run'],(int)$user['id'],vp3_initiative_binding_agent_v1($policy)]);
     $row=$q->fetch(PDO::FETCH_ASSOC);
     if(!$row||!is_string($row['result_json'])||$row['result_json']!==$row['receipt_json'])return [];
+    $goal=json_decode((string)$row['goal'],true,32);
+    if(($goal['binding']??null)!==$policy)return [];
     $result=json_decode($row['result_json'],true,32);
     if(!is_array($result['role_reviews_v8']??null))return [];
     $out=[];
@@ -212,6 +234,14 @@ function vp3_review_latest_v8(PDO $db,array $user,array $policy,array $access,st
         try{$epoch=$proof['epochs'][$id]??vp3_role_epoch_v3($user,$id,$access[$id]??null);}
         catch(RuntimeException $error){continue;}
         if(!hash_equals($review['fence'],hash('sha256',$epoch.':'.$revision)))continue;
+        $peer=$review['comparison']['advisor']??null;
+        if($peer!==null){
+            if($peer!=='ob1'&&(empty($access[$peer]['allowed'])||($access[$peer]['activity_mode']??null)!=='proactive'))continue;
+            try{$peerEpoch=vp3_role_epoch_v3($user,$peer,$access[$peer]??null);}
+            catch(RuntimeException $error){continue;}
+            if(!hash_equals($review['comparison']['authority'],hash('sha256',$peerEpoch.':'.$revision)))continue;
+            unset($review['comparison']['authority'],$review['comparison']['origins']);
+        }
         unset($review['fence']);
         $out[$id]=$review;
     }

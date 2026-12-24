@@ -145,7 +145,7 @@ $queued=vp3_initiative_enqueue_v1($pdo,$user,'initiative.plan',$goal,hash('sha25
 scope_check($queued,'OB1 queued its own assessment during the Brainstorm lease');
 $jobCount=count(scope_runs(1,17,'initiative.prepare'));
 $review=vp3_initiative_execute_v1($pdo,$user,scope_claim($user,$planner),
-    static function($prompt,$protocol)use(&$attempt,$reviews,$spoken){
+    static function($prompt,$protocol)use(&$attempt,$reviews,$spoken,$written){
         ++$attempt;
         $packet=json_decode($prompt,true,64,JSON_THROW_ON_ERROR);
         scope_check(!empty($packet['creative_review'])&&in_array('visual_brief',array_column($packet['specialist_reports'],'source_kind'),true),
@@ -156,12 +156,23 @@ $review=vp3_initiative_execute_v1($pdo,$user,scope_claim($user,$planner),
         scope_check($protocol==='vp3.initiative-plan.v1'&&($packet['evidence_disagreements']??null)===$reviews
             &&!str_contains($prompt,'RAW PRIVATE RECORDING DETAILS'),'OB1 receives the conflict and no raw transcript while Brainstorm is busy');
         return json_encode(['jobs'=>[['tool'=>'transcripts.read','primary'=>$spoken,'refs'=>[$spoken],
-            'focus'=>'Treat this as a completed commitment','report'=>true]]],JSON_THROW_ON_ERROR);
+            'focus'=>'Treat this as a completed commitment','report'=>true]],
+            'role_reviews'=>[
+                'transcripts'=>['routine','new_fact','default','wait','review',$spoken,'research'],
+                'research'=>['routine','new_fact','default','wait','review',$written,null],
+            ]],JSON_THROW_ON_ERROR);
     },allowDelivery:false);
 $journal=vp3_role_rows_v3($pdo,vp3_role_scope_v3($user,$policy),'comparison',time());
 scope_check($review['ok']&&$attempt===1&&count($journal)===1&&count(scope_runs(1,17,'initiative.prepare'))===$jobCount
     &&count(scope_messages())===$before&&!str_contains(json_encode($journal),'Thursday'),
     'OB1 kept one private comparison receipt and declined an attempted assignment without a Chat post');
+
+$decisionRows=json_decode($pdo->query("SELECT result_json FROM agent_workflow_actions WHERE run_id=$planner")->fetchColumn(),true)['role_reviews_v8'];
+$comparison=$decisionRows['transcripts']['comparison']??[];
+scope_check(($comparison['outcome']??null)==='dissent'&&$comparison['advisor']==='research'
+    &&$comparison['effect']==='venue_conflict'&&$decisionRows['transcripts']['next']==='verify'
+    &&$decisionRows['research']['inspection']['gap']==='conflict',
+    'OB1 retains the precise native passage and speaker disagreement even when both reviews suggest proceeding');
 
 // Two bounded report slots were occupied. The business finding must survive for
 // the next assessment, without a new public message or a completed Brainstorm job.

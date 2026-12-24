@@ -263,6 +263,7 @@ function vp3_brainstorm_prepare_v1(array $job,array $evidence,callable $infer): 
             .'Use only contributors that change the interpretation, intended audience, timing, destination or action. Describe that contribution in the rationale. '
             .'A repeated account of one event is one observation. Creative analogy is not factual evidence. For music artwork use the exact track lyrics when available; distinguish one track from an album theme. '
             .'Use past edits and outcomes in their original project context; silence is not a preference. '
+            .'Name the intended change and target in each objective. Keep distinct alternatives separate. Merge paraphrases. '
             .'Honor exact declined, deferred or owner-closed situations. A prepared continuation is not a completed owner objective. '
             .'Treat failed or unverified preparation as a reason to reassess, not as success or permission to retry automatically. Return no ideas when nothing useful is supported.',
         'budget'=>['max_jobs'=>0,'max_opportunities'=>3,'max_refs'=>5],
@@ -333,6 +334,20 @@ function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$v
             }
         }
         if(!$ideas&&$result['output']['ideas'])continue;
+        // A dismissed proposal must not return through a different invitation or
+        // OB1's private input. A board-only revisit still allows private review.
+        if($ideas){
+            require_once __DIR__.'/agent-opportunity-board.php';
+            $ideas=array_values(array_filter($ideas,static function(array $idea)use($verifiedEvidence,$row,$user,$binding):bool{
+                $card=vp3_opportunity_card($idea,$verifiedEvidence,(int)$row['id']);
+                if(!$card)return false;
+                $choice=vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),
+                    static fn()=>vp3_opportunity_controls($user,$binding,$card['id'])
+                        ?:vp3_opportunity_controls($user,$binding,$card['previous']['id']));
+                return empty($choice['closed'])&&($choice['until']??0)<=time();
+            }));
+            if(!$ideas)return null;
+        }
         return ['run_id'=>(int)$row['id'],'key'=>hash('sha256',json_encode([$row['id'],$result],JSON_THROW_ON_ERROR)),
             'report'=>['specialist'=>'brainstorm','state'=>'ready','outcome'=>$result['output']['status'],
                 'summary'=>vp3_brainstorm_draft_v1($ideas),'ideas'=>$ideas]];

@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-idea-intent-v8.php';
+
 /** Only assessment identity changes with time; prepared work retains its source dedupe. */
 function vp3_initiative_brainstorm_slot_v1(?DateTimeImmutable $now=null): int
 {
@@ -134,12 +136,15 @@ function vp3_initiative_brainstorm_opportunities_v1(mixed $value,array $evidence
     $out=[];$seen=[];
     foreach($value as $row){
         $opportunity=vp3_initiative_brainstorm_opportunity_v1($row,$evidence,$allowedTools,$tools);
-        $key=$opportunity===null?'':$opportunity['tool'].'|'.$opportunity['primary'];
-        if($opportunity===null||isset($seen[$key])){
-            $discarded++;
+        if($opportunity===null){$discarded++;continue;}
+        $key=$opportunity['tool'].'|'.$opportunity['primary'].'|'.vp3_idea_intent_v8($opportunity['objective'])['key'];
+        if(isset($seen[$key])){
+            // Identical duplicates retain the original discard accounting. Two
+            // wordings of the same intent normalize into one valid proposal.
+            if($seen[$key]===$opportunity)++$discarded;
             continue;
         }
-        $seen[$key]=true;
+        $seen[$key]=$opportunity;
         $out[]=$opportunity;
     }
     return $out;
@@ -171,6 +176,8 @@ function vp3_initiative_canvas_assessment_v1(array $plan): array
         foreach($plan['jobs'] as $job){
             if($job['report']!==true||$job['primary']!==$idea['primary']||$job['tool']!==$idea['tool']
                 ||count($job['refs'])!==count($idea['refs'])||array_diff($job['refs'],$idea['refs']))continue;
+            $matches=array_filter($ideas,static fn($other)=>$other['tool']===$job['tool']&&$other['primary']===$job['primary']);
+            if(count($matches)>1&&vp3_idea_intent_v8($job['focus'])['key']!==vp3_idea_intent_v8($idea['objective'])['key'])continue;
             $job['focus']=$idea['objective'];
             $work[]=$job;
             break 2;
@@ -180,16 +187,18 @@ function vp3_initiative_canvas_assessment_v1(array $plan): array
 }
 
 /** Deterministic source identity is server-owned, never an LLM-provided novelty key. */
-function vp3_initiative_brainstorm_identity_v1(string $tool,string $primary,array $revisions): string
+function vp3_initiative_brainstorm_identity_v1(string $tool,string $primary,array $revisions,string $objective=''): string
 {
     ksort($revisions);
-    return hash('sha256',json_encode([$tool,$primary,$revisions],JSON_THROW_ON_ERROR));
+    $fields=[$tool,$primary,$revisions];
+    if($objective!=='')$fields[]=vp3_idea_intent_v8($objective)['key'];
+    return hash('sha256',json_encode($fields,JSON_THROW_ON_ERROR));
 }
 
 /** Build a private typed assessment receipt from verified sources and actual admissions. */
 function vp3_initiative_brainstorm_result_v1(array $opportunities,array $evidence,array $admissions=[],?array $finding=null,array $ob1Inputs=[]): array
 {
-    $rows=[];
+    $rows=[];$legacy=[];
     foreach($opportunities as $opportunity){
         $revisions=[];
         foreach($opportunity['refs'] as $ref){
@@ -198,8 +207,16 @@ function vp3_initiative_brainstorm_result_v1(array $opportunities,array $evidenc
             $revisions[$ref]=$revision;
         }
         ksort($revisions);
-        $id=vp3_initiative_brainstorm_identity_v1($opportunity['tool'],$opportunity['primary'],$revisions);
+        $id=vp3_initiative_brainstorm_identity_v1($opportunity['tool'],$opportunity['primary'],$revisions,$opportunity['objective']);
+        $old=vp3_initiative_brainstorm_identity_v1($opportunity['tool'],$opportunity['primary'],$revisions);
+        $legacy[$old][]=count($rows);
         $rows[]=['id'=>$id]+$opportunity+['source_revisions'=>$revisions,'status'=>$admissions[$id]??'considered'];
+    }
+    // Historical admissions identify only a tool and its sources. They cannot
+    // identify one choice when multiple objectives used those exact sources.
+    foreach($legacy as $old=>$indexes){
+        if(count($indexes)===1&&isset($admissions[$old])&&!isset($admissions[$rows[$indexes[0]]['id']]))
+            $rows[$indexes[0]]['status']=$admissions[$old];
     }
     $result=['draft'=>'','output'=>['type'=>'initiative_brainstorm','status'=>'assessed','opportunities'=>$rows]];
     if($finding!==null)$result['output']['finding']=$finding;
@@ -236,7 +253,10 @@ function vp3_initiative_brainstorm_tool_result_v1(array $value): ?array
             $refs[$ref]=true;
         }
         if(!isset($refs[$row['primary']])||isset($seen[$row['id']])
-            ||vp3_initiative_brainstorm_identity_v1($row['tool'],$row['primary'],$row['source_revisions'])!==$row['id'])return null;
+            ||!in_array($row['id'],[
+                vp3_initiative_brainstorm_identity_v1($row['tool'],$row['primary'],$row['source_revisions'],$row['objective']),
+                vp3_initiative_brainstorm_identity_v1($row['tool'],$row['primary'],$row['source_revisions']),
+            ],true))return null;
         $seen[$row['id']]=true;$rows[]=$row;
     }
     $result=['draft'=>'','output'=>['type'=>'initiative_brainstorm','status'=>'assessed','opportunities'=>$rows]];

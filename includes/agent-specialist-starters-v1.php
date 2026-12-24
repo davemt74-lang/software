@@ -65,6 +65,19 @@ function vp3_casual_starter_specialist_v1(string $ref): ?string
     return str_starts_with($ref,'casual:')?VP3_SPECIALIST_STARTERS_V1[substr($ref,strlen('casual:'))]['specialist']??null:null;
 }
 
+// Keep legacy identifiers readable for replies even when an invitation is forbidden.
+function vp3_starter_ask_capable_v8(string $role,?array $settings=null): bool
+{
+    require_once __DIR__.'/agent-coordination-rules-v1.php';
+    $rules=vp3_coordination_rule_definitions_v1()[$role]['triggers']??null;
+    if($rules===null)return in_array($role,array_column(VP3_SPECIALIST_STARTERS_V1,'specialist'),true);
+    foreach($rules as $key=>$definition){
+        if(isset($definition['actions'])&&!in_array('ask',$definition['actions'],true))continue;
+        if($settings===null||vp3_coordination_route_v1($settings,$role,[$key])['action']==='ask')return true;
+    }
+    return false;
+}
+
 function vp3_casual_starter_available_v1(PDO $pdo,array $scope,string $kind): bool
 {
     $user=$scope['user'];
@@ -75,8 +88,7 @@ function vp3_casual_starter_available_v1(PDO $pdo,array $scope,string $kind): bo
     require_once __DIR__.'/agent-coordination-rules-v1.php';
     if(isset(vp3_coordination_rule_definitions_v1()[$specialist])){
         if(!agent_brain_schema_ready())return false;
-        $choices=vp3_coordination_rules_v1($pdo,$user,$scope['agent_id'])['rules'][$specialist]??[];
-        if(!in_array('ask',$choices,true))return false;
+        if(!vp3_starter_ask_capable_v8($specialist,vp3_coordination_rules_v1($pdo,$user,$scope['agent_id'])))return false;
     }
     $owner=(int)$user['id'];
     // These are introductions, not permission to read records, start capture, generate or call.
@@ -132,14 +144,16 @@ function vp3_casual_starter_offers_v1(array $delivery): array
 
 function vp3_casual_starter_eligible_roles_v2(PDO $pdo,array $user,int $cid,array $delivery): array
 {
-    if(count(vp3_casual_starter_offers_v1($delivery))===count(VP3_SPECIALIST_STARTERS_V1))return [];
+    // Prior offers must remain readable by the reply validator. Discovery
+    // excludes seen examples separately when constructing the offer list.
+    $possible=array_fill_keys(array_filter(array_column(VP3_SPECIALIST_STARTERS_V1,'specialist'),'vp3_starter_ask_capable_v8'),true);
     $json="CASE WHEN JSON_VALID(context_json) THEN context_json ELSE '{}' END";
     // A genuine Chat turn starts onboarding. Pending replies to other specialists do not end it.
     $turn=$pdo->prepare("SELECT 1 FROM chat_messages WHERE conversation_id=? AND user_id=? AND role='user'
         AND JSON_EXTRACT($json,'$.casual_checkin_reply_v1') IS NULL
         AND JSON_EXTRACT($json,'$.initiative_reply_anchor_v1') IS NULL LIMIT 1");
     $turn->execute([$cid,(int)$user['id']]);
-    if($turn->fetchColumn()!==false)return array_fill_keys(array_column(VP3_SPECIALIST_STARTERS_V1,'specialist'),true);
+    if($turn->fetchColumn()!==false)return $possible;
     // A new opted-in account can begin onboarding after its worker-owned resting interval,
     // without first knowing which Chat command to type. Status GETs cannot create this checkpoint.
     require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
@@ -155,11 +169,13 @@ function vp3_casual_starter_eligible_roles_v2(PDO $pdo,array $user,int $cid,arra
             &&$row['idle_since_epoch']<=time()-VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1
             &&!in_array($row['outcome'],['paused','on_request'],true))$eligible[$id]=true;
     }
-    return $eligible;
+    return array_intersect_key($eligible,$possible);
 }
 
 function vp3_casual_starter_may_offer_v1(PDO $pdo,array $user,int $cid,array $delivery,?string $kind=null): bool
 {
     $eligible=vp3_casual_starter_eligible_roles_v2($pdo,$user,$cid,$delivery);
-    return $kind===null?(bool)$eligible:isset($eligible[VP3_SPECIALIST_STARTERS_V1[$kind]['specialist']??'']);
+    if($kind!==null)return isset($eligible[VP3_SPECIALIST_STARTERS_V1[$kind]['specialist']??'']);
+    $unseen=array_diff_key(VP3_SPECIALIST_STARTERS_V1,vp3_casual_starter_offers_v1($delivery));
+    return (bool)array_intersect(array_keys($eligible),array_column($unseen,'specialist'));
 }

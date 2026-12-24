@@ -1554,6 +1554,8 @@ function vp3_initiative_presence_v1(PDO $pdo,array $user,int $cid,bool $requireQ
 /** Keep the private preparation receipt and its eventual Chat delivery atomic. */
 function vp3_initiative_delivery_result_v1(PDO $pdo,int $owner,array $row,array $result): void
 {
+    if(($result['initiative_delivery']??'')==='pending')$result['initiative_delivery_checked']=1;
+    else unset($result['initiative_delivery_checked']);
     $json=agent_workflow_json_v1400($result);
     $pdo->prepare("UPDATE agent_workflow_actions SET result_json=?,updated_at=UTC_TIMESTAMP()
         WHERE id=? AND run_id=? AND owner_user_id=? AND status='completed'")
@@ -1683,14 +1685,17 @@ function vp3_initiative_pending_results_v1(PDO $pdo,int $owner,?array $agent,boo
     $coordinationWork=$json('r.goal','$.coordination_work');
     $transcript="$tool='coordination.review' AND $specialist='transcripts'
         AND $followthrough IS NULL AND $followup IS NULL AND $coordinationWork IS NULL";
-    $explicit="$tool='coordination.review' AND $specialist IN ('gmail','planning','tasks','canvas','connected-sites')
+    $explicit="$tool='coordination.review' AND $specialist IN ('gmail','planning','tasks','canvas','connected-sites','annotation','marketing','profile')
         AND ($action='ask' OR ($action='report' AND $priority='high'))";
     $mediaHold=$deferMedia?"CASE WHEN $specialist='media' THEN 1 ELSE 0 END,":'';
     $held="COALESCE($reason,'') IN ('result_unavailable','transcript_pacing','question_spacing','delivery_held')";
     $checkedAt='COALESCE(a.updated_at,a.completed_at)';
     $ready='';$dueOrder='';$params=[];
     if($deliveryOnly){
-        $ready="AND NOT ($held AND $checkedAt>?)
+        // A freshly prepared question can already be spaced. Only throttle it after
+        // the delivery pass has actually checked the current rule and receipt.
+        $checked=$json('a.result_json','$.initiative_delivery_checked');
+        $ready="AND NOT ($held AND ($reason<>'question_spacing' OR COALESCE($checked,0)=1) AND $checkedAt>?)
             AND HEX(p.result_json)=HEX(a.result_json)";
         // Give fresh, usable work priority without permanently parking old retries.
         $dueOrder="CASE WHEN $checkedAt<=? THEN 0 WHEN $held THEN 2 ELSE 1 END,
@@ -2415,8 +2420,12 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }
             $assessment=vp3_ai_with_budget_v1(55,static function()use($request,$infer,$verifySources,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback):array{
                 $assess=static function(array $input)use($infer,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback):array{
+                    $started=time();
                     $answer=$infer(vp3_review_prompt_v8($input),'vp3.initiative-plan.v1');
-                    [$answer,$checks]=vp3_review_split_v8($answer,$input);
+                    // Rejoin only the sources actually included in this request, after inference.
+                    // Private version proofs never need to travel to the provider.
+                    $input['evidence']=vp3_review_bound_sources_v8($input['evidence'],$evidence);
+                    [$answer,$checks]=vp3_review_split_v8($answer,$input,$started);
                     $answer=vp3_creative_feedback_response_v1($answer,$creativeFeedback,$evidence);
                     try{
                         $plan=vp3_initiative_assessment_v1($answer,$evidence,$allowed,$tools,$input['specialist_reports']??[]);
@@ -2664,7 +2673,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 }
                 $queued=vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$work,$hash,$childRun);
                 if($queued){$admitted++;$assignedRuns[]=$childRun;if($jobSpecialist!==null)$idleAssignments[$jobSpecialist]=true;}
-                $admissions[vp3_initiative_brainstorm_identity_v1($job['tool'],$job['primary'],$selected)]=$queued?'queued':'existing';
+                $admissions[vp3_initiative_brainstorm_identity_v1($job['tool'],$job['primary'],$selected,$job['focus'])]=$queued?'queued':'existing';
             }
             $summary=$canvasDiscovery?'App Suggestions review recorded.':
                 ($changes?->changedAfterRequest()?'OB1 sources changed during review.':'OB1 assessment recorded.');

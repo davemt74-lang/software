@@ -5,6 +5,22 @@ on:
     paths:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
+      - 'includes/agent-idea-intent-v8.php'
+      - 'includes/agent-coordination-*.php'
+      - 'includes/agent-specialist-starters-v1.php'
+      - 'includes/agent-casual-checkin-v1.php'
+      - 'includes/agent-initiative-brainstorm*.php'
+      - 'includes/agent-initiative-runtime-v1.php'
+      - 'includes/agent-initiative-creative-feedback-v1.php'
+      - 'includes/agent-opportunity-board.php'
+      - 'tests/specialist-decisions-v8.php'
+      - 'tests/specialist-diagnostics-v8.cjs'
+      - 'chat-cognitive-presentation-v510.js'
+      - 'tests/agent-creative-feedback-v1.php'
+      - 'tests/agent-curiosity-email-captures-v1.php'
+      - 'tests/agent-group-*.php'
+      - 'tests/agent-initiative-brainstorm*.php'
+      - 'tests/agent-coordination-routing-pipeline-v1.php'
       - 'includes/production-workspace-v1.php'
       - 'includes/agent-report-attention-v8.php'
       - 'agent-worker-v1910.php'
@@ -49,6 +65,22 @@ on:
     paths:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
+      - 'includes/agent-idea-intent-v8.php'
+      - 'includes/agent-coordination-*.php'
+      - 'includes/agent-specialist-starters-v1.php'
+      - 'includes/agent-casual-checkin-v1.php'
+      - 'includes/agent-initiative-brainstorm*.php'
+      - 'includes/agent-initiative-runtime-v1.php'
+      - 'includes/agent-initiative-creative-feedback-v1.php'
+      - 'includes/agent-opportunity-board.php'
+      - 'tests/specialist-decisions-v8.php'
+      - 'tests/specialist-diagnostics-v8.cjs'
+      - 'chat-cognitive-presentation-v510.js'
+      - 'tests/agent-creative-feedback-v1.php'
+      - 'tests/agent-curiosity-email-captures-v1.php'
+      - 'tests/agent-group-*.php'
+      - 'tests/agent-initiative-brainstorm*.php'
+      - 'tests/agent-coordination-routing-pipeline-v1.php'
       - 'includes/production-workspace-v1.php'
       - 'includes/agent-report-attention-v8.php'
       - 'agent-worker-v1910.php'
@@ -90,6 +122,35 @@ on:
 permissions:
   contents: read
 jobs:
+  decisions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - name: Compare all directions with Chat open and closed
+        run: |
+          node tests/specialist-diagnostics-v8.cjs
+          php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --open --trace
+          php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --closed --trace
+      - name: Exercise native sources, work receipts and Chat controls
+        run: |
+          for suite in agent-coordination-routing-pipeline-v1 agent-coordination-scheduling-v1 agent-coordination-source-triggers-v1 \
+            agent-initiative-brainstorm-v1 agent-creative-feedback-v1 agent-curiosity-email-captures-v1 \
+            agent-initiative-creative-starters-v1 agent-handoff-v7 agent-source-recovery-v7 agent-integrated-coverage-v7 \
+            agent-research-leads-v5 agent-research-rotation-v5 agent-existing-app-v5 agent-canvas-rotation-v5 \
+            agent-initiative-brainstorm-pipeline-v1 agent-initiative-brainstorm-specialist-v1 agent-initiative-opportunity-view-v1 \
+            annotation-specialist-native-v1 agent-group-b-evidence-v5 agent-app-suggestions-v5 agent-group-d-creative-v5 \
+            agent-group-e-business-v5 agent-group-e-marketing-v5 agent-group-f-delivery-v5 agent-group-f-github-v5 \
+            agent-group-f-missions-v5 agent-group-g-connected-v5 agent-group-g-native-v5 agent-team-decisions-v7; do
+            php -d allow_url_fopen=0 "tests/$suite.php"
+          done
   obligations:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -181,6 +242,7 @@ jobs:
           VP3_TEST_MYSQL_USER: root
           VP3_TEST_MYSQL_PASS: disposable
         run: |
-          for suite in agent-connection-gmail-inbox-v1 agent-connection-gmail-inbox-initial-v1 phone-push-events-v1 phone-agent-workspace-sources-v1; do
+          for suite in agent-specialist-work-cycle-mysql-v1 agent-connection-gmail-inbox-v1 agent-connection-gmail-inbox-initial-v1 phone-push-events-v1 phone-agent-workspace-sources-v1 \
+            agent-specialist-invitations-v1 specialist-invitations-pipeline-v1 agent-group-e-refund-mysql-v5; do
             php -d allow_url_fopen=0 "tests/$suite.php"
           done

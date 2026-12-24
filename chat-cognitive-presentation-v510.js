@@ -1607,8 +1607,23 @@
     if(record.depth){
       lines.push('Planner reported · '+words(record.depth)+' · '+words(record.basis)+' · preference '+words(record.preference)+
         ' · alternative '+words(record.alternative)+' · next '+words(record.next));
-      if(record.source_bound||record.peer_input)lines.push([record.source_bound?'Source matched':'',
-        record.peer_input?'Peer input cited':''].filter(Boolean).join(' · '));
+      const inspection=record.inspection;
+      if(inspection){
+        const seconds=inspection.recheck-inspection.reviewed;
+        const gap=inspection.gap==='none'?'no gap reported':words(inspection.gap);
+        const due=Number.isSafeInteger(seconds)&&seconds>0&&seconds<=300?' · review after '+seconds+'s':'';
+        lines.push('Evidence · '+words(inspection.fact)+' · '+count(inspection.observations)+' checked · '+gap+due);
+      }
+      const comparison=record.comparison;
+      if(comparison&&comparison.outcome!=='solo'){
+        const advisor=typeof comparison.advisor==='string'&&/^[a-z0-9-]{1,48}$/.test(comparison.advisor)?
+          comparison.advisor.replaceAll('-',' '):'';
+        const label=advisor?(advisor==='ob1'?'OB1':advisor):'Peer review';
+        const effect=comparison.effect?' · '+words(comparison.effect):'';
+        lines.push(label+' · '+words(comparison.outcome)+effect+' · solo '+words(comparison.solo)+' · next '+words(record.next));
+      }else if(!inspection&&(record.source_bound||record.peer_input)){
+        lines.push([record.source_bound?'Source matched':'',record.peer_input?'Peer input cited':''].filter(Boolean).join(' · '));
+      }
     }else lines.push('Instruction use unverified');
     lines.push(record.outcome==='queued'?'Assignment queued':'No new assignment for this role');
     return lines;

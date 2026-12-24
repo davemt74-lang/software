@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-idea-intent-v8.php';
+
 require_once __DIR__.'/agent-initiative-engagement-memory-v1.php';
 
 /** Source-bound facts from existing decisions and receipts; no copied reply text or new preference store. */
@@ -40,7 +42,9 @@ function vp3_creative_feedback_v1(PDO $pdo,array $user,array $binding,array $evi
                 ||!vp3_initiative_engagement_reply_verified_v1($pdo,$user,(int)$binding['conversation_id'],$item['message_id'],$post['state']))continue;
             foreach($goal['sources'] as $ref=>$revision)if(($evidence[$ref]['revision']??null)!==$revision)continue 2;
             $event=(int)$eventRow['id'];
-            $key=$tool.'|'.$primary;if(isset($seen[$key]))continue;
+            $objective=vp3_idea_intent_v8((string)($goal['focus']??''));
+            $intent=$objective['key'];
+            $key=$tool.'|'.$primary.'|'.$intent;if(isset($seen[$key]))continue;
             $seen[$key]=true;
             $outcome='not_requested';$child=$post['continuation'];
             if($child!==null){
@@ -56,7 +60,7 @@ function vp3_creative_feedback_v1(PDO $pdo,array $user,array $binding,array $evi
                 }
             }
             $sources=$goal['sources'];ksort($sources);
-            $items[]=['tool'=>$tool,'primary'=>$primary,'source_revisions'=>$sources,'owner_decision'=>$item['owner_decision'],
+            $items[]=['tool'=>$tool,'primary'=>$primary,'intent'=>$intent,'change'=>$objective['change'],'source_revisions'=>$sources,'owner_decision'=>$item['owner_decision'],
                 'preparation_outcome'=>$outcome,'owner_objective'=>$item['owner_decision']==='resolve'?'owner_reported_closed':'unverified',
                 'decision_revision'=>hash('sha256',json_encode([$event,$decision],JSON_THROW_ON_ERROR))];
             if(count($items)>=6)break;
@@ -72,6 +76,14 @@ function vp3_creative_feedback_allows_v1(array $idea,array $feedback,array $evid
     foreach($feedback as $decision){
         if(($idea['tool']??null)!==$decision['tool']||($idea['primary']??null)!==$decision['primary']
             ||!in_array($decision['owner_decision'],['defer','decline','resolve'],true))continue;
+        $target=$idea['objective']??$idea['focus']??null;
+        // Vague wording, no objective, or a renamed Canvas cannot bypass an
+        // existing refusal. Only distinguish a specific, independently named change.
+        if(isset($decision['intent'])&&is_string($target)){
+            $candidate=vp3_idea_intent_v8($target);
+            if($candidate['change']!=='proposal'&&($decision['change']??'proposal')!=='proposal'
+                &&$decision['intent']!==$candidate['key'])continue;
+        }
         foreach($decision['source_revisions'] as $ref=>$revision)if(($evidence[$ref]['revision']??null)!==$revision)continue 2;
         return false;
     }

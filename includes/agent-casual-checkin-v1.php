@@ -255,7 +255,8 @@ function vp3_casual_checkin_sources_v1(PDO $pdo,array $scope,array $binding,?arr
         if($historyGate==='ready')array_unshift($kinds,'youtube_history');
         if(!$historyOnly&&$starter&&($eligibleStarters=vp3_casual_starter_eligible_roles_v2($pdo,$scope['user'],$cid,$delivery))){
             $offers=vp3_casual_starter_offers_v1($delivery);
-            $examples=array_keys(array_diff_key(VP3_SPECIALIST_STARTERS_V1,$offers));
+            $examples=array_keys(array_filter(array_diff_key(VP3_SPECIALIST_STARTERS_V1,$offers),
+                static fn(array $example):bool=>isset($eligibleStarters[$example['specialist']])));
             $lastCasual=vp3_casual_checkin_last_message_v1($pdo,$owner,$delivery);
             // Give Media the first choice, then make room for starters between regular invitations.
             $kinds=$lastCasual>max([0,...array_values($offers)])?[...$examples,...$kinds]:[...$kinds,...$examples];

@@ -93,7 +93,7 @@ $ad=array_key_first($byKind('paid_exposure'));
 $scope=vp3_role_scope_v3($one,$binding);
 $waiting=vp3_role_stage_v3($pdo,$one,$binding,['report_keys'=>$reports],time());
 scope_check($waiting===vp3_role_stage_v3($pdo,$one,$binding,['report_keys'=>$reports],time())
-    &&vp3_ob1_report_order_v4([$theme,$ad,$late],$reports)===[$late,$theme,$ad],
+    &&vp3_ob1_report_order_v4([$theme,$ad,$late],$reports,$pdo,$scope,time())===[$late,$theme,$ad],
     'replaying receipts creates no duplicate and OB1 protects one place for the oldest unrelated report');
 $pdo->exec('INSERT INTO user_blocks VALUES(2,1)');
 scope_check(!isset($read()[$theme])&&isset($read()[$late]),'a newly blocked visitor drops out of theme counts');

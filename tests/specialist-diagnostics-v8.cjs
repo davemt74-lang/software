@@ -31,6 +31,17 @@ assert.doesNotMatch(lines, /delivered|posted|sensitive example/i);
 assert.match(render(reviews, 'video').join(), /on request only/);
 assert.match(render(reviews, 'ob1').join(), /Instruction use unverified/);
 assert.equal(render(null, 'tasks').length, 0);
+Object.assign(reviews.decisions.tasks,{
+  inspection:{fact:'occurrence',observations:2,gap:'conflict',reviewed:10,recheck:70},
+  comparison:{advisor:'ob1',outcome:'dissent',effect:'venue_conflict',solo:'review',authority:'private proof'},
+  next:'verify',
+});
+const detail=render(reviews,'tasks').join('\n');
+assert.match(detail,/occurrence · 2 checked · conflict · review after 60s/);
+assert.match(detail,/OB1 · dissent · venue conflict · solo review · next verify/);
+assert.doesNotMatch(detail,/private proof|sensitive example|posted|delivered/);
+reviews.decisions.tasks.comparison={outcome:'late',solo:'review'};
+assert.match(render(reviews,'tasks').join(),/Peer review · late/);
 reviews.decisions = null;
 assert.match(render(reviews, 'tasks').join(), /receipt unavailable/);
 console.log('SPECIALIST_DIAGNOSTICS_V8=PASS');

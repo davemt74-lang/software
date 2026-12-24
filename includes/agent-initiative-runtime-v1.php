@@ -28,7 +28,7 @@ function vp3_initiative_runtime_context_v1(PDO $pdo,array $user,int $agentId,int
 
 /** Server-only selector: never release another Agent, policy or job family. */
 function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $policy,bool $pending=false,bool $executingOnly=false,
-    bool $savedOnly=false,bool $coordinationOnly=false,bool $claimableOnly=false,?string $opportunityLane=null,bool $failuresOnly=false,int $exactRun=0): array
+    bool $savedOnly=false,bool $coordinationOnly=false,bool $claimableOnly=false,?string $opportunityLane=null,bool $failuresOnly=false,int $exactRun=0,bool $completedOnly=false): array
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $value=static function(string $path)use($sqlite):string{
@@ -49,6 +49,8 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
     $order=$pending?'ASC':'DESC';
     $lane=$value('$.opportunity_lane');
     if($opportunityLane!==null)$states.=" AND $lane=?";
+    // A board of finished work cannot be crowded out by active assignments.
+    if($completedOnly)$states.=" AND r.status='completed'";
     // Filter an approved handoff before LIMIT. A busy Chat may have more than
     // 25 due rows. All owner, binding, due and lease predicates still apply.
     if($exactRun>0)$states.=' AND r.id=?';
