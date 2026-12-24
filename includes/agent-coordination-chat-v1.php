@@ -42,7 +42,10 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
         if(($context['source']??null)==='specialist_event_v1'){
             $timings?->start('specialist_event');
             require_once __DIR__.'/specialist-events-v1.php';
-            $row['message']=vp3_specialist_event_history_v1($pdo,$user,$agent,$conversation,$row,$context);
+            unset($context['image_opportunity_v1']);
+            $row['message']=vp3_specialist_event_history_v1($pdo,$user,$agent,$conversation,$row,$context,$image);
+            if($image!==null)$context['image_opportunity_v1']=$image['revision'];
+            $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
             continue;
         }
         if(($context['source']??null)==='operator_callback_reminder'){

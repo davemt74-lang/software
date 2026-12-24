@@ -86,6 +86,7 @@ $message=(int)($delivered['initiative_message_id']??0);
 canvas_pipeline_check($message>0,'the current reviewed concept was posted in Chat');
 $context=json_decode($pdo->query('SELECT context_json FROM chat_messages WHERE id='.$message)->fetchColumn(),true);
 $approval=['message'=>$message]+array_intersect_key($context['initiative_work']['followthrough'],array_flip(['revision','reply_ref']));
+if(defined('VP3_IMAGE_SUGGESTION_EXPORT'))return;
 canvas_pipeline_check(vp3_image_auto_scan($pdo,$owner,7,11,$pref),'the first scan queues the newly posted concept');
 $job=vp3_image_concept_queue($pdo,$owner,7,11,$approval);
 canvas_pipeline_check($job['status']==='queued'&&!vp3_image_auto_scan($pdo,$owner,7,11,$pref),'manual approval and repeated scans share the same queued job');

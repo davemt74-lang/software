@@ -277,7 +277,8 @@ function vp3_image_view_v1(PDO $pdo,array $user,array $row): array
         'quota_preflight_failed'=>'The AI quota check did not complete. No image request was sent to OpenAI.',
         'specialist_unavailable'=>'The specialist settings changed, so this image assignment stopped. Enable the specialist and start a fresh request to continue.',
         'image_storage_unavailable'=>'The generated image could not be saved in private storage. The request was not automatically retried.',
-        'image_concept_changed'=>'The concept or your automatic image permission changed. The image request stopped.',
+        'image_concept_changed'=>'The concept, its sources or your permission changed. The image request stopped.',
+        'image_concept_cloud_unavailable'=>'The permitted Cloud connection for this suggestion is unavailable. Check the Agent’s compute settings.',
         'image_source_changed'=>'The selected screen capture changed or was removed. No edited image was saved.',
         'participant_image_permission_changed'=>'The participant photo, inspiration or Chat permission changed. The creative image stopped.',
         'image_reference_changed'=>'An attached reference image changed or was removed. No new images were saved.',
@@ -671,8 +672,10 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             'provider_access_denied','provider_rate_limited','provider_request_rejected','provider_outcome_unconfirmed',
             'provider_image_unconfirmed','provider_usage_unconfirmed','image_too_large','image_storage_unavailable',
             'subscription_required','provider_unavailable','provider_route_changed','service_policy_denied','service_budget_exceeded',
-            'service_usage_unavailable','quota_preflight_failed','execution_cancelled','image_concept_changed','call_image_permission_changed','participant_image_permission_changed','specialist_unavailable','image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed',
+            'service_usage_unavailable','quota_preflight_failed','execution_cancelled','image_concept_changed','image_concept_cloud_unavailable','call_image_permission_changed','participant_image_permission_changed','specialist_unavailable','image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed',
         ],true)?$e->getMessage():($sent?'provider_outcome_unconfirmed':'quota_preflight_failed');
+        if(!empty($concept)&&$e instanceof RuntimeException&&$e->getCode()===409&&!$sent
+            &&$code==='quota_preflight_failed')$code='image_concept_changed';
         if($edit&&$e instanceof DomainException)$code=$e->getCode()===503?'provider_unavailable':($marketing?'marketing_source_changed':($reference?'image_reference_changed':'image_source_changed'));
         $providerRejected=in_array($code,['provider_access_denied','provider_rate_limited','provider_request_rejected'],true);
         $knownFailure=$providerRejected||in_array($code,['image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed','call_image_permission_changed','participant_image_permission_changed'],true);

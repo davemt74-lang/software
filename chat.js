@@ -1846,6 +1846,8 @@
       phone_v1:raw.phone_v1 && typeof raw.phone_v1==='object' ? raw.phone_v1 : null,
       priority_adjustment:raw.source==='specialist_event_v1' && raw.priority_adjustment===true,
       priority_opportunity:raw.source==='specialist_event_v1' && raw.priority_opportunity===true,
+      image_opportunity_v1:raw.source==='specialist_event_v1' && raw.priority_opportunity===true
+        && typeof raw.image_opportunity_v1==='string' && /^[a-f0-9]{64}$/.test(raw.image_opportunity_v1) ? raw.image_opportunity_v1 : null,
       profile_speech:raw.profile_speech && typeof raw.profile_speech==='object' ? raw.profile_speech : null,
       profile_attention:raw.profile_attention && typeof raw.profile_attention==='object' ? raw.profile_attention : null,
       initiative_work:raw.initiative_work && typeof raw.initiative_work==='object' ? raw.initiative_work : null,
@@ -3597,6 +3599,54 @@
     },0);
   }
 
+  // The first request approves the saved suggestion. Only its returned job
+  // may be advanced. The ordinary Chat draft and Reply stay independent.
+  function imageSuggestionButtonV1(actions,element,cid,messageId,binding){
+    const button=document.createElement('button');
+    button.type='button';button.className='chat-agent-action';button.textContent='Generate image';
+    const status=document.createElement('span');
+    status.setAttribute('role','status');status.hidden=true;
+    actions.prepend(button,status);
+    button.addEventListener('click',async event=>{
+      const start=binding();
+      const current=()=>thread.contains(element)&&element.contains(button)&&conversationId===cid
+        &&initiativeIdentityMatchesV1()&&start.current();
+      if(!event.isTrusted||button.disabled||!current())return;
+      const scope={...initiativePage,cid};
+      button.disabled=true;button.textContent='Queuing image…';
+      status.hidden=true;
+      let job;
+      try{
+        if(!window.VP3ImageConceptAction)throw new Error('Image controls did not load. Reopen Chat to restore them.');
+        let state=await window.VP3ImageConceptAction(scope,start.action,{message_id:messageId,...start.fields});
+        if(!current())return;
+        job=state.generation_id;
+        const show=()=>{
+          button.textContent=({completed:'Image created',queued:'Image queued',generating:'Creating image…',
+            failed:'Image failed',cancelled:'Image cancelled',paused:'Image paused'})[state.status]||'Check Image History';
+          status.textContent=state.message||'';status.hidden=!status.textContent;
+        };
+        show();
+        for(let attempt=0;job&&attempt<40&&['queued','generating'].includes(state.status);attempt++){
+          if(attempt||state.status==='generating')await new Promise(resolve=>setTimeout(resolve,3000));
+          if(!current())return;
+          state=await window.VP3ImageConceptAction(scope,'advance_concept',{message_id:messageId,generation_id:job});
+          if(!current()||state.generation_id!==job)return;
+          show();
+        }
+        if(state.status==='completed')void syncConversationMessagesV101(cid)?.catch(()=>{});
+        else if(job&&['queued','generating'].includes(state.status)){
+          button.disabled=false;button.textContent='Check image status';
+        }
+      }catch(error){
+        if(!current())return;
+        button.disabled=false;button.textContent=job?'Check image status':'Generate image';
+        status.textContent=error.message;status.hidden=false;
+      }
+    });
+    return {button,status};
+  }
+
   function renderInitiativePostV1(post) {
     if(post.youtubeCheckIn)scheduleYoutubeCheckIn();
     const labels={discussed:'Discussed',queued:'Private work queued',deferred:'Deferred',declined:'Declined',
@@ -3629,27 +3679,16 @@
     }
     if(post.imageConcept && post.state==='open' && !post.unavailable){
       if(!post.generateButton){
-        const generate=document.createElement('button');generate.type='button';generate.className='chat-agent-action';
-        generate.textContent='Generate image';post.generateButton=generate;post.actions.prepend(generate);
-        generate.addEventListener('click',async event=>{
+        const control=imageSuggestionButtonV1(post.actions,post.element,post.conversation_id,post.message_id,()=>{
           const revision=post.revision;
-          const current=()=>post.revision===revision&&post.state==='open'&&!post.unavailable&&thread.contains(post.element)
-            &&initiativeIdentityMatchesV1()&&post.conversation_id===conversationId;
-          if(!event.isTrusted||!current()||generate.disabled)return;
-          generate.disabled=true;generate.textContent='Queuing image…';
-          try{
-            const state=await window.VP3ImageConceptAction({...initiativePage,cid:post.conversation_id},'generate_concept',
-              {message_id:post.message_id,revision,reply_ref:post.reply_ref});
-            if(current()){
-              generate.textContent=({completed:'Image created',queued:'Image queued',generating:'Creating image…'})[state.status]||'Check Image History';
-              recoveryStatus(state.message);
-            }
-          }catch(error){
-            if(current()){generate.disabled=false;generate.textContent='Generate image';recoveryStatus(error.message);}
-          }
+          return {action:'generate_concept',fields:{revision,reply_ref:post.reply_ref},
+            current:()=>post.revision===revision&&post.state==='open'&&!post.unavailable};
         });
+        post.generateButton=control.button;post.generateStatus=control.status;
       }
-    }else if(post.generateButton){post.generateButton.remove();post.generateButton=null;}
+    }else if(post.generateButton){
+      post.generateButton.remove();post.generateStatus.remove();post.generateButton=null;
+    }
     if(post.quickActions){
       post.quickActions.remove();post.quickActions=null;
     }
@@ -3827,6 +3866,16 @@
   }
 
   function bindInitiativeWorkV1(element, context) {
+    if(context.image_opportunity_v1&&element){
+      const id=Number(element.dataset.chatMessageId),cid=conversationId;
+      if(!Number.isSafeInteger(id)||id<1||!cid||element.querySelector('[data-image-opportunity]'))return;
+      const actions=document.createElement('div');
+      actions.className='chat-agent-actions';actions.dataset.imageOpportunity=String(id);
+      imageSuggestionButtonV1(actions,element,cid,id,()=>({action:'generate_opportunity',
+        fields:{opportunity_revision:context.image_opportunity_v1},current:()=>true}));
+      element.querySelector('.message-text').after(actions);
+      return;
+    }
     const {initiative_work:marker,source,coordination_report:coordination,coordination_question:coordinationQuestion}=context;
     if (!element || !marker
         || !Number.isSafeInteger(marker.run_id) || marker.run_id < 1

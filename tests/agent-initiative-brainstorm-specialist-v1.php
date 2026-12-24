@@ -62,8 +62,12 @@ $model=static function(string $prompt,string $protocol)use(&$calls,$ideaRef):str
     canvas_pipeline_check(isset($packet['specialists']['image-generator'],$packet['specialists']['media'])
         &&!str_contains($prompt,'brainstorm_context'),
         'The worker receives specialist briefs without a recursive supervisor or creative snapshot');
-    return json_encode(['jobs'=>[],'opportunities'=>[['tool'=>'work.prepare_private','primary'=>$ideaRef,'refs'=>[$ideaRef],
-        'objective'=>'Review the launch schedule risk for the reusable preparation workflow','rationale'=>'Check whether preparing the equipment early will protect the launch deadline.'],
+    $main=defined('VP3_IMAGE_OPPORTUNITY_FIXTURE')
+        ?['tool'=>'image.prepare','objective'=>'Prepare one original illustrative concept representing the Songbird and Spacebrains stem files that need relinking, as a private visual prompt for review.',
+          'rationale'=>'Both production findings share a clear theme of missing files.']
+        :['tool'=>'work.prepare_private','objective'=>'Review the launch schedule risk for the reusable preparation workflow',
+          'rationale'=>'Check whether preparing the equipment early will protect the launch deadline.'];
+    return json_encode(['jobs'=>[],'opportunities'=>[$main+['primary'=>$ideaRef,'refs'=>[$ideaRef]],
         ['tool'=>'work.prepare_private','primary'=>$ideaRef,'refs'=>[$ideaRef],
             'objective'=>'Design a cover for the launch','rationale'=>'This is a separate visual alternative for the same preparation.'],
         ['tool'=>'work.prepare_private','primary'=>$ideaRef,'refs'=>[$ideaRef],
@@ -172,6 +176,7 @@ $event=$pdo->query("SELECT * FROM vp3_specialist_events_v1 WHERE kind='opportuni
 $post=$pdo->query('SELECT * FROM chat_messages WHERE id='.(int)$event['message_id'])->fetch(PDO::FETCH_ASSOC);
 canvas_pipeline_check($stats['posted']===1&&$post&&str_contains(vp3_specialist_event_history_v1($pdo,$owner,7,$chat,$post,
     json_decode($post['context_json'],true)),$idea['objective']),'The worker delivers one verified opportunity in the correct private Chat');
+if(defined('VP3_IMAGE_OPPORTUNITY_FIXTURE'))return;
 $ownerRow=vp3_owner_lookup_v6($pdo,vp3_role_scope_v3($owner,$binding),vp3_owner_event_id_v6($event));
 canvas_pipeline_check($ownerRow['report_id']===vp3_owner_opportunity_ref_v6($idea)
     &&(int)$ownerRow['message_id']===(int)$post['id'],'A posted opportunity carries the exact evidence revision');

@@ -122,6 +122,12 @@ jobs:
           node tests/phone-camera-e2e.mjs --receipts
           node tests/phone-chat-video-browser-v1.mjs
           node tests/phone-camera-e2e.mjs
+      - name: Check saved image suggestions and high-priority opportunities in private Chat
+        run: |
+          php tests/agent-image-visual-findings-v1.php
+          php tests/agent-image-opportunity-v1.php
+          node tests/chat-image-studio-api.mjs
+          node tests/initiative-followthrough-browser.mjs
   rehearsal:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -20,7 +20,13 @@ try{
         throw new RuntimeException('Your Agent session changed.',403);
     }
     $action=$input['action']??null;
-    $fields=match($action){'auto_state'=>[],'auto_set'=>['enabled'],'generate_concept'=>['message_id','revision','reply_ref'],'history'=>['before'],'brainstorm'=>['request_id','source_revision','brief'],default=>throw new InvalidArgumentException('Choose an image studio operation.')};
+    $fields=match($action){
+        'auto_state'=>[],'auto_set'=>['enabled'],'generate_concept'=>['message_id','revision','reply_ref'],
+        'generate_opportunity'=>['message_id','opportunity_revision'],'advance_concept'=>['message_id','generation_id'],
+        'history'=>['before'],'brainstorm'=>['request_id','source_revision','brief'],
+        default=>throw new InvalidArgumentException('Choose an image studio operation.')
+    };
+    $concept=in_array($action,['generate_concept','generate_opportunity','advance_concept'],true);
     if(array_diff(array_keys($input),['action','owner_key','agent_id','conversation_id','csrf_token',...$fields])
         ||!is_int($input['agent_id']??null)||$input['agent_id']<0||!is_int($input['conversation_id']??null)||$input['conversation_id']<1){
         throw new InvalidArgumentException('Choose the current Agent and saved Chat.');
@@ -28,15 +34,28 @@ try{
     $pdo=db();if(!$pdo)throw new RuntimeException('Image history is unavailable.',503);
     $scope=vp3_agent_activity_scope_v1($pdo,$user,$input['agent_id'],$input['conversation_id']);
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-    if(in_array($action,['auto_state','auto_set','generate_concept'],true)){
+    if($concept||in_array($action,['auto_state','auto_set'],true)){
         require_once dirname(__DIR__).'/includes/agent-image-concept-actions.php';
         $agent=$input['agent_id'];$chat=$input['conversation_id'];
         vp3_private_owner_chat_scope_v1($pdo,$user,$agent,$chat);
-        if($action==='generate_concept'){
-            if(!is_int($input['message_id']??null)||$input['message_id']<1||!is_int($input['revision']??null)||$input['revision']<1
-                ||!is_string($input['reply_ref']??null)||!preg_match('/^[a-f0-9]{64}$/D',$input['reply_ref']))throw new InvalidArgumentException();
-            $row=vp3_image_concept_queue($pdo,$user,$agent,$chat,['message'=>$input['message_id'],'revision'=>$input['revision'],'reply_ref'=>$input['reply_ref']]);
-            $state=['status'=>$row['status'],'message'=>$row['message']];
+        if($concept){
+            $message=$input['message_id']??null;
+            if(!is_int($message)||$message<1)throw new InvalidArgumentException();
+            if($action==='advance_concept'){
+                $id=$input['generation_id']??null;
+                if(!is_string($id)||!preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/D',$id))throw new InvalidArgumentException();
+                $row=vp3_image_concept_advance_v1($pdo,$user,$agent,$chat,$message,$id);
+            }else{
+                $token=$input[$action==='generate_concept'?'reply_ref':'opportunity_revision']??null;
+                if(!is_string($token)||!preg_match('/^[a-f0-9]{64}$/D',$token))throw new InvalidArgumentException();
+                $ref=['message'=>$message];
+                if($action==='generate_concept'){
+                    if(!is_int($input['revision']??null)||$input['revision']<1)throw new InvalidArgumentException();
+                    $ref+=['revision'=>$input['revision'],'reply_ref'=>$token];
+                }else $ref['opportunity']=$token;
+                $row=vp3_image_concept_queue($pdo,$user,$agent,$chat,$ref);
+            }
+            $state=['status'=>$row['status'],'message'=>$row['message'],'generation_id'=>$row['id']];
         }else{
             if($action==='auto_set'){
                 if(!is_bool($input['enabled']??null))throw new InvalidArgumentException();
@@ -66,5 +85,13 @@ try{
         405=>'Use POST for image studio requests.',409=>'The image context changed or a brainstorm is already running. Refresh the panel before continuing.',
         413=>'The image studio request is too large.',419=>'Refresh Chat to restore this session.',
         422=>'Choose a valid image studio request.',default=>'The image studio could not complete this request. Refresh its status before trying again.'};
-    echo json_encode(['ok'=>false,'error'=>$message],JSON_UNESCAPED_SLASHES);
+    $reason=null;
+    if(!empty($concept)){
+        [$reason,$message]=vp3_image_studio_concept_failure_v1($error,$status,$message);
+        if(class_exists('Vp3CloudProcessV1',false)){
+            Vp3CloudProcessV1::issue($status===409?'stale':'failed');
+            Vp3CloudProcessV1::faultLocation('image',$error);
+        }
+    }
+    echo json_encode(['ok'=>false,'error'=>$message]+($reason?['reason'=>$reason]:[]),JSON_UNESCAPED_SLASHES);
 }

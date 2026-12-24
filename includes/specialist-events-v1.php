@@ -265,8 +265,9 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit,bool $decisionsOnly=f
     return $stats;
 }
 
-function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $chat,array $post,array $context): string
+function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $chat,array $post,array $context,?array &$image=null): string
 {
+    $image=null;
     $hidden='Specialist update is no longer available.';
     $q=$db->prepare('SELECT * FROM vp3_specialist_events_v1 WHERE id=? AND message_id=? AND owner_id=? AND agent_id=? AND chat_id=?');
     $q->execute([$context['specialist_event_id']??0,$post['id'],$user['id'],$agent,$chat]);
@@ -279,6 +280,19 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
         if($row['kind']==='opportunity'){
             require_once __DIR__.'/agent-opportunity-board.php';
             $card=vp3_opportunity_event_card($db,$row,$user);
+            // Project actions from the live card, including for announcements
+            // saved before the image button existed. Never infer them from prose.
+            if($card && $row['state']==='posted' && $row['specialist']==='brainstorm'
+                && ($context['priority_opportunity']??false)===true && $card['can_prepare']
+                && $card['work']['tool']==='image.prepare'){
+                require_once __DIR__.'/agent-initiative-image-v1.php';
+                $objective=trim($card['objective']);
+                if(vp3_initiative_image_prompt_valid_v1($objective)){
+                    $image=['objective'=>$objective,'revision'=>hash('sha256',json_encode([
+                        $row['dedupe'],(int)$post['id'],$card['id'],$card['revision'],$objective,$card['rationale']
+                    ],JSON_THROW_ON_ERROR))];
+                }
+            }
             return $card?'High priority · '.$card['lead']."\n".$card['objective']."\n".$card['rationale']."\nTop of Mind → Opportunities":$hidden;
         }
         if($row['kind']==='report_decision')return vp3_attention_text_v8($db,$row,$user,time())??$hidden;
