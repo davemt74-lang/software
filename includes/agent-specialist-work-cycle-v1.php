@@ -58,9 +58,12 @@ function vp3_specialist_cycle_reduce_v1(array $previous,array $access,array $wor
         }
         $rows[$id]=$row;
     }
-    // Oldest eligible deadline first. Bounded retries go behind roles that have never had a turn.
-    usort($due,static fn($a,$b)=>[vp3_review_eligible_at_v2($rows[$a]),$rows[$a]['attempt_epoch'],$a]
-        <=>[vp3_review_eligible_at_v2($rows[$b]),$rows[$b]['attempt_epoch'],$b]);
+    // Eligibility above still respects live leases and retry deadlines. Once
+    // a lease expires, count the time already spent on that attempt so newer
+    // repeat checks cannot push its replacement out of the recovery batch.
+    $order=static fn($id)=>[max($rows[$id]['next_review_epoch'],$rows[$id]['retry_epoch']??0,
+        $rows[$id]['attempt_epoch']),$rows[$id]['attempt_epoch'],$id];
+    usort($due,static fn($a,$b)=>$order($a)<=>$order($b));
     return ['specialists'=>$rows,'due'=>$due,'next_review_epoch'=>vp3_review_next_v2($rows,$now)];
 }
 

@@ -18,6 +18,28 @@ $roster=vp3_specialist_cycle_reduce_v1([],$all,[],$clock-300);
 $due=vp3_specialist_cycle_reduce_v1($roster['specialists'],$all,[],$clock);
 $checked=static fn(array $s):int=>count(array_filter(array_column($s['specialists'],'checked_epoch')));
 isolation_check(count($due['due'])===28&&$checked($due)===0,'becoming due alone cannot verify any of the 28 roles');
+// A still-running reader is fenced. Once its lease expires it must not
+// fall behind 27 repeat inspections that became eligible in the meantime.
+$busy=$due['specialists'];
+$lateRole=$due['due'][0];
+foreach($busy as $role=>&$reading){
+    $reservation=vp3_review_claim_v2($reading,$clock);
+    if($role===$lateRole){$lateToken=$reservation;continue;}
+    $reading['workload']=['running'=>5];
+    $observation=vp3_review_result_v2($role,['coverage'=>[$role=>'ready'],'items'=>[]]);
+    isolation_check(vp3_review_finish_v2($reading,$reservation,$observation,$clock+1),"$role completed while another role stalled");
+}
+unset($reading);
+$until=$clock+VP3_REVIEW_LEASE_V2;
+$beforeExpiry=vp3_specialist_cycle_reduce_v1($busy,$all,[],$until-1);
+$afterExpiry=vp3_specialist_cycle_reduce_v1($busy,$all,[],$until);
+isolation_check(count($beforeExpiry['due'])===27&&!in_array($lateRole,$beforeExpiry['due'],true)
+    &&$afterExpiry['due'][0]===$lateRole,'the first recovery batch reclaims expired work ahead of repeat checks, never a live claim');
+$recovery=$afterExpiry['specialists'][$lateRole];
+$newToken=vp3_review_claim_v2($recovery,$until);
+$recheck=vp3_review_result_v2($lateRole,['coverage'=>[$lateRole=>'ready'],'items'=>[]]);
+isolation_check($newToken!==null&&!vp3_review_finish_v2($recovery,$lateToken,$recheck,$until+1)
+    &&vp3_review_finish_v2($recovery,$newToken,$recheck,$until+1),'only the replacement reader can complete the recovered inspection');
 $oldLimit=getenv('VP3_INITIATIVE_MAX_JOBS');
 foreach([['1',1],['3',3],['8',8],['bogus',3],['99',8]] as [$setting,$expected]){
     putenv('VP3_INITIATIVE_MAX_JOBS='.$setting);
