@@ -57,7 +57,13 @@ try{
       require $argv[1].'/includes/agent-brain-v122.php';
       require $argv[1].'/includes/agent-memory-scope-v410.php';
       $db=new PDO('sqlite:'.$argv[2]);
-      $db->exec("ALTER TABLE team_user_presence ADD COLUMN presence_mode TEXT DEFAULT 'online';
+      $db->exec("ALTER TABLE agent_chat_archive ADD COLUMN source_message_id INTEGER;
+        ALTER TABLE agent_chat_archive ADD COLUMN role TEXT;
+        ALTER TABLE agent_chat_archive ADD COLUMN input_mode TEXT;
+        ALTER TABLE agent_chat_archive ADD COLUMN message_text TEXT;
+        ALTER TABLE agent_chat_archive ADD COLUMN archived_at TEXT;
+        CREATE UNIQUE INDEX fixture_archive_source ON agent_chat_archive(user_id,source_message_id);
+        ALTER TABLE team_user_presence ADD COLUMN presence_mode TEXT DEFAULT 'online';
         ALTER TABLE team_user_presence ADD COLUMN social_chat_enabled INTEGER DEFAULT 1;
         ALTER TABLE team_user_presence ADD COLUMN sound_enabled INTEGER DEFAULT 1;
         ALTER TABLE team_user_presence ADD COLUMN agent_voice_enabled INTEGER DEFAULT 1;
@@ -71,10 +77,22 @@ try{
         VALUES (1,7,'owner-opt-in','Fixture policy',?,'initiative_policy',1,?,CURRENT_TIMESTAMP)")
         ->execute([$hash,json_encode($policy,JSON_THROW_ON_ERROR)]);
     `,root,join(temp,'data.sqlite')]);
-    // Real Send route and persistence. Only the disposable site substitutes
-    // its inference decisions and uses a SQLite equivalent of MySQL NOW().
-    // Use SQLite's clock in this disposable copy. Exercise the actual state
-    // reader and idle timestamp with the full presentation tables.
+    // A real policy enables the Brain archive during Chat bootstrap and Send.
+    // Translate its three MySQL upserts on the disposable copy, retaining
+    // the unique source and memory constraints and returning the written ID.
+    for(const [file,count] of [['agent-brain-v82.php',2],['agent-brain-v122.php',1]]){
+      const path=join(root,'includes',file),source=readFileSync(path,'utf8');
+      let converted=0;
+      const sql=source.replace(/'INSERT INTO (agent_chat_archive|agent_memory_items)\b[^']*?ON DUPLICATE KEY UPDATE[^']*'/g,query=>{
+        converted++;
+        return query.slice(0,-1).replaceAll('NOW()','CURRENT_TIMESTAMP')
+          .replace('ON DUPLICATE KEY UPDATE','ON CONFLICT DO UPDATE SET')
+          .replace('id=LAST_INSERT_ID(id),','').replaceAll('GREATEST(','MAX(')
+          .replace(/VALUES\(([a-z_]+)\)/g,'excluded.$1')+" RETURNING id'";
+      });
+      assert.equal(converted,count,file);
+      writeFileSync(path,sql.replaceAll('$pdo->lastInsertId()','$stmt->fetchColumn()'));
+    }
     // Check the same table and index names against the SQLite catalogue.
     edit('includes/agent-memory-scope-v410.php',
       "'SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? AND index_name=? LIMIT 1'",
