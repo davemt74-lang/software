@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  // A single video description is posted to each private viewer. Some browsers
+  // One bundled camera description is posted to each private viewer. Some browsers
   // deliver candidates before they appear in localDescription, or a task later
   // than the "complete" event. Subscribe before applying the local description.
   function gather(peer, signal, description) {
@@ -25,10 +25,14 @@
         if (settled) return;
         let sdp = peer.localDescription?.sdp || '';
         clean();
-        if (!/^a=candidate:/m.test(sdp) && candidates.size && (sdp.match(/^m=/gm)||[]).length===1 && /^m=video /m.test(sdp)) {
-          const lines = [...candidates].map(value=>'a='+value+'\r\n').join('');
-          const end = sdp.search(/^a=end-of-candidates/m);
-          sdp = end<0 ? sdp.trimEnd()+'\r\n'+lines : sdp.slice(0,end)+lines+sdp.slice(end);
+        // Candidate events below belong to the video section (index 0).
+        // Insert before the next m-line, never at the end of the audio section.
+        const sections=sdp.split(/(?=^m=)/m);
+        if (candidates.size && /^m=video /.test(sections[1]||'') && !/^a=candidate:/m.test(sections[1])) {
+          const lines=[...candidates].map(value=>'a='+value+'\r\n').join('');
+          const end=sections[1].search(/^a=end-of-candidates/m);
+          sections[1]=end<0 ? sections[1].trimEnd()+'\r\n'+lines : sections[1].slice(0,end)+lines+sections[1].slice(end);
+          sdp=sections.join('');
         }
         if (/^a=candidate:/m.test(sdp)) resolve(sdp);
         else reject(Object.assign(new Error('The camera connection could not find a network route.'),{code:'camera_route_unavailable'}));

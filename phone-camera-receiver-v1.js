@@ -24,7 +24,7 @@
     }
   }
 
-  function receive({video, sessionId, deviceId, request, display, onName, onEnd, initial}) {
+  function receive({video, soundBefore, sessionId, deviceId, request, display, onName, onEnd, initial}) {
     const lifetime=new AbortController();
     const ice=window.VP3PhoneCameraICE;
     const key=ice?.pageKey?.();
@@ -42,12 +42,59 @@
       if (label!==lastLabel) display(state,text);
       lastLabel=label;
     }
+    let wantsSound=true;
+    function soundLabel(peer) {
+      if (peer.sound) peer.sound.textContent=video.muted?'Unmute stream':'Mute stream';
+    }
+    function play(peer) {
+      if (peer!==current) return;
+      video.muted=!peer.audio||!wantsSound;
+      soundLabel(peer);
+      void video.play().catch(()=>{
+        // A delayed WebRTC answer may arrive after the user gesture has
+        // expired. Keep the moving picture and expose a one-tap sound control.
+        if (peer!==current || video.muted) return;
+        video.muted=true;
+        soundLabel(peer);
+        void video.play().catch(()=>{});
+      });
+    }
+    function attach(peer,tracks) {
+      const [picture,audio]=tracks;
+      peer.audio=audio;
+      if (audio && soundBefore) {
+        const button=peer.sound=document.createElement('button');
+        button.type='button';
+        button.addEventListener('click',()=>{
+          if (current!==peer) return;
+          wantsSound=video.muted;
+          play(peer);
+        });
+        soundBefore.before(button);
+      } else if (audio) video.controls=true;
+      // Attach both tracks together, independent of ontrack dispatch order.
+      // One player also means one mute control and no duplicate playback.
+      video.srcObject=new MediaStream(tracks);
+      play(peer);
+      if (video.requestVideoFrameCallback) {
+        const tick=(_,info)=>{
+          if (current!==peer) return;
+          frame(peer,info.presentedFrames);
+          peer.handle=video.requestVideoFrameCallback(tick);
+        };
+        peer.handle=video.requestVideoFrameCallback(tick);
+      }
+      picture.addEventListener('ended',()=>{if(current===peer)health();},{once:true});
+    }
     function detach() {
       const old=current;
       current=null;
       if (!old) return;
       if (old.handle!=null) video.cancelVideoFrameCallback?.(old.handle);
       old.pc.ontrack=old.pc.onconnectionstatechange=old.pc.oniceconnectionstatechange=null;
+      old.sound?.remove();
+      if (old.audio && !soundBefore) video.controls=false;
+      video.muted=true;
       old.pc.close();
       video.pause();
       video.srcObject=null;
@@ -111,26 +158,15 @@
       const pc=new RTCPeerConnection({iceServers:iceServers||[]});
       const peer=current={pc,attempts:0,id:camera.offer_id,quality:ice.monitor?.(pc)};
       show('connecting',accepted?'Restoring private video…':'Connecting to the phone…');
-      pc.ontrack=event=>{
-        if (peer!==current || event.track.kind!=='video') return;
-        video.srcObject=new MediaStream([event.track]);
-        void video.play().catch(()=>{});
-        if (video.requestVideoFrameCallback) {
-          const tick=(_,info)=>{
-            if (current!==peer) return;
-            frame(peer,info.presentedFrames);
-            peer.handle=video.requestVideoFrameCallback(tick);
-          };
-          peer.handle=video.requestVideoFrameCallback(tick);
-        }
-        event.track.addEventListener('ended',()=>{if(current===peer)health();},{once:true});
-      };
       pc.onconnectionstatechange=pc.oniceconnectionstatechange=health;
       await pc.setRemoteDescription({type:'offer',sdp:camera.offer_sdp});
       if (current!==peer) return;
-      const tracks=pc.getTransceivers();
-      if (tracks.length!==1 || tracks[0].receiver.track.kind!=='video') throw Error('Invalid camera stream.');
-      tracks[0].direction='recvonly';
+      const transceivers=pc.getTransceivers();
+      const tracks=transceivers.map(tx=>tx.receiver.track);
+      if (tracks[0]?.kind!=='video' || tracks.length>2 || (tracks[1] && tracks[1].kind!=='audio'))
+        throw Error('Invalid camera stream.');
+      for (const tx of transceivers) tx.direction='recvonly';
+      attach(peer,tracks);
       const description=await pc.createAnswer();
       if (current!==peer) return;
       if (!ice.describe) await pc.setLocalDescription(description);

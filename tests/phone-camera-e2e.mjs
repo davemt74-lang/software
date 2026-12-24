@@ -401,6 +401,7 @@ async function quickShareHistory(origin,desktop,owner) {
   assert.notEqual(simulated,original);
   writeFileSync(worker,simulated);
   const {phone,context,device}=await pair(origin,desktop,owner,'Pocket camera');
+  await context.grantPermissions(['camera','microphone'],{origin});
   await phone.locator('#phone-tab-chat').click();
   await phone.locator('#phone-apps-toggle').click();
   await phone.locator('#phone-app-camera').click();
@@ -440,6 +441,7 @@ async function quickShareHistory(origin,desktop,owner) {
   const schema=fileURLToPath(new URL('./fixtures/phone-camera-chat-shell.sql',import.meta.url));
   execFileSync(php,['-r',"(new PDO('sqlite:'.$argv[1]))->exec(file_get_contents($argv[2]));",path.join(temp,'data.sqlite'),schema]);
   const chat=await desktop.newPage();
+  await chat.addInitScript(cameraProbe);
   await chat.goto('/chat.php?agent='+(camera.agent_id||'system')+'&conversation_id='+camera.conversation_id);
   for(const text of [startText,observation,stopText]){
     const message=chat.locator('#chatThread .message.assistant').filter({hasText:text});
@@ -463,8 +465,58 @@ async function quickShareHistory(origin,desktop,owner) {
   assert.equal((await reports()).length,2);
   assert.equal(readFileSync(path.join(temp,'captures'),'utf8'),'11');
   assert.ok(await chat.locator('.vp3-footer-stream[data-state="live"]').isVisible());
-  await phone.locator('#phone-camera-stop').click();
   console.log('PASS a delayed report appears exactly once in the open Chat without closing the active stream viewer');
+  assert.equal(await phone.evaluate(()=>window.cameraReads.some(r=>r.options.audio)),false,'sharing starts without microphone access');
+  const player=chat.locator('.vp3-footer-stream video');
+  const sound=chat.locator('.vp3-footer-stream').getByRole('button',{name:/^(Mute|Unmute) stream$/});
+  const microphone=async enabled=>{
+    await phone.getByRole('button',{name:'Camera settings'}).click();
+    const settings=phone.locator('#phone-app-settings');
+    await settings.locator('#clip-mic').setChecked(enabled);
+    await settings.getByRole('button',{name:'Done'}).click();
+  };
+  const packets=()=>chat.evaluate(async()=>{
+    let received=0;
+    for(const peer of window.cameraPeers){
+      if(peer.connectionState!=='connected') continue;
+      for(const row of (await peer.getStats()).values()) {
+        if(row.type==='inbound-rtp'&&(row.kind||row.mediaType)==='audio') received+=row.packetsReceived||0;
+      }
+    }
+    return received;
+  });
+  await microphone(true);
+  await eventually('enabling microphone on the existing stream delivers inbound audio packets',async()=>(await packets())>3,30000);
+  await sound.waitFor();
+  if(await player.evaluate(video=>video.muted))await sound.click();
+  await eventually('live microphone and moving picture share the same player',()=>player.evaluate(video=>
+    !video.muted&&!video.paused&&video.videoWidth>0&&video.srcObject?.getAudioTracks().some(t=>t.readyState==='live'&&!t.muted)));
+  await sound.click();
+  assert.equal(await player.evaluate(video=>video.muted),true);
+  await sound.click();
+  assert.equal(await player.evaluate(video=>video.muted),false);
+  await phone.locator('#clip-record').click();
+  await phone.getByText('Recording with microphone audio.').waitFor();
+  await delay(1300);
+  await phone.locator('#clip-record').click();
+  await phone.locator('#clip-review[open]').waitFor();
+  const duringReview=await packets();
+  await eventually('live sound continues while reviewing the finished recording',async()=>(await packets())>duringReview+10);
+  await phone.keyboard.press('Escape');
+  await microphone(false);
+  await eventually('microphone hardware and all outgoing sound tracks released',()=>phone.evaluate(()=>
+    window.cameraReads.filter(r=>r.options.audio).length===1&&window.cameraReads.flatMap(r=>r.tracks)
+      .every(t=>t.kind!=='audio'||t.readyState==='ended')&&window.cameraPeers.filter(p=>p.connectionState==='connected')
+      .every(p=>p.getSenders().every(s=>s.track?.kind!=='audio'))));
+  assert.ok(await player.evaluate(v=>!v.paused&&v.srcObject.getVideoTracks()[0].readyState==='live'));
+  await microphone(true);
+  const resume=await packets();
+  await eventually('microphone resumes on the same viewer',async()=>(await packets())>resume+10);
+  assert.equal((await reports()).length,2);
+  await phone.locator('#phone-camera-stop').click();
+  await eventually('stop sharing releases camera and mic',()=>phone.evaluate(()=>
+    window.cameraReads.flatMap(r=>r.tracks).every(t=>t.readyState==='ended')));
+  console.log('PASS live Chat receives microphone packets, can mute, keeps sound through recording stop, and follows holder off/on/stop');
 }
 
 async function verifyPreviews(origin,desktop,owner,outsider){

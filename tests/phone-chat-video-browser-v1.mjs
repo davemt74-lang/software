@@ -37,6 +37,16 @@ try{
  const phone=await browser.newContext({viewport:{width:390,height:844},permissions:['camera','microphone']});
  await phone.addCookies([{name:'vp3_phone_device_v1',value:cookie.split('=')[1],domain:'127.0.0.1',path:'/api/phone-location-v1.php',httpOnly:true,sameSite:'Strict'}]);
  const page=await phone.newPage();
+ await page.addInitScript(()=>{
+   window.mics=[];
+   const get=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+   navigator.mediaDevices.getUserMedia=async options=>{
+     if(options.audio&&window.rejectMic)throw new DOMException('Permission denied','NotAllowedError');
+     const stream=await get(options);
+     window.mics.push(...stream.getAudioTracks());
+     return stream;
+   };
+ });
  page.setDefaultTimeout(12000);
  await page.goto(origin+'/phone-location.php');
  await page.locator('#phone-tab-chat').click();
@@ -93,6 +103,13 @@ try{
  await openSettings();
  check(await settings.locator('#phone-camera-editor').isVisible()&&!await settings.locator('#clip-mic').isChecked(),
    'camera settings include authorized Editor uploads and microphone defaults off');
+ await page.evaluate(()=>window.rejectMic=true);
+ await settings.locator('#clip-mic').click();
+ await page.waitForFunction(()=>!document.getElementById('clip-mic').checked);
+ check(await page.locator('#phone-camera-audio-status').textContent()==='Microphone permission denied. Video only.'&&
+   await page.evaluate(()=>document.getElementById('phone-camera-preview').srcObject.getVideoTracks()[0].readyState==='live'),
+   'a denied microphone returns to video with a clear explanation');
+ await page.evaluate(()=>window.rejectMic=false);
  await settings.locator('#clip-mic').check();
  await doneSettings();
  await page.locator('#clip-record').click();
@@ -129,11 +146,17 @@ try{
  await delay(1500);
  await page.locator('#clip-record').click();
  await page.locator('#clip-review[open]').waitFor();
- check(await page.evaluate(()=>document.getElementById('phone-camera-preview').srcObject.getAudioTracks().length===0&&document.getElementById('phone-camera-preview').srcObject.getVideoTracks()[0].readyState==='live'),'stopping a microphone recording preserves the video-only live stream');
+ check(await page.evaluate(()=>{
+   const video=document.getElementById('phone-camera-preview');
+   return video.muted&&video.srcObject.getAudioTracks().length===0&&video.srcObject.getVideoTracks()[0].readyState==='live'
+     &&window.mics.length===1&&window.mics[0].readyState==='live'&&window.mics[0].enabled;
+ }),'ending a recording keeps the shared mic live and the local monitor muted');
  const download=page.waitForEvent('download');
  await page.locator('#clip-save').click();check(/\.(mp4|webm)$/.test((await download).suggestedFilename()),'save to phone offers a video download');
  await page.keyboard.press('Escape');
  await page.locator('#phone-camera-stop').click();
+ check(await page.evaluate(()=>window.mics.every(track=>track.readyState==='ended')&&!document.getElementById('clip-mic').checked),
+   'ending the share releases microphone hardware and resets consent');
  await page.locator('#phone-camera-close').click();
  await page.locator('#clip-attach').click();
  await page.locator('#clip-send').click();

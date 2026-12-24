@@ -53,6 +53,20 @@ check_camera((int)$db->query('SELECT holder_seen FROM vp3_phone_camera_sessions_
 $holder('status',$session+['heartbeat'=>true]);
 check_camera((int)$db->query('SELECT holder_seen FROM vp3_phone_camera_sessions_v1')->fetchColumn()>$oldPulse,
     'the tab sending video can renew its exact active session');
+$withMic=$offer."m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendonly\r\n";
+$listen=str_replace('sendonly','recvonly',$withMic);
+$source=['source_key'=>str_repeat('c',32)];
+$audioSource=$source+['audio_enabled'=>true];
+reject_camera(fn()=>vp3_camera_exchange_update_v1([],'offer',$source+['sdp'=>$withMic]),422);
+reject_camera(fn()=>vp3_camera_exchange_update_v1([],'offer',$audioSource+['sdp'=>$offer]),422);
+reject_camera(fn()=>vp3_camera_exchange_update_v1([],'offer',$audioSource+['sdp'=>str_replace('a=sendonly','a=sendrecv',$withMic)]),422);
+reject_camera(fn()=>vp3_camera_exchange_update_v1([],'offer',$audioSource+['sdp'=>$withMic."m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendonly\r\n"]),422);
+$audioPair=vp3_camera_exchange_update_v1([],'offer',$audioSource+['sdp'=>$withMic]);
+$viewKey=['receiver_key'=>str_repeat('b',32),'offer_id'=>vp3_camera_exchange_v1($audioPair)['ref']];
+reject_camera(fn()=>vp3_camera_exchange_update_v1($audioPair,'answer',$viewKey+['sdp'=>$answer]),422);
+reject_camera(fn()=>vp3_camera_exchange_update_v1($audioPair,'answer',$viewKey+['sdp'=>$withMic]),422);
+$accepted=vp3_camera_exchange_update_v1($audioPair,'answer',$viewKey+['sdp'=>$listen]);
+check_camera($accepted['answer_sdp']===$listen,'opted-in microphone allows exactly one send-only video and audio pair with a matching receive-only answer');
 reject_camera(fn()=>$holder('offer',$session+['sdp'=>$offer."m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"]),422);
 reject_camera(fn()=>$holder('offer',$session+['sdp'=>$answer]),422);
 $holder('offer',$session+['sdp'=>$offer]);

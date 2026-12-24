@@ -9,6 +9,9 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   const app = card?.tagName === 'DIALOG' ? card : null;
   const recording = app && window.VP3PhoneRecording?.(request);
   const local = element('-local'), lens = element('-lens'), back = element('-close'), mode = element('-mode');
+  // Only the paired camera app has a holder-controlled microphone choice.
+  const mic = app && chatVideo && document.getElementById('clip-mic');
+  const audioStatus = mic && element('-audio-status');
   let captureFailed = false;
   let expanded = false, preview = null, opening = null, preparing = null, facing = 'environment';
   let deviceId = null, owner = '', current = null, run = null, notice = '';
@@ -57,9 +60,13 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       local.disabled = !ready() || !supported() || !!opening;
       mode.hidden = !expanded || video.hidden;
       mode.dataset.sharing = String(!!run?.granted);
-      mode.textContent = run?.granted ? 'Shared privately' : 'Local preview';
+      mode.textContent = run?.granted ? (run.mic ? 'Shared privately · Mic on' : 'Shared privately') : 'Local preview';
+      if (audioStatus) {
+        const message = run?.askingMic ? 'Waiting for microphone permission…' : (run?.micError || '');
+        if (audioStatus.textContent !== message) audioStatus.textContent = message;
+      }
     }
-    chatVideo?.sync(current,run?.granted ? run.stream : null);
+    chatVideo?.sync(current,run?.granted ? run.stream : null,run?.granted ? run.mic : null,!!run?.askingMic);
     recording?.sync(current,run?.granted ? run.stream : null);
     recording?.connectionLost?.(!!run?.interrupted);
     if (status.textContent !== message) status.textContent = message;
@@ -111,6 +118,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   function leave() {
     if (!app || !expanded) return;
     if (run) end('Camera sharing stopped.');
+    if (mic) mic.checked=false;
     stopPreview();
     expanded = false;
     notice = '';
@@ -145,6 +153,70 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       return null;
     } finally { if (opening === attempt) opening = null; render(); }
   }
+  // The local preview and Agent Eyes still use the original video-only
+  // stream. One microphone feeds the private peers and the local recorder.
+  function releaseMic(r) {
+    r.askingMic = null;
+    if (!r.mic) return;
+    r.mic.enabled = false;
+    r.mic.stop();
+    r.mic = null;
+    for (const peer of Object.values(r.peers)) {
+      if (peer.audioSender) void peer.audioSender.replaceTrack(null).catch(()=>{});
+    }
+  }
+  async function applyMic(r) {
+    if (!mic || run!==r) return;
+    r.micError = '';
+    if (!mic.checked) { releaseMic(r); render(); return; }
+    if (!stillCurrent(r) || r.mic || r.askingMic) return;
+    const pending = r.askingMic = {};
+    render();
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio:true,video:false});
+      if (!stillCurrent(r) || pending!==r.askingMic || !mic.checked) {
+        stream.getTracks().forEach(t=>t.stop());
+        return;
+      }
+      const [track] = stream.getAudioTracks();
+      if (stream.getTracks().length!==1 || track?.readyState!=='live') throw Error('No usable microphone');
+      r.mic = track;
+      track.addEventListener('ended',()=>{
+        if (run!==r || r.mic!==track) return;
+        mic.checked=false;
+        releaseMic(r);
+        r.micError='Microphone disconnected. Video only.';
+        render();
+      },{once:true});
+      // Re-enable an already negotiated microphone without reconnecting video.
+      for (const peer of Object.values(r.peers)) {
+        if (!peer.audioSender || peer.failed) continue;
+        void peer.audioSender.replaceTrack(track).catch(()=>{
+          if (run===r && r.mic===track && r.peers[peer.surface]===peer) {
+            peer.audioSender=null;
+            void poll();
+          }
+        });
+      }
+    } catch (error) {
+      stream?.getTracks().forEach(t=>t.stop());
+      if (run!==r || r.askingMic!==pending) return;
+      mic.checked=false;
+      r.mic=null;
+      r.micError=error.name==='NotAllowedError'?'Microphone permission denied. Video only.':'Microphone unavailable. Video only.';
+    } finally {
+      if (run===r && r.askingMic===pending) {
+        r.askingMic=null;
+        render();
+        if (r.granted) void poll();
+      }
+    }
+  }
+  if (mic) mic.addEventListener('change',()=>{
+    if (run?.stream || (run && !mic.checked)) void applyMic(run);
+  });
+
   function closeMedia() {
     chatVideo?.sync(null,null);
     try { recording?.end(); } catch { /* A recorder error must never leave the camera on. */ }
@@ -152,6 +224,8 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     const old = run;
     run = null;
     if (old) {
+      releaseMic(old);
+      if (mic) mic.checked=false;
       clearTimeout(old.connectTimer);
       clearTimeout(old.deadline);
       if (old.frameRequest != null) video.cancelVideoFrameCallback?.(old.frameRequest);
@@ -277,6 +351,10 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       const pc=peer.pc=new RTCPeerConnection({iceServers:servers||[]});
       const tx=pc.addTransceiver(r.stream.getVideoTracks()[0],{direction:'sendonly',streams:[r.stream]});
       if (tx?.sender) peer.quality=window.VP3PhoneCameraICE.monitor?.(pc,tx.sender);
+      if (r.mic?.readyState==='live') {
+        peer.audioSender=pc.addTransceiver(r.mic,{direction:'sendonly',streams:[r.stream]}).sender;
+        peer.audioOffered=true;
+      }
       function changed() {
         if (!active()) return;
         if (connected(pc)) {
@@ -296,7 +374,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       const sdp=await describe(pc,offer,peer.abort.signal);
       if (!active()) return;
       const action=surface==='editor'?'camera_offer':'camera_'+surface+'_offer';
-      const fields={session_id:r.id,sdp,...(id?{viewer_id:id}:{}),...(r.key?{source_key:r.key}:{}),
+      const fields={session_id:r.id,sdp,...(peer.audioOffered?{audio_enabled:true}:{}),...(id?{viewer_id:id}:{}),...(r.key?{source_key:r.key}:{}),
         ...(replace?{replace_offer:replace}:{})};
       let response;
       // A dropped acknowledgement may replay only the identical offer on this page.
@@ -342,7 +420,10 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       failedPeer(r,peer,Error('Preview timeout'));
       return;
     }
-    if ((peer.paused || lost || data.refresh_requested) && !peer.replacing) {
+    // A viewer already connected to a silent feed needs a fresh offer the
+    // first time audio is enabled. Keep its owner, viewer and page bindings.
+    const addAudio = r.mic && !peer.audioSender && peer.recoverable && data.answer_sdp;
+    if ((addAudio || peer.paused || lost || data.refresh_requested) && !peer.replacing) {
       if (!peer.recoverable || !data.answer_sdp) {
         if (peer.paused || lost) failedPeer(r,peer,Error('Connection lost'));
         return;
@@ -442,6 +523,8 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       const [track] = stream.getVideoTracks();
       if (!track || track.readyState !== 'live' || stream.getTracks().length !== 1) throw new Error('No usable camera');
       track.addEventListener('ended',() => { if (run === r) end('The camera disconnected. Sharing stopped.'); },{once:true});
+      if (mic?.checked) await applyMic(r);
+      if (!stillCurrent(r)) return;
       let grant;
       try { grant = await request('camera_start',{session_id:r.id}); }
       catch (error) {

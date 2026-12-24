@@ -6,6 +6,7 @@
     <span id="phone-camera-mode" hidden></span>
     <div class="camera-feedback">
       <p id="phone-camera-status" role="status" aria-live="polite"></p>
+      <p id="phone-camera-audio-status" role="status"></p>
       <p id="clip-camera-status" role="status"></p>
     </div>
   </div>

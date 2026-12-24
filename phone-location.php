@@ -409,7 +409,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
       <header><h2 id="phone-app-settings-title"></h2><button type="submit">Done</button></header>
       <div id="phone-settings-options"></div>
       <div id="phone-camera-options">
-        <label>Include microphone audio in recording<input id="clip-mic" type="checkbox"></label>
+        <label>Include microphone audio in live sharing and recordings<input id="clip-mic" type="checkbox"></label>
         <button type="button" id="phone-camera-editor" hidden>Open Editor uploads</button>
       </div>
       <p role="status" id="phone-settings-status"></p>

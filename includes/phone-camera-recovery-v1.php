@@ -56,8 +56,10 @@ function vp3_camera_exchange_update_v1(array $slot,string $action,array $input):
     $refresh=$peer['refresh'];
     $reject=static function():never { throw new RuntimeException('The private camera connection changed.',409); };
     if ($action==='offer') {
-        $sdp=vp3_phone_camera_sdp_v1($input['sdp']??null,'sendonly');
         $key=vp3_camera_page_key_v1($input,'source_key');
+        $audio=($input['audio_enabled']??false)===true;
+        if($audio&&$key==='-')$reject();
+        $sdp=vp3_phone_camera_sdp_v1($input['sdp']??null,'sendonly',$audio);
         if ($offer===null) {
             if (array_key_exists('replace_offer',$input)) $reject();
             $source=$key;
@@ -73,10 +75,13 @@ function vp3_camera_exchange_update_v1(array $slot,string $action,array $input):
         }
         $offer=$sdp;
     } elseif ($action==='answer') {
-        $sdp=vp3_phone_camera_sdp_v1($input['sdp']??null,'recvonly');
+        // The viewer cannot add a microphone or send media back to the phone.
+        $audio=$offer!==null&&preg_match('/^m=audio /m',$offer)===1;
+        $sdp=vp3_phone_camera_sdp_v1($input['sdp']??null,'recvonly',$audio);
         if ($offer===null || ($answer!==null && !hash_equals($answer,$sdp))) $reject();
         if ($version) {
             $key=vp3_camera_page_key_v1($input,'receiver_key');
+            if($audio&&$key==='-')$reject();
             if ($receiver!=='-' && !hash_equals($receiver,$key)) $reject();
             if ($key!=='-' || array_key_exists('offer_id',$input)) {
                 if (($input['offer_id']??null)!==$peer['ref'] || $key==='-') $reject();

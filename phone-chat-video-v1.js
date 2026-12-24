@@ -9,7 +9,7 @@ window.VP3PhoneChatVideo = function (scenes) {
   endpoint.searchParams.set('media_submit','1');
   const chunkSize = 512 * 1024;
   let device = null, online = false, source = null, session = null;
-  let capture = null, take = null, upload = null;
+  let capture = null, take = null, upload = null, microphone = null, micPending = false;
   const maxBytes = () => Math.min(32 * 1024 * 1024, device?.editor_access?.video_max_bytes ?? 32 * 1024 * 1024);
   const approved = () => device?.status === 'approved';
   const maySend = () => approved() && online && device.editor_access?.enabled && take && !take.sent
@@ -19,13 +19,12 @@ window.VP3PhoneChatVideo = function (scenes) {
   function render() {
     el('attach').disabled = !approved() || !!capture;
     el('controls').hidden = !(source || capture || take?.session);
-    el('mic').disabled = !!capture || !!take;
     const label = capture ? 'Stop recording' : take ? 'Review video' : 'Record';
     el('record').textContent = label;
     el('record').setAttribute('aria-label', capture || take ? label : 'Record this stream');
     el('record').dataset.state = capture ? 'recording' : take ? 'review' : 'ready';
     if (el('controls').hidden) el('camera-status').textContent = '';
-    el('record').disabled = !capture && !take && !(source && window.MediaRecorder && approved());
+    el('record').disabled = !capture && !take && (micPending || !(source && window.MediaRecorder && approved()));
     el('send').disabled = !maySend() || !!upload;
     el('caption').disabled = !!take?.attempt;
     el('discard').disabled = !!upload;
@@ -80,11 +79,10 @@ window.VP3PhoneChatVideo = function (scenes) {
     render();
     try {
       item.tracks.push(video.clone());
-      if (el('mic').checked) {
-        el('camera-status').textContent = 'Waiting for microphone permission…';
-        const mic = await navigator.mediaDevices.getUserMedia({audio:true,video:false});
-        if (capture !== item) { stopTracks(mic.getTracks()); return; }
-        item.tracks.push(...mic.getAudioTracks());
+      if (microphone?.readyState==='live' && el('mic').checked) {
+        // A recorder can stop its own clone without silencing a live viewer.
+        item.audio = microphone.clone();
+        item.tracks.push(item.audio);
       }
       const mimeType = ['video/mp4','video/webm;codecs=vp8,opus','video/webm'].find(type => MediaRecorder.isTypeSupported(type));
       if (!mimeType) throw Error('Recording is unavailable in this browser.');
@@ -110,7 +108,7 @@ window.VP3PhoneChatVideo = function (scenes) {
       };
       recorder.onerror = () => { item.failed = true; stopCapture(); };
       recorder.start(1000);
-      el('camera-status').textContent = el('mic').checked ? 'Recording with microphone audio.' : 'Recording video without audio.';
+      el('camera-status').textContent = item.audio ? 'Recording with microphone audio.' : 'Recording video without audio.';
     } catch (error) {
       stopTracks(item.tracks);
       if (capture !== item) return;
@@ -182,10 +180,20 @@ window.VP3PhoneChatVideo = function (scenes) {
   document.addEventListener('visibilitychange',() => { if (document.hidden) stopCapture(); });
   return {
     isActive:() => !!capture,
-    sync(current,stream) {
+    sync(current,stream,micTrack=null,waiting=false) {
       const next = stream && current?.session_id;
       scenes?.sync(next,stream);
       if (capture && (stream !== source || next !== session)) stopCapture();
+      if (capture && microphone!==micTrack) {
+        if (capture.audio) {
+          capture.audio.enabled=false;
+          capture.audio.stop();
+          capture.audio=null;
+        }
+        el('camera-status').textContent = micTrack ? 'Mic is live. Start a new recording to include audio.' : 'Recording video without audio.';
+      }
+      microphone = micTrack;
+      micPending = waiting;
       source = stream;
       session = next;
       render();
@@ -198,7 +206,10 @@ window.VP3PhoneChatVideo = function (scenes) {
         capture = null;
         if (old) stopTracks(old.tracks);
         clear();
-        el('mic').checked = false;
+        if(el('mic').checked) {
+          el('mic').checked = false;
+          el('mic').dispatchEvent(new Event('change'));
+        }
         el('camera-status').textContent = '';
       }
       device = next;
