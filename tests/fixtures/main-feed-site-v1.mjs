@@ -3,7 +3,7 @@ import path from 'node:path';
 import {preparePhoneSite} from './phone-site-v1.mjs';
 
 export function prepareMainFeedSite(repo,site,sessions,php,temp){
-  const [owner] = preparePhoneSite(repo, site, sessions, php);
+  const [owner,other] = preparePhoneSite(repo, site, sessions, php);
   execFileSync(php, ['-r', `
     $db=new PDO('sqlite:'.$argv[1]);
     $db->exec(file_get_contents($argv[2]));
@@ -29,5 +29,5 @@ export function prepareMainFeedSite(repo,site,sessions,php,temp){
     $db->prepare('UPDATE chat_messages SET context_json=? WHERE id=102')
       ->execute([json_encode(['phone_v1'=>['kind'=>'call','call_id'=>str_repeat('a',32),'operator_signal'=>['kind'=>'incoming']]])]);
   `, path.join(temp, 'data.sqlite'), path.join(repo, 'tests/fixtures/phone-camera-chat-shell.sql')]);
-  return owner;
+  return {...owner,other};
 }

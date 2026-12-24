@@ -37,6 +37,25 @@ try{
       CREATE TABLE IF NOT EXISTS cognitive_presentation_state_v510(test_id INTEGER);
       CREATE TABLE IF NOT EXISTS cognitive_return_digests_v510(test_id INTEGER)");
   `,join(temp,'data.sqlite')]);
+  const httpOnly=process.argv.includes('--phase2-http');
+  const phase2=httpOnly||process.argv.includes('--phase2');
+  if(phase2){
+    // Real Send route and persistence. Only the disposable site substitutes
+    // its inference decisions and uses a SQLite equivalent of MySQL NOW().
+    const runtime='includes/agent-chat-runtime-v2160.php';
+    edit('api/chat-v236.php',"$brainAllowed=personal_capability_has_v242(",
+      "$pdo->sqliteCreateFunction('NOW',static fn()=>gmdate('Y-m-d H:i:s')); $brainAllowed=personal_capability_has_v242(");
+    const route="$out=$model?$model($prompt):ai_generate_chat_response($prompt,[],[],$user,'main_ai',['surface'=>'tool_json','protocol'=>'vp3.capability-plan.v1']);";
+    edit('includes/agent-capability-chat-v1.php',route,
+      "if(session_status()===PHP_SESSION_ACTIVE||db()->inTransaction())throw new LogicException('Router under lock'); "+
+      "if(isset($_GET['stallRoute'])){"+gate('route')+"}"+
+      "$out=['ok'=>true,'answer'=>json_encode(['operation'=>'continue','ids'=>[]])];");
+    const plan="$runtimePlan=vp3_agent_runtime_plan_v420($pdo,$user,$activeAgentId,'chat',$serviceContext);";
+    edit(runtime,plan,plan+" $runtimePlan['try_homeserver']=false; $runtimePlan['route']='vp3_cloud'; $runtimePlan['cloud']['ready']=true;");
+    edit(runtime,'$result=knowledge_retrieval_v162_generate_answer($query,',
+      "if(session_status()===PHP_SESSION_ACTIVE||db()->inTransaction())throw new LogicException('Model under lock'); "+
+      "return ['answer'=>'Offline acknowledgment 817','context'=>[]]; $result=knowledge_retrieval_v162_generate_answer($query,");
+  }
   const sessionCases=[
     ['agent-activity-hub-v1','GET','',true],['agent-coordination-rules-v1','GET','',true],
     ['specialist-management-v1','GET','',true],['homeserver-status','GET','',true],
@@ -250,7 +269,59 @@ try{
   release('schema');assert.deepEqual(await (await check).json(),{complete:false});
   // Check loadEventEnd separately. Saved history can look ready for many
   // seconds while optional styles and scripts are stuck behind background work.
-  if(process.argv.includes('--phase7')){
+  if(phase2){
+    const {contention}=await import('./fixtures/specialist-performance-v8.mjs');
+    const alternate='second'+owner.session;
+    cpSync(join(sessions,'sess_'+owner.session),join(sessions,'sess_'+alternate));
+    const changed=await request(1,'api/agent-activity-v94.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+      body:JSON.stringify({action:'heartbeat',csrf_token:owner.csrf,context:{owner_user_id:2}})});
+    assert.equal(changed.status,409);assert.equal((await changed.json()).code,'activity_changed');
+    const voiceStall=request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+      body:JSON.stringify({action:'warm',agent:7,csrf_token:owner.csrf})});
+    await started('voice');
+    const began=performance.now();
+    try{
+      await contention({origin:urls[3].slice(0,-1),owner,alternate,request,headers,php,temp,httpOnly});
+      if(!httpOnly){
+        const {autonomousColdStarts}=await import('./fixtures/autonomous-cold-v7.mjs');
+        await autonomousColdStarts(urls[3].slice(0,-1),owner.session,read,diagnostics,began,true);
+      }else{
+        for(const at of [0,60000,125000]){
+          await wait(Math.max(0,Math.ceil(at-(performance.now()-began))));
+          for(const uri of ['upgrade.php',diagnostics]){
+            const t=performance.now();
+            const text=await (await read(uri)).text();
+            if(uri===diagnostics)assert.equal(JSON.parse(text).diagnostics.conversation_id,8);
+            else assert.match(text,/id="upgradeStatus"/);
+            const ms=Math.ceil(performance.now()-t);
+            console.log('PROBE8',uri===diagnostics?'DDD':'Upgrade',ms);
+            assert.ok(ms<2000);
+          }
+        }
+      }
+      console.log('VOICE8',Math.floor(performance.now()-began));
+    }finally{release('voice');}
+    assert.equal((await voiceStall).status,200);
+    rmSync(join(temp,'voice.started'));rmSync(join(temp,'voice.release'));
+    const alternateBinding=execFileSync(php,['-d','session.save_path='+sessions,'-r',`
+      require $argv[1].'/includes/functions.php';
+      require $argv[1].'/includes/auth.php';
+      require $argv[1].'/includes/agent-catch-up-v1.php';
+      session_id($argv[2]);session_start();
+      echo vp3_catch_up_page_binding_v1(['id'=>1]);session_write_close();
+    `,root,alternate],{encoding:'utf8'});
+    const oldHeaders={...headers,Cookie:'PHPSESSID='+alternate,'X-VP3-Working-Attention':alternateBinding,'Content-Type':'application/json'};
+    const stale=request(0,'api/chat-v236.php?agent=7&stallRoute=1',{method:'POST',headers:oldHeaders,
+      body:JSON.stringify({action:'send',message:'Synthetic stale route 818',conversation_id:8,csrf_token:owner.csrf})});
+    await started('route');
+    try{
+      const switched=await request(1,'change-binding.php',{headers:oldHeaders,signal:AbortSignal.timeout(2000)});
+      assert.equal(switched.status,200);
+    }finally{release('route');}
+    assert.equal((await stale).status,403);
+    console.log('PASS stale routing result rejected after a concurrent session change');
+  }
+  if(!phase2&&process.argv.includes('--phase7')){
     const {autonomousColdStarts}=await import('./fixtures/autonomous-cold-v7.mjs');
     await autonomousColdStarts(urls[3].slice(0,-1),owner.session,read,diagnostics,stallStart);
   }else if(process.env.VP3_REPLAY_BROWSER){

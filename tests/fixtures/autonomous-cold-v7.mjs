@@ -12,7 +12,7 @@ export function checkColdTimings(timings,pages) {
   assert.ok(pages.every(ms=>ms>=0&&ms<limits.page_ms),'Upgrade and DDD must be under '+limits.page_ms+' ms');
 }
 
-export async function autonomousColdStarts(origin, session, read, diagnostics, stallStart) {
+export async function autonomousColdStarts(origin, session, read, diagnostics, stallStart, phase2=false) {
   const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
   const timings=[],pages=[];
   const check=async uri=>{
@@ -35,15 +35,15 @@ export async function autonomousColdStarts(origin, session, read, diagnostics, s
           const page=await ctx.newPage();
           await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
           await page.goto(origin+'/chat.php',{waitUntil:'commit',timeout:10000});
-          await page.waitForFunction(()=>{
+          await page.waitForFunction(phase2=>{
             const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87;
-            const row=document.querySelector('[data-chat-message-id="103"]'),box=document.querySelector('#chatInput');
+            const row=phase2?[...document.querySelectorAll('[data-chat-message-id]')].find(el=>el.textContent.includes('Offline acknowledgment 817')):document.querySelector('[data-chat-message-id="103"]'),box=document.querySelector('#chatInput');
             const visible=el=>{const r=el?.getBoundingClientRect();return r?.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight;};
             const ready=chat?.conversationId?.()===8 && chat.isReady() && !chat.isRestoring() &&
-              visible(row)&&row.textContent.includes('Connected message')&&visible(box)&&!box.disabled&&!box.readOnly;
+              visible(row)&&row.textContent.includes(phase2?'Offline acknowledgment 817':'Connected message')&&visible(box)&&!box.disabled&&!box.readOnly;
             if(ready)performance.mark('vp3-test-visible');
             return ready;
-          },null,{timeout:6500});
+          },phase2,{timeout:6500});
           await page.locator('#chatInput').fill('Private test draft',{timeout:3000});
           // Require Playwright actionability including hit testing. Do not create messages.
           await page.locator('#sendChatButton').click({trial:true,timeout:3000});
@@ -73,4 +73,5 @@ export async function autonomousColdStarts(origin, session, read, diagnostics, s
   await check('upgrade.php');await check(diagnostics);
   console.log('STALL7',Math.floor(performance.now()-stallStart));
   checkColdTimings(timings,pages);
+  if(phase2)assert.ok(Math.max(...timings)<2000,'Send must be actionable in under 2s on each cold start');
 }

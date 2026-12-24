@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {execFileSync} from 'node:child_process';
+import {join} from 'node:path';
+
+export async function contention({origin,owner,alternate,request,headers,php,temp,httpOnly}){
+  const contexts=[['same',owner.session],['alternate',alternate],['other',owner.other.session]];
+  await Promise.all(contexts.map(async ([label,id],i)=>{
+    const t=performance.now();
+    const response=await request(i+1,'chat.php',{headers:{Cookie:'PHPSESSID='+id,Accept:'text/html'}});
+    assert.equal(response.status,200,label);
+    assert.match(await response.text(),/id="chatThread"/);
+    const ms=Math.ceil(performance.now()-t);
+    console.log('ACCOUNT8',label,ms,response.headers.get('server-timing')?.replace(/vp3_trace;desc="[^"]+"/,'trace'));
+    assert.ok(ms<2000);
+  }));
+  const marker='Synthetic private draft 817';
+  const post=async(action,extra={})=>{
+    const t=performance.now();
+    const response=await request(1,'api/chat-v236.php?agent=7',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+      body:JSON.stringify({action,conversation_id:8,csrf_token:owner.csrf,...extra})});
+    const payload=await response.json();
+    assert.equal(response.status,200,JSON.stringify(payload).slice(0,330));
+    assert.equal(payload.ok,true);
+    console.log('API8',action,Math.ceil(performance.now()-t));
+    return payload;
+  };
+  if(httpOnly){
+    const initial=await post('load');
+    assert.ok(initial.messages.some(m=>m.id==103));
+    await post('send',{message:marker,input_mode:'text'});
+    const replay=await post('load');
+    for(const message of [marker,'Offline acknowledgment 817'])assert.equal(replay.messages.filter(m=>m.message===message).length,1);
+    console.log('PASS one submission and one saved response after HTTP reload');
+    return;
+  }
+  const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
+  try{
+    const ctx=await browser.newContext({serviceWorkers:'block'});
+    await ctx.addCookies([{name:'PHPSESSID',value:owner.session,url:origin,httpOnly:true,sameSite:'Lax'}]);
+    const page=await ctx.newPage();
+    await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+    await page.goto(origin+'/chat.php',{waitUntil:'domcontentloaded'});
+    await page.locator('[data-chat-message-id="103"]').waitFor({timeout:5000});
+    await page.locator('#chatInput').fill(marker);
+    const sent=page.waitForResponse(r=>r.request().postData()?.includes(marker),{timeout:8000});
+    await page.locator('#sendChatButton').click({timeout:3000});
+    const response=await sent;
+    console.log('SUBMIT8',new URL(response.url()).pathname,response.status());
+    assert.equal(response.status(),200);
+    const row=text=>page.locator('[data-chat-message-id]').filter({hasText:text});
+    await row('Offline acknowledgment 817').first().waitFor({timeout:6000});
+    await page.reload({waitUntil:'domcontentloaded'});
+    for(const message of [marker,'Offline acknowledgment 817']){
+      const saved=row(message);
+      await saved.first().waitFor({timeout:5000});
+      assert.equal(await saved.count(),1);
+    }
+    const counts=execFileSync(php,['-r',`
+      $db=new PDO('sqlite:'.$argv[1]);
+      $q=$db->prepare("SELECT COUNT(*) FROM chat_messages WHERE conversation_id=8 AND role=? AND message=?");
+      $q->execute(['user',$argv[2]]);echo $q->fetchColumn();
+      $q->execute(['assistant',$argv[3]]);echo $q->fetchColumn();
+    `,join(temp,'data.sqlite'),marker,'Offline acknowledgment 817'],{encoding:'utf8'});
+    assert.equal(counts,'11');
+    console.log('PASS one submission and one saved response after reload');
+  }finally{await browser.close();}
+}
