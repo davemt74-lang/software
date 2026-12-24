@@ -75,6 +75,10 @@ try{
     // its inference decisions and uses a SQLite equivalent of MySQL NOW().
     // Use SQLite's clock in this disposable copy. Exercise the actual state
     // reader and idle timestamp with the full presentation tables.
+    // Check the same table and index names against the SQLite catalogue.
+    edit('includes/agent-memory-scope-v410.php',
+      "'SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? AND index_name=? LIMIT 1'",
+      `"SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name=? AND name=? LIMIT 1"`);
     const presentation='api/cognitive-presentation-v510.php';
     edit(presentation,'$pdo=db();',"$pdo=db(); if($pdo)$pdo->sqliteCreateFunction('UTC_TIMESTAMP',static fn()=>gmdate('Y-m-d H:i:s'));");
     edit('includes/cognitive-presentation-v510.php','DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE)',"datetime('now','-5 minutes')");
