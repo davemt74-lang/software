@@ -41,6 +41,11 @@ const errors=[], reads=[], mutations=[];
 let names=['tasks','research','education'], phase='Prepare morning briefing', expiry=47000, percent=75;
 let fault=0, wrong=false, failAsset=false;
 let adjustSnapshot = value => value;
+// Keep the prior deadline and next planned read distinct across live dashboard refreshes.
+const checkedAt=Date.now()-3000;
+const taskCheck={coverage:'ready',attempt:new Date(checkedAt).toISOString(),checked:new Date(checkedAt).toISOString(),
+  attempt_due:new Date(checkedAt-10000).toISOString(),due:new Date(checkedAt+300000).toISOString(),
+  eligible_delay_seconds:10,attempt_gap_seconds:310};
 function snapshot() {
   const now=Date.now();
   const iso=offset=>new Date(now+offset).toISOString();
@@ -60,10 +65,10 @@ function snapshot() {
       latest_assessment_run:{status:'completed',at:iso(-6000)},last_assessment:{at:iso(-6000),outcome:'idle',run_id:8}},
     engagement:{gate:'ready',owner_review:{state:'ready',quiet:true,
       roles:{tasks:{state:'quiet',checked:1766000000},research:{state:'retrying',attempt:1766000050}},
-      items:[{id:'fbe876a5140c',role:'tasks',priority:'high',route:'posted',response:'accepted',outcome:'unknown',
-        execution:'executed',verified:true,channels:{main_push:['opened','failed'],phone_push:['accepted'],voice:'suppressed'},
+      items:[{id:'fbe876a5140c',role:'tasks',priority:'high',route:'posted',stage:'accepted',response:'accepted',outcome:'unknown',
+        execution:'executed',verified:true,channels:{main_push:['opened','failed'],phone_push:['accepted'],bell:'unread',voice:'suppressed',voice_reason:'agent_voice_off'},
         objective:'SECRET_PRIVATE_BENEFIT',token:'SECRET_DO_NOT_SEND'}]},role_reviews:{overdue:2,oldest_wait_seconds:327,awaiting_ob1:1,invalid:1,
-      roles:{gmail:{coverage:'limited',attempt:iso(-3000),checked:iso(-530000),due:iso(-230000),retry:iso(27000),
+      roles:{tasks:taskCheck,gmail:{coverage:'limited',attempt:iso(-3000),attempt_due:iso(-230000),checked:iso(-530000),due:iso(-230000),retry:iso(27000),
         awaiting_ob1:true,pending:true,lease:'SECRET_NOT_FOR_CLIPBOARD'},research:{coverage:'invalid'},
         brainstorm:{coverage:'limited',brief:{state:'queued',queued_seconds:27,oldest_dated_source_seconds:940,
           replacement_count:1,source:'SECRET_PRIVATE_BRIEF'}}}},specialist_scan:{at:iso(-22000),specialists:Object.fromEntries(Object.keys(labels).map(id=>[id,{coverage:'ready'}]))},
@@ -505,9 +510,15 @@ try {
     assert.doesNotMatch(copied,/The host is checking less often/);
     assert.match(copied,/Last two completed short passes: 300 seconds apart · recent/);
     check(/Initiative Debug/.test(copied) && copied.includes('Specialists in this build') && !/SECRET_/.test(copied),'safe clipboard report');
-    assert.ok(copied.includes('327s oldest wait')&&copied.includes('Coverage Partial')&&copied.includes('Original deadline')
+    const [prior,next]=await page.evaluate(values=>values.map(value=>
+      new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'long'})),[taskCheck.attempt_due,taskCheck.due]);
+    assert.notEqual(prior,next);
+    const timingRow=copied.split('\n').find(line=>line.includes('Deadline for that attempt '+prior));
+    assert.ok(timingRow?.includes('Next inspection due '+next)&&timingRow.includes('Wait after becoming eligible 10s')
+      &&timingRow.includes('Time between attempts 310s'),'report preserves both deadlines and both durations on the same review');
+    assert.ok(copied.includes('327s oldest wait')&&copied.includes('Coverage Partial')
       &&copied.includes('Waiting for OB1')&&copied.includes('Record unavailable'),'role review timing and incomplete evidence survive copy');
-    assert.match(copied,/fbe876a5140c · tasks · high · posted · accepted · unknown · Preparation executed · Result verified · Voice suppressed · Main push opened, failed · Phone accepted/);
+    assert.match(copied,/fbe876a5140c · tasks · high · posted · accepted · accepted · unknown · Preparation executed · Result verified · Bell unread · Voice suppressed \(agent voice off\) · Main push opened, failed · Phone accepted/);
     assert.ok(copied.includes('Checked · Quiet')&&copied.includes('Review retry scheduled')&&!copied.includes('SECRET_PRIVATE_BENEFIT'));
     assert.ok(copied.includes('Time in queue 27s')&&copied.includes('Oldest dated source 940s')
       &&copied.includes('Replacements 1'),'the copied report distinguishes a new job from its older evidence');
