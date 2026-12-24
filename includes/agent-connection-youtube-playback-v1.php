@@ -191,6 +191,8 @@ function vp3_youtube_history_record_v1(PDO $pdo, int $owner, int $messageId, str
         if ($existing) return (int)$existing['message_id'] === $messageId && $existing['video_id'] === $id;
         $pdo->prepare('INSERT INTO vp3_youtube_playback_v1 (owner_user_id,play_id,message_id,video_id,played_at) VALUES (?,?,?,?,?)')
             ->execute([$owner, $playId, $messageId, $id, time()]);
+        require_once __DIR__.'/owner-alert-events-v3.php';
+        vp3_owner_alert_event_v3($pdo,$owner,'youtube_play',$playId);
         return true;
     });
 }
@@ -422,6 +424,8 @@ function vp3_youtube_playlist_play_v1(PDO $pdo, int $owner, string $playlist, st
         if ($action === 'record' && !$prior) {
             $pdo->prepare('INSERT INTO vp3_youtube_playlist_plays_v1 (owner_user_id,play_id,playlist_id,video_id,played_at)
                 VALUES (?,?,?,?,?)')->execute([$owner,$playId,$playlist,$id,$now]);
+            require_once __DIR__.'/owner-alert-events-v3.php';
+            vp3_owner_alert_event_v3($pdo,$owner,'playlist_play',$playId);
             return true;
         }
         if (!$prior || $prior['playlist_id'] !== $playlist || $prior['video_id'] !== $id

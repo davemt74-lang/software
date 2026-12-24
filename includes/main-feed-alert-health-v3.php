@@ -1,0 +1,50 @@
+<?php
+declare(strict_types=1);
+
+/** Show the signed-in owner which route is missing without exposing endpoints or grants. */
+function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $password,string $key,?string $installation,int $now):array
+{
+    $state=['phones'=>0,'registered'=>0,'authorized'=>0,'wrong_agent'=>0,'off'=>0,'renew'=>0,'deferred'=>0,'available'=>false];
+    $args=[$owner,$feed['agent_id'],$feed['conversation_id'],$password,$key];
+    $q=$db->prepare("SELECT COUNT(*) FROM vp3_main_push_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
+        AND owner_hash=? AND key_id=? AND last_result<>'expired'");
+    $q->execute($args);
+    $state['browsers']=(int)$q->fetchColumn();
+    $agent=vp3_phone_agent_workspace_agent_v1($db,$owner,$feed['agent_id']);
+    $state['agent']=vp3_phone_push_caption_v1($agent['name'],40)?:'Your agent';
+    if($installation&&schema_metadata_table_exists($db,'vp3_main_receipts_v2')){
+        $q=$db->prepare("SELECT category,outcome,attempt_epoch FROM vp3_main_receipts_v2
+            WHERE installation=? AND category<>'test' AND attempt_epoch>=? ORDER BY attempt_epoch DESC,event_ref DESC LIMIT 1");
+        $q->execute([$installation,$now-86400]);
+        if($event=$q->fetch(PDO::FETCH_ASSOC)){
+            $state['last']=['kind'=>$event['category'],'outcome'=>$event['outcome'],'age'=>max(0,$now-(int)$event['attempt_epoch'])];
+        }
+    }
+    foreach(['vp3_phone_devices_v1','vp3_phone_agent_enrollments_v1','vp3_phone_push_subscriptions_v1','vp3_phone_notification_preferences_v1'] as $table)
+        if(!schema_metadata_table_exists($db,$table))return $state;
+    $routes=schema_metadata_table_exists($db,'vp3_phone_alert_routes_v1');
+    $route=$routes?"COALESCE(a.route,'now')":"'now'";
+    $join=$routes?"LEFT JOIN vp3_phone_alert_routes_v1 a ON a.owner_user_id=d.owner_user_id AND a.device_id=d.id
+        AND a.credential_hash=d.token_hash AND a.category='activity'":'';
+    $q=$db->prepare("SELECT $route AS route,g.enabled,g.notifications_enabled,g.notifications_since_epoch,g.selected_agent_id,g.owner_fingerprint,
+        g.credential_hash,d.token_hash,COALESCE(p.enabled,1) AS permitted,s.state,s.key_id,s.expires_epoch
+        FROM vp3_phone_devices_v1 d
+        LEFT JOIN vp3_phone_agent_enrollments_v1 g ON g.owner_user_id=d.owner_user_id AND g.device_id=d.id
+        LEFT JOIN vp3_phone_push_subscriptions_v1 s ON s.owner_user_id=d.owner_user_id AND s.device_id=d.id AND s.credential_hash=d.token_hash
+        LEFT JOIN vp3_phone_notification_preferences_v1 p ON p.owner_user_id=d.owner_user_id AND p.device_id=d.id
+        $join WHERE d.owner_user_id=? AND d.device_status='approved' AND d.expires_at>?");
+    $q->execute([$owner,$now]);
+    $state['available']=true;
+    foreach($q as $d){
+        ++$state['phones'];
+        $registered=$d['state']==='registered'&&$key!==''&&$d['key_id']===$key&&($d['expires_epoch']===null||(int)$d['expires_epoch']>$now);
+        if($registered)++$state['registered'];
+        if(!$d['enabled'])continue;
+        if(!hash_equals($password,(string)$d['owner_fingerprint'])||$d['credential_hash']!==$d['token_hash']){++$state['renew'];continue;}
+        if((int)$d['selected_agent_id']!==$feed['agent_id']){++$state['wrong_agent'];continue;}
+        if(!$d['permitted']||!$d['notifications_enabled']||!(int)$d['notifications_since_epoch']){++$state['off'];continue;}
+        if($d['route']!=='now'){++$state['deferred'];continue;}
+        if($registered)++$state['authorized'];
+    }
+    return $state;
+}

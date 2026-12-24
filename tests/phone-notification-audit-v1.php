@@ -95,6 +95,9 @@ try{
     ppd_check($subscribed['subscribed']&&empty($ownerRow['allow_preview']),'owner Main Feed enrollment is independent of Phone enrollment');
     // Owner response/stream notices use the actual notifications writer and remain one Chat path.
     $receiver=ppd_make($pdo,1,'Owner receiving PWA');ppd_subscribe($pdo,$receiver,$now,$key);$rd=ppd_row($pdo,$receiver);$grant=bin2hex(random_bytes(16));
+    $beforeGrant=$ownerControl($browserId+['action'=>'status'])['routes'];
+    ppd_check($beforeGrant['authorized']===0&&$beforeGrant['registered']>0,
+        'a paired Chat subscription alone cannot receive private agent activity');
     vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_agent_enrollments_v1(owner_user_id,device_id,grant_id,credential_hash,owner_fingerprint,enabled,revision,selected_agent_id,conversation_id,notifications_enabled,notifications_since_epoch,created_epoch,updated_epoch) VALUES(?,?,?,?,?,1,1,0,8,1,?,?,?)',[1,$rd['id'],$grant,$rd['token_hash'],hash('sha256','1:'),$now,$now,$now]);
     // Another recipient's earlier Inbox approval can become stale without any change to the sender.
     $oldReceiver=ppd_make($pdo,1,'Old receiving phone');ppd_subscribe($pdo,$oldReceiver,$now,$key);$stale=ppd_row($pdo,$oldReceiver);
@@ -106,6 +109,9 @@ try{
     require_once dirname(__DIR__).'/includes/main-feed-push-worker-v1.php';
     ppd_check(vp3_phone_push_inbox_sender_v1($pdo,$rd,'Unrelated default')===vp3_phone_agent_workspace_agent_v1($pdo,1,0)['name'],
         'system agent alerts use the selected agent name even when the account default differs');
+    $health=$ownerControl($browserId+['action'=>'status'])['routes'];
+    ppd_check($health['authorized']===1&&$health['renew']===1&&!str_contains(json_encode($health),$grant),
+        'route health separates a valid owner grant from a stale phone without exporting identifiers');
     $marker=$pdo->query('SELECT * FROM chat_messages WHERE conversation_id=8 ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
     $caption=static fn(array $m)=>vp3_main_push_caption_v1($pdo,['id'=>1],['agent_id'=>0,'conversation_id'=>8],$m,$now);
     ppd_check($caption($marker)==='Your paired phone sent a message.'&&$caption(array_replace($marker,['id'=>998877]))===null,
@@ -155,6 +161,7 @@ try{
     $pending=['id'=>$session['session_id'],'device_id'=>$id,'device_name'=>'Camera','state'=>'stopped','started_at'=>$now,'announced_start'=>0,'announced_stop'=>0];
     $events=vp3_phone_camera_receipts_due_v1($pending);
     ppd_check(array_column($events,'event')===['started','stopped']&&!$events[0]['live'],'short streams awaiting recovery retain both transitions without a stale preview');
+    require __DIR__.'/fixtures/owner-alerts-v3.php';
     // Information responses use their committed version, preserving the original Chat projection.
     $profile=bin2hex(random_bytes(16));$exchange=bin2hex(random_bytes(16));
     vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_communication_profiles_v1(owner_user_id,device_id,profile_id,revision,owner_requests,holder_requests,updated_epoch) VALUES(?,?,?,1,1,1,?)',[1,$id,$profile,$now]);

@@ -25,6 +25,9 @@ try{
         vp3_phone_push_need_v1($user!==null&&vp3_participant_scope_v1()===null
             &&is_int($input['owner']??null)&&$input['owner']===(int)$user['id'],403);
         vp3_phone_push_need_v1(is_string($input['csrf']??null)&&hash_equals(csrf_token(),$input['csrf']),419);
+        // Keep the authenticated session snapshot for the owner fingerprint check.
+        // Release the PHP lock before waiting on the delivery database or the worker.
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         unset($input['csrf'],$input['owner']);
         vp3_phone_http_send_v1(vp3_main_push_control_v1($pdo,$user,$input,time()));
     }

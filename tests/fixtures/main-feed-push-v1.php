@@ -231,6 +231,29 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         $snapshot=vp3_delivery_status_v1($db,$scope,$stamp+120);
         ppd_check($snapshot['main_day']['rejected']===1&&$snapshot['main_day']['unconfirmed']>0
             &&$snapshot['main_day']['prompt']>=1,'five-second metrics separate rejection and missing receipts');
+        $db->exec("INSERT INTO chat_conversations(id,user_id) VALUES(12,1)");
+        $fresh=static function(int $cid)use($db,$post):int{
+            $post($cid);$mid=(int)$db->lastInsertId();
+            vp3_owner_alert_event_v3($db,1,'agent_post',(string)$mid);
+            vp3_owner_alert_event_v3($db,1,'agent_post',(string)$mid);
+            return $mid;
+        };
+        $db->beginTransaction();$fresh(11);$db->rollBack();
+        ppd_check(!(int)$db->query('SELECT COUNT(*) FROM vp3_main_pending_v2')->fetchColumn(),'a rolled-back agent post leaves no push');
+        $begin=$eventWrites;
+        $a=$fresh(11);$b=$fresh(12);$fresh(21);
+        $db->exec("UPDATE chat_messages SET created_at='2000-01-01 00:00:00' WHERE id=$a");
+        vp3_cloud_alert_drain_v2($db,$fast);
+        $verify=$db->query("SELECT message_id FROM vp3_main_receipts_v2 WHERE category='agent_post' ORDER BY message_id")->fetchAll(PDO::FETCH_COLUMN);
+        ppd_check($eventWrites===$begin+2&&array_map('intval',$verify)===[$a,$b],
+            'one send per private post, including another saved Chat, despite host clock skew and duplicate producers');
+        $fresh(11);vp3_cloud_alert_drain_v2($db,$fast);
+        ppd_check($eventWrites===$begin+3&&vp3_main_push_tick_v1($db,time(),$fast)==='idle','normal feed cursor and immediate wake never double-send');
+        $post(11);$early=(int)$db->lastInsertId();
+        vp3_cloud_alert_drain_v2($db,$fast);
+        vp3_owner_alert_event_v3($db,1,'agent_post',(string)$early);
+        vp3_cloud_alert_drain_v2($db,$fast);
+        ppd_check($eventWrites===$begin+4,'a late producer cannot resend a post already sent by the Main Feed cursor');
         $post(11);
         $control('disable',$identity);
         ppd_check(vp3_main_push_tick_v1($db,$now,$send)==='idle'&&count($writes)===3,'Off cancels pending Main Feed notifications');

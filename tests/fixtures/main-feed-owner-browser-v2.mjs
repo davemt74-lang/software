@@ -8,6 +8,7 @@ export async function testMainPanel(browser){
   const style=await readFile(new URL('../../chat-notifications-drawer-v240.css',import.meta.url),'utf8');
   const page=await browser.newPage({viewport:{width:360,height:640}});
   const actions=[],errors=[];
+  let failures=0;
   const id='1'.repeat(32);
   const state={ok:true,expanded:true,preview:false,subscribed:false,result:null,installation:null,
     state:'ready',application_server_key:'A'.repeat(87),key_id:'test'};
@@ -22,6 +23,7 @@ export async function testMainPanel(browser){
     if(!request.url().endsWith('/api/main-feed-push-v1.php'))return route.abort();
     const input=request.postDataJSON();
     actions.push(input.action);
+    if(failures>0&&input.action==='status'){failures--;return route.fulfill({status:503,body:'Unavailable'});}
     assert.equal(input.owner,7);assert.equal(input.csrf,'fixture');
     if(input.action==='enable')Object.assign(state,{subscribed:true,installation:id});
     if(input.action==='test'){assert.equal(input.installation,id);state.result='queued';}
@@ -84,6 +86,22 @@ export async function testMainPanel(browser){
     await page.getByText(/Last test · 1 min ago · Main Feed test opened on this device/).waitFor();
     assert.deepEqual(await page.evaluate(()=>window.VP3MainPushHealthV1()),{checked:true,subscribed:true,stage:'opened',seconds:75});
     assert.equal(actions.filter(value=>value==='test').length,1);
+    state.routes={available:true,agent:'Longfellow',phones:1,registered:1,authorized:0,off:0,renew:0,wrong_agent:0,browsers:1,
+      last:{kind:'image_ready',age:11,outcome:'shown'}};
+    failures=1;await open();
+    await page.getByText(/Longfellow · 1 Main Feed subscription · 0 of 1 paired phones/).waitFor();
+    await page.getByText(/approve Inbox access for Longfellow/).waitFor();
+    assert.equal(await page.getByRole('link',{name:'Phone Tracking → Permissions'}).getAttribute('href'),'https://vp3.test/phone-tracking.php');
+    const health=await page.evaluate(()=>window.VP3MainPushHealthV1());
+    assert.equal(health.routes.authorized,0);assert.match(health.routes.last,/Image Generator/);
+    assert.ok(!JSON.stringify(health).includes('Longfellow'));
+    assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
+    failures=2;await open();
+    await page.getByText(/HTTP 503/).waitFor();
+    state.routes.authorized=1;
+    await page.getByText('Check again',{exact:true}).click();
+    await page.getByText(/1 of 1 paired phones/).waitFor();
+    assert.equal(actions.filter(x=>x==='test').length,1);
     state.state='worker_unavailable';await open();
     await page.getByText(/No recent notification worker/).waitFor();
     assert.equal(await page.getByText('Send test',{exact:true}).isDisabled(),true);

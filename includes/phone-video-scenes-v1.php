@@ -254,6 +254,8 @@ function vp3_scene_work_v1(PDO $pdo,?callable $vision=null,?string $liveSource=n
         $turn=vp3_phone_chat_store_v1($pdo,(int)$row['owner_id'],(int)$row['agent_id'],(int)$row['conversation_id'],'',
             'Agent Eyes · '.$label.' · '.$title."\n".$body,'phonescene',null,null,$row['source_id']);
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_video_scenes_v1 SET state=?,message_id=?,frames=NULL,lease=NULL'.$where,[$state,$turn['assistant_message_id'],...$key]);
+        require_once __DIR__.'/owner-alert-events-v3.php';
+        vp3_owner_alert_event_v3($pdo,(int)$row['owner_id'],'agent_post',(string)$turn['assistant_message_id']);
         return ['message_id'=>(int)$turn['assistant_message_id']];
     });
     if($live)vp3_scene_trace_v1($posted?'posted':'cancelled',$row['source_id'],$posted+['outcome'=>$state,'attempt'=>$attempt]);

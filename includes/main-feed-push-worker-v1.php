@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/main-feed-push-v1.php';
-require_once __DIR__.'/main-feed-push-sources-v2.php';
+require_once __DIR__.'/owner-alert-events-v3.php';
 
 /** Read private text only from the verified inbound turn with explicit device opt-in. */
 function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,int $now,bool $preview=false):?string
@@ -25,7 +25,21 @@ function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,i
         }
         return 'Your paired phone sent a message.';
     }
-    if($post['role']!=='assistant'||$post['user_id']!==null)return null;
+    if($post['role']!=='assistant')return null;
+    if(($context['source']??'')==='private_phone_tracking'){
+        if((int)$post['user_id']!==(int)$user['id']||!schema_metadata_table_exists($pdo,'vp3_phone_video_scenes_v1'))return null;
+        $scene=vp3_phone_sql_v1($pdo,"SELECT j.state,d.device_name FROM vp3_phone_video_scenes_v1 j
+            JOIN vp3_phone_devices_v1 d ON d.id=j.device_id AND d.owner_user_id=j.owner_id
+            JOIN vp3_phone_chat_turns_v1 t ON t.assistant_message_id=j.message_id AND t.map_link='phonescene'
+                AND t.owner_user_id=j.owner_id AND t.map_device_id=j.source_id
+            WHERE j.owner_id=? AND j.agent_id=? AND j.conversation_id=? AND j.message_id=? AND j.kind='live'
+                AND d.device_status='approved' AND d.expires_at>? AND j.state IN ('done','failed')",
+            [$user['id'],$feed['agent_id'],$feed['conversation_id'],$post['id'],$now])->fetch(PDO::FETCH_ASSOC);
+        if(!$scene)return null;
+        return vp3_owner_detail_v3($scene['state']==='done'?'Agent Eyes analyzed a live camera snapshot.':'Agent Eyes could not analyze the live snapshot.',
+            $scene['device_name'],$preview);
+    }
+    if($post['user_id']!==null)return null;
     if(($context['source']??'')==='agent_connection_gmail_inbox_update'){
         require_once __DIR__.'/phone-agent-workspace-sources-v1.php';
         $mail=vp3_phone_agent_source_resolve_v1($pdo,$user,$feed['agent_id'],'gmail_arrival',(string)$post['id'],$now);
@@ -41,7 +55,34 @@ function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,i
         'scheduled_outcome'=>'A scheduled call has finished.',
         default=>null,
     };
-    return vp3_main_specialist_caption_v2($pdo,$user,$feed,$post,$context,$now);
+    $caption=vp3_main_specialist_caption_v2($pdo,$user,$feed,$post,$context,$now);
+    if(!$caption)return null;
+    $source=$context['source']??'';
+    if($source==='agent_initiative'){
+        if(!empty($context['youtube_search_results_v1'])){
+            $media=vp3_owner_media_caption_v3($pdo,$user,$feed,(int)$post['id'],$preview);
+            if($media!==null)return $media;
+        }
+        $caption=match($context['initiative_output']['type']??''){
+            'initiative_image_concept'=>'Image Generator has a new concept for review.',
+            'initiative_chat_check_in'=>'A new check-in is waiting in Agent Chat.',
+            'initiative_youtube_offer'=>'A YouTube recommendation is ready.',
+            'initiative_starter_playlist'=>'A listening playlist is ready.',
+            'initiative_brainstorm_report','initiative_brainstorm'=>'Brainstorming has new ideas for review.',
+            'initiative_curiosity_analysis'=>'Curiosity has a new finding for you.',
+            'initiative_canvas'=>'A new Canvas draft is ready for review.',
+            default=>$caption,
+        };
+    }
+    if($preview&&in_array($source,['agent_initiative','specialist_event_v1','agent_curiosity_activity','agent_initiative_morning_brief',
+        'agent_initiative_reminder','personal_trial_v1','specialist_review_v1'],true)){
+        $text=vp3_phone_sql_v1($pdo,"SELECT message FROM chat_messages WHERE id=? AND conversation_id=? AND role='assistant' AND user_id IS NULL",
+            [$post['id'],$feed['conversation_id']])->fetchColumn();
+        $line=preg_replace('~https?://\S+~iu','',trim((string)$text));
+        $line=preg_replace('/[\w.+-]+@[\w.-]+/u','',str_replace(['**','##'],'',(string)$line));
+        return vp3_owner_detail_v3($caption,$line,true);
+    }
+    return $caption;
 }
 
 function vp3_main_push_identity_v1(PDO $pdo,array $row):array
@@ -60,7 +101,12 @@ function vp3_main_push_identity_v1(PDO $pdo,array $row):array
  * prevents two schedulers from sending the same alert. No I/O under database locks. */
 function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=null):string
 {
-    [$user,$feed,$title]=vp3_main_push_identity_v1($pdo,$row);
+    try{[$user,$feed,$title]=vp3_main_push_identity_v1($pdo,$row);}
+    catch(RuntimeException $e){
+        if($e instanceof PDOException||!in_array($e->getCode(),[403,422],true))throw $e;
+        vp3_phone_sql_v1($pdo,'DELETE FROM vp3_main_push_v1 WHERE installation=? AND subscription_cipher=?',[$row['installation'],$row['subscription_cipher']]);
+        return 'unavailable';
+    }
     $test=(bool)$row['test_pending'];
     $cursor=(int)$row['cursor_id'];
     $id=$row['installation'];
@@ -68,21 +114,35 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
     $body=null;$message=0;$posted=(int)$row['test_at'];
     $preview=!empty($row['allow_preview']);
     $native=$test?null:vp3_main_next_native_v2($pdo,$row,$now);
-    $route=[];$category=$test?'test':'chat';
+    $route=[];$destination=$feed['conversation_id'];$category=$test?'test':'chat';
     if($native){
         [$pending,$route]=$native;
         $posted=(int)$pending['created_epoch'];$category=$pending['kind'];
-        $body=$route['body'];unset($route['body']);
+        $body=$route['body'];$message=$route['message']??0;$destination=$route['conversation']??$destination;
+        unset($route['body'],$route['message'],$route['conversation']);
     }elseif($test){
         if((int)$row['test_at']>$now-600)$body='Your Main Feed test notification arrived.';
     }else{
         $posts=vp3_phone_sql_v1($pdo,"SELECT id,role,user_id,context_json,created_at FROM chat_messages
             WHERE conversation_id=? AND id>? ORDER BY id LIMIT 40",
             [$feed['conversation_id'],$cursor])->fetchAll(PDO::FETCH_ASSOC);
+        // New producers also queue a durable per-message reference. It can be
+        // delivered before this legacy cursor (or commit out of ID order).
+        $delivered=[];
+        if($posts&&schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','message_id')){
+            $ids=array_map('intval',array_column($posts,'id'));
+            $q=vp3_phone_sql_v1($pdo,"SELECT message_id FROM vp3_main_receipts_v2 WHERE installation=?
+                AND category='agent_post' AND outcome<>'retry' AND message_id IN (".implode(',',$ids).")",[$id]);
+            $delivered=array_flip($q->fetchAll(PDO::FETCH_COLUMN));
+        }
         foreach($posts as $post){
             $cursor=(int)$post['id'];
-            if($post['created_at']<gmdate('Y-m-d H:i:s',$now-3600))continue;
-            $body=vp3_main_push_caption_v1($pdo,$user,$feed,$post,$now,$preview);
+            if(isset($delivered[$cursor])||$post['created_at']<gmdate('Y-m-d H:i:s',$now-3600))continue;
+            try{$body=vp3_main_push_caption_v1($pdo,$user,$feed,$post,$now,$preview);}
+            catch(RuntimeException $error){
+                if($error instanceof PDOException||!in_array($error->getCode(),[401,403,404,409,410,422],true))throw $error;
+                continue;
+            }
             if($body!==null){$message=$cursor;$posted=(int)strtotime($post['created_at'].' UTC');break;}
         }
     }
@@ -116,7 +176,7 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
         $route['tap']=$tap;
     }
     $payload=json_encode(['v'=>1,'installation'=>$id,'event'=>$event,'proof'=>$proof,'title'=>$title,'body'=>$body,
-        'agent'=>$feed['agent_id'],'conversation'=>$feed['conversation_id'],'message'=>$message]+$route,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        'agent'=>$feed['agent_id'],'conversation'=>$destination,'message'=>$message]+$route,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     $timed=isset($row['post_epoch'],$row['attempt_epoch'],$row['accepted_epoch']);
     $claimed=vp3_phone_transaction_v1($pdo,static function()use($pdo,$row,$id,$cursor,$event,$proof,$now,$cfg,$body,$message,$posted,$timed,$preview,$native,$category,$tap,$title):array{
         [$user,$feed,$currentTitle]=vp3_main_push_identity_v1($pdo,$row);
@@ -129,7 +189,7 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
             if(!vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_main_pending_v2 WHERE installation=? AND kind=? AND source_ref=?',
                 [$id,$p['kind'],$p['source_ref']])->fetchColumn()||vp3_main_native_v2($pdo,$liveRow,$p,$now)!==$native[1])return [];
         }
-        if($message){
+        if($message&&!$native){
             $post=vp3_phone_sql_v1($pdo,"SELECT id,role,user_id,context_json FROM chat_messages WHERE conversation_id=? AND id=?",[$feed['conversation_id'],$message])->fetch(PDO::FETCH_ASSOC);
             if(!$post||vp3_main_push_caption_v1($pdo,$user,$feed,$post,$now,$preview)!==$body)return [];
         }
@@ -208,13 +268,9 @@ function vp3_main_push_tick_v1(PDO $pdo,int $now,?callable $exchange=null):strin
             $state=vp3_main_push_send_v1($pdo,$row,$now,$exchange);
             if($state!=='idle')return $state;
         }catch(Throwable $error){
-            if($error instanceof RuntimeException&&!($error instanceof PDOException)&&in_array($error->getCode(),[403,422],true)){
-                vp3_phone_sql_v1($pdo,'DELETE FROM vp3_main_push_v1 WHERE installation=? AND subscription_cipher=?',[$row['installation'],$row['subscription_cipher']]);
-            }else{
-                vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET next_at=?,last_result='unavailable' WHERE installation=? AND next_at=?",
-                    [$now+60,$row['installation'],$row['next_at']]);
-                error_log('VP3 Main Feed push temporarily unavailable ('.get_class($error).').');
-            }
+            vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET next_at=?,last_result='unavailable' WHERE installation=? AND next_at=?",
+                [$now+60,$row['installation'],$row['next_at']]);
+            error_log('VP3 Main Feed push temporarily unavailable ('.get_class($error).', '.basename($error->getFile()).' line '.$error->getLine().').');
             return 'unavailable';
         }
     }

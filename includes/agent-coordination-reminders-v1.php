@@ -191,6 +191,8 @@ function vp3_coordination_post_reminder_v1(PDO $pdo,array $user,array $binding,?
             'url'=>vp3_top_of_mind_media_href_v1($agent,$cid,$item['id'])]]];
     $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at)
         VALUES (?,NULL,'assistant',?,?,NOW())")->execute([$cid,$message,json_encode($context,JSON_THROW_ON_ERROR)]);
+    require_once __DIR__.'/owner-alert-events-v3.php';
+    vp3_owner_alert_event_v3($pdo,(int)$owner,'agent_post',(string)$pdo->lastInsertId());
     $pdo->prepare('UPDATE chat_conversations SET updated_at=NOW() WHERE id=? AND user_id=?')->execute([$cid,$owner]);
     return true;
 }

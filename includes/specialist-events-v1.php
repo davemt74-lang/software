@@ -119,6 +119,8 @@ function vp3_specialist_event_chat_v1(PDO $db,array $row,string $text): int
     if(isset($metadata['owner_decision_id']))vp3_owner_message_v6($db,vp3_owner_event_scope_v6($row),$key,$id);
     require_once __DIR__.'/cloud-alert-wake-v1.php';
     vp3_cloud_alert_wake_v1($db);
+    require_once __DIR__.'/owner-alert-events-v3.php';
+    vp3_owner_alert_event_v3($db,(int)$row['owner_id'],'agent_post',(string)$id);
     $db->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$row['chat_id'],$row['owner_id']]);
     return $id;
 }

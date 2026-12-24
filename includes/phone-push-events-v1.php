@@ -347,7 +347,7 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                 if (vp3_phone_push_caption_v1($first,160)!=='') $caption[1]=$first;
             }
         }elseif($type==='owner_notice'){
-            $notice=vp3_phone_sql_v1($pdo,'SELECT n.kind,n.source_ref,n.owner_user_id,n.device_id,d.device_name FROM vp3_phone_owner_notices_v1 n JOIN vp3_phone_devices_v1 d ON d.owner_user_id=n.owner_user_id AND d.id=n.device_id WHERE n.owner_user_id=? AND n.notice_ref=?',[$owner,$id])->fetch(PDO::FETCH_ASSOC);
+            $notice=vp3_phone_sql_v1($pdo,'SELECT n.*,d.device_name FROM vp3_phone_owner_notices_v1 n JOIN vp3_phone_devices_v1 d ON d.owner_user_id=n.owner_user_id AND d.id=n.device_id WHERE n.owner_user_id=? AND n.notice_ref=?',[$owner,$id])->fetch(PDO::FETCH_ASSOC);
             if (!$notice) return $empty;
             $phoneName=vp3_phone_push_caption_v1($notice['device_name'],40);
             $caption=match ($notice['kind']) {
@@ -358,8 +358,15 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                 },
                 'editor'=>[$phoneName.(str_starts_with($notice['source_ref'],'recording:')?' submitted a camera recording':' submitted media to the editor')],
                 'stream'=>[$phoneName.' started streaming'],
+                'location'=>[$phoneName.' started sharing live location'],
                 default=>null,
             };
+            if(in_array($notice['kind'],['listening','youtube_play','playlist_play','opportunity'],true)){
+                require_once __DIR__.'/owner-alert-events-v3.php';
+                $activity=vp3_owner_activity_current_v3($pdo,$notice,$now,$mode==='preview');
+                if(!$activity)return $empty;
+                $caption=[rtrim($activity['body'],'.')];
+            }
             $take=vp3_phone_assignment_submission_v1($pdo,$notice);
             if ($mode==='preview' && ($notice['kind']==='response' || $take)) {
                 try {
@@ -430,6 +437,16 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                     if ($error instanceof PDOException || !in_array($error->getCode(),[401,403],true)) throw $error;
                 }
             }
+        }
+        if($type==='agent_item'&&($kind??null)==='agent_result'){
+            $saved=vp3_phone_sql_v1($pdo,"SELECT agent_id,source_id FROM vp3_phone_agent_items_v1
+                WHERE owner_user_id=? AND item_ref=? AND source_kind='agent_result'",[$owner,$id])->fetch(PDO::FETCH_ASSOC);
+            if(!$saved)return $empty;
+            $item=vp3_phone_agent_workspace_source_v1($pdo,vp3_phone_agent_workspace_user_v1($pdo,$owner),
+                (int)$saved['agent_id'],'agent_result',$saved['source_id'],$now);
+            if(!$item||empty($item['notification_eligible']))return $empty;
+            $caption[0]=rtrim($item['title'],'.');
+            if(isset($caption[1]))$caption[1]=$item['summary'];
         }
         if($type==='agent_item'&&($kind??null)==='gmail_arrival'){
             // The action-only mode must also use the selected agent and scan count.

@@ -639,6 +639,10 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
                 ->execute([(int)$row['conversation_id'],$config['title'],json_encode($context,JSON_THROW_ON_ERROR)]);
             $pdo->prepare('UPDATE chat_conversations SET updated_at=UTC_TIMESTAMP() WHERE id=? AND user_id=?')->execute([$row['conversation_id'],$row['owner_user_id']]);
         }
+        if(!$creative&&!$tryOn&&$row['conversation_id']>0&&!isset($config['sample_ppr'])&&!isset($config['ad_delivery'])){
+            require_once __DIR__.'/owner-alert-events-v3.php';
+            vp3_owner_alert_event_v3($pdo,(int)$row['owner_user_id'],'image_ready',$row['generation_id']);
+        }
         if($creative)vp3_participant_creative_deliver($pdo,$row,$config,$assets[0]);
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,true,$count===1?'Requested image saved in the private media library.':'Requested images saved in the private media library.',
             ['asset_id'=>$assets[0],'image_asset_ids'=>$assets,'image_count'=>$count,'generation_id'=>$row['generation_id'],'effect_state'=>'image_saved']

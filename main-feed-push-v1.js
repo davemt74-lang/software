@@ -23,6 +23,46 @@
     failed:'The last alert failed. Check Admin → Phone.',retry:'Waiting to retry delivery.',expired:'Subscription expired. Reconnect to resume.',
     unavailable:'The last delivery check failed. The worker will check again.'};
   let testUntil=0,reg,sub,data,endpointHash='',busy=false,host,timer,report,button,test,preview;
+  let routes,problem='';
+  const eventKinds={chat:'Chat',gmail:'Gmail',image_ready:'Image Generator',phone_stream:'Live stream',
+    phone_location:'Location sharing',youtube:'YouTube',music:'Music',youtube_play:'YouTube playback',
+    playlist_play:'Playlist',listening:'Listening',agent_post:'Agent post',reminder:'Reminder'};
+  function routeInfo(){
+    const r=data?.routes;
+    if(!r?.available)return null;
+    const summary={};
+    for(const k of ['browsers','phones','authorized','off','renew','wrong_agent','registered']){
+      if(!Number.isSafeInteger(r[k])||r[k]<0)return null;
+      summary[k]=r[k];
+    }
+    summary.deferred=Number.isSafeInteger(r.deferred)?r.deferred:0;
+    const e=r.last;
+    if(e&&Number.isSafeInteger(e.age)&&e.age>=0&&e.age<=86400&&Object.hasOwn(outcomes,e.outcome))
+      summary.last=(Object.hasOwn(eventKinds,e.kind)?eventKinds[e.kind]:'Activity')+' · '+e.outcome+' · '+e.age+'s ago';
+    return summary;
+  }
+  function renderRoutes(){
+    const r=routeInfo();
+    routes.hidden=!r;
+    routes.textContent='';
+    if(!r)return;
+    const name=data.routes.agent||'Your agent';
+    const line=t=>{const p=document.createElement('p');p.textContent=t;routes.append(p);return p;};
+    line(name+' · '+r.browsers+' Main Feed subscription'+(r.browsers===1?'':'s')+' · '+r.authorized+' of '+r.phones+' paired phones set up for agent alerts.');
+    if(r.last)line('Last activity alert here · '+r.last);
+    if(r.phones>r.authorized){
+      const why=r.renew?'Renew Inbox access after an account or pairing change.':
+        r.wrong_agent?'Check the selected agent for this phone.':
+        r.deferred?'This phone routes activity to a briefing or Chat. Choose immediate activity alerts on the phone.':
+        r.off?'Check Notifications on the phone and in Inbox access.':
+        !r.registered?'Open the phone app and turn on Notifications.':
+        'Phone Chat works separately. To receive private updates, approve Inbox access for '+name+' on your own phone.';
+      const p=line(why+' '),link=document.createElement('a');
+      link.href=new URL('./phone-tracking.php',app).href;
+      link.textContent='Phone Tracking → Permissions';
+      p.append(link);
+    }
+  }
   const store=id=>'vp3-main-receipts:'+app.pathname+':'+id;
   const testStages={queued:'Waiting for the worker.',accepted:'Push service accepted. Waiting for the browser.',
     shown:'Browser accepted. Tap the test notification to verify opening.',opened:'Main Feed test opened on this device.',
@@ -35,7 +75,7 @@
   }
   // No installation identifier, endpoint, message or proof enters DDD.
   window.VP3MainPushHealthV1=()=>({subscribed:!!data?.subscribed&&Notification.permission==='granted',
-    checked:!!data,stage:latestTest()?.stage||'',seconds:latestTest()?.age??null,
+    checked:!!data,...(routeInfo()?{routes:routeInfo()}:{}),...(problem?{problem}:{}),stage:latestTest()?.stage||'',seconds:latestTest()?.age??null,
     ...(data&&(!data.subscribed||Notification.permission!=='granted')?{reason:Notification.permission==='denied'?'blocked':
       Notification.permission!=='granted'?'permission':data?.result==='expired'||sub?'reconnect':'off'}:{})});
   function hint(message){
@@ -49,17 +89,39 @@
     if(data?.subscribed&&reg?.active&&data.installation)
       reg.active.postMessage?.({action:'flush_receipts',installation:data.installation});
   }
-  async function send(action,extra={}){
+  function explain(error){
+    if(error?.name==='Error')return error.message;
+    if(error?.name==='QuotaExceededError'||error?.name==='SecurityError')return 'Browser storage is blocked or full. Allow site storage for VP3 and check again.';
+    if(error?.name==='NotAllowedError')return 'Allow notifications for VP3 in device settings and check again.';
+    return 'The browser could not access its push subscription. Check site permissions and try again.';
+  }
+  async function send(action,extra={},retry=action==='status'){
     const controller=new AbortController(),stop=setTimeout(()=>controller.abort(),10000);
     try{
       const response=await fetch(endpoint.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',
         redirect:'error',referrerPolicy:'strict-origin',signal:controller.signal,headers:{'Content-Type':'application/json','X-VP3-Main':'1'},
         body:JSON.stringify({action,csrf:cfg.csrf,owner:cfg.userId,endpoint_hash:endpointHash,...extra})});
+      if(response.status>=500){
+        if(retry)return send(action,extra,false);
+        problem='server';
+        throw Error('Alert service returned HTTP '+response.status+'. Check again.');
+      }
+      if(response.status===401||response.status===403||response.status===419){
+        problem='session';throw Error('Session expired or account changed. Reload Chat and sign in again.');
+      }
       const value=await response.json();
       if(!response.ok||!value.ok)throw Error(value.code==='main_feed_required'?'Create your first private Chat with + to activate Main Feed.'
         :response.status===429?'Wait one minute before sending another test.':response.status===409?'Subscription changed. Reopen Activity Center.'
         :'Could not verify the signed-in account. Reload Chat.');
+      problem='';
       return value;
+    }catch(error){
+      if(error.name==='Error')throw error;
+      // Only a read may be repeated after a lost response. A test may already be on its way.
+      if(retry&&navigator.onLine!==false)return send(action,extra,false);
+      problem=controller.signal.aborted?'timeout':error.name==='SyntaxError'?'response':'network';
+      throw Error(({timeout:'The alert service timed out.',response:'The server returned an unreadable alert status.',
+        network:'The connection to the alert service dropped.'})[problem]+(action==='test'?' Check the last test before sending again.':' Check again.'));
     }finally{clearTimeout(stop);}
   }
   function render(){
@@ -71,12 +133,14 @@
       :!on?'Main Feed alerts are off here. Connected Phone has separate settings.':'');
     hint(issue);
     if(!host)return;
+    renderRoutes();
     preview.parentElement.hidden=hidden;
     preview.checked=on&&data.preview===true;
     preview.disabled=busy||hidden;
     button.hidden=false;
     button.textContent=on?'Turn off':data.result==='expired'||(sub&&Notification.permission==='granted')?'Reconnect':'Turn on';
     button.disabled=busy||(!on&&(!data.application_server_key||data.state==='off'||Notification.permission==='denied'));
+    test.title='Send a test to this browser only';
     test.hidden=!on;
     test.disabled=busy||data.state!=='ready'||data.result==='queued';
     const seconds=Number.isSafeInteger(data.display_seconds)&&data.result==='shown'?' Browser receipt +'+data.display_seconds+'s.':'';
@@ -133,11 +197,14 @@
     preview.disabled=true;
     let ok=false;
     try{await fn();ok=true;}
-    catch(error){say(error.name==='Error'?error.message:'Could not confirm alerts. Reopen Activity Center and try again.');}
+    catch(error){say(explain(error));}
     finally{
       busy=false;
       if(ok&&data)render();
-      if(!ok){button.hidden=false;button.textContent='Check again';button.disabled=false;test.hidden=true;data=null;}
+      if(!ok){
+        button.hidden=false;button.textContent='Check again';button.disabled=false;
+        preview.parentElement.hidden=routes.hidden=test.hidden=true;data=null;problem||='browser';
+      }
       if(ok&&data&&!host.closest('[hidden]')){
         const latest=latestTest();
         const watching=latest?latest.age<90&&['queued','accepted','shown','retry','unconfirmed'].includes(latest.stage):
@@ -184,8 +251,9 @@
       [button,test]=host.querySelectorAll('button');report=host.querySelector('p');
       const label=document.createElement('label');label.hidden=true;
       preview=document.createElement('input');preview.type='checkbox';
-      label.append(preview,' Show phone names and Chat previews on this device');
-      host.append(label);
+      label.append(preview,' Show names, Chat previews and media titles on this device');
+      routes=document.createElement('section');routes.hidden=true;
+      host.append(routes,label);
       preview.addEventListener('change',event=>{
         if(!event.isTrusted||!data?.subscribed||busy)return;
         const value=preview.checked;
@@ -208,11 +276,12 @@
     if(host&&!host.closest('[hidden]')){void run(check);return;}
     busy=true;
     try{await check();if(data)render();}
-    catch{
+    catch(error){
+      data=null;problem||='browser';
       hint('Open to check Main Feed alerts.');
       if(host){
         data=null;button.hidden=false;button.textContent='Check again';button.disabled=false;test.hidden=true;
-        say('Could not check alerts. Check again to retry.');
+        preview.parentElement.hidden=routes.hidden=true;say(explain(error));
       }
     }finally{
       busy=false;

@@ -73,7 +73,12 @@ function vp3_cloud_alert_gate_v1(string $directory,int $now,callable $run,?calla
 function vp3_cloud_alert_handoff_v1(PDO $pdo,callable $release,callable $launch):void
 {
     if ($pdo->inTransaction() || (function_exists('vp3_phone_transaction_active_v1') && vp3_phone_transaction_active_v1($pdo))) return;
-    if ($release()===false || !vp3_cloud_alert_due_v1($pdo,time())) return;
+    if ($release()===false) return;
+    if(function_exists('vp3_owner_alert_hints_v3')){
+        try{vp3_owner_alert_hints_v3($pdo);}
+        catch(Throwable $e){error_log('VP3 device alerts deferred to the scheduled inbox sweep ('.get_class($e).').');}
+    }
+    if (!vp3_cloud_alert_due_v1($pdo,time())) return;
     $launch();
 }
 

@@ -31,14 +31,15 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
         &&is_string($hash)&&($hash===''||preg_match('/^[a-f0-9]{64}$/D',$hash))
         &&!array_diff(array_keys($input),['action','endpoint_hash','subscription','key_id','installation','preview']));
     if(!vp3_main_push_ready_v1($pdo))return ['state'=>'upgrade_required','subscribed'=>false];
-    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$user,$input,$now,$hash,$action):array{
-        $user=vp3_phone_agent_workspace_owner_v1($pdo,$user,true);
+    $report=null;
+    $result=vp3_phone_transaction_v1($pdo,static function()use($pdo,$user,$input,$now,$hash,$action,&$report):array{
+        $user=vp3_phone_agent_workspace_owner_v1($pdo,$user,$action!=='status');
         $owner=(int)$user['id'];
         $session=vp3_main_push_session_v1();
         $password=hash('sha256',$owner.':'.$user['password_hash']);
-        $lookup=static function()use($pdo,$owner,$hash,$session){
+        $lookup=static function()use($pdo,$owner,$hash,$session,$action){
             $sql='SELECT * FROM vp3_main_push_v1 WHERE owner_user_id=? AND '.($hash!==''?'endpoint_hash=?':'session_hash=?');
-            return vp3_phone_sql_v1($pdo,$sql.vp3_phone_lock_v1($pdo),[$owner,$hash?:$session])->fetch(PDO::FETCH_ASSOC);
+            return vp3_phone_sql_v1($pdo,$sql.($action==='status'?'':vp3_phone_lock_v1($pdo)),[$owner,$hash?:$session])->fetch(PDO::FETCH_ASSOC);
         };
         $row=$lookup();
         if($action==='disable'){
@@ -49,7 +50,7 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
             return ['state'=>'off','subscribed'=>false];
         }
         $feed=vp3_main_push_feed_v1($pdo,$user);
-        $push=vp3_phone_push_config_v1($pdo,true);
+        $push=vp3_phone_push_config_v1($pdo,$action!=='status');
         $delivery=vp3_phone_push_delivery_status_v1($pdo,$now);
         $master=vp3_phone_push_master_v1();
         $valid=vp3_phone_push_config_valid_v1($push,$master);
@@ -122,6 +123,7 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
                 default=>'unconfirmed'
             }];
         }
+        $report=[$owner,$feed,$password,$keyId,$active?$row['installation']:null,$now];
         return ['state'=>$delivery['state']==='ready'&&!$canEnroll&&!$active?'enrollment_off':$delivery['state'],
             'last_test'=>$test,
             'subscribed'=>(bool)$active,'installation'=>$row['installation']??null,
@@ -132,6 +134,17 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
             'result'=>!$row?null:(!empty($row['test_pending'])?'queued':$row['last_result']),
             'observed'=>(int)($row['observed_at']??0),'worker_at'=>(int)$delivery['worker']['last_observed_epoch']];
     });
+    if($report){
+        try{
+            require_once __DIR__.'/main-feed-alert-health-v3.php';
+            $result['routes']=vp3_main_alert_health_v3($pdo,...$report);
+        }catch(Throwable $error){
+            // Diagnostic storage must never invalidate a successful subscription or test.
+            $result['routes']=['available'=>false];
+            error_log('VP3 owner route summary unavailable ('.get_class($error).').');
+        }
+    }
+    return $result;
 }
 
 /** The display proof cannot read a message, subscribe a browser or mark Chat read. */

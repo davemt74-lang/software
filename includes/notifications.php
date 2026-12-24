@@ -488,7 +488,7 @@ function notification_create_locked(
             require_once __DIR__.'/main-feed-push-sources-v2.php';
             // A response can be projected onto its Chat card before the
             // worker runs. Keep the immutable phone notice as its authority.
-            $phone=in_array($type,['phone_response','phone_stream','phone_editor'],true);
+            $phone=in_array($type,['phone_response','phone_stream','phone_location','phone_editor'],true);
             if(!$phone||($type===$sourceType&&$sourceId>0)){
                 vp3_main_queue_v2($pdo,$userId,$type,(string)($phone?$sourceId:$notificationId),time());
             }

@@ -40,6 +40,9 @@ $advance=static function($message)use($pdo,$owner,$chat,$job,&$calls){
     });
 };
 $rejectImage(fn()=>$advance($ref['message']+1),404,'the job cannot be started from an unrelated message');
+require_once dirname(__DIR__).'/includes/main-feed-push-worker-v1.php';
+require __DIR__.'/fixtures/owner-alert-install-v3.php';
+install_alert_target_v3($pdo,(int)$owner['id']);
 $finished=$advance($ref['message']);
 canvas_pipeline_check($finished['status']==='completed'&&$advance($ref['message'])['status']==='completed'
     &&$calls===1&&$queue($ref)['status']==='completed','open Chat advances the exact job once and a delayed retry cannot repeat billing');
@@ -47,6 +50,12 @@ $posted=$pdo->query('SELECT context_json FROM chat_messages WHERE conversation_i
 $result=json_decode($posted,true);
 canvas_pipeline_check($result['image_concept_message_id']===$ref['message']&&count($result['canvas_media']['asset_ids'])===1,
     'one separate image post links back to the original suggestion');
+$notice=$pdo->query("SELECT * FROM vp3_main_pending_v2 WHERE kind='image_ready'")->fetchAll(PDO::FETCH_ASSOC);
+canvas_pipeline_check(count($notice)===1&&$notice[0]['source_ref']===$job['id'],'completed concept and delayed retries produce a single private alert');
+$target=['owner_user_id'=>(int)$owner['id'],'agent_id'=>7,'conversation_id'=>$chat,'allow_preview'=>1];
+$imageAlert=vp3_main_native_v2($pdo,$target,$notice[0],time());
+canvas_pipeline_check(($imageAlert['conversation']??null)===$chat&&str_contains($imageAlert['body'],'image is ready'),
+    'image completion resolves the generated file and private destination on the current grant');
 vp3_opportunity_action($pdo,$owner,7,$chat,['action'=>'dismiss','id'=>$idea['id'],'revision'=>$idea['revision']]);
 $rejectImage(fn()=>$queue($ref),409,'dismissing the opportunity revokes the old action');
 canvas_pipeline_check(!isset(json_decode($project()['context_json'],true)['image_opportunity_v1']),'the old button disappears on replay');

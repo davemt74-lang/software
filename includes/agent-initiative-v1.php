@@ -1665,7 +1665,7 @@ function vp3_initiative_report_v1(PDO $pdo,array $user,int $cid,string $draft,ar
         }
     }
     $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at)
-        VALUES (?,NULL,'assistant',?,?,NOW())")->execute([$cid,$draft,json_encode($context,JSON_THROW_ON_ERROR)]);
+        VALUES (?,NULL,'assistant',?,?,?)")->execute([$cid,$draft,json_encode($context,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
     $messageId=(int)$pdo->lastInsertId();
     if(isset($context['owner_decision_id']))vp3_owner_message_v6($pdo,$scope,$context['owner_decision_id'],$messageId);
     vp3_review_answer_v8($pdo,$user,$reportGoal,$runId,$messageId);
@@ -1678,6 +1678,8 @@ function vp3_initiative_report_v1(PDO $pdo,array $user,int $cid,string $draft,ar
     if(isset($reportGoal['followup'])){require_once __DIR__.'/agent-initiative-followups-v1.php';vp3_initiative_followup_delivered_v1($pdo,$user,$reportGoal,$runId,$messageId);}
     $pdo->prepare('UPDATE chat_conversations SET updated_at=NOW() WHERE id=? AND user_id=?')->execute([$cid,(int)$user['id']]);
     vp3_cloud_alert_wake_v1($pdo);
+    require_once __DIR__.'/owner-alert-events-v3.php';
+    vp3_owner_alert_event_v3($pdo,(int)$user['id'],'agent_post',(string)$messageId);
     return $messageId;
 }
 

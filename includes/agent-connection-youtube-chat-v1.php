@@ -225,6 +225,8 @@ function agent_connection_youtube_results_save_v1(PDO $pdo, int $ownerId, int $c
         $results['expires_at'], json_encode($results, JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),
         $messageId, $conversationId, $ownerId,
     ]);
+    require_once __DIR__.'/owner-alert-events-v3.php';
+    vp3_owner_alert_event_v3($pdo,(int)$ownerId,'agent_post',(string)$messageId);
 }
 
 function agent_connection_youtube_results_read_v1(PDO $pdo, int $ownerId, int $agentId, int $conversationId, array $messageIds): array

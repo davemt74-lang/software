@@ -104,6 +104,12 @@ function vp3_phone_agent_worker_queue_v1(PDO $pdo,array $expected,int $now,array
 /** Only the saved post IDs from this scan. No mailbox reads or provider sends. */
 function vp3_phone_gmail_alerts_v1(PDO $pdo,int $owner,int $agent,array $messages,int $now): void
 {
+    vp3_phone_activity_alerts_v3($pdo,$owner,$agent,'gmail_arrival',$messages,$now);
+}
+
+function vp3_phone_activity_alerts_v3(PDO $pdo,int $owner,int $agent,string $kind,array $messages,int $now): void
+{
+    if(!in_array($kind,['gmail_arrival','image','agent_result'],true))return;
     if(!$messages||$pdo->inTransaction()||vp3_phone_transaction_active_v1($pdo)
         ||!vp3_phone_agent_workspace_worker_ready_v1($pdo))return;
     $q=$pdo->prepare("SELECT * FROM vp3_phone_agent_enrollments_v1 WHERE owner_user_id=? AND selected_agent_id=?
@@ -115,13 +121,13 @@ function vp3_phone_gmail_alerts_v1(PDO $pdo,int $owner,int $agent,array $message
             $scope=vp3_phone_agent_workspace_worker_scope_v1($pdo,$expected,$now);
             $items=[];
             foreach(array_slice(array_unique($messages),0,10) as $id){
-                $item=vp3_phone_agent_workspace_source_v1($pdo,$scope['user'],$agent,'gmail_arrival',(string)$id,$now);
+                $item=vp3_phone_agent_workspace_source_v1($pdo,$scope['user'],$agent,$kind,(string)$id,$now);
                 if($item!==null)$items[]=$item;
             }
             if($items)vp3_phone_agent_worker_queue_v1($pdo,$expected,$now,$items);
         }catch(Throwable $error){
             // One expired device cannot block another. The normal sweep is the retry path.
-            if(!in_array($error->getCode(),[403,404,409],true))error_log('VP3 Gmail phone notification deferred to workspace sweep.');
+            if(!in_array($error->getCode(),[403,404,409],true))error_log('VP3 phone activity deferred to workspace sweep.');
         }
     }
 }

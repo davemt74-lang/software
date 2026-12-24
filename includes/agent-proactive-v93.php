@@ -183,4 +183,9 @@ function agent_proactive_v93_event(array $user,string $hash,string $eventType,st
         mb_substr((string)($payload['source']??''),0,60),
         json_encode($payload['context']??[],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),
     ]);
+    if($eventType==='shown'&&$surface==='objective_proposal'&&($payload['source']??'')==='objective_proposal'){
+        $id=(int)$pdo->lastInsertId();
+        require_once __DIR__.'/owner-alert-events-v3.php';
+        vp3_owner_alert_event_v3($pdo,$uid,'opportunity',(string)$id);
+    }
 }

@@ -194,7 +194,7 @@ function vp3_phone_owner_activity_notice_v1(PDO $pdo,int $owner,string $device,s
     if(!function_exists('notification_create_locked')||!schema_metadata_table_exists($pdo,'notifications')
         ||!schema_metadata_table_exists($pdo,'vp3_phone_owner_notices_v1'))return;
     if(!vp3_phone_transaction_active_v1($pdo))throw new LogicException('Phone notices must share the native source transaction.');
-    $titles=['response'=>'Connected phone responded','stream'=>'Connected phone started streaming','editor'=>'Connected phone submitted an editor update'];
+    $titles=['response'=>'Connected phone responded','stream'=>'Connected phone started streaming','location'=>'Connected phone started sharing location','editor'=>'Connected phone submitted an editor update'];
     if($kind==='response'&&str_starts_with($source,'project:'))$titles['response']='Phone project needs attention';
     if(!isset($titles[$kind])||$source===''||strlen($source)>190||!preg_match('~^(?:chat|phone-tracking|video-editor)\.php(?:\?[^#\r\n]*)?$~D',$target))return;
     $now??=time();$d=vp3_phone_row_v1($pdo,$owner,$device);
@@ -211,6 +211,10 @@ function vp3_phone_owner_activity_notice_v1(PDO $pdo,int $owner,string $device,s
         // identity, so the normal Chat publisher cannot create a second notice.
         notification_create_locked($owner,'connected_phone_activity','Connected phone activity','A connected phone sent a chat message.',url('/'.$target),'phone_chat',(int)$message[1]);
     }else notification_create_locked($owner,'phone_'.$kind,$titles[$kind],mb_substr($d['device_name'],0,48),url('/'.$target),'phone_'.$kind,$id);
+    if(in_array($kind,['stream','location'],true)){
+        require_once __DIR__.'/owner-alert-events-v3.php';
+        vp3_owner_alert_event_v3($pdo,$owner,'phone_'.$kind,(string)$id,$now);
+    }
     // Reuse the explicitly owner-authenticated Agent workspace receiving grant.
     // Sharing an owner_user_id alone never turns a companion into an owner inbox.
     require_once __DIR__.'/phone-agent-workspace-v1.php';
@@ -240,6 +244,10 @@ function vp3_phone_owner_notice_current_v1(PDO $pdo,array $device,array $source,
         vp3_phone_agent_workspace_chat_v1($pdo,$owner,(int)$e['selected_agent_id'],(int)$e['conversation_id']);
         $n=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_owner_notices_v1 WHERE owner_user_id=? AND notice_ref=?',[$owner,$source['id']])->fetch(PDO::FETCH_ASSOC);
         if(!$n||(int)$n['created_epoch']<(int)$e['notifications_since_epoch'])return false;
+        if(in_array($n['kind'],['listening','youtube_play','playlist_play','opportunity'],true)){
+            require_once __DIR__.'/owner-alert-events-v3.php';
+            return $device['id']===$n['device_id']&&vp3_owner_activity_current_v3($pdo,$n,$now,false)!==null;
+        }
         $from=vp3_phone_row_v1($pdo,$owner,$n['device_id']);
         return $from['device_status']==='approved'&&(int)$from['expires_at']>$now&&hash_equals($from['token_hash'],$n['credential_hash'])&&vp3_phone_owner_notice_source_v1($pdo,$n,$now);
     }catch(RuntimeException|DomainException $error){if($error instanceof PDOException)throw $error;return false;}
@@ -372,6 +380,16 @@ function vp3_phone_owner_notice_source_v1(PDO $pdo,array $n,?int $now=null):bool
         return (bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_paired_phone_turns_v1 WHERE owner_user_id=? AND device_id=? AND user_message_id=?',[...$scope,$m[1]])->fetchColumn();
     if($n['kind']==='response'&&preg_match('/^([a-f0-9]{32}):([1-9][0-9]*)$/D',$ref,$m))
         return vp3_phone_request_receipt_v1($pdo,$n,$now??time())!==null;
+    if(in_array($n['kind'],['listening','youtube_play','playlist_play','opportunity'],true)){
+        require_once __DIR__.'/owner-alert-events-v3.php';
+        return vp3_owner_activity_current_v3($pdo,$n,$now??time(),false)!==null;
+    }
+    if($n['kind']==='location'&&preg_match('/^([0-9]+):([0-9]+)$/D',$ref,$match)){
+        return (bool)vp3_phone_sql_v1($pdo,"SELECT 1 FROM vp3_phone_devices_v1
+            WHERE owner_user_id=? AND id=? AND generation=? AND first_fix_at=? AND allow_location=1
+            AND location_state='live' AND device_status='approved' AND expires_at>?",
+            [...$scope,$match[1],$match[2],$now??time()])->fetchColumn();
+    }
     if($n['kind']==='stream'&&preg_match('/^[a-f0-9]{32}$/D',$ref))
         return (bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_camera_sessions_v1 WHERE owner_user_id=? AND device_id=? AND id=? AND started_at IS NOT NULL',[...$scope,$ref])->fetchColumn();
     if($n['kind']==='editor'&&preg_match('/^(recording|submission):([a-f0-9]{32})$/D',$ref,$m)){

@@ -317,6 +317,33 @@ try{
     pas_reject(401,fn()=>vp3_phone_agent_workspace_owner_v1($pdo,$owner),'a holder notification does not provide the private owner login');
     vp3_phone_agent_workspace_sweep_v1($pdo,$clock+21,1);
     pas_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_push_outbox_v1')->fetchColumn()===1,'repeated sweeps cannot duplicate a semantic item notification');
+    if(($argv[1]??'')==='owner-events'){
+        require_once dirname(__DIR__).'/includes/owner-alert-events-v3.php';
+        $pdo->prepare('UPDATE vp3_phone_agent_enrollments_v1 SET notifications_since_epoch=? WHERE owner_user_id=1 AND device_id=?')
+            ->execute([time()-5,$deviceId]);
+        $insert=$pdo->prepare("INSERT INTO chat_messages(conversation_id,role,message,context_json,created_at) VALUES(?,'assistant',?,?,?)");
+        $results=$pdo->prepare("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 o JOIN vp3_phone_agent_items_v1 i ON i.item_ref=o.source_id
+            WHERE i.source_kind='agent_result' AND i.source_id=?");
+        foreach([[12,'agent_curiosity_activity',1],[13,'agent_curiosity_activity',0],[11,'ordinary_chat',0]] as [$chatId,$origin,$wanted]){
+            $pdo->beginTransaction();
+            $insert->execute([$chatId,'Private activity',json_encode(['source'=>$origin]),gmdate('Y-m-d H:i:s')]);
+            $id=(string)$pdo->lastInsertId();
+            vp3_owner_alert_hints_v3($pdo,1,'agent_post',$id);
+            vp3_owner_alert_hints_v3($pdo);
+            $results->execute([$id]);
+            pas_check((int)$results->fetchColumn()===0,'no phone notification before transaction commit');
+            $pdo->commit();
+            vp3_owner_alert_hints_v3($pdo);
+            $results->execute([$id]);
+            pas_check((int)$results->fetchColumn()===$wanted,'only an authorized specialist post queues immediately for the selected agent');
+            vp3_owner_alert_hints_v3($pdo,1,'agent_post',$id);
+            vp3_owner_alert_hints_v3($pdo);
+            vp3_phone_agent_workspace_sweep_v1($pdo,time(),3);
+            $results->execute([$id]);
+            pas_check((int)$results->fetchColumn()===$wanted,'phone retry and scheduled sweep cannot duplicate a committed specialist post');
+        }
+        return;
+    }
     if(($argv[1]??'')==='alert-routing'){
         require __DIR__.'/fixtures/phone-alert-routing-v1.php';
         return;

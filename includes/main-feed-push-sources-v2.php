@@ -12,6 +12,7 @@ function vp3_main_notice_labels_v2():array
         'phone_response'=>'A phone responded to your request.',
         'phone_editor'=>'A phone submitted media for review.',
         'phone_stream'=>'A phone started streaming.',
+        'phone_location'=>'A phone started sharing its location.',
         'phone_ai_budget'=>'Phone usage needs your attention.',
         'phone_trip_reply'=>'A phone replied to your trip update.',
         'phone_drive_discovery'=>'There are stops to review on your route.',
@@ -42,7 +43,8 @@ function vp3_main_notice_labels_v2():array
  * No replay on enrollment, no implicit grants for a paired phone. */
 function vp3_main_queue_v2(PDO $pdo,int $owner,string $kind,string $ref,int $now):void
 {
-    if($kind!=='reminder'&&!isset(vp3_main_notice_labels_v2()[$kind]))return;
+    if(!in_array($kind,['reminder','agent_post','image_ready','listening','youtube_play','playlist_play','opportunity'],true)
+        &&!isset(vp3_main_notice_labels_v2()[$kind]))return;
     if(!schema_metadata_table_exists($pdo,'vp3_main_pending_v2'))return;
     $sql="INSERT INTO vp3_main_pending_v2(installation,kind,source_ref,created_epoch)
         SELECT s.installation,?,?,? FROM vp3_main_push_v1 s
@@ -61,6 +63,10 @@ function vp3_main_native_v2(PDO $pdo,array $row,array $pending,int $now):?array
 {
     $owner=(int)$row['owner_user_id'];$kind=$pending['kind'];$ref=$pending['source_ref'];
     if((int)$pending['created_epoch']<=$now-3600)return null;
+    if(in_array($kind,['agent_post','image_ready','listening','youtube_play','playlist_play','opportunity'],true)){
+        require_once __DIR__.'/owner-alert-events-v3.php';
+        return vp3_owner_native_alert_v3($pdo,$row,$kind,$ref,$now);
+    }
     if($kind==='reminder'){
         require_once __DIR__.'/agent-task-controls-v1.php';
         if(!vp3_task_daily_ready_v2()||!preg_match('/^[a-f0-9]{32}$/D',$ref))return null;
@@ -70,7 +76,7 @@ function vp3_main_native_v2(PDO $pdo,array $row,array $pending,int $now):?array
     }
     $label=vp3_main_notice_labels_v2()[$kind]??null;
     if(!$label||!ctype_digit($ref)||(int)$ref<1)return null;
-    if(!in_array($kind,['phone_response','phone_stream','phone_editor'],true)){
+    if(!in_array($kind,['phone_response','phone_stream','phone_location','phone_editor'],true)){
         $notice=vp3_phone_sql_v1($pdo,'SELECT 1 FROM notifications WHERE user_id=? AND id=? AND type=? AND is_read=0',
             [$owner,$ref,$kind])->fetchColumn();
         return $notice?['body'=>$label,'notice'=>(int)$ref]:null;
@@ -84,6 +90,7 @@ function vp3_main_native_v2(PDO $pdo,array $row,array $pending,int $now):?array
     $who=!empty($row['allow_preview'])?vp3_phone_push_caption_v1($n['device_name'],40):'';
     $action=match($n['kind']){
         'stream'=>'started streaming',
+        'location'=>'started sharing live location',
         'editor'=>str_starts_with($n['source_ref'],'recording:')?'submitted a camera recording':'submitted media for review',
         default=>vp3_phone_request_receipt_v1($pdo,$n,$now)['description']??match(true){
             str_starts_with($n['source_ref'],'capture:')=>'responded to a production assignment',
@@ -105,15 +112,24 @@ function vp3_main_next_native_v2(PDO $pdo,array $row,int $now):?array
     if(!schema_metadata_table_exists($pdo,'vp3_main_pending_v2'))return null;
     $items=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_main_pending_v2 WHERE installation=?
         ORDER BY created_epoch,kind,LENGTH(source_ref),source_ref LIMIT 24',[$row['installation']])->fetchAll(PDO::FETCH_ASSOC);
+    if(!$items)return null;
     // A pending row can be restored independently of its previous attempt.
     // A confirmed rejection can retry. An accepted or uncertain attempt cannot.
     $proof=schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','source_ref')
         ?$pdo->prepare("SELECT 1 FROM vp3_main_receipts_v2 WHERE installation=? AND category=? AND source_ref=?
             AND outcome<>'retry' LIMIT 1"):null;
+    // A scheduled scan may see a committed post before its producer queues it.
+    $cursorProof=$proof&&schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','message_id')
+        ?$pdo->prepare("SELECT 1 FROM vp3_main_receipts_v2 WHERE installation=? AND category='chat'
+            AND message_id=? AND outcome<>'retry' LIMIT 1"):null;
     foreach($items as $item){
         if($proof){
             $proof->execute([$row['installation'],$item['kind'],$item['source_ref']]);
             $sent=$proof->fetchColumn();$proof->closeCursor();
+            if(!$sent&&$cursorProof&&$item['kind']==='agent_post'&&ctype_digit($item['source_ref'])){
+                $cursorProof->execute([$row['installation'],(int)$item['source_ref']]);
+                $sent=$cursorProof->fetchColumn();$cursorProof->closeCursor();
+            }
             if($sent){vp3_main_pending_remove_v2($pdo,$item);continue;}
         }
         try{$data=vp3_main_native_v2($pdo,$row,$item,$now);}
@@ -164,6 +180,24 @@ function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $
             'budget'=>'An advertising budget needs review.',
             default=>null,
         };
+    }
+    if(in_array($source,['personal_trial_v1','specialist_review_v1','agent_initiative_reminder'],true)){
+        require_once __DIR__.'/specialist-events-v1.php';
+        $role=$context['specialist']??$context['initiative_reminder']['specialist']??'';
+        $label=is_string($role)?(vp3_specialist_catalog_v1()[$role]['label']??null):null;
+        if(!$label)return null;
+        $access=vp3_specialist_runtime_access_v1($pdo,$user,$role);
+        if(empty($access['allowed'])||empty($access['ready']))return null;
+        if($source==='agent_initiative_reminder'){
+            $origin=$context['initiative_reminder']['message_id']??null;
+            if(!is_int($origin)||$origin>=(int)$post['id'])return null;
+            $prior=vp3_phone_sql_v1($pdo,'SELECT id,role,user_id,context_json FROM chat_messages WHERE conversation_id=? AND id=?',
+                [$cid,$origin])->fetch(PDO::FETCH_ASSOC);
+            $meta=json_decode((string)($prior['context_json']??''),true);
+            if(($meta['source']??'')!=='agent_initiative'||!vp3_main_specialist_caption_v2($pdo,$user,$feed,$prior,$meta,$now))return null;
+            return $label.' has a follow-up question for you.';
+        }
+        return $label.($source==='personal_trial_v1'?' has a trial update for you.':' has a suggested change for review.');
     }
     if($source==='agent_initiative'){
         require_once __DIR__.'/agent-review-access-v8.php';
