@@ -6,6 +6,9 @@ on:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
       - 'includes/agent-report-attention-v8.php'
+      - 'agent-worker-v1910.php'
+      - 'tests/specialist-minute-v8.php'
+      - 'tests/agent-worker-cadence-v8.php'
       - 'includes/agent-owner-experience-v6.php'
       - 'tests/specialist-pace-v8.php'
       - 'includes/agent-ob1-executive-v1.php'
@@ -46,6 +49,9 @@ on:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
       - 'includes/agent-report-attention-v8.php'
+      - 'agent-worker-v1910.php'
+      - 'tests/specialist-minute-v8.php'
+      - 'tests/agent-worker-cadence-v8.php'
       - 'includes/agent-owner-experience-v6.php'
       - 'tests/specialist-pace-v8.php'
       - 'includes/agent-ob1-executive-v1.php'
@@ -97,6 +103,10 @@ jobs:
       - name: Check report recovery, saved actions and notification attempts
         run: |
           php -l upgrade.php
+          php -l agent-worker-v1910.php
+          php tests/agent-worker-cadence-v8.php
+          php -d allow_url_fopen=0 tests/specialist-minute-v8.php
+          php -d allow_url_fopen=0 tests/specialist-attention-v8.php --threshold
           php -d allow_url_fopen=0 tests/specialist-engagement-v8.php --open
           php -d allow_url_fopen=0 tests/specialist-engagement-v8.php --closed
           php -d allow_url_fopen=0 tests/specialist-engagement-v8.php --closed --fresh

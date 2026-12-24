@@ -17,6 +17,10 @@ $draft=$pdo->prepare("INSERT INTO vp3_production_tasks_v1
     (id,owner_user_id,production_id,story_id,title,instructions,media_type,due_epoch,state,revision,assignment_revision,
     credential_hash,editor_revision,agent_id,conversation_id,created_epoch,updated_epoch)
     VALUES(?,1,?,?,'Unassigned shot','PRIVATE BRIEF','video',?,'draft',1,0,'',0,0,0,?,?)");
+// A background test item ahead of every decision must remain on its full
+// maintenance path, even when this minute has only one slot.
+vp3_specialist_event_record_v1($pdo,1,'production','test','maintenance-only','maintenance-only',
+    ['agent'=>17,'chat'=>170,'revision'=>$binding['revision']]);
 $start=microtime(true);
 $max=0;
 for($i=0;$i<10;$i++){
@@ -43,7 +47,9 @@ for($i=0;$i<10;$i++){
     $result=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$run),
         static fn(string $prompt):string=>'{"jobs":[]}',allowDelivery:false);
     $reviewed=microtime(true);
-    $stats=vp3_specialist_events_drain_v1($pdo,10);
+    $counts=['failed'=>0];
+    vp3_specialist_minute_v8($pdo,1,$counts);
+    $stats=$counts['specialist_events'];
     $latency=microtime(true)-$changed;
     $max=max($max,$latency);
     $q=$pdo->prepare("SELECT m.id,m.message FROM vp3_owner_decisions_v6 d JOIN vp3_report_attention_v8 a ON d.decision_id=a.decision_id
@@ -55,7 +61,10 @@ for($i=0;$i<10;$i++){
     scope_check(isset($observation['production'])&&$result['ok']&&$stats['posted']===1&&count($rows)===1
         &&str_contains($rows[0]['message'],gmdate('M j, H:i',$due))&&!str_contains($rows[0]['message'],'PRIVATE')
         &&$latency<60,'One live decision in the linked Chat from an empty assessment');
-    scope_check(!vp3_specialist_events_drain_v1($pdo,10)['posted'],'Repeated drain produces no filler');
+    vp3_specialist_minute_v8($pdo,1,$counts);
+    scope_check($counts['failed']===0&&$counts['specialist_events']['posted']===1
+        &&(int)$pdo->query("SELECT COUNT(*) FROM vp3_specialist_events_v1 WHERE kind='test' AND state='pending'")->fetchColumn()===1,
+        'Repeated minute delivery produces no filler and leaves unrelated maintenance alone');
 }
 printf("SPECIALIST_PACE_V8=PASS %s Chat, 10 decisions, %.3fs worst source-to-save, %.3fs total\n",
     $closed?'closed':'open',$max,microtime(true)-$start);

@@ -336,6 +336,8 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         if($minute){
             request_performance_poll_transaction_v1($pdo,$runInitiative);
             if($pdo->inTransaction())throw new RuntimeException('Uncommitted Initiative run.');
+            require_once __DIR__.'/includes/specialist-events-v1.php';
+            vp3_specialist_minute_v8($pdo,$ownerLimit,$counts);
         }else $runInitiative();
         // Optional retention and publishing cannot hold the worker heartbeat.
         if(!$minute){
@@ -419,7 +421,12 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
             }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.cloud.failed',['user_id'=>$uid,'error_class'=>get_class($e)]);}
             if($yielded){
                 $counts['dispatch_yielded']=true;
-                if($minute)$counts['completion_alerts']='deferred';
+                if($minute){
+                    // A completed review can have committed an event before
+                    // another runner acquired the general dispatch lock.
+                    if($counts['cloud_completed']>0)vp3_specialist_minute_v8($pdo,$ownerLimit,$counts);
+                    $counts['completion_alerts']='deferred';
+                }
                 $counts['completed_at']=gmdate('c');
                 return $counts;
             }
@@ -435,6 +442,7 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
     }
     if($minute){
         // Publish completed, verified autonomous results in the same pass.
+        if($counts['cloud_completed']>0)vp3_specialist_minute_v8($pdo,$ownerLimit,$counts);
         if($counts['cloud_completed']>0&&$ready){
             try{$counts['published']=vp3_initiative_delivery_sweep_v1($pdo,$ownerLimit);}
             catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.delivery.failed',['error_class'=>get_class($e)]);}

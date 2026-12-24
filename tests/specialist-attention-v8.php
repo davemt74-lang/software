@@ -5,6 +5,8 @@ define('VP3_TRIAL_RECOVERY_V7',true);
 require __DIR__.'/fixtures/autonomous-owner-v7.php';
 require_once dirname(__DIR__).'/includes/agent-specialist-discovery-v5.php';
 require_once dirname(__DIR__).'/includes/agent-ob1-executive-v1.php';
+require_once dirname(__DIR__).'/includes/agent-initiative-specialist-reports-v1.php';
+$timed=in_array('--threshold',$argv,true);
 $pdo->exec("UPDATE users SET role='admin' WHERE id=1");
 $roles=array_keys(vp3_specialist_catalog_v1());
 $now=time();
@@ -63,7 +65,7 @@ $pdo->prepare("INSERT INTO vp3_production_tasks_v1
     (id,owner_user_id,production_id,story_id,title,instructions,media_type,due_epoch,state,revision,assignment_revision,
     credential_hash,editor_revision,agent_id,conversation_id,created_epoch,updated_epoch)
     VALUES(?,1,?,?,'Opening wide shot','DO NOT COPY','video',?,'draft',1,0,'',0,0,0,?,?)")
-    ->execute([$ids(11),$pid,$sid,$now+2400,$now,$now]);
+    ->execute([$ids(11),$pid,$sid,$timed?time()+3605:$now+2400,$now,$now]);
 $refresh=static function()use($pdo,$one):void{
     $state=vp3_specialist_cycle_read_v1($pdo,1,17);
     $state['specialists']['production']['next_review_epoch']=time()-1;
@@ -74,6 +76,43 @@ $refresh=static function()use($pdo,$one):void{
 };
 $refresh();
 $updated=$inspect();
+if($timed){
+    $accepted=$accept($updated,803);
+    $scope=vp3_role_scope_v3($one,$binding);
+    $key=vp3_owner_key_v6($scope,'production','report',current($accepted));
+    $q=$pdo->prepare('SELECT * FROM vp3_report_attention_v8 WHERE decision_id=?');
+    $q->execute([$key]);$queued=$q->fetch();
+    scope_check($queued['basis']==='monitor'&&(int)$queued['due_epoch']>time(),'Non-urgent facts have a future consideration point');
+    scope_check(vp3_specialist_events_drain_v1($pdo,25)['posted']===0,'No question before the threshold');
+    time_sleep_until((float)$queued['due_epoch']+0.10);
+    $prior=count(scope_runs(1,17,'initiative.plan'));
+    $observed=[];
+    vp3_initiative_specialist_reports_v1($pdo,$one,$binding,[],$observed,true);
+    $pdo->beginTransaction();
+    vp3_initiative_owner_lock_v1($pdo,$one);
+    vp3_role_stage_v3($pdo,$one,$binding,$observed,time());
+    $pdo->commit();
+    $q->execute([$key]);$changed=$q->fetch();
+    scope_check($changed['disposition']==='pending'&&$changed['eligible_epoch']===$queued['due_epoch'],'Timed recheck independently moves the same unassigned shot to pending');
+    $summary=['failed'=>0];
+    vp3_specialist_minute_v8($pdo,3,$summary);
+    scope_check($summary['specialist_events']['posted']===1&&$prior===count(scope_runs(1,17,'initiative.plan')),'No new planner run is required when time changes the priority');
+    $pdo->beginTransaction();
+    vp3_initiative_owner_lock_v1($pdo,$one);
+    vp3_role_stage_v3($pdo,$one,$binding,$observed,time());
+    $pdo->commit();
+    scope_check(vp3_specialist_events_drain_v1($pdo,25)['posted']===0,'The same report never posts twice');
+    foreach($roles as $role){
+        si_edit($role,['enabled'=>false]);
+        $gate=vp3_attention_coordination_v8($pdo,$one,['primary'=>'test:1','coordination_priority'=>'high','sources'=>['test:1'=>'one'],
+            'coordination_route'=>['specialist'=>$role,'action'=>'ask']],
+            ['question'=>'Who should handle this deadline?','evidence_revisions'=>['test:1'=>'one']],
+            ['test:1'=>['specialist'=>$role,'priority'=>'high','revision'=>'one','due_at'=>gmdate('c',time()+600)]],time());
+        scope_check(!$gate,'Revoked '.$role);
+    }
+    echo "SPECIALIST_THRESHOLD_V8=PASS (native timed recheck and 28 live control changes)\n";
+    exit(0);
+}
 scope_check(count($accept($updated,803))===1,'Only the changed shot receives a new receipt');
 $stats=vp3_specialist_events_drain_v1($pdo,10);
 $event=$pdo->query("SELECT * FROM vp3_specialist_events_v1 WHERE kind='report_decision'")->fetch();

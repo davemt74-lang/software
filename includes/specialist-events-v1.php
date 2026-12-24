@@ -166,12 +166,31 @@ function vp3_specialist_event_deliver_v1(PDO $db,array $row,array $scope): array
     return ['superseded',0];
 }
 
-function vp3_specialist_events_drain_v1(PDO $db,int $limit): array
+// The minute worker never runs full maintenance. Deliver eligible decisions
+// after the short lock is released, including when general dispatch is busy.
+// Reuse the existing event lock, recipient, receipt and live permission checks.
+function vp3_specialist_minute_v8(PDO $db,int $limit,array &$counts):void
+{
+    if($db->inTransaction())throw new LogicException('Decision delivery requires a committed sweep.');
+    try{
+        $results=vp3_specialist_events_drain_v1($db,min(3,$limit),true);
+        foreach($results as $status=>$number)
+            $counts['specialist_events'][$status]=($counts['specialist_events'][$status]??0)+$number;
+        $counts['failed']+=($results['retry']>0?1:0);
+    }catch(Throwable $failure){
+        if($db->inTransaction())throw $failure;
+        $counts['failed']++;
+        if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('worker.decisions.failed',['error_class'=>get_class($failure)]);
+    }
+}
+
+function vp3_specialist_events_drain_v1(PDO $db,int $limit,bool $decisionsOnly=false): array
 {
     $stats=['posted'=>0,'recovered'=>0,'superseded'=>0,'retry'=>0];
     if(!schema_metadata_table_exists($db,'vp3_specialist_events_v1'))return $stats;
+    $filter=$decisionsOnly?" AND kind IN ('report_decision','opportunity','ob1_adjustment')":'';
     $ids=$db->query("SELECT id FROM vp3_specialist_events_v1 WHERE state='pending' AND next_epoch<=".time()
-        .' ORDER BY id LIMIT '.max(1,min(30,$limit)))->fetchAll(PDO::FETCH_COLUMN);
+        .$filter.' ORDER BY id LIMIT '.max(1,min(30,$limit)))->fetchAll(PDO::FETCH_COLUMN);
     foreach($ids as $id){
         $db->beginTransaction();
         try{
@@ -198,12 +217,12 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit): array
                         $bound=vp3_owner_event_scope_v6($row);
                         $key=vp3_owner_event_id_v6($row);
                         $hold=vp3_owner_gate_v6($db,$bound,$key,time());
+                        if(!$hold&&vp3_attention_busy_v8($db,$scope['user'],(int)$row['chat_id']))$hold='composing';
                         if($row['kind']==='report_decision'){
                             if(!vp3_attention_ready_v8($db))throw new RuntimeException('Report review unavailable.',410);
                             $deadline=$db->prepare('SELECT deadline_epoch FROM vp3_report_attention_v8 WHERE decision_id=?');
                             $deadline->execute([$key]);
                             if((int)$deadline->fetchColumn()<=time())throw new RuntimeException('Decision expired.',410);
-                            if(!$hold&&vp3_attention_busy_v8($db,$scope['user'],(int)$row['chat_id']))$hold='composing';
                             if($hold)$db->prepare('UPDATE vp3_report_attention_v8 SET basis=? WHERE decision_id=?')->execute([$hold,$key]);
                         }
                         if($hold==='expired'||($row['kind']==='opportunity'&&(int)$row['created_epoch']+604800<=time()))
