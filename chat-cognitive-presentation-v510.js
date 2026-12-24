@@ -2209,7 +2209,8 @@
         ' · oldest pending '+receipt.oldest_unsent+'s':'')+(receipt.limited?' · partial history':''));
       for(const e of (receipt.events||[]).slice(0,12)){
         lines.push(valid(e.kind)+' · '+valid(e.state)+' · revision '+Number(e.revision)+' · attempts '+Number(e.attempts)
-          +['submitted','accepted','observed','opened'].filter(k=>e[k]===true).map(k=>' · '+k).join(''));
+          +['dispatch_started','provider_replied','accepted'].filter(k=>e[k]===true&&e.state!==k).map(k=>' · '+valid(k)).join('')
+          +' · display '+valid(e.display)+(e.opened&&e.state!=='opened'?' · opened':''));
       }
     }
     for(const phone of (Array.isArray(view.phone)?view.phone:[]).slice(0,8)){

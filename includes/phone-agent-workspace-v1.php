@@ -636,7 +636,7 @@ function vp3_phone_agent_workspace_push_current_v1(PDO $pdo,array $device,array 
         return (int)($source['wake_revision']??0)===(int)($receipt['wake_revision']??0)
             &&($receipt['read_epoch']??null)===null&&($receipt['acknowledged_epoch']??null)===null&&(int)($receipt['snoozed_until']??0)<=$now;
     } catch (RuntimeException|DomainException $error) {
-        if ($error instanceof PDOException) throw $error;
+        if ($error instanceof PDOException||in_array($error->getCode(),[429,500,502,503,504],true)) throw $error;
         return false;
     }
 }

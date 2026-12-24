@@ -66,7 +66,9 @@ function vp3_owner_companion_v8(PDO $db,array $scope,int $now):array
                 AND b.device_id=o.device_id AND a.agent_id=? AND a.conversation_id=? AND a.source_kind='gmail_draft'))";
         array_push($args,$agent,$chat);
     }
-    $q=$db->prepare("SELECT o.source_type,o.state,o.attempts,o.created_epoch,o.expires_epoch,o.provider_accepted_epoch,
+    $fields[]=schema_metadata_column_exists($db,'vp3_phone_push_outbox_v1','preview_result')
+        ?'o.preview_result':'NULL AS preview_result';
+    $q=$db->prepare("SELECT o.source_type,o.state,o.provider_http_status,o.attempts,o.created_epoch,o.expires_epoch,o.provider_accepted_epoch,
         o.client_observed_epoch,o.opened_epoch,o.send_started_epoch,o.source_revision,".implode(',',$fields)."
         FROM vp3_phone_push_outbox_v1 o $joins WHERE $where AND (".implode(' OR ',$kinds).")
         ORDER BY o.created_epoch DESC,o.event_ref DESC LIMIT 120");
@@ -90,14 +92,20 @@ function vp3_owner_companion_v8(PDO $db,array $scope,int $now):array
         $events[]=['message'=>$mid,'kind'=>$kind,'revision'=>(int)$row['source_revision'],
             'state'=>vp3_owner_push_state_v6($row['state'],$row['provider_accepted_epoch'],$row['client_observed_epoch'],$row['opened_epoch']),
             'attempts'=>(int)$row['attempts'],'queued'=>(int)$row['created_epoch'],'expires'=>(int)$row['expires_epoch'],
-            'submitted'=>(int)$row['send_started_epoch']>0,'accepted'=>(int)$row['provider_accepted_epoch']>0,
+            'dispatch_started'=>(int)$row['send_started_epoch']>0,'provider_replied'=>(int)$row['provider_http_status']>0,
+            'display'=>(int)$row['client_observed_epoch']>0?'displayed':
+                (in_array($row['preview_result'],['preview_failed','display_failed'],true)?$row['preview_result']:'unconfirmed'),
+            'accepted'=>(int)$row['provider_accepted_epoch']>0,
             'observed'=>(int)$row['client_observed_epoch']>0,'opened'=>(int)$row['opened_epoch']>0];
     }
     if($posts){
         $slots=implode(',',array_fill(0,count($posts),'?'));
+        $bound=schema_metadata_column_exists($db,'chat_conversations','user_agent_id');
+        $guard=$bound?' AND COALESCE(c.user_agent_id,0)=CAST(? AS SIGNED)':'';
         $q=$db->prepare("SELECT m.id,m.role FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
-            WHERE c.user_id=? AND c.id=? AND m.id IN ($slots)");
-        $q->execute([$owner,$chat,...array_keys($posts)]);
+            WHERE c.user_id=? AND c.id=? $guard AND m.id IN ($slots)
+            AND ((m.role='assistant' AND m.user_id IS NULL) OR (m.role='user' AND m.user_id=c.user_id))");
+        $q->execute([$owner,$chat,...($bound?[$agent]:[]),...array_keys($posts)]);
         $valid=$q->fetchAll(PDO::FETCH_KEY_PAIR);
         $events=array_values(array_filter($events,static fn($e)=>!$e['message']
             ||($valid[$e['message']]??null)===($e['kind']==='owner_notice'?'user':'assistant')));
@@ -108,6 +116,20 @@ function vp3_owner_companion_v8(PDO $db,array $scope,int $now):array
         'limited'=>count($rows)===120];
 }
 
+/** Keep recent browser-only results visible even if the phone was never enrolled. */
+function vp3_owner_browser_posts_v8(PDO $db,array $scope):array
+{
+    if(!schema_metadata_table_exists($db,'vp3_main_push_v1')
+        ||!schema_metadata_table_exists($db,'vp3_main_receipts_v2')
+        ||!schema_metadata_column_exists($db,'vp3_main_receipts_v2','message_id'))return [];
+    $q=$db->prepare('SELECT r.message_id FROM vp3_main_receipts_v2 r
+        JOIN vp3_main_push_v1 s ON s.installation=r.installation
+        WHERE s.owner_user_id=? AND s.agent_id=? AND s.conversation_id=? AND r.message_id>0
+        ORDER BY r.attempt_epoch DESC,r.event_ref DESC LIMIT 24');
+    $q->execute([$scope[0],$scope[1],$scope[2]]);
+    return array_slice(array_unique(array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN))),0,8);
+}
+
 /** Only emit read/unread for an exact current notification link. */
 function vp3_owner_bells_v8(PDO $db,array $scope,array $messages):array
 {
@@ -116,7 +138,7 @@ function vp3_owner_bells_v8(PDO $db,array $scope,array $messages):array
     foreach(['agent_reminder_delivery_events_v2'=>'agent_scope_id','agent_connection_gmail_inbox_batches_v1'=>'agent_id'] as $table=>$agent){
         if(!schema_metadata_table_exists($db,$table))continue;
         $q=$db->prepare("SELECT a.message_id,n.is_read FROM $table a JOIN notifications n ON n.user_id=a.owner_user_id
-            AND n.id=a.notification_id WHERE a.owner_user_id=? AND COALESCE(a.$agent,0)=? AND a.message_id IN ($slots)");
+            AND n.id=a.notification_id WHERE a.owner_user_id=? AND COALESCE(a.$agent,0)=CAST(? AS SIGNED) AND a.message_id IN ($slots)");
         $q->execute([$scope[0],$scope[1],...$ids]);
         foreach($q as $row)$out[(int)$row['message_id']]=$row['is_read']?'read':'unread';
     }

@@ -885,9 +885,9 @@
       (Number.isSafeInteger(receipt.oldest_unsent)?'<small>Oldest pending alert · '+elapsedLabel(receipt.oldest_unsent)+'</small>':'')+
       (receipt.limited?'<small>Showing the latest attempts. Older attempts may be outside this view.</small>':'')+
       (receipt.events||[]).slice(0,12).map(e=>'<small>'+terms(e.kind)+' · '+terms(e.state)+' · revision '+Number(e.revision)+
-        ' · '+Number(e.attempts)+' attempt(s) · '+esc(new Date(e.queued*1000).toLocaleString())+'</small>').join('')+'</details>':'';
+        ' · '+Number(e.attempts)+' attempt(s) · display '+terms(e.display)+' · '+esc(new Date(e.queued*1000).toLocaleString())+'</small>').join('')+'</details>':'';
     const phones=(view.phone||[]).map(entry=>'<details data-owner-fold="phone-'+Number(entry.message)+'">'+
-      '<summary>Paired phone · Message '+Number(entry.message)+'</summary><small>'+
+      '<summary>Notifications · Message '+Number(entry.message)+'</summary><small>'+
       device('Main Feed push',entry.channels.main_push)+'</small><small>'+device('Paired phone',entry.channels.phone_push)+' · Bell · '+terms(entry.channels.bell)+
       '</small>'+sourceLink(current,{message_id:entry.message,conversation_id:snapshot.conversation_id,chat_url:entry.chat_url},'Open exact post')+'</details>').join('');
     const cards=items.map(item=>{

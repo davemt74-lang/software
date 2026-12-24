@@ -268,6 +268,7 @@ function vp3_opportunity_digest(PDO $pdo,array $user,int $agent,int $chat):array
             $id=vp3_owner_key_v6($scope,'brainstorm','opportunity',vp3_owner_opportunity_ref_v6($card));
             $row=vp3_owner_lookup_v6($pdo,$scope,$id);
             if($row&&(vp3_owner_hold_v6($row,$now)!=='private'||vp3_owner_preference_v6($pdo,$scope,$row,$now)
+                ||vp3_owner_corrections_v8($pdo,$scope,$user,[$id],$now)
                 ||vp3_owner_importance_v6($row['owner_priority']?:$row['importance'])!=='medium'))continue;
         }
         $out[]=$card;

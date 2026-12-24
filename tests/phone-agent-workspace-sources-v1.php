@@ -467,6 +467,14 @@ try{
         $exchange=static function(array $wire)use(&$wires):array{
             $wires[]=$wire;return vp3_phone_push_transport_result_v1('accepted','provider_accepted',201,0,true);
         };
+        $device8=vp3_phone_row_v1($pdo,1,$deviceId);
+        $source8=vp3_phone_push_delivery_event_source_v1($arrivals[0]);
+        $rename8=$pdo->prepare('UPDATE user_agents SET display_name=? WHERE owner_user_id=1 AND id=7');
+        $rename8->execute(['Before claim']);
+        $browser8=$pdo->query('SELECT * FROM vp3_main_push_v1 WHERE owner_user_id=1 AND agent_id=7')->fetch(PDO::FETCH_ASSOC);
+        pas_check(vp3_main_push_identity_v1($pdo,$browser8)[2]==='Before claim'
+            &&vp3_phone_push_inbox_sender_v1($pdo,$device8,'Wrong default')==='Before claim',
+            'Both channels resolve the current selected name before claim');
         unset($_SESSION);
         pas_check(vp3_main_push_tick_v1($pdo,$clock+33,$exchange)==='accepted'
             &&vp3_main_push_tick_v1($pdo,$clock+34,$exchange)==='idle'&&count($wires)===1&&$wires[0]['endpoint']===$mainSub['endpoint'],
@@ -477,6 +485,35 @@ try{
         pas_check(($result['states']['accepted']??0)===1&&count($wires)===2&&$wires[1]['endpoint']===$subscription['endpoint'],
             'the same import makes one independent encrypted paired Phone request');
         $_SESSION=$session;
+        $rename8->execute(['After acceptance']);
+        $view8=agent_commerce_atomic_pa2($pdo,static fn()=>vp3_phone_push_activity_preview_v1(
+            $pdo,$device8,['event_ref'=>$arrivals[0]['event_ref']],$clock+35,$token,true));
+        $tap8=static fn()=>vp3_phone_push_source_target_v1($pdo,$device8,$source8,$clock+35,true);
+        pas_check(($view8['activity_preview']['title']??null)==='After acceptance'
+            &&!str_contains(json_encode($view8),'Delivery confirmed')&&($tap8()['item_ref']??null)===$arrivals[0]['source_id']
+            &&vp3_main_push_tick_v1($pdo,$clock+35,$exchange)==='idle'&&count($wires)===2,
+            'After acceptance a late preview reloads the selected name and a tap opens the original revision without replay');
+        $rename8->execute(['Main personal Agent']);
+        pas_check(in_array($postId,vp3_owner_browser_posts_v8($pdo,$scope8),true)&&$channel8()['main_push']===['accepted']
+            &&$channel8()['phone_push']===['accepted'],'Separate recipient receipts bind to one Gmail post');
+        $pdo->beginTransaction();
+        try{
+            $pdo->prepare("UPDATE vp3_phone_push_outbox_v1 SET preview_result='display_failed' WHERE event_ref=?")
+                ->execute([$arrivals[0]['event_ref']]);
+            $event8=array_values(array_filter($attempts8()['events'],static fn($e)=>$e['message']===$postId))[0];
+            pas_check($event8['accepted']&&!$event8['observed']&&!$event8['opened']&&$event8['display']==='display_failed',
+                'Provider acceptance preserves a later display failure without inventing an observation');
+            $pdo->prepare("UPDATE vp3_phone_push_outbox_v1 SET state='failed',provider_accepted_epoch=0 WHERE event_ref=?")
+                ->execute([$arrivals[0]['event_ref']]);
+            pas_check($channel8()['main_push']===['accepted']&&$channel8()['phone_push']===['failed'],
+                'Browser success does not conceal a phone failure on the same post');
+            $pdo->prepare("UPDATE vp3_phone_agent_enrollments_v1 SET enabled=0 WHERE owner_user_id=1 AND device_id=?")->execute([$deviceId]);
+            pas_check($tap8()===null&&!$channel8()['phone_push']&&$channel8()['main_push']===['accepted'],
+                'A revoked grant blocks a late tap without losing the separate Main Feed receipt');
+            $pdo->exec("UPDATE chat_conversations SET user_agent_id=8 WHERE id=11");
+            pas_check(!$channel8(),'Moving the conversation to a different agent invalidates the old result');
+        }finally{$pdo->rollBack();}
+
     }
     $ref=$arrivals[0]['source_id'];
     $phoneScope=vp3_phone_agent_workspace_scope_v1($pdo,$owner,$token,$deviceId,false,$clock+33);

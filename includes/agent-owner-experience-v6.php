@@ -174,7 +174,9 @@ function vp3_owner_snapshot_v6(PDO $db,array $user,array $policy,bool $debug=fal
     }
     $result['companion']=$companion;
     $result['companion']['events']=array_slice($companion['events'],0,12);
-    $phonePosts=array_slice(array_unique(array_filter([...$paired,...array_column($companion['events'],'message')])),0,24);
+    try{$browserPosts=vp3_owner_browser_posts_v8($db,$scope);}
+    catch(PDOException){$result['state']='partial';$browserPosts=[];}
+    $phonePosts=array_slice(array_unique(array_filter([...$paired,...$browserPosts,...array_column($companion['events'],'message')])),0,24);
     try{$channels=vp3_owner_channels_v6($db,$scope,[...array_column($rows,'message_id'),...$phonePosts],$paired,$companion);}
     catch(PDOException){$result['state']='partial';$channels=[];}
     $result['phone']=[];

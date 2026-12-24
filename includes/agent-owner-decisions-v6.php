@@ -261,14 +261,35 @@ function vp3_owner_optional_v6(array $goal):bool
 
 function vp3_owner_work_hold_v6(PDO $db,array $user,array $goal,int $run,int $now):bool
 {
-    if(!vp3_owner_optional_v6($goal)||!vp3_owner_ready_v6($db))return false;
+    if(!isset($goal['binding'])||!vp3_owner_ready_v6($db))return false;
+    $optional=vp3_owner_optional_v6($goal);
     $scope=vp3_role_scope_v3($user,$goal['binding']);
-    if(vp3_owner_quiet_v6($db,$scope,$now)['active'])return true;
+    if($optional&&vp3_owner_quiet_v6($db,$scope,$now)['active'])return true;
     $role=vp3_initiative_goal_specialist_v1($goal)??'ob1';
     $report=vp3_role_hash_v3(['work',$run,$goal['sources']??[]]);
     $row=vp3_owner_lookup_v6($db,$scope,vp3_owner_key_v6($scope,$role,'work',$report));
-    return $row&&($row['owner_priority']==='low'||!in_array(vp3_owner_hold_v6($row,$now),['','private'],true)
-        ||vp3_owner_corrections_v8($db,$scope,$user,[$row['decision_id']],$now)!==[]);
+    if(!$row)return false;
+    // Quiet hours and low priority only defer optional work. Corrections apply to
+    // every dependent announcement, including work already prepared for a push.
+    return ($optional&&($row['owner_priority']==='low'||!in_array(vp3_owner_hold_v6($row,$now),['','private'],true)))
+        ||vp3_owner_corrections_v8($db,$scope,$user,[$row['decision_id']],$now)!==[];
+}
+
+/** Bind late notifications to the original owner decision. Keep history readable. */
+function vp3_owner_alert_current_v8(PDO $db,array $loaded,string $role,int $mid,int $now):bool
+{
+    $context=$loaded['context'];$user=$loaded['user'];$goal=$loaded['goal'];
+    $run=(int)$context['initiative_run_id'];
+    if(!array_key_exists('owner_decision_id',$context))return !vp3_owner_work_hold_v6($db,$user,$goal,$run,$now);
+    if(!vp3_owner_ready_v6($db)||!is_string($context['owner_decision_id']))return false;
+    $scope=vp3_role_scope_v3($user,$goal['binding']);
+    $decision=vp3_owner_lookup_v6($db,$scope,$context['owner_decision_id']);
+    return $decision&&$decision['role_id']===$role&&$decision['kind']==='work'
+        &&(int)$decision['run_id']===$run&&(int)$decision['message_id']===$mid
+        &&$decision['report_id']===($context['owner_report_id']??null)
+        &&(!vp3_owner_optional_v6($goal)||($decision['owner_priority']!=='low'&&!vp3_owner_quiet_v6($db,$scope,$now)['active']))
+        &&in_array(vp3_owner_hold_v6($decision,$now),['','private'],true)
+        &&!vp3_owner_corrections_v8($db,$scope,$user,[$decision['decision_id']],$now);
 }
 
 function vp3_owner_opportunity_ref_v6(array $card):string
@@ -297,9 +318,11 @@ function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paire
     $ids=array_values(array_unique(array_filter(array_map('intval',$messages),static fn($n)=>$n>0)));
     if(!$ids||!schema_metadata_table_exists($db,'chat_messages'))return [];
     $params=implode(',',array_fill(0,count($ids),'?'));$out=[];
+    $bound=schema_metadata_column_exists($db,'chat_conversations','user_agent_id');
+    $guard=$bound?' AND COALESCE(c.user_agent_id,0)=CAST(? AS SIGNED)':'';
     $q=$db->prepare("SELECT m.id,m.role,m.user_id,m.context_json FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
-        WHERE c.user_id=? AND m.conversation_id=? AND m.id IN ($params)");
-    $q->execute([$scope[0],$scope[2],...$ids]);
+        WHERE c.user_id=? AND m.conversation_id=? $guard AND m.id IN ($params)");
+    $q->execute([$scope[0],$scope[2],...($bound?[$scope[1]]:[]),...$ids]);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
         $post=json_decode((string)$row['context_json'],true,32);
         $voice=$post['initiative_voice']??null;

@@ -251,10 +251,13 @@ function vp3_phone_agent_source_result_v1(PDO $pdo,array $scope,string $id,int $
     $tool=$loaded['goal']['tool']??'';
     $title=match($tool){'topic.research','artist.research'=>'Research result',
         'chat.check_in'=>'Agent check-in','coordination.review'=>'Agent update',default=>'Agent result'};
+    require_once __DIR__.'/agent-owner-decisions-v6.php';
+    $role=vp3_initiative_goal_specialist_v1($loaded['goal'])??'ob1';
+    $eligible=!$closed&&vp3_owner_alert_current_v8($pdo,$loaded,$role,(int)$id,$now);
     return vp3_phone_agent_source_item_v1($scope,'agent_result',$id,
         [$state['reply_ref'],$state['revision'],$state['state'],hash('sha256',$message['message'])],
         $title,$message['message'],$closed?'completed':'ready',false,'normal',$when,$when,
-        ['kind'=>'chat_message','message_id'=>(int)$id]);
+        ['kind'=>'chat_message','message_id'=>(int)$id])+['notification_eligible'=>$eligible];
 }
 
 function vp3_phone_gmail_arrival_v1(PDO $pdo,array $scope,string $id,int $now): ?array

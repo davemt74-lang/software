@@ -18,6 +18,18 @@ $main=$record('research','passage',['doc:A'=>$fact],'doc:A');
 $linked=$record('planning','linked window',['calendar:7'=>hash('sha256','slot'),'doc:A'=>$fact],'calendar:7');
 $other=$record('planning','independent window',['doc:B'=>$fact],'doc:B');
 $revised=$record('planning','Saturday',['doc:A'=>hash('sha256','Saturday')],'doc:A');
+// Model work prepared while both destinations were offline, using a second role and the same concrete fact.
+$pendingSources=['doc:A'=>$fact,'doc:C'=>hash('sha256','independent topic')];
+$pendingReport=vp3_role_hash_v3(['work',889,$pendingSources]);
+$pending=vp3_owner_record_v6($pdo,$scope,'planning','work',$pendingReport,'pending',
+    vp3_role_epoch_v3($one,'planning',$access['planning']),'private_review','normal',$now,$now+3600,889,
+    sources:$pendingSources,primary:'doc:C');
+vp3_owner_message_v6($pdo,$scope,$pending,902);
+$prepared=['user'=>$one,'goal'=>['binding'=>$binding,'sources'=>$pendingSources,'tool'=>'coordination.review'],
+    'context'=>['initiative_run_id'=>889,'owner_decision_id'=>$pending,'owner_report_id'=>$pendingReport]];
+$canAlert=static fn()=>vp3_owner_alert_current_v8($pdo,$prepared,'planning',902,$now);
+scope_check($canAlert()&&!vp3_owner_alert_current_v8($pdo,$prepared,'planning',901,$now),
+    'Before a correction an alert can use only the original message');
 $write=static fn($key,$action,$version)=>vp3_initiative_in_scope_v1($one,17,
     static fn()=>vp3_owner_change_v6($pdo,$one,['agent_id'=>17,'conversation_id'=>170,'revision'=>$binding['revision'],
         'decision_id'=>$key,'version'=>$version,'action'=>$action]));
@@ -35,6 +47,7 @@ $version=$write($main,'useful',$version);
 scope_check($read()[$main]['outcome']==='useful','A positive outcome is explicit');
 $version=$write($main,'restore',$version);
 $version=$write($main,'correct',$version);
+scope_check(!$canAlert(),'A dependent pending browser or phone alert is fenced even for non-optional work');
 $held=$read();
 scope_check($held[$main]['route']==='corrected'&&$held[$linked]['route']==='corrected'
     &&$held[$other]['route']!=='corrected'&&$held[$revised]['route']!=='corrected','Only the exact source and version propagate across roles');
@@ -51,6 +64,7 @@ scope_check($stale&&$readAgain()===[$linked=>true],'A stale second tab cannot un
 $version=$write($main,'restore',$version);
 scope_check(!$readAgain()&&$read()[$main]['stage']==='proposed'&&vp3_owner_gate_v6($pdo,$scope,$linked,$now,$one)==='',
     'A counterexample reverses the hold without creating another assignment');
+scope_check($canAlert(),'Undo restores eligibility for an otherwise current dependent result');
 $version=$write($main,'snooze',$version);
 scope_check(vp3_owner_gate_v6($pdo,$scope,$main,$now,$one)==='deferred'&&vp3_owner_gate_v6($pdo,$scope,$linked,$now,$one)==='',
     'Later applies to the selected decision only');

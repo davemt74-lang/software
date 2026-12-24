@@ -104,6 +104,8 @@ try{
     vp3_paired_phone_chat_v1($pdo,$a['token'],'chat_send',$chat);vp3_paired_phone_chat_v1($pdo,$a['token'],'chat_send',$chat);
     $history=vp3_paired_phone_chat_v1($pdo,$a['token'],'chat_status',['device_id'=>$id]);
     require_once dirname(__DIR__).'/includes/main-feed-push-worker-v1.php';
+    ppd_check(vp3_phone_push_inbox_sender_v1($pdo,$rd,'Unrelated default')===vp3_phone_agent_workspace_agent_v1($pdo,1,0)['name'],
+        'system agent alerts use the selected agent name even when the account default differs');
     $marker=$pdo->query('SELECT * FROM chat_messages WHERE conversation_id=8 ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
     $caption=static fn(array $m)=>vp3_main_push_caption_v1($pdo,['id'=>1],['agent_id'=>0,'conversation_id'=>8],$m,$now);
     ppd_check($caption($marker)==='Your paired phone sent a message.'&&$caption(array_replace($marker,['id'=>998877]))===null,

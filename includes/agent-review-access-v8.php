@@ -80,18 +80,7 @@ function vp3_review_push_v8(PDO $db,array $user,array $feed,array $post,array $c
         $role=vp3_review_delivery_access_v8($db,$loaded['user'],$loaded['goal'],$agent,$chat);
         require_once __DIR__.'/agent-owner-decisions-v6.php';
         $now=time();
-        if(vp3_owner_work_hold_v6($db,$loaded['user'],$loaded['goal'],$work['run_id'],$now))return null;
-        // A saved answer is historical. The owner may have handled it while
-        // this installation was offline or between selection and the claim.
-        if(isset($context['owner_decision_id'])){
-            if(!vp3_owner_ready_v6($db)||!is_string($context['owner_decision_id']))return null;
-            $scope=vp3_role_scope_v3($loaded['user'],$loaded['goal']['binding']);
-            $decision=vp3_owner_lookup_v6($db,$scope,$context['owner_decision_id']);
-            if(!$decision||$decision['role_id']!==$role||$decision['kind']!=='work'
-                ||(int)$decision['run_id']!==$work['run_id']||(int)$decision['message_id']!==(int)$post['id']
-                ||$decision['report_id']!==($context['owner_report_id']??null)
-                ||!in_array(vp3_owner_hold_v6($decision,$now),['','private'],true))return null;
-        }
+        if(!vp3_owner_alert_current_v8($db,$loaded,$role,(int)$post['id'],$now))return null;
         vp3_review_alert_route_v8($db,$loaded);
         $label=vp3_specialist_catalog_v1()[$role]['label']??null;
         return $label!==null?$label.' has an update for you.':'A new agent result is ready in Main Feed.';
