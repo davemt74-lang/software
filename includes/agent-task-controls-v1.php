@@ -20,7 +20,7 @@ function vp3_task_controls_post_v1(PDO $pdo,array $u,array $p,int $cid,int $mid,
         return ['mode'=>'list_confirmation','token'=>$context['task_context']['pending_token']];
     }
     if(!empty($context['reminder']['occurrence_id'])){
-        $q=$pdo->prepare('SELECT * FROM agent_reminder_occurrences_v1 WHERE id=? AND reminder_id=? AND owner_user_id=?');$q->execute([(int)$context['reminder']['occurrence_id'],(int)$context['reminder']['id'],(int)$u['id']]);$o=$q->fetch(PDO::FETCH_ASSOC);
+        $q=$pdo->prepare('SELECT * FROM agent_reminder_occurrences_v1 WHERE id=? AND reminder_id=? AND owner_user_id=?'.($current?reminder_current_alert_sql_v1('agent_reminder_occurrences_v1') : ''));$q->execute([(int)$context['reminder']['occurrence_id'],(int)$context['reminder']['id'],(int)$u['id']]);$o=$q->fetch(PDO::FETCH_ASSOC);
         if(!$o||($current&&($o['status']!=='pending'||$o['notified_at']===null||(int)$o['message_id']!==$mid||$o['scheduled_at']!==($context['reminder']['scheduled_at']??''))))throw new RuntimeException('This reminder occurrence changed. Use its latest post.',409);
         return ['mode'=>'reminder','occurrence_id'=>(int)$o['id'],'scheduled_at'=>$o['scheduled_at'],'wake_at'=>$o['wake_at'],'record'=>vp3_task_controls_record_v1($pdo,$u,$p,'reminder',(int)$context['reminder']['id'])];
     }

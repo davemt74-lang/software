@@ -31,7 +31,9 @@ function vp3_casual_checkin_allowed_v1(PDO $pdo,array $user,int $cid,?string $ki
     $owner=(int)($user['id']??0);
     if($owner<1||$cid<1||vp3_participant_scope_v1()!==null)return false;
     if($kind==='youtube_history')return vp3_casual_checkin_delivery_ready_v1($pdo,$user,$cid,$kind);
-    if(!vp3_media_quiet_chat_v1($pdo,$user,$cid))return false;
+    if(!vp3_media_quiet_chat_v1($pdo,$user,$cid)
+        &&($kind===null||!isset(VP3_SPECIALIST_STARTERS_V1[$kind])
+            ||!vp3_starter_background_v1($pdo,$user,$cid)))return false;
     $starter=$kind===null||isset(VP3_SPECIALIST_STARTERS_V1[$kind]);
     $delivery=vp3_casual_checkin_delivery_v1($pdo,$owner);
     if($starter&&($kind===null||!isset(vp3_casual_starter_offers_v1($delivery)[$kind]))

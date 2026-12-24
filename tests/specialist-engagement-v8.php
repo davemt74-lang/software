@@ -53,18 +53,18 @@ $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,co
     VALUES(170,1,'user','An unrelated reply','{}',?)")->execute([gmdate('Y-m-d H:i:s',$start+1)]);
 foreach([0,59,60,61,299,300] as $age){
     $at=$start+$age;
-    scope_check($gate(2,$at)===($age<60?'question_spacing':'ready'),'Independent question at '.$age.' seconds');
+    scope_check($gate(2,$at)==='ready','Independent question at '.$age.' seconds');
     scope_check($gate(1,$at,['evidence_revisions'=>['task:1'=>'changed']])===($age<300?'question_spacing':'ready'),
         'Same subject with a changed fact at '.$age.' seconds');
     scope_check($gate(1,$at)==='duplicate','Identical question stays coalesced at '.$age.' seconds');
 }
-scope_check($gate(2,$start+3,[],true)==='question_spacing'
-    &&$gate(2,$start+3,[],true,['task:2'=>['revision'=>'stale','priority'=>'high']])==='question_spacing'
+scope_check($gate(2,$start+3,[],true)==='ready'
+    &&$gate(2,$start+3,[],true,['task:2'=>['revision'=>'stale','priority'=>'high']])==='ready'
     &&$gate(2,$start+3,[],true,['task:2'=>['revision'=>'revision-2','priority'=>'high','due_at'=>gmdate('c',$start+400)]])==='ready',
-    'Only an exact current high priority revision bypasses the minute');
+    'An unrelated question needs no priority exception');
 for($i=2;$i<=11;$i++){
-    $at=$start+60*($i-1);
-    scope_check($gate($i,$at-1)==='question_spacing'&&$gate($i,$at)==='ready',"Independent decision $i due on its minute");
+    $at=$start+2;
+    scope_check($gate($i,$at)==='ready',"Independent decision $i can coexist in the same second");
     $seed($i,$at);
 }
 $pdo->exec("UPDATE chat_messages SET context_json=json_set(context_json,'$.initiative_followthrough_state.state','answered') WHERE id=$first");

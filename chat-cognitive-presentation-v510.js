@@ -28,6 +28,25 @@
   let accountError = null;
   let timer = 0;
   let profileAttentionTimer = 0;
+  function specialistFaultDetail(fault){
+    if(!fault)return '';
+    if(window.VP3TopOfMindFeedV1?.specialistFault)return window.VP3TopOfMindFeedV1.specialistFault(fault);
+    return [fault.stage,fault.code,fault.sqlstate,fault.database_code,fault.reference]
+      .filter(x=>x&&/^[a-z0-9_]{1,40}$/i.test(String(x))).join(' · ');
+  }
+  function debugHistory(history){
+    if(!history)return [];
+    const entries=[['History',history.state],['History failure',specialistFaultDetail(history.failure)]];
+    const when=x=>Number.isSafeInteger(x)&&x>0&&x<1e11?initiativeDebugTime(new Date(x*1000).toISOString()):'';
+    if(when(history.verified))entries.push(['History verified',when(history.verified)]);
+    for(const task of (Array.isArray(history.rows)?history.rows:[]).slice(0,5)){
+      if(!/^(workflow|execution):[1-9][0-9]*$/.test(task?.id))continue;
+      const detail=window.VP3TopOfMindFeedV1?.taskEvidence?.(task)||task.failure_code;
+      entries.push([task.id,[task.state,task.phase,detail,when(task.created_epoch)&&'Created '+when(task.created_epoch),
+        when(task.updated_epoch)&&'Updated '+when(task.updated_epoch),when(task.last_engagement_epoch)?'Engaged '+when(task.last_engagement_epoch):'No linked engagement'].filter(Boolean).join(' · ')]);
+    }
+    return entries.filter(([,value])=>value);
+  }
   function reviewDetails(check){
     if(!check)return [];
     const coverage={ready:'Complete',limited:'Partial',unconfigured:'Source inactive',unavailable:'Read failed',
@@ -39,6 +58,30 @@
     }
     for(const [field,label] of [['eligible_delay_seconds','Wait after becoming eligible'],['attempt_gap_seconds','Time between attempts']]){
       if(Number.isSafeInteger(check[field])&&check[field]>=0)pairs.push([label,check[field]+'s']);
+    }
+    const d=check.diagnostics;
+    if(d){
+      const phase={off:'Paused',inspecting:'Checking sources',retry_scheduled:'Waiting for retry',inspection_interrupted:'Check expired before save',
+        due:'Waiting for a worker',first_review:'Waiting for first check',awaiting_ob1:'Awaiting OB1',scheduled:'Next check scheduled'};
+      if(Object.hasOwn(phase,d.phase))pairs.push(['Worker',phase[d.phase]]);
+      if(d.reflection?.label)pairs.push(['Next review',d.reflection.label+' Target interval '+d.reflection.interval+'s.']);
+      if(d.workload)pairs.push(['Work at inspection',['running','waiting','expired','paused'].map(k=>k+' '+d.workload[k]).join(' · ')]);
+      for(const [field,label] of [['eligible_epoch','Eligible for work'],['inspection_until','Check expires'],['last_work_epoch','Last task activity']]){
+        if(Number.isSafeInteger(d[field])&&d[field]>0&&d[field]<8640000000000)pairs.push([label,initiativeDebugTime(new Date(d[field]*1000).toISOString())]);
+      }
+      for(const [field,label] of [['worker_wait_seconds','Worker delay'],['coverage_wait_seconds','Unverified coverage age'],
+        ['failures','Retry counter'],['findings','Findings'],['assessment_run_id','OB1 run']]){
+        if(Number.isSafeInteger(d[field])&&d[field]>=0)pairs.push([label,String(d[field])+(field.endsWith('_seconds')?'s':'')]);
+      }
+      if(['none','queued','admitted','unassigned'].includes(d.assignment))pairs.push(['Assignment',d.assignment]);
+      for(const field of ['reader_fault','queue_fault','coordination_fault']){
+        const reason=specialistFaultDetail(d[field]);if(reason)pairs.push(['Cause',reason]);
+      }
+      for(const entry of (Array.isArray(d.recent)?d.recent:[]).slice(0,5)){
+        if(!Object.hasOwn(coverage,entry?.coverage)||!Number.isSafeInteger(entry.at)||entry.at<=0||entry.at>=8640000000000)continue;
+        pairs.push(['Recent check',[initiativeDebugTime(new Date(entry.at*1000).toISOString()),coverage[entry.coverage],
+          Number.isSafeInteger(entry.ms)?entry.ms+' ms':'',Number.isSafeInteger(entry.found)?entry.found+' found':'',specialistFaultDetail(entry.failure)].filter(Boolean).join(' · ')]);
+      }
     }
     if(check.checking===true)pairs.push(['Inspection','In progress']);
     if(check.awaiting_ob1===true)pairs.push(['Handoff','Waiting for OB1']);
@@ -593,7 +636,7 @@
       route_unavailable:'Held because the required execution route is unavailable',
       observe_only:'Observed on a source-check pass',next_scan:'No assignment selected for this finding on this pass',
       transcript_history:'Kept in Transcriptions because the saved analysis is older',
-      question_spacing:'Another question is open. Independent questions can follow after a minute in focused Chat',
+      question_spacing:'Held for an active Chat turn, quiet settings or a recent question on this subject',
       transcript_pacing:'Waiting after a recent Transcriptions post'
     },
     post_source: {initiative:'Top of Mind',gmail:'Gmail',coding:'Coding'},
@@ -621,7 +664,7 @@
       delivery_held:'Waiting to retry delivery',
       public_topic_unavailable:'The topic could not be turned into a public research query',
       transcript_history:'Kept in Transcriptions because the saved analysis is older',
-      question_spacing:'Another question is open. Independent questions can follow after a minute in focused Chat',
+      question_spacing:'Held for an active Chat turn, quiet settings or a recent question on this subject',
       transcript_pacing:'Waiting after a recent Transcriptions post'
     }
   };
@@ -663,7 +706,11 @@
     const reviews=engagement.role_reviews;
     if(reviews?.roles){
       const count=value=>Number.isSafeInteger(value)&&value>=0?String(value):'—';
-      rows.push(['Specialist reviews',count(reviews.overdue)+' due · '+count(reviews.oldest_wait_seconds)+'s oldest wait · '+
+      if(Number.isSafeInteger(reviews.worker_overdue)){
+        rows.push(['Worker queue',count(reviews.worker_overdue)+' eligible now · '+count(reviews.oldest_worker_wait_seconds)+'s longest delay · '+
+          count(reviews.inspecting)+' checking · '+count(reviews.retrying)+' scheduled retries']);
+      }
+      rows.push(['Specialist reviews',count(reviews.overdue)+' awaiting full coverage · '+count(reviews.oldest_wait_seconds)+'s oldest coverage gap · '+
         count(reviews.awaiting_ob1)+' awaiting OB1 · '+count(reviews.invalid)+' damaged records']);
       for(const [family] of debugSpecialists){
         const check=reviews.roles[family];
@@ -672,6 +719,25 @@
         if(details.length)rows.push([label('specialist',family)+' review',details.map(([k,v])=>k+' '+v).join(' · ')]);
       }
     }else if(reviews===null)rows.push(['Specialist reviews','Review records unavailable']);
+    if(engagement.owner_review?.failure)rows.push(['Task history',specialistFaultDetail(engagement.owner_review.failure)]);
+    for(const [id,name] of debugSpecialists){
+      const owner=engagement.owner_review?.roles?.[id],intro=reviews?.onboarding?.[id];
+      const details=debugHistory(owner?.history);
+      const info=[owner?.state,intro?.label,specialistFaultDetail(intro?.failure),...details.map(([k,v])=>k+' '+v)].filter(Boolean);
+      if(info.length)rows.push([name+' activity',info.join(' · ')]);
+    }
+    if(engagement.review_fault)rows.push(['Review failure',specialistFaultDetail(engagement.review_fault)]);
+    const reminders=engagement.reminder_checks;
+    if(reminders?.failure)rows.push(['Reminder check',specialistFaultDetail(reminders.failure)]);
+    if(Array.isArray(reminders?.items))for(const item of reminders.items.slice(0,12)){
+      if(!Number.isSafeInteger(item.series)||!Number.isSafeInteger(item.occurrence))continue;
+      const fields=[item.state,item.message?'Chat #'+item.message:'No linked post',
+        Number.isSafeInteger(item.deliveries)?item.deliveries+' delivery events':''];
+      for(const [field,label] of [['scheduled_at','Scheduled'],['wake_at','Wake'],['notified_at','Notified'],['presented_at','Presented'],['next_at','Next repeat']]){
+        if(item[field])fields.push(label+' '+initiativeDebugTime(item[field]));
+      }
+      rows.push(['Reminder #'+item.series+' · Occurrence #'+item.occurrence,fields.filter(Boolean).join(' · ')]);
+    }
     const scan = engagement.specialist_scan;
     if (time(scan?.at) !== '—') {
       rows.push(['Specialist counts','Findings and rule matches are from the saved scan below.']);
@@ -1985,7 +2051,6 @@
   };
   const debugRefreshInterval = 12000;
   const debugSnapshotMaxAge = 40000;
-  const debugActionableSpecialists = new Set(['gmail','planning','tasks','media','ob1','brainstorm']);
   const debugJobPhases = {analyzing:'Analyzing',researching:'Researching',brainstorming:'Brainstorming',coordinating:'Coordinating',
     presenting:'Presenting',reviewing:'Reviewing',preparing:'Preparing',monitoring:'Monitoring'};
   const debugJobDestinations = {chat:'Agent Chat',top_of_mind:'Top of Mind',private_preparation:'Private preparation',
@@ -2079,7 +2144,6 @@
     if (snapshot.initiative?.state === 'linked_elsewhere') return view('inactive','Linked to another Chat');
     if (snapshot.initiative?.state === 'unavailable') return view('error','Runtime unavailable');
     const engagement = snapshot.engagement || {};
-    const actionable = debugActionableSpecialists.has(id);
     const projectedJob = engagement.specialist_jobs?.[id];
     const projected = debugProjectedJob(projectedJob,clock);
     const direct = engagement.specialist_activity?.[id];
@@ -2143,7 +2207,6 @@
     if (assignment?.status === 'paused') return view('inactive','Paused');
     if (['approved','queued'].includes(assignment?.status) || handoff?.state === 'queued') return view('waiting','Queued');
     if (handoff?.state === 'waiting') return view('waiting','Awaiting Chat delivery');
-    if (!actionable && handoff?.state === 'posted' && handoff.reply_state === 'open') return view('waiting','Awaiting reply');
     if (assignment?.status === 'failed' || opportunity?.state === 'failed') return view('error','Last work failed');
     if (assignment?.status === 'unavailable' || scan?.coverage === 'unavailable') return view('error','Could not verify');
     if (id === 'gmail' && Array.isArray(snapshot.gmail?.stages) && snapshot.gmail.stages.some(stage =>
@@ -2154,7 +2217,6 @@
       if (stages.some(stage => stage?.label === 'Content analysis' && stage.state === 'partial')) return view('checked','Partial inbox analysis');
       if (stages.some(stage => stage?.label === 'Classification' && stage.state === 'complete')) return view('checked','Inbox classification complete');
     }
-    if (!actionable && scan?.offer_gate === 'awaiting_reply') return view('waiting','Awaiting reply');
     if (scan?.offer_gate === 'handoff_pending') return view('waiting','Awaiting Chat delivery');
     const waitingGate = scan?.handoff_gate || scan?.offer_gate;
     if (['cooldown','idle_spacing','owner_turn_pending','quiet_chat_required','recent_proactive_post','playing','higher_priority'].includes(waitingGate)) {
@@ -2166,7 +2228,7 @@
     if (scan?.coverage === 'unconfigured' || (id === 'marketing' && snapshot.marketing?.coverage === 'unconfigured')) {
       return view('inactive','Source inactive');
     }
-    if (actionable && ['ready','limited'].includes(scan?.coverage)) {
+    if (['ready','limited'].includes(scan?.coverage) && !engagement.role_reviews?.roles?.[id]) {
       const at = debugActivityDate(engagement.specialist_scan?.at);
       if (Number.isFinite(at) && at <= clock.now) {
         return {...view('checked','Monitoring'),work:'Last specialist check',details:[['Checkpoint observed',initiativeDebugTime(engagement.specialist_scan.at)]]};
@@ -2416,6 +2478,8 @@
     const pairs = [
       ...mailboxPairs,
       ...reviewDetails(engagement.role_reviews?.roles?.[id]),
+      ['Introduction',engagement.role_reviews?.onboarding?.[id]?.label],
+      ...debugHistory(engagement.owner_review?.roles?.[id]?.history),
       ...(signal?.details || []),
       ['Source coverage',debugCoverage[scan?.coverage]],['Source findings',findings],
       ['Last source scan',scan && initiativeDebugTime(engagement.specialist_scan?.at)],
@@ -2602,11 +2666,15 @@
     const waitingSpecialists=[];
     const roster = debugSpecialists.map(([id,name]) => {
       const signal=signals.get(id),job=current.snapshot?.engagement?.specialist_jobs?.[id];
-      const read=reportReads.get(id);
+      const read=reportReads.get(id)??reportReads.get('task-history')??reportReads.get('overview');
       const role=current.snapshot?.engagement?.owner_review?.roles?.[id];
       const parts=[name+': '+(signal?.label||'No activity verified'),'Panel: '+readLabel(read)];
       parts.push(...reviewDecisionLines(current.snapshot?.engagement?.role_reviews,id));
+      const intro=current.snapshot?.engagement?.role_reviews?.onboarding?.[id];
+      if(intro?.label)parts.push('Introduction · '+intro.label);
+      if(intro?.failure)parts.push(specialistFaultDetail(intro.failure));
       if(role?.history){
+        if(role.history.failure)parts.push('Task history · '+specialistFaultDetail(role.history.failure));
         const h=role.history;
         if(['ready','empty','partial','unavailable'].includes(h.state)){
           const entries=(Array.isArray(h.rows)?h.rows:[]).slice(0,5).filter(t=>

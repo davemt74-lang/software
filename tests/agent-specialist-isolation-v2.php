@@ -91,6 +91,26 @@ foreach($all as $id=>$permission){
         isolation_check(!$revoked['due']&&vp3_review_claim_v2($revoked['specialists'][$id],$clock+800)===null,"$id respects $reason");
     }
 }
+foreach($all as $id=>$grant){
+    $base=vp3_review_initial_v2(vp3_specialist_runtime_stamp_v1($grant),$clock-300);
+    $sample=vp3_review_result_v2($id,['coverage'=>[$id=>'ready'],'items'=>[]]);
+    foreach([[0,0,300],[1,0,120],[2,0,60],[5,0,30],[0,1,30]] as [$running,$expired,$seconds]){
+        $probe=$base;
+        $probe['workload']=['running'=>$running,'expired'=>$expired];
+        $token=vp3_review_claim_v2($probe,$clock);
+        isolation_check(vp3_review_finish_v2($probe,$token,$sample,$clock+1)
+            &&$probe['next_review_epoch']===$clock+1+$seconds
+            &&vp3_review_explanation_v1($probe)['interval']===$seconds,"$id scales its own review deadline with workload");
+    }
+    $probe=$base;
+    $sample['found']=7;
+    $token=vp3_review_claim_v2($probe,$clock);
+    isolation_check(vp3_review_finish_v2($probe,$token,$sample,$clock+1)
+        &&$probe['reflection']['changed']&&$probe['next_review_epoch']===$clock+31,"$id brings new findings forward");
+    $token=vp3_review_claim_v2($probe,$clock+31);
+    isolation_check(vp3_review_finish_v2($probe,$token,$sample,$clock+32)
+        &&!$probe['reflection']['changed']&&$probe['next_review_epoch']===$clock+332,"$id unchanged inputs settle back to routine checks");
+}
 isolation_check(vp3_review_result_v2('research',['coverage'=>['tasks'=>'ready'],'items'=>[]])['coverage']==='unavailable','one specialist cannot complete a sibling');
 $ref='office:task:12';
 $record=['specialist'=>'planning','ref'=>$ref,'revision'=>str_repeat('a',64)];

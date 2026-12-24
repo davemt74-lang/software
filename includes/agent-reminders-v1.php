@@ -392,7 +392,7 @@ function reminder_execute_locked_v1(PDO $pdo,int $uid,string $thread,string $key
             }else{
                 if($r['status']!=='active')throw new InvalidArgumentException('That reminder is no longer active.');
                 // A card addresses just the occurrence it displayed, even with multiple overdue repeats.
-                $where=$occurrenceId===null?'':' AND id=?';
+                $where=reminder_current_alert_sql_v1('agent_reminder_occurrences_v1').($occurrenceId===null?'':' AND id=?');
                 $q=$pdo->prepare("SELECT * FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND reminder_id=? AND status='pending'$where ORDER BY scheduled_at DESC,id DESC LIMIT 1".reminder_lock_v1($pdo));
                 $q->execute($occurrenceId===null?[$uid,$id]:[$uid,$id,$occurrenceId]);$o=$q->fetch(PDO::FETCH_ASSOC);
                 if($occurrenceId!==null&&!$o)throw new RuntimeException('This reminder occurrence changed.',409);
@@ -448,7 +448,7 @@ function reminder_chat_v1(PDO $pdo,array $user,string $query,string $thread,stri
     if(!$ready)return [...$empty,'handled'=>true,'answer'=>'Reminders need the VP3 database upgrade before I can save one.','tool_receipt'=>vp3_tool_receipt_v1('reminders.manage','interpret','blocked','upgrade_required')];
     if(!has_permission('chat.access',$user))throw new RuntimeException('Agent Chat access required.',403);
     reminder_zone_v1($timezone);reminder_tick_v1($pdo,$uid);$rows=reminder_rows_v1($pdo,$uid);
-    $q=$pdo->prepare("SELECT reminder_id,scheduled_at,status FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND status='pending' ORDER BY wake_at DESC LIMIT 15");$q->execute([$uid]);$due=$q->fetchAll(PDO::FETCH_ASSOC);
+    $q=$pdo->prepare("SELECT reminder_id,scheduled_at,status FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND status='pending'".reminder_current_alert_sql_v1('agent_reminder_occurrences_v1')." ORDER BY wake_at DESC LIMIT 15");$q->execute([$uid]);$due=$q->fetchAll(PDO::FETCH_ASSOC);
     $chatAgent=0;if($conversation>0&&function_exists('column_exists')&&column_exists('chat_conversations','user_agent_id')){$a=$pdo->prepare('SELECT user_agent_id FROM chat_conversations WHERE id=? AND user_id=?');$a->execute([$conversation,$uid]);$chatAgent=(int)$a->fetchColumn();}
     $chatPrincipal=['kind'=>$chatAgent?'user_agent':'system','owner_user_id'=>$uid,'agent_id'=>$chatAgent];
     $rows=array_values(array_filter($rows,fn($r)=>reminder_initiative_agent_visible_v1($pdo,$r,$chatPrincipal)));

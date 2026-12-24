@@ -19,15 +19,20 @@ function vp3_specialist_task_sql_id_v1(PDO $pdo): string
     foreach($groups as $id=>$tools)$cases[]="WHEN $tool IN ('".implode("','",$tools)."') THEN '$id'";
     $ids="'".implode("','",array_keys(vp3_specialist_catalog_v1()))."'";
     $starters=[];
-    foreach(vp3_specialist_catalog_v1() as $id=>$row)$starters[]="WHEN $primary='casual:starter-$id' THEN '$id'";
+    require_once __DIR__.'/agent-specialist-starters-v1.php';
+    foreach(VP3_SPECIALIST_STARTERS_V1 as $kind=>$starter){
+        $id=$starter['specialist'];
+        if(isset(vp3_specialist_catalog_v1()[$id]))$starters[]="WHEN $primary='casual:$kind' THEN '$id'";
+    }
     return "CASE WHEN ".$value('opportunity_lane')."='app_suggestions' THEN 'app-suggestions'
         WHEN ".$value('_role_guard_v3.role')." IN ($ids,'ob1') AND length(".$value('_role_guard_v3.digest').")=64 THEN ".$value('_role_guard_v3.role')."
+        WHEN $tool='coordination.review' AND ".$value('coordination_route.specialist')."='casual'
+            AND $primary LIKE 'casual:starter-%' THEN CASE ".implode(' ',$starters)." ELSE NULL END
         WHEN $stamp IN ($ids) THEN $stamp
         WHEN $tool='connected-sites.scan' AND ".$value('connected_site_target.provider')."='stoneward' THEN 'media'
         WHEN $tool='reminders.read' AND CAST(".$value('office_entry')." AS CHAR) IN ('true','1') THEN 'tasks'
         WHEN ".$value('eyes_visit_ref')." IS NOT NULL THEN 'eyes'
         WHEN $tool='coordination.review' AND ".$value('coordination_route.specialist')."='casual' THEN CASE
-            ".implode(' ',$starters)."
             WHEN $primary IN ('casual:music','casual:youtube','casual:youtube_history','casual:media') THEN 'media'
             WHEN $primary='casual:email' THEN 'gmail' WHEN $primary='casual:today' THEN 'planning'
             WHEN $primary='casual:resume' THEN 'tasks' ELSE 'ob1' END
@@ -77,6 +82,32 @@ function vp3_specialist_task_native_sql_v1(PDO $pdo,bool $images=true): array
     return ['id'=>$id,'cid'=>$cid,'join'=>$join,'scope'=>$scope,'config'=>$config];
 }
 
+/** The execution queue has a global claim limit. OB1's inventory is a separate
+ * read: a busy role cannot displace another role's open work. Only the current
+ * policy's tasks may supply references to the planner. */
+function vp3_specialist_open_assignments_v1(PDO $pdo,int $owner,int $agentId,array $binding):array
+{
+    $id=vp3_specialist_task_sql_id_v1($pdo);
+    $value=static function(string $path)use($pdo):string{
+        $raw="JSON_EXTRACT(CASE WHEN JSON_VALID(r.goal) THEN r.goal ELSE '{}' END,'$.binding.$path')";
+        return $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?$raw:"JSON_UNQUOTE($raw)";
+    };
+    $query=$pdo->prepare("SELECT id,goal,status,lease_expires_at,next_attempt_at,capability_key,role_id FROM (
+        SELECT r.id,r.goal,r.status,r.lease_expires_at,r.next_attempt_at,r.capability_key,$id AS role_id,
+            ROW_NUMBER() OVER(PARTITION BY $id ORDER BY
+                CASE r.status WHEN 'executing' THEN 0 WHEN 'approved' THEN 1 WHEN 'queued' THEN 2 ELSE 3 END,r.id) AS position_in_role
+        FROM agent_workflow_runs r WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
+            AND r.source_kind='agent_initiative' AND r.capability_key='initiative.prepare' AND r.execution_target='cloud'
+            AND r.status IN ('queued','approved','executing','paused')
+            AND CAST(".$value('conversation_id')." AS CHAR)=? AND ".$value('revision')."=?
+        ) scoped WHERE position_in_role<=5 AND role_id IS NOT NULL ORDER BY role_id,position_in_role");
+    $query->execute([$owner,(string)$agentId,(string)$binding['conversation_id'],$binding['revision']]);
+    return array_values(array_filter($query->fetchAll(PDO::FETCH_ASSOC),static function(array $run)use($binding):bool{
+        $goal=json_decode((string)$run['goal'],true);
+        return is_array($goal)&&($goal['binding']??null)===$binding&&is_string($goal['tool']??null);
+    }));
+}
+
 /** Worker-only aggregate across this Agent's conversations. Unrelated owner activity is never an input. */
 function vp3_specialist_task_activity_v1(PDO $pdo,int $owner,int $agentId,array $access=[],?array $binding=null): array
 {
@@ -86,41 +117,53 @@ function vp3_specialist_task_activity_v1(PDO $pdo,int $owner,int $agentId,array 
         $config=$native['config'];$sql="JSON_EXTRACT(CASE WHEN JSON_VALID($config) THEN $config ELSE '{}' END,'$.$path')";
         return $sqlite?$sql:"JSON_UNQUOTE($sql)";
     };
-    $fences=[];$params=[];
-    foreach($access as $key=>$state){
-        if(!isset(vp3_specialist_catalog_v1()[$key]))continue;
-        $clause="($id=?)";$params[]=$key;
-        if(($state['ready']??false)===true){
-            $tests=[];
-            foreach(['id','generation','global_generation','account_generation','entitlement_revision'] as $field){
-                $tests[]='CAST('.$value('_specialist_management.'.$field).' AS CHAR)=?';$params[]=(string)$state[$field];
-            }
-            $clause='('.$clause.' AND '.implode(' AND ',$tests).')';
-        }
-        $fences[]=$clause;
-    }
-    $authorized=$access?'('.($fences?implode(' OR ',$fences):'0=1').')':'1=1';
+    // Evaluate the attribution expression once per run. Expanding this CASE
+    // inside one OR per role used to repeat the complete JSON reader 28 times.
+    // Keep distinct permissions in separate groups, then check each generation
+    // before combining any activity. The population stays owner/Agent scoped.
+    $fields=['id','generation','global_generation','account_generation','entitlement_revision'];
+    $columns=[];
+    if($access)foreach($fields as $field)$columns[]='CAST('.$value('_specialist_management.'.$field).' AS CHAR) AS permit_'.$field;
+    $projection=$columns?implode(',',$columns).',':'';
+    $groups=$columns?',permit_'.implode(',permit_',$fields):'';
+    $authorized='1=1';$params=[];
     if($binding!==null){
         $authorized.=" AND CAST({$native['cid']} AS CHAR)=?
             AND (r.source_kind<>'agent_initiative' OR ".$value('binding.revision')."=?)";
         $params[]=(string)($binding['conversation_id']??0);$params[]=(string)($binding['revision']??'');
     }
-    $q=$pdo->prepare("SELECT $id AS specialist_id,
+    $clock=$sqlite?"datetime('now')":"UTC_TIMESTAMP()";
+    $q=$pdo->prepare("SELECT $id AS specialist_id,$projection
+        COUNT(DISTINCT CASE WHEN r.status IN ('queued','approved') THEN r.id END) AS waiting_count,
+        COUNT(DISTINCT CASE WHEN r.status='executing' AND r.lease_expires_at>$clock THEN r.id END) AS running_count,
+        COUNT(DISTINCT CASE WHEN r.status='executing' AND (r.lease_expires_at IS NULL OR r.lease_expires_at<=$clock) THEN r.id END) AS expired_count,
+        COUNT(DISTINCT CASE WHEN r.status='paused' THEN r.id END) AS paused_count,
         MAX(CASE WHEN a.started_at IS NOT NULL AND a.status IN ('executing','completed')
             THEN COALESCE(a.completed_at,a.heartbeat_at,a.started_at) END) AS last_work_at,
         MAX(CASE WHEN a.started_at IS NOT NULL THEN COALESCE(a.completed_at,a.heartbeat_at,a.started_at) END) AS last_attempt_at,
         MAX(CASE WHEN r.status IN ('queued','approved','executing','paused') THEN 1 ELSE 0 END) AS pending
         FROM agent_workflow_runs r {$native['join']} LEFT JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
         WHERE ($authorized) AND r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=? AND {$native['scope']}
-            AND r.execution_target='cloud' GROUP BY specialist_id");
+            AND r.execution_target='cloud' GROUP BY specialist_id$groups");
     $q->execute([...$params,$owner,(string)$agentId]);
     // A filtered-out job must not leave stale activity or an undefined entry for the caller.
     $empty=['last_work_epoch'=>0,'last_attempt_epoch'=>0,'pending'=>false];
     $out=array_fill_keys(array_keys(array_intersect_key($access,vp3_specialist_catalog_v1())),$empty);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
         if(!isset(vp3_specialist_catalog_v1()[$row['specialist_id']??'']))continue;
-        $out[$row['specialist_id']]=['last_work_epoch'=>vp3_specialist_task_epoch_v1($row['last_work_at']),
-            'last_attempt_epoch'=>vp3_specialist_task_epoch_v1($row['last_attempt_at']),'pending'=>(int)$row['pending']>0];
+        $role=$row['specialist_id'];
+        if($access&&!isset($access[$role]))continue;
+        if(!empty($access[$role]['ready'])){
+            foreach($fields as $field){
+                if($row['permit_'.$field]===null||(string)$row['permit_'.$field]!== (string)$access[$role][$field])continue 2;
+            }
+        }
+        $old=$out[$role]??$empty;
+        $out[$role]=['last_work_epoch'=>max($old['last_work_epoch'],vp3_specialist_task_epoch_v1($row['last_work_at'])),
+            'last_attempt_epoch'=>max($old['last_attempt_epoch'],vp3_specialist_task_epoch_v1($row['last_attempt_at'])),
+            'pending'=>$old['pending']||(int)$row['pending']>0];
+        foreach(['waiting','running','paused','expired'] as $kind)
+            $out[$role]['workload'][$kind]=(int)($old['workload'][$kind]??0)+(int)$row[$kind.'_count'];
     }
     if(vp3_specialist_task_usage_ready_v1($pdo)){
         $conversation=$binding===null?'':' AND conversation_id=?';
@@ -262,6 +305,23 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
                     default=>'executor',
                 };
             }
+            // Only machine codes on the matching run are authority here.
+            // Never export an executor's free text, goal, output or exception.
+            if(isset($run['task_action_id'])){
+                $task['action_id']=(int)$run['task_action_id'];
+                $task['attempt']=max(0,(int)$run['task_attempt']);
+            }
+            if($state==='interrupted')$task['failure_code']='lease_expired';
+            elseif($state==='unverified')$task['failure_code']='receipt_unverified';
+            elseif(in_array($run['status'],['failed','paused','approved'],true)&&(!empty($run['last_error_class'])||$run['status']==='failed')){
+                $code=$run['last_error_class']??null;
+                $task['failure_code']=in_array($code,['model_unavailable','quota_exhausted','route_unavailable',
+                    'assessment_sources_changed','assessment_unverified','source_unavailable','lease_expired',
+                    'public_search_unavailable','cloud_authorization_denied','provider_authentication',
+                    'storage_error','storage_contention','storage_schema','storage_collation','provider_unavailable',
+                    'source_changed','access_changed','invalid_data','context_limit','timeout','rate_limited'],true)?$code:'unconfirmed';
+            }
+            if($run['status']==='approved'&&($retry=vp3_specialist_task_epoch_v1($run['next_attempt_at']??null))>$now)$task['retry_epoch']=$retry;
             if($state==='working')$task['lease_expires_epoch']=vp3_specialist_task_epoch_v1($run['lease_expires_at']);
             if(is_array($safe)&&is_string($safe['result_url']??null))$task['result_url']=$safe['result_url'];
             $out[$id][]=$task;$runIds[]=$runId;
@@ -315,6 +375,8 @@ function vp3_history_fault_v8(array &$faults,string $source,Throwable $error):vo
     if(in_array($error->getCode(),[401,403,404,409,422],true))throw $error;
     $faults[$source]=substr(hash('sha256',implode('|',[$source,get_class($error),$error->getCode(),
         basename($error->getFile()),$error->getLine()])),0,12);
+    require_once __DIR__.'/agent-specialist-diagnostics-v1.php';
+    $faults['_reasons'][$faults[$source]]=vp3_specialist_fault_v1($error,'history');
     if(method_exists('Vp3CloudProcessV1','faultLocation'))Vp3CloudProcessV1::faultLocation('history_'.$source,$error);
 }
 
@@ -336,7 +398,7 @@ function vp3_history_view_v8(PDO $db,array $user,int $agent,int $chat,array $pol
             ??(!empty($tasks[$id])?($faults['engagement']??null):null);
         $list=$tasks[$id]??[];
         $state=$trace?($list?'partial':'unavailable'):($list?'ready':'empty');
-        $result[$id]=['state'=>$state,'trace'=>$trace,'verified'=>$trace?null:$now,'rows'=>$list,
+        $result[$id]=($trace?['failure'=>$faults['_reasons'][$trace]??null]:[])+['state'=>$state,'trace'=>$trace,'verified'=>$trace?null:$now,'rows'=>$list,
             'scope'=>substr(hash('sha256',json_encode([$user['id'],$agent,$chat,$policy['revision']??null,$id,
                 !empty($grant['ready'])?vp3_specialist_runtime_stamp_v1($grant):null],JSON_THROW_ON_ERROR)),0,24)];
     }

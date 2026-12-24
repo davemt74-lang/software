@@ -163,6 +163,15 @@ function vp3_initiative_office_reminder_state_v1(PDO $pdo,array $scope,int $id,b
     // The same pending occurrence remains current when the scheduler advances next_at.
     $condition=empty($row['followup_condition_json'])?null:json_decode((string)$row['followup_condition_json'],true,16,JSON_THROW_ON_ERROR);
     $next=$condition!==null?null:($occurrences?$occurrences[0]['wake_at']:($row['next_at']??null));
+    // After an acknowledgement, advancing a repeating schedule is bookkeeping.
+    // The next installment becomes actionable at its own wake time.
+    $afterCompletion=false;
+    if($forEntryReport && $condition===null && $next && !in_array($row['recurrence'],['none','once'],true)){
+        $last=$pdo->prepare("SELECT status FROM agent_reminder_occurrences_v1
+            WHERE owner_user_id=? AND reminder_id=? AND scheduled_at<? ORDER BY scheduled_at DESC,id DESC LIMIT 1");
+        $last->execute([$owner,$id,$occurrences[0]['scheduled_at']??$next]);
+        $afterCompletion=$last->fetchColumn()==='done';
+    }
     if($condition!==null)$occurrences=[]; // Polling telemetry is not an owner deadline.
     return ['owner_user_id'=>$owner,'id'=>$id,'title'=>vp3_initiative_office_text_v1($row['title'],1000),
         'timezone'=>vp3_initiative_office_text_v1($row['timezone'],100),
@@ -172,6 +181,7 @@ function vp3_initiative_office_reminder_state_v1(PDO $pdo,array $scope,int $id,b
         'conversation_id'=>(int)$row['conversation_id'],'next_delivery_at'=>$next,
         'condition'=>$condition,'waiting_for_condition'=>$condition!==null,
         'pending_occurrences'=>$occurrences,'pending_coverage'=>count($occurrences)>=2?'limited':'ready']
+        +($afterCompletion?['after_completed_occurrence'=>true]:[])
         +($forEntryReport?['revisit_delivered'=>reminder_followup_delivered_v1($pdo,$row)]:[]);
 }
 

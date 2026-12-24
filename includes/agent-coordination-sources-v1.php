@@ -402,6 +402,13 @@ function vp3_coordination_task_trigger_v1(array $source, array $report, DateTime
     $completed = ($report['agent_task']['state'] ?? null) === 'completed'
         && trim((string)($report['agent_task']['result'] ?? '')) !== '';
     if ($source['closed']) return $completed ? 'completed' : null;
+    // A future repeat must not resurrect a prior question, even when a saved
+    // Office report has a follow-up question or a two-day planning window.
+    if ($source['kind'] === 'reminder' && !empty($record['after_completed_occurrence'])) {
+        require_once __DIR__.'/agent-catch-up-v1.php';
+        $wake = vp3_catch_up_timestamp_v1($record['next_delivery_at'] ?? null, new DateTimeZone('UTC'));
+        if ($wake === null || $wake > $now->getTimestamp()) return null;
+    }
     // The report contract already reserves a follow-up question for missing
     // input that changes the next step. Owner attention marks its urgency.
     if (trim((string)($report['followup_question'] ?? '')) !== '') {

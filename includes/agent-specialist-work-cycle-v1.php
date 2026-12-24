@@ -51,6 +51,8 @@ function vp3_specialist_cycle_reduce_v1(array $previous,array $access,array $wor
             $row['last_work_epoch']=max($row['last_work_epoch'],min($now,max(0,(int)($latest['last_work_epoch']??0))));
             $row['idle_since_epoch']=max($row['idle_since_epoch'],$row['last_work_epoch']);
             $row['pending']=($latest['pending']??false)===true;
+            $row['workload']=vp3_review_workload_v1($latest['workload']??[]);
+            $row['last_attempt_epoch']=min($now,max(0,(int)($latest['last_attempt_epoch']??0)));
             // Waiting, running and failed work never buy five more minutes of discovery time.
             if(vp3_review_eligible_at_v2($row)<=$now)$due[]=$id;
         }
@@ -78,11 +80,24 @@ function vp3_specialist_cycle_tick_v1(PDO $pdo,array $user,array $binding,int $n
     $agentId=vp3_initiative_binding_agent_v1($binding);
     $previous=vp3_specialist_cycle_read_v1($pdo,(int)$user['id'],$agentId);
     $access=array_diff_key(vp3_specialist_cycle_access_v1($pdo,$user),$previous['invalid']??[]);
-    $work=vp3_specialist_task_activity_v1($pdo,(int)$user['id'],$agentId,$access,$binding);
+    $queueFault=null;
+    try{$work=vp3_specialist_task_activity_v1($pdo,(int)$user['id'],$agentId,$access,$binding);}
+    catch(PDOException $error){
+        // Activity is optional telemetry. A failed aggregate must not stop
+        // all native inspections or authorize work from stale records.
+        if(!$pdo->inTransaction()||in_array((int)($error->errorInfo[1]??0),[1205,1213],true))throw $error;
+        $queueFault=vp3_specialist_fault_v1($error,'queue');
+        $work=[];
+    }
     $expired=!empty($previous['binding_revision'])&&$previous['binding_revision']!==($binding['revision']??'');
     $state=vp3_specialist_cycle_reduce_v1($expired?[]:($previous['specialists']??[]),$access,$work,$now);
     $state['binding_revision']=$binding['revision']??'';
     $state['invalid']=$previous['invalid']??[];
+    foreach($state['specialists'] as &$row){
+        if($queueFault){$row['queue_fault']=$queueFault;unset($row['workload']);}
+        else unset($row['queue_fault']);
+    }
+    unset($row);
     if($persist)vp3_specialist_cycle_write_v1($pdo,$user,$agentId,$state);
     return $state;
 }
@@ -137,7 +152,10 @@ function vp3_specialist_cycle_present_v1(PDO $pdo,array $user,int $agentId,int $
         $rows[$id]??=['id'=>$id,'state'=>'idle','detail'=>'','progress'=>null];
     }
     $tasks=$includeTasks&&$cid>0?vp3_history_view_v8($pdo,$user,$agentId,$cid,$policy,$access,$items,$now,$issues):[];
+    require_once __DIR__.'/agent-specialist-starters-v1.php';
+    $intros=$includeTasks?vp3_starter_status_v1($pdo,$user,$agentId,$cid,$policy,$access):[];
     foreach($rows as $id=>&$row){
+        if(isset($intros[$id]))$row['onboarding']=$intros[$id];
         unset($row['recent_tasks'],$row['task_history_unavailable'],$row['task_history']);
         if(!isset($tasks[$id]))continue;
         $history=$tasks[$id];
@@ -156,7 +174,9 @@ function vp3_specialist_cycle_progress_v1(PDO $pdo,array $user,int $agentId,int 
     array $rows,int $now,bool $includeTasks):array
 {
     $cycle=vp3_specialist_cycle_read_v1($pdo,(int)$user['id'],$agentId);
-    $activity=$includeTasks?vp3_specialist_task_activity_v1($pdo,(int)$user['id'],$agentId,$access,$policy):[];
+    $queueFault=null;
+    try{$activity=$includeTasks?vp3_specialist_task_activity_v1($pdo,(int)$user['id'],$agentId,$access,$policy):[];}
+    catch(PDOException $error){$activity=[];$queueFault=vp3_specialist_fault_v1($error,'queue');}
     $reviews=[];
     foreach($cycle['specialists']??[] as $row){
         if(is_int($row['assessment_run_id']??null)&&$row['assessment_run_id']>0)$reviews[$row['assessment_run_id']]=true;
@@ -193,6 +213,13 @@ function vp3_specialist_cycle_progress_v1(PDO $pdo,array $user,int $agentId,int 
             'next_review_epoch'=>$enabled?($checkpoint['next_review_epoch']??null):null,
             'outcome'=>$enabled?($checkpoint['outcome']??'worker_not_observed'):
                 (($permission['activity_mode']??null)==='on_request'?'on_request':'paused')];
+        if($includeTasks&&isset($activity[$id]['workload']))$rows[$id]['work_cycle']['workload']=vp3_review_workload_v1($activity[$id]['workload']);
+        if($queueFault)$rows[$id]['work_cycle']['failure']=$queueFault;
+        if(is_array($checkpoint)){
+            $rows[$id]['work_cycle']['interval_seconds']=$checkpoint['reflection']['interval']??300;
+            $rows[$id]['work_cycle']['diagnostics']=vp3_specialist_review_facts_v1($checkpoint,$now);
+            if($queueFault)$rows[$id]['work_cycle']['diagnostics']['queue_fault']=$queueFault;
+        }
         if(is_array($checkpoint)&&!empty($activity[$id]['pending'])){
             $rows[$id]['work_cycle']['idle_since_epoch']=null;
             if($enabled&&!in_array($rows[$id]['work_cycle']['outcome'],['review_failed','review_interrupted'],true))

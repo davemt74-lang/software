@@ -73,7 +73,7 @@
   let findingRequest=null,workFailure=null;
   // The full Chat shell loads more than 250 assets on a cold navigation.
   try{performance.setResourceTimingBufferSize?.(768);}catch{}
-  const reportKeys=new Set(['overview','top-of-mind','tasks-inventory','image-history',...Object.keys(window.VP3_COGNITIVE_PRESENTATION_V510?.specialistLabels||{}),
+  const reportKeys=new Set(['overview','task-history','top-of-mind','tasks-inventory','image-history',...Object.keys(window.VP3_COGNITIVE_PRESENTATION_V510?.specialistLabels||{}),
     'production','tasks','planning','research','brainstorm','curiosity','profile','media','gmail','github','coding','app-suggestions','transcripts','video',
     'image-generator','annotation','canvas','mission','connected-sites','advertising','marketing','commerce','eyes','location','operator','development','ob1']);
   const reportStates=new Set(['loaded','partial','unavailable','timed out','access denied','HTTP error','invalid response','wrong scope or format','display error','network error','cancelled']);

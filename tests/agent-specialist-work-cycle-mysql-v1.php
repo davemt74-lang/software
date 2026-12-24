@@ -148,6 +148,21 @@ $activity=vp3_specialist_task_activity_v1($pdo,1,7,[],['conversation_id'=>42,'re
 cycle_mysql_check($activity['last_work_epoch']===$now-2&&$activity['last_attempt_epoch']===$now,
     'rejection changes only attempt history');
 
+// A single role used to occupy all 25 planner slots. Distinct agents,
+// Chats and accounts cannot crowd the selected role's five entries.
+$pdo->beginTransaction();
+$roles=array_keys(vp3_specialist_catalog_v1());
+for($n=0;$n<32;$n++)cycle_mysql_run(1,7,421,'tasks','tasks.read');
+foreach($roles as $role)cycle_mysql_run(1,7,421,$role,'work.prepare_private');
+$foreign=[cycle_mysql_run(2,7,421,'planning','calendar.read'),cycle_mysql_run(1,8,421,'planning','calendar.read'),
+    cycle_mysql_run(1,7,422,'planning','calendar.read')];
+$allOpen=vp3_specialist_open_assignments_v1($pdo,1,7,['agent_id'=>7,'conversation_id'=>421,'revision'=>'fixture']);
+$frequencies=array_count_values(array_column($allOpen,'role_id'));
+cycle_mysql_check(count($frequencies)===28&&$frequencies['tasks']===5&&$frequencies['planning']===1
+    &&!array_intersect($foreign,array_column($allOpen,'id')),
+    'OB1 sees every role behind 32 Tasks jobs while unrelated accounts, agents and Chats stay out');
+$pdo->rollBack();
+
 // Model an upgrade on the same native table, with fabricated legacy success and one bad sibling.
 $pdo->beginTransaction();
 $legacy=json_decode($pdo->query("SELECT metadata_json FROM agent_memory_items WHERE subject='specialist-work-cycle' AND user_id=1")
@@ -264,4 +279,31 @@ require __DIR__.'/fixtures/inspection-inbox-v7.php';
 inspection_inbox_cases_v7($pdo,$peer,'cycle_mysql_check');
 require __DIR__."/fixtures/specialist-concurrency-v1.php";
 stress_workers_v1($pdo,$database,$runInsert,$actionInsert);
+// The hosting database can use a local zone even though JSON review
+// deadlines are absolute. A future review must also stay future.
+require_once dirname(__DIR__).'/includes/agent-initiative-v1.php';
+require_once dirname(__DIR__).'/includes/agent-cognitive-loop-v310.php';
+if(!function_exists('agent_runtime_v125_trace')){function agent_runtime_v125_trace(string $event,array $data=[]):void{}}
+$pdo->exec("SET time_zone='-07:00'");
+$pdo->exec("INSERT INTO agent_memory_items(user_id,user_agent_id,memory_type,subject,memory_text,memory_hash,
+    memory_scope_version,confidence,occurrence_count,first_seen_at,last_seen_at,is_active,metadata_json)
+    VALUES(1,7,'initiative_policy','owner-opt-in','',SHA1('owner-test'),1,1,1,NOW(),NOW(),1,'{\"enabled\":true}')");
+$deadline=$pdo->prepare("UPDATE agent_memory_items SET metadata_json=? WHERE user_id=1 AND user_agent_id=7
+    AND memory_type='initiative_sweep' AND subject='specialist-work-cycle'");
+$deadline->execute([json_encode(['next_review_epoch'=>time()-10])]);
+$due=vp3_initiative_sweep_v1($pdo,1,true);
+$pdo->exec("SET time_zone='+05:30'");
+$deadline->execute([json_encode(['next_review_epoch'=>time()+180])]);
+$future=vp3_initiative_sweep_v1($pdo,1,true);
+cycle_mysql_check($due['visited']===1&&$future['visited']===0,'a non-UTC SQL session neither starves nor advances an absolute review deadline');
+$pdo->exec("SET time_zone='+00:00'");
+if(!function_exists('has_permission')){function has_permission(...$args):bool{return true;}}
+if(!function_exists('personal_capability_has_v242')){function personal_capability_has_v242(...$args):bool{return true;}}
+if(!function_exists('personal_knowledge_available')){function personal_knowledge_available(...$args):bool{return true;}}
+require_once dirname(__DIR__).'/includes/agent-curiosity-screen-v1.php';
+$pdo->exec("CREATE TABLE agent_screen_sessions_v1(owner_user_id INT,agent_id INT,session_id VARCHAR(48) COLLATE utf8mb4_general_ci,status VARCHAR(10));
+    CREATE TABLE agent_screen_reviews_v1(owner_user_id INT,capture_id VARCHAR(48) COLLATE utf8mb4_general_ci,state VARCHAR(16));
+    CREATE TABLE agent_screen_captures_v1(owner_user_id INT,session_id VARCHAR(48),capture_id VARCHAR(48),memory_id INT,
+        revision VARCHAR(64),captured_at VARCHAR(32),body_json TEXT,kind VARCHAR(16))");
+cycle_mysql_check(vp3_curiosity_screen_briefs_v1($pdo,$user,7)===[],'old and new screen tables with different collations can be inspected together');
 echo "SPECIALIST_WORK_CYCLE_MYSQL_V1=PASS ($checks cases)\n";

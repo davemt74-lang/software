@@ -80,8 +80,10 @@ function vp3_owner_roles_v6(PDO $db,array $user,array $policy,array $access,int 
     }
     $issues=[];
     foreach(vp3_history_view_v8($db,$user,$scope[1],$scope[2],$policy,$access,[],$now,$issues) as $role=>$history){
-        // DDD only needs the identifiers and verified states. Never pass private titles or action URLs.
-        $history['rows']=array_map(static fn($task)=>['id'=>$task['id'],'state'=>$task['state']],$history['rows']);
+        // DDD can correlate attempts with the worker and Chat without titles, source text or URLs.
+        $fields=array_flip(['id','state','phase','action_id','attempt','failure_code','retry_epoch',
+            'created_epoch','updated_epoch','last_engagement_epoch','assignment_reason']);
+        $history['rows']=array_map(static fn($task)=>array_intersect_key($task,$fields),$history['rows']);
         $roles[$role]['history']=$history;
     }
     return $roles;

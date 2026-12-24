@@ -54,7 +54,7 @@ function vp3_review_capture_wake_v8(PDO $pdo,array $live,array $policy,array $st
  * a later batch while earlier sources run. The worker's job budget and OB1
  * claim are independent of these read-only inspections.
  */
-function vp3_review_rounds_v8(PDO $pdo,array $targets):array
+function vp3_review_rounds_v8(PDO $pdo,array $targets,bool $worker=false):array
 {
     $service=['failed'=>0,'attempted'=>0,'verified'=>0];
     if($pdo->inTransaction())throw new LogicException('Review cannot run inside a transaction.');
@@ -66,7 +66,7 @@ function vp3_review_rounds_v8(PDO $pdo,array $targets):array
             $agent=$target['agent'];
             $coordinate=$offset===0&&!empty($target['coordinate']);
             $omit=$seen[$key]??[];
-            $batch=static function()use($pdo,$user,$agent,$coordinate,$omit,&$service):array{
+            $batch=static function()use($pdo,$user,$agent,$coordinate,$omit,$worker,&$service):array{
                 $policy=vp3_initiative_policy_v1($user);
                 if(empty($policy['enabled'])||vp3_initiative_binding_agent_v1($policy)!==$agent)return [];
                 $live=vp3_initiative_access_v1($pdo,$user,$policy);
@@ -74,18 +74,20 @@ function vp3_review_rounds_v8(PDO $pdo,array $targets):array
                 $state=vp3_specialist_cycle_read_v1($pdo,(int)$live['id'],$agent);
                 $capture=$omit?[]:vp3_review_capture_wake_v8($pdo,$live,$policy,$state,$now);
                 $claims=($capture||!$state||$state['next_review_epoch']<=$now)
-                    ?vp3_review_reserve_v2($pdo,$live,$policy,$omit,$capture):[];
+                    ?vp3_review_reserve_v2($pdo,$live,$policy,$omit,$capture,$worker&&!$state):[];
                 $service['attempted']+=count($claims);
                 // Only the planner may coordinate. Reuse observations from
                 // this reservation, never a prior batch or a different owner.
-                $observations=[];
+                $observations=[];$coordinationFault=null;
                 if($coordinate){
                     if(!$claims&&!vp3_role_ready_v3($pdo))$observations=null;
-                    if(!vp3_initiative_schedule_coordination_v1($pdo,$live,$policy,observations:$observations))
+                    if(!vp3_initiative_schedule_coordination_v1($pdo,$live,$policy,failure:$failure,observations:$observations)){
                         $observations=[];
+                        $coordinationFault=vp3_specialist_fault_public_v1(['stage'=>'coordination']+($failure??[]));
+                    }
                 }
                 if($claims){
-                    $accepted=vp3_review_discover_v2($pdo,$live,$policy,$claims,$observations??[]);
+                    $accepted=vp3_review_discover_v2($pdo,$live,$policy,$claims,$observations??[],$coordinationFault);
                     $service['verified']+=count(array_filter($accepted,static fn($c)=>$c==='ready'));
                 }
                 return array_keys($claims);

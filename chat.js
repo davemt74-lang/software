@@ -5621,7 +5621,7 @@
   // An unread landing point can be many pages behind the newest saved posts.
   // Paint it first, then fetch one bounded recent page through the original high-water
   // mark. Keep LOAD MORE at the gap. The live cursor may already have advanced.
-  async function loadMainFeedTail(page,stillCurrent) {
+  async function loadMainFeedTail(page,stillCurrent,attempt=0) {
     const cid=conversationId,through=page.latest_message_id,cursor=page.after_message_id;
     if(historyPaging!==page||!stillCurrent()||!contextReady||earlierHistoryRead||!page.has_newer
       ||!Number.isSafeInteger(through)||through>=Number.MAX_SAFE_INTEGER
@@ -5654,8 +5654,19 @@
       renderHistoryPager();
       thread.scrollTop=top;
       markChatCanvasSync(cid,chatRevision,'complete');
-    }catch{/* A failed or withdrawn read leaves the original, authorized pager intact. */}
-    finally{clearTimeout(timeout);historySourceReads.delete(control);}
+    }catch(error){
+      // The live cursor is already past this page. Retrying a normal poll
+      // cannot fill these missing posts. Keep the original high-water mark.
+      if(!historySourceReads.has(control)||historyPaging!==page||!stillCurrent()||cid!==conversationId
+          ||!contextReady||earlierHistoryRead||!initiativeIdentityMatchesV1())return;
+      markChatCanvasSync(cid,chatRevision,'failed',control.signal.aborted?'timeout':error?.status?'server':'network');
+      if(attempt<2&&(!error?.status||error.status===408||error.status>=500)){
+        setTimeout(()=>{
+          if(historyPaging===page&&stillCurrent()&&!window.VP3PageLeavingV1?.())
+            void loadMainFeedTail(page,stillCurrent,attempt+1);
+        },attempt===0?1000:4000);
+      }
+    }finally{clearTimeout(timeout);historySourceReads.delete(control);}
   }
   async function loadNewerHistory() {
     if(earlierHistoryRead||!historyPaging?.has_newer||!contextReady)return;
@@ -6059,7 +6070,8 @@
       }
       lastLoadedMessageId=Math.max(lastLoadedMessageId,Number(message.id||0));
     });
-    markChatCanvasSync(targetId,revision,'complete');
+    // A successful incremental poll does not confirm the initial tail.
+    if(!historyPaging?.has_newer||historyPaging.tailLoaded)markChatCanvasSync(targetId,revision,'complete');
     if(data.messages.length){
       if (atEnd) thread.scrollTop = thread.scrollHeight;
       window.dispatchEvent(new Event('vp3:chat-history-updated'));

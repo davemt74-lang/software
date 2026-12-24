@@ -201,7 +201,7 @@ function vp3_agent_activity_reminders_v1(PDO $pdo, array $scope, DateTimeImmutab
     if (!reminder_ready_v1($pdo)) throw new RuntimeException('Reminder storage is unavailable.', 503);
     $user = $scope['user'];
     $zone = user_calendar_default_timezone_v1300($pdo, $user);
-    $rows = reminder_list_rows_v1($pdo, (int)$user['id'], 'open', $zone, $now);
+    $rows = reminder_list_rows_v1($pdo, (int)$user['id'], 'open', $zone, $now, true);
     usort($rows, static fn(array $a, array $b): int => strcmp(
         (string)($a['list_at'] ?? '9999'), (string)($b['list_at'] ?? '9999')
     ) ?: ((int)$b['id'] <=> (int)$a['id']));
@@ -822,6 +822,26 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
 {
     $scope = vp3_agent_activity_scope_v1($pdo, $user, $agentId, $conversationId);
     $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    if ($view === 'task_history') {
+        // An expanded card must not depend on every Overview reader finishing.
+        // One read covers the approved roles in this exact saved conversation.
+        if ($conversationId < 1) throw new RuntimeException('Choose a saved Chat.', 422);
+        if (!has_permission('chat.access', $scope['user']) ||
+            !vp3_agent_chat_conversation_v380($pdo,$conversationId,(int)$scope['user']['id'],$scope['agent']))
+            throw new RuntimeException('Conversation access changed.',403);
+        require_once __DIR__.'/agent-top-of-mind-v1.php';
+        require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
+        $live = $scope['user'];
+        $rows = vp3_initiative_in_scope_v1($live, $agentId, static function() use ($pdo,$live,$agentId,$conversationId,$now): array {
+            $policy = vp3_initiative_policy_v1($live,$agentId);
+            $issues = [];
+            return vp3_specialist_cycle_present_v1($pdo,$live,$agentId,$conversationId,$policy,[['id'=>'ob1']],[],
+                $now->getTimestamp(),true,$issues);
+        });
+        return ['contract'=>'vp3.agent.activity.v1', 'owner_user_id'=>(int)$live['id'], 'agent_id'=>$agentId,
+            'conversation_id'=>$conversationId, 'working_attention_binding'=>vp3_catch_up_page_binding_v1($live),
+            'observed_at'=>$now->format(DATE_ATOM), 'sections'=>[], 'view'=>'task_history', 'specialists'=>$rows];
+    }
     $gmailOnly = $view === 'gmail';
     $mediaOnly = $view === 'media';
     $curiosityOnly = $view === 'curiosity';
@@ -1116,7 +1136,7 @@ function vp3_agent_activity_hub_request_v1(PDO $pdo, array $user, string $method
     if ((int)($user['id'] ?? 0) < 1 || $binding === '' || !hash_equals(vp3_catch_up_page_binding_v1($user), $binding)) {
         throw new RuntimeException('Your Agent session changed.', 403);
     }
-    if (!in_array($view, ['', 'gmail', 'tasks', 'planning', 'media', 'curiosity', 'transcripts', 'coding', 'marketing', 'profile', 'location', 'operator', 'annotation', 'research'], true)) throw new RuntimeException('Choose a valid activity view.', 422);
+    if (!in_array($view, ['', 'task_history', 'gmail', 'tasks', 'planning', 'media', 'curiosity', 'transcripts', 'coding', 'marketing', 'profile', 'location', 'operator', 'annotation', 'research'], true)) throw new RuntimeException('Choose a valid activity view.', 422);
     if ($view!=='annotation'&&(!in_array($collection, ['', 'reviews', 'all', 'tasks', 'lists', 'reminders', 'list_items'], true)
         || ($view !== 'tasks' && $collection !== '')
         || ($cursor !== '' && (in_array($collection, ['', 'reviews', 'all'], true) || !vp3_agent_activity_inventory_id_v1($cursor)))

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 // Reuse the private-report read-only bootstrap mode; no scheduled work on history GET.
-if(($_GET['view']??'')==='annotation')define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
+if(in_array($_GET['view']??'',['annotation','task_history'],true))define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
 require dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/agent-activity-hub-v1.php';
 
@@ -22,7 +22,7 @@ try {
     $state = vp3_agent_activity_hub_request_v1($pdo, $user, (string)($_SERVER['REQUEST_METHOD'] ?? ''),
         $_GET['agent_id'] ?? '0', $_GET['conversation_id'] ?? '0', $binding, $_GET['view'] ?? '',
         $_GET['collection'] ?? '', $_GET['cursor'] ?? '', $_GET['list_id'] ?? '');
-    if($marketingRead||$annotationRead){
+    if($marketingRead||$annotationRead||($_GET['view']??'')==='task_history'){
         if($sessionId==='')throw new RuntimeException('Your Agent session changed.',403);
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         $_SESSION=[];session_id($sessionId);

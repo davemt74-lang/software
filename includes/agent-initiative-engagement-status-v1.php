@@ -25,19 +25,22 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
             $view['busy_reason']=$view['presence']==='busy'?($observation['busy_reason']??null):null;
             $view['gate']=vp3_initiative_report_gate_v1($pdo,$live,$cid,$agentId);
             $view['latest_tick']=vp3_initiative_foreground_tick_v1($live,$policy);
+            require_once __DIR__.'/agent-specialist-diagnostics-v1.php';
+            $view['reminder_checks']=vp3_specialist_reminder_debug_v1($pdo,$live,$agentId,$cid);
             $view['tick_checked']=true;
             try{
                 $projection=null;
                 $view['role_reviews']=vp3_review_diagnostics_v2($pdo,$live,$policy,time(),$projection);
             }catch(Throwable $error){
                 $view['role_reviews']=null;
+                $view['review_fault']=vp3_specialist_fault_v1($error,'inspection');
                 vp3_initiative_engagement_trace_v1('initiative.role_reviews_unavailable',$error);
             }
             try{
                 require_once __DIR__.'/agent-owner-experience-v6.php';
                 $view['owner_review']=vp3_owner_read_v6($pdo,$live,$policy,true,$projection);
             }catch(Throwable $error){
-                $view['owner_review']=['state'=>'unavailable'];
+                $view['owner_review']=['state'=>'unavailable','failure'=>vp3_specialist_fault_v1($error,'history')];
             }
             unset($projection);
             try{
@@ -145,7 +148,8 @@ function vp3_initiative_engagement_specialist_jobs_v1(array $engagement,array $h
     $monitors=['gmail'=>'Monitoring Gmail findings','planning'=>'Monitoring planning changes','tasks'=>'Monitoring tasks and reminders',
         'media'=>'Monitoring new watch and listen findings','profile'=>'Monitoring verified visitor conversations and follow-ups'];
     $jobs=[];
-    foreach(['gmail','planning','tasks','media','profile','ob1','brainstorm','curiosity','app-suggestions','coding','image-generator'] as $family){
+    require_once __DIR__.'/agent-specialist-catalog-v1.php';
+    foreach(['ob1'=>[]]+vp3_specialist_catalog_v1() as $family=>$_){
         $own=$assignments[$family]??null;
         $lane=isset($lanes[$family])?($engagement['opportunity_checks'][$lanes[$family]]['assignment']??null):null;
         $work=$own??$lane??[];
@@ -265,6 +269,13 @@ function vp3_initiative_engagement_job_action_v1(string $family,array $work,stri
             ?'Design a one-page Canvas from a watch or listen':'Prepare a private Canvas workflow',
         'image-generator'=>($work['origin_specialist']??null)==='media'
             ?'Develop an image concept from a watch or listen':'Develop a private image concept',
+        'research'=>'Research the selected source','education'=>'Review learning goals',
+        'production'=>'Check production tasks','advertising'=>'Review campaign activity',
+        'curiosity'=>'Investigate a question','transcripts'=>'Review a recording','video'=>'Review a video submission',
+        'canvas'=>'Review a Canvas app','connected-sites'=>'Read connected site activity','mission'=>'Check mission progress',
+        'github'=>'Check repository changes','annotation'=>'Review an annotation','hardware'=>'Check a device project',
+        'commerce'=>'Review orders','eyes'=>'Review shared context','operator'=>'Review phone activity',
+        'marketing'=>'Review opportunities','location'=>'Check location alerts','development'=>'Review development work',
         default=>'Review the current assignment',
     };
 }

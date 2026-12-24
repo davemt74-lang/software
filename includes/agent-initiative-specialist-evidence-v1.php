@@ -148,13 +148,17 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
         $id=vp3_initiative_source_specialist_v1($source);
         if(isset($catalog[$id]))$catalog[$id]['current_sources'][]=$ref;
     }
-    $runs=vp3_initiative_runtime_runs_v1($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($binding),$binding,true);
+    require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
+    $runs=vp3_specialist_open_assignments_v1($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($binding),$binding);
+    $permissions=vp3_specialist_cycle_access_v1($pdo,$user);
     foreach($runs as $run){
         if($run['capability_key']!=='initiative.prepare')continue;
         $goal=json_decode((string)$run['goal'],true,16);
         if(!is_array($goal))continue;
         $id=vp3_initiative_goal_specialist_v1($goal);
-        if(!isset($catalog[$id])||count($catalog[$id]['assigned']??[])>=2)continue;
+        if(!isset($catalog[$id])||count($catalog[$id]['assigned']??[])>=5)continue;
+        if($id!=='ob1'&&(empty($permissions[$id]['allowed'])||(!empty($permissions[$id]['ready'])
+            &&isset($goal['_specialist_management'])&&$goal['_specialist_management']!==vp3_specialist_runtime_stamp_v1($permissions[$id]))))continue;
         $revisions=$goal['sources']??[];
         // This is advisory state only. Reuse exact input refs when their
         // revisions are in the current assessment, and omit all other refs.
@@ -163,8 +167,12 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
             &&($evidence[$ref]['revision']??null)===$revision,
             ARRAY_FILTER_USE_BOTH);
         $catalog[$id]['assigned'][]=['tool'=>$goal['tool'],
-            'state'=>$run['status']==='executing'&&agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)>time()
-                ?'working':'queued',
+            'state'=>match(true){
+                $run['status']==='paused'=>'paused',
+                $run['status']==='executing'=>agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)>time()?'working':'interrupted',
+                agent_job_utc_timestamp_v1900($run['next_attempt_at']??null)>time()=>'retry_scheduled',
+                default=>'queued',
+            },
             'sources'=>array_keys($current)];
     }
     if($evidence){
@@ -179,18 +187,23 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
         }
     }
     require_once __DIR__.'/agent-specialist-operating-outline-v1.php';
-    require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
     require_once __DIR__.'/agent-review-decisions-v8.php';
-    $permissions=vp3_specialist_cycle_access_v1($pdo,$user);
     $settings=vp3_review_rules_v8($pdo,$user,vp3_initiative_binding_agent_v1($binding));
     $routeRevision=$settings['revision']??'unavailable';
     $rights=vp3_review_rights_v8($permissions,$settings);
     require_once __DIR__.'/agent-discovery-learning-v1.php';
     $guidance=vp3_response_planner_v1($pdo,$user,$binding,$permissions,time());
+    $cycle=vp3_specialist_cycle_read_v1($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($binding));
     foreach(vp3_specialist_catalog_v1() as $id=>$definition){
         $access=$permissions[$id];
         if(!$access['allowed']){unset($catalog[$id]);continue;}
         $catalog[$id]??=['label'=>$definition['label'],'state'=>'no_ready_tool','ready_tools'=>[],'report_sources'=>[]];
+        $check=$cycle['specialists'][$id]??null;
+        if($check&&($cycle['binding_revision']??null)===$binding['revision']&&$check['stamp']===vp3_specialist_runtime_stamp_v1($access)
+            &&$check['checked_epoch']>=time()-360&&($reflection=vp3_review_explanation_v1($check))){
+            $catalog[$id]['work_review']=['reason'=>$reflection['reason'],'findings'=>$check['found'],
+                'queue'=>isset($check['workload'])?vp3_review_workload_v1($check['workload']):null];
+        }
         $outline=vp3_specialist_operating_outline_v1($id);
         $catalog[$id]['operating_outline']=array_intersect_key($outline,array_flip(['objective','onboarding','sequence','budget']));
         if(isset($guidance[$id]))$catalog[$id]['operating_outline']['private_response_style']=$guidance[$id];

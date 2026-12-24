@@ -92,7 +92,7 @@ function vp3_initiative_job_due_sql_v1(PDO $pdo): string
         ))";
 }
 
-function vp3_coordination_pending_v1(PDO $pdo,array $user,array $binding,bool $savedOnly=false,bool $chatOnly=false,?string $specialistOnly=null): bool
+function vp3_coordination_pending_v1(PDO $pdo,array $user,array $binding,bool $savedOnly=false,bool $chatOnly=false,?string $specialistOnly=null,?string $primaryOnly=null): bool
 {
     $agent=vp3_initiative_binding_agent_v1($binding);
     $agentSql=$agent>0?'r.agent_id=?':'r.agent_id IS NULL';
@@ -110,6 +110,7 @@ function vp3_coordination_pending_v1(PDO $pdo,array $user,array $binding,bool $s
         OR ($specialist IN ('gmail','planning','tasks','canvas','connected-sites','transcripts','marketing','profile') AND $action IN ('ask','report')))
         AND ".$json('$.coordination_work')." IS NULL AND ".$json('$.followthrough')." IS NULL":'';
     $familyFilter=$specialistOnly===null?" AND COALESCE($specialist,'') NOT IN ('casual','curiosity')":" AND $specialist=?";
+    if($primaryOnly!==null)$familyFilter.=' AND '.$json('$.primary').'=?';
     $due=vp3_initiative_job_due_sql_v1($pdo);
     $query=$pdo->prepare("SELECT 1 FROM agent_workflow_runs r WHERE r.owner_user_id=? AND $agentSql
         AND r.source_kind='agent_initiative' AND r.source_key LIKE 'coordination:%'
@@ -117,7 +118,7 @@ function vp3_coordination_pending_v1(PDO $pdo,array $user,array $binding,bool $s
         AND ($due OR (r.status='executing' AND r.lease_expires_at>=UTC_TIMESTAMP()))
         AND CAST($cid AS CHAR)=? AND $revision=?$saved$handoff$familyFilter LIMIT 1");
     $query->execute([(int)$user['id'],...($agent>0?[$agent]:[]),(string)$binding['conversation_id'],$binding['revision'],
-        ...($specialistOnly===null?[]:[$specialistOnly])]);
+        ...($specialistOnly===null?[]:[$specialistOnly]),...($primaryOnly===null?[]:[$primaryOnly])]);
     return $query->fetchColumn()!==false;
 }
 
@@ -546,9 +547,14 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
         };
         return $rank($left)<=>$rank($right);
     });
-    $briefPriorityChecked=false;$recurringChecked=false;$idleMediaChecked=false;$historyChecked=false;$pendingSpecialists=[];
+    $briefPriorityChecked=false;$recurringChecked=false;$idleMediaChecked=false;$historyChecked=false;
+    $batch=[];$batchRole=null;$batchLimit=vp3_initiative_limits_v1()['max_jobs'];
     foreach($candidates as $candidate){
         $primary=$candidate['primary'];$route=$routes[$primary];
+        // Up to the shared limit of independent saved handoffs can enter the
+        // queue in this scan. Model work retains the ordinary planner budget.
+        if($batch&&($route['specialist']!==$batchRole||!vp3_coordination_chat_route_v1($route)
+            ||isset($batch[$primary])||$candidate['priority']!==$batchPriority))continue;
         if(($grouped[$primary]??null)===$items[$primary]['revision']&&vp3_coordination_chat_route_v1($route)){
             vp3_coordination_scan_mark_v1($matches,$primary,'shared_question');
             continue;
@@ -568,10 +574,8 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
             if($skipped==='no_candidate')$skipped='handoff_already_handled';
             continue;
         }
-        // Delivery is still serialized in Chat. Only the owning specialist's
-        // queued work can hold its next preparation.
-        if($pending&&!$media&&!$curiosity&&($pendingSpecialists[(int)$handoff][$route['specialist']]
-            ??=vp3_coordination_pending_v1($pdo,$user,$binding,!$executionReady,$handoff,$route['specialist']))){
+        // A queued or running task owns this exact source, never the role.
+        if($pending&&!$media&&!$curiosity&&vp3_coordination_pending_v1($pdo,$user,$binding,!$executionReady,$handoff,$route['specialist'],$primary)){
             vp3_coordination_scan_mark_v1($matches,$primary,'handoff_pending');
             if(isset($olderOfficeCandidates[$primary]))$nextOfficeBefore=$officePage['before'];
             if($skipped==='no_candidate')$skipped='queued_work';
@@ -631,15 +635,15 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
         }
         if(!$idleMediaChecked&&$routinePreparation){
             $idleMediaChecked=true;
-            // Low-priority background drafts may be continuously available. Leave an eligible quiet slot for Media.
-            $idle=vp3_coordination_admit_casual_v1($pdo,$user,$binding,$snapshot['items'],$coverage,$discovery,true);
+            // Routine drafts can be continuously available. Preserve an eligible introduction or media slot.
+            $idle=vp3_coordination_admit_casual_v1($pdo,$user,$binding,$snapshot['items'],$coverage,$discovery,true,allowStartersWithPrivateWork:true);
             if($idle!==null){
                 if($olderOfficeCandidates)$nextOfficeBefore=$officePage['before'];
                 return $idle;
             }
         }
         if($curiosity){
-            if(vp3_coordination_pending_v1($pdo,$user,$binding,specialistOnly:'curiosity')){
+            if(vp3_coordination_pending_v1($pdo,$user,$binding,specialistOnly:'curiosity',primaryOnly:$primary)){
                 $discovery['curiosity']['offer_gate']='handoff_pending';
                 vp3_coordination_scan_mark_v1($matches,$primary,'handoff_pending');
                 continue;
@@ -728,6 +732,7 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
             &&($baselines[$candidate['id']]['route']??null)===$route;
         $saved=$standalone||(in_array($route['action'],['ask','report'],true)&&
             ($sameMaterial||!$executionReady||count($sources)===1));
+        if($batch&&(!$saved||!$handoff||$materialRefs||isset($sharedDecisions[$primary])))continue;
         if($saved&&!$gmailAsk&&!$materialRefs){
             $related=$items[$primary]['related_ref']??null;
             $sources=array_intersect_key($sources,array_fill_keys(array_filter([$primary,$related]),true));
@@ -772,6 +777,10 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
             unset($olderOfficeCandidates[$primary]);
             // A different assignment won the slot. Revisit the older page before advancing.
             if($olderOfficeCandidates)$nextOfficeBefore=$officePage['before'];
+            if($handoff&&$saved&&!$materialRefs&&!isset($sharedDecisions[$primary])){
+                $batch[$primary]=true;$batchRole=$route['specialist'];$batchPriority=$candidate['priority'];
+                if(count($batch)<$batchLimit)continue;
+            }
             return $handoff||$curiosity?'queued_chat_handoff':($media?'queued_media_offer':'queued_private_work');
         }
         unset($olderOfficeCandidates[$primary]);
@@ -791,6 +800,7 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
             vp3_coordination_scan_mark_v1($matches,$primary,'dedupe_conflicts');
         }
     }
+    if($batch)return 'queued_chat_handoff';
     if($mediaMatched&&count($mediaMatched)===($discovery['media']['already_handled']??0)
         &&$mediaHeld===null&&($discovery['media']['offer_gate']??null)==='ready'){
         $discovery['media']['offer_gate']='already_offered';
@@ -873,13 +883,13 @@ function vp3_coordination_admit_casual_v1(PDO $pdo,array $user,array $binding,ar
         $discovery['media']['handoff_gate']='handoff_pending';
         $allowMedia=$allowHistory=false;
     }
-    if(!$allowMedia&&!$allowHistory&&(!$quiet||($mediaOnly&&!$allowStartersWithPrivateWork)))return null;
+    $background=!$quiet&&!$historyOnly&&$allowStartersWithPrivateWork&&vp3_starter_background_v1($pdo,$user,$cid);
+    if(!$allowMedia&&!$allowHistory&&!$background&&(!$quiet||($mediaOnly&&!$allowStartersWithPrivateWork)))return null;
     $scope=['verification_only'=>true]+vp3_agent_activity_scope_v1($pdo,$user,$agent,$cid);
     $snapshot=vp3_casual_checkin_sources_v1($pdo,$scope,$binding,null,new DateTimeImmutable('@'.$now),$items,
         allCandidates:true,mediaOnly:$mediaOnly,allowStartersWithPrivateWork:$allowStartersWithPrivateWork,historyOnly:$historyOnly);
     if(($allowMedia||$allowHistory)&&($snapshot['media_enabled']??false)!==true)$discovery['media']['handoff_gate']='disabled';
     elseif(($allowMedia||$allowHistory)&&in_array($snapshot['coverage'],['limited','unavailable'],true))$discovery['media']['handoff_gate']='verification_unavailable';
-    $pendingStarters=[];
     foreach($snapshot['items'] as $ref=>$item){
         if(($item['specialist']??null)!=='casual'||!vp3_coordination_source_ref_valid_v1($ref))continue;
         $media=in_array($item['trigger'],VP3_CASUAL_MEDIA_KINDS_V1,true);
@@ -888,14 +898,11 @@ function vp3_coordination_admit_casual_v1(PDO $pdo,array $user,array $binding,ar
         $starter=$starterFamily!==null;
         if($media){
             if($history?!$allowHistory:!$allowMedia)continue;
-        }elseif(!$quiet||($mediaOnly&&!($starter&&$allowStartersWithPrivateWork))
+        }elseif((!$quiet&&!($starter&&$background))||($mediaOnly&&!($starter&&$allowStartersWithPrivateWork))
             ||!vp3_casual_checkin_allowed_v1($pdo,$user,$cid,$item['trigger']))continue;
         if($starterFamily==='media'){
             $mediaPending??=vp3_coordination_casual_media_pending_v1($pdo,$user,$binding);
             if($mediaPending)continue;
-        }elseif(in_array($starterFamily,VP3_COORDINATION_SPECIALISTS_V1,true)
-            &&($pendingStarters[$starterFamily]??=vp3_coordination_pending_v1($pdo,$user,$binding,chatOnly:true,specialistOnly:$starterFamily))){
-            continue;
         }
         $route=vp3_coordination_item_route_v1([],$item);
         $id=vp3_coordination_scan_id_v1($user,$binding,$ref.':'.$item['revision']);

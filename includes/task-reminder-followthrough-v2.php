@@ -45,7 +45,7 @@ function vp3_task_daily_matches_v2(PDO $pdo,array $r,string $view,string $zone,D
     $reminder=$r['reminder']??null;
     if($reminder&&$reminder['status']==='active'){
         if($day=vp3_task_daily_day_v2($reminder['next_at']??null,$zone))$days[]=$day;
-        $q=$pdo->prepare("SELECT wake_at FROM agent_reminder_occurrences_v1 WHERE reminder_id=? AND owner_user_id=? AND status='pending' ORDER BY wake_at LIMIT 1");$q->execute([(int)$reminder['id'],(int)$reminder['owner_user_id']]);
+        $q=$pdo->prepare("SELECT wake_at FROM agent_reminder_occurrences_v1 WHERE reminder_id=? AND owner_user_id=? AND status='pending'".reminder_current_alert_sql_v1('agent_reminder_occurrences_v1')." ORDER BY wake_at LIMIT 1" );$q->execute([(int)$reminder['id'],(int)$reminder['owner_user_id']]);
         if($day=vp3_task_daily_day_v2($q->fetchColumn(),$zone))$days[]=$day;
     }
     sort($days);$day=$days[0]??null;
@@ -167,7 +167,7 @@ function vp3_task_daily_followup_tick_v2(PDO $pdo,?int $owner,DateTimeImmutable 
         if(!$s){$pdo->commit();continue;}
         $r=vp3_task_daily_row_v2($pdo,'SELECT * FROM agent_reminders_v1 WHERE id=? AND owner_user_id=?',[(int)$s['reminder_id'],(int)$s['owner_user_id']]);$rule=vp3_task_daily_rule_v2($pdo,(int)$s['owner_user_id'],(int)$s['reminder_id']);
         if(!(int)$rule['enabled']||(int)$s['attempts']>=(int)$rule['max_attempts']||(int)$s['next_epoch']>$epoch){$pdo->commit();continue;}
-        $o=vp3_task_daily_row_v2($pdo,"SELECT * FROM agent_reminder_occurrences_v1 WHERE reminder_id=? AND owner_user_id=? AND status='pending' ORDER BY scheduled_at DESC,id DESC LIMIT 1",[(int)$s['reminder_id'],(int)$s['owner_user_id']]);
+        $o=vp3_task_daily_row_v2($pdo,"SELECT * FROM agent_reminder_occurrences_v1 WHERE reminder_id=? AND owner_user_id=? AND status='pending'".reminder_current_alert_sql_v1('agent_reminder_occurrences_v1')." ORDER BY scheduled_at DESC,id DESC LIMIT 1" ,[(int)$s['reminder_id'],(int)$s['owner_user_id']]);
         $e=$r?['owner_user_id'=>$s['owner_user_id'],'agent_scope_id'=>vp3_task_daily_agent_v2($pdo,$r),'reminder_id'=>$s['reminder_id'],'reminder_revision'=>$r['revision'],'occurrence_id'=>$s['occurrence_id'],'wake_at'=>$s['wake_at'],'acknowledged_epoch'=>0,'kind'=>'due']:null;
         if(!$r||!$o||(int)$o['id']!==(int)$s['occurrence_id']||$o['notified_at']===null||!vp3_task_daily_event_current_v2($pdo,$e,false)){$pdo->prepare('DELETE FROM agent_reminder_followup_state_v2 WHERE occurrence_id=?')->execute([(int)$s['occurrence_id']]);$pdo->commit();continue;}
         $quiet=vp3_task_daily_quiet_until_v2($rule,$r['timezone'],$now);

@@ -83,7 +83,7 @@ foreach(vp3_specialist_catalog_v1() as $id=>$definition){
     $outline=vp3_specialist_operating_outline_v1($id);
     $soul=agent_brain_soul_default_v1($definition['soul_role']);
     cycle_check(count($outline['sequence'])===3&&strlen($outline['onboarding'])>35
-        &&$outline['budget']['max_new_tasks_per_review']===1&&str_contains($soul,'Default operating outline')
+        &&$outline['budget']['max_new_tasks_per_review']===vp3_initiative_limits_v1()['max_jobs']&&str_contains($soul,'Default operating outline')
         &&str_contains($soul,$outline['objective'])&&strlen($soul)>1800,
         $definition['label'].' has a substantive packaged Soul, onboarding, sequence, bounded budget and access limits');
 }
@@ -105,6 +105,18 @@ cycle_check(array_column($history['planning'],'run_id')===array_reverse(array_sl
     'each specialist returns exactly its five newest assignments in stable chronological order');
 cycle_check(!str_contains(json_encode($history),'PRIVATE')&&$history['planning'][0]['last_engagement_epoch']===null,
     'unverified objectives stay private and a task with no engagement is reported honestly');
+require_once dirname(__DIR__).'/includes/agent-activity-hub-v1.php';
+$pageBinding=vp3_catch_up_page_binding_v1($user);
+$hub=vp3_agent_activity_hub_request_v1($pdo,$user,'GET','0','42',$pageBinding,'task_history');
+$rows=array_column($hub['specialists'],null,'id');
+cycle_check($hub['view']==='task_history'&&$hub['sections']===[]
+    &&array_column($rows['planning']['recent_tasks'],'run_id')===array_reverse(array_slice($ids,-5))
+    &&$rows['ob1']['task_history']['state']==='empty'&&!str_contains(json_encode($hub),'PRIVATE'),
+    'the independent Activity read returns native tasks and verified empty OB1 history without overview dependencies');
+$rejected=false;
+try{vp3_agent_activity_hub_request_v1($pdo,$user,'GET','0','999999',$pageBinding,'task_history');}
+catch(RuntimeException $e){$rejected=in_array($e->getCode(),[403,404],true);}
+cycle_check($rejected,'a history-only request cannot select an unauthorized Chat');
 // Damage one row, then the shared store. Never manufacture new tasks out of monitoring.
 $historyCheck=static function()use($pdo,$user,$policy,$now){
     $issues=[];
@@ -221,7 +233,7 @@ $completed=vp3_initiative_execute_v1($pdo,$user,$claim,static function(string $p
     $modelCalls++;$request=json_decode($prompt,true,24,JSON_THROW_ON_ERROR);
     cycle_check($protocol==='vp3.initiative-plan.v1'&&isset($request['idle_work_review'])
         &&$request['specialists']['planning']['idle_review_due']===true
-        &&$request['specialists']['planning']['operating_outline']['budget']['max_new_tasks_per_review']===1,
+        &&$request['specialists']['planning']['operating_outline']['budget']['max_new_tasks_per_review']===vp3_initiative_limits_v1()['max_jobs'],
         'the actual model request receives the due specialist and bounded operational outline');
     $jobs=[];
     foreach(array_keys($inputs) as $ref)$jobs[]=['tool'=>'work.prepare_private','primary'=>$ref,'refs'=>[$ref],
@@ -231,8 +243,15 @@ $completed=vp3_initiative_execute_v1($pdo,$user,$claim,static function(string $p
 $children=$pdo->prepare("SELECT COUNT(*) FROM agent_workflow_runs WHERE owner_user_id=1 AND source_kind='agent_initiative'
     AND capability_key='initiative.prepare' AND CAST(JSON_EXTRACT(goal,'$.ob1_assessment_run_id') AS CHAR)=?");
 $children->execute([(string)$planRun]);
-cycle_check($completed['ok']&&$modelCalls===1&&(int)$children->fetchColumn()===1,
-    'native admission enforces one new task per due specialist even when the model proposes two');
+cycle_check($completed['ok']&&$modelCalls===1&&(int)$children->fetchColumn()===2,
+    'one real OB1 assessment admits two distinct Planning tasks within the same job budget');
+$childIds=$pdo->query("SELECT id FROM agent_workflow_runs WHERE CAST(JSON_EXTRACT(goal,'$.ob1_assessment_run_id') AS CHAR)='$planRun' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$claims=array_map(static fn($id)=>agent_job_claim_run_v1900($pdo,$user,(int)$id,'cloud',agent_worker_cloud_worker_id_v1910(1),180),$childIds);
+cycle_check(count(array_filter($claims))===2&&$claims[0]['run_id']!==$claims[1]['run_id'],
+    'two separate worker claims for one specialist coexist before the first completes');
+$liveHistory=vp3_specialist_recent_tasks_v1($pdo,$user,0,42,[],time());
+cycle_check(count(array_intersect($childIds,array_column(array_filter($liveHistory['planning'],static fn($t)=>$t['state']==='working'),'run_id')))===2,
+    'both running Planning jobs have distinct live entries in Recent tasks');
 cycle_check(vp3_specialist_cycle_read_v1($pdo,1,0)['specialists']['planning']['outcome']==='work_found',
     'the native completion receipt acknowledges the exact specialist review');
 
@@ -242,14 +261,21 @@ vp3_initiative_chat_v1($pdo,$newUser,vp3_agent_chat_principal_v380($newUser,null
 $newPolicy=vp3_initiative_policy_v1($newUser,0);
 cycle_tick($pdo,$newUser,$newPolicy,time());
 cycle_check(!vp3_casual_starter_may_offer_v1($pdo,$newUser,43,[]),
-    'a new opted-in Chat starts with a resting interval rather than an immediate onboarding flood');
+    'creating a Chat alone cannot fabricate a verified inspection');
 $newCheckpoint=vp3_specialist_cycle_read_v1($pdo,2,0);
-$newCheckpoint['specialists']['tasks']['idle_since_epoch']=time()-301;
+$candidate=&$newCheckpoint['specialists']['tasks'];
+$candidate['next_review_epoch']=time();
+$token=vp3_review_claim_v2($candidate,time());
+$proof=vp3_review_result_v2('tasks',['coverage'=>['tasks'=>'ready'],'items'=>[]]);
+cycle_check(vp3_review_finish_v2($candidate,$token,$proof,time()),'the worker completes a real check for a brand-new Chat');
+unset($candidate);
 vp3_initiative_in_scope_v1($newUser,0,static function()use($pdo,$newUser,$newCheckpoint):void{
     $pdo->beginTransaction();vp3_specialist_cycle_write_v1($pdo,$newUser,0,$newCheckpoint);$pdo->commit();
 });
 cycle_check(!vp3_casual_starter_may_offer_v1($pdo,$newUser,43,[],'starter-gmail'),
-    'Tasks finishing its first idle interval cannot unlock a Gmail invitation');
+    'Tasks finishing its first inspection cannot unlock a Gmail invitation');
+cycle_check(vp3_casual_starter_may_offer_v1($pdo,$newUser,43,[],'starter-tasks'),
+    'the first verified inspection can unlock its own introduction without an idle timer');
 foreach($newCheckpoint['specialists'] as &$row)$row['idle_since_epoch']=time()-301;
 unset($row);
 vp3_initiative_in_scope_v1($newUser,0,static function()use($pdo,$newUser,$newCheckpoint):void{

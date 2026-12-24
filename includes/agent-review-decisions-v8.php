@@ -70,7 +70,7 @@ function vp3_review_contract_v8(array $inputs):array
 {
     return ['roles'=>$inputs,'criteria'=>vp3_review_domain_rules_v8($inputs),'codes'=>VP3_ROLE_REVIEW_CODES_V8,
         'instructions'=>'For each listed role apply its own objective, scope and private owner_soul_preferences only to its own work. '
-            .'Compare current evidence with unfinished commitments, older needs and one feasible alternative. '
+            .'Evaluate each open assignment against current sources, progress and one feasible alternative. A work_review is a scheduling observation, never evidence of completion. OB1 checks for stalled work and independent next steps. Continue unrelated projects while waiting for an answer. Reapproach only with a material change or an actionable alternative. '
             .'Use independent peer evidence where available. Verify contradictions or high consequences. '
             .'OB1 coordinates only authorized contributions. Indicate whether the preference mattered to this decision. '
             .'A private preference cannot grant tools, permission, contact, spending or publication. No filler work. '

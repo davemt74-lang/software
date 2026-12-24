@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-specialist-catalog-v1.php';
+require_once __DIR__.'/agent-initiative-scope-v1.php';
 
 /** Product defaults, not grants. Only native adapters select readable records or execute tools. */
 function vp3_specialist_operating_outline_v1(string $id): array
@@ -43,8 +44,8 @@ function vp3_specialist_operating_outline_v1(string $id): array
         'sources'=>'Only current records, captures and briefs supplied by native adapters for this owner, Agent and permitted conversation.',
         'cooperation'=>'Use only other specialists’ findings explicitly supplied in this assessment. A Soul never grants access to their underlying records.',
         'tools'=>'Only currently ready, admitted tools. Connection setup, capture, generation, calls, sends and changes keep their native consent and approval controls.',
-        'budget'=>['idle_review_seconds'=>300,'max_new_tasks_per_review'=>1,'model_budget'=>'Existing owner route, quota, token and Initiative job limits; no separate model loop.'],
-        'follow_through'=>['Check existing assignments and owner decisions before repeating work','Keep task engagement separate from unrelated Chat activity','If no useful work is available, remain Idle and review again after five minutes','Explain missing context, connection, permission, route or budget; never invent work or a completion']];
+        'budget'=>['idle_review_seconds'=>300,'max_new_tasks_per_review'=>vp3_initiative_limits_v1()['max_jobs'],'model_budget'=>'Existing owner route, quota, token and Initiative job limits; no separate model loop.'],
+        'follow_through'=>['Check existing assignments and owner decisions before repeating work','Keep task engagement separate from unrelated Chat activity','Reassess active work and new evidence. Continue independent tasks while an answer is pending. Revisit a question when the facts or the next decision change.','Explain missing context, connection, permission, route or budget; never invent work or a completion']];
 }
 
 function vp3_specialist_operating_soul_section_v1(string $id): string
@@ -55,6 +56,6 @@ function vp3_specialist_operating_soul_section_v1(string $id): string
         .implode("\n",array_map(static fn(string $step):string=>'- '.$step,$outline['sequence']))
         ."\n\nSources and cooperation: ".$outline['sources'].' '.$outline['cooperation']
         ."\n\nTools: ".$outline['tools']
-        ."\n\nWork budget: after five minutes resting, the server worker checks for useful work. At most one new task per specialist per review, within the existing account/model budgets. Activity mode, timing and permissions are enforced by settings and native adapters, not by editing this document.\n\n"
+        ."\n\nWork budget: review open projects independently, including multiple tasks for the same specialist, within the shared account and model budgets. Activity mode, timing and permissions are enforced by settings and native adapters, not by editing this document.\n\n"
         .implode("\n",array_map(static fn(string $step):string=>'- '.$step,$outline['follow_through']))."\n";
 }

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/cloud-alert-wake-v1.php';
+require_once __DIR__.'/agent-specialist-diagnostics-v1.php';
 
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/agent-specialist-runtime-v1.php';
@@ -1014,15 +1015,25 @@ function vp3_initiative_sweep_v1(PDO $pdo,int $limit,bool $reviewsOnly=false): a
     }
     if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo))return $service;
     $limit=max(1,min(25,$limit));
-    if(!$reviewsOnly)vp3_initiative_delivery_sweep_v1($pdo,$limit);
+    if(!$reviewsOnly){
+        try{vp3_initiative_delivery_sweep_v1($pdo,$limit);}
+        catch(Throwable $error){
+            if($pdo->inTransaction())throw $error;
+            $service['failed']++;
+            agent_runtime_v125_trace('initiative.delivery_sweep_failed',vp3_specialist_fault_v1($error,'coordination'));
+        }
+    }
+    // JSON deadlines are absolute Unix seconds. SQL DATETIME fields use the
+    // session's wall clock, which can be several hours behind UTC on the host.
+    $reviewNow=time();
     $databaseNow=vp3_initiative_sql_timestamp_v1($pdo->query('SELECT CURRENT_TIMESTAMP')->fetchColumn());
     $changedBefore=gmdate('Y-m-d H:i:s',$databaseNow-30);
     $cycleNext="JSON_EXTRACT(CASE WHEN JSON_VALID(c.metadata_json) THEN c.metadata_json ELSE '{}' END,'$.next_review_epoch')";
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$cycleNext="JSON_UNQUOTE($cycleNext)";
     require_once __DIR__.'/agent-ob1-executive-v1.php';
-    $parameters=[$databaseNow,$changedBefore];
-    $executiveDue=vp3_ob1_due_clause_v4($pdo,$databaseNow,$changedBefore,$parameters);
-    $executiveDue.=vp3_review_capture_clause_v8($pdo,$databaseNow,$parameters);
+    $parameters=[$reviewNow,$changedBefore];
+    $executiveDue=vp3_ob1_due_clause_v4($pdo,$reviewNow,$changedBefore,$parameters);
+    $executiveDue.=vp3_review_capture_clause_v8($pdo,$reviewNow,$parameters);
     $candidates="SELECT p.user_id,COALESCE(p.user_agent_id,0) AS agent_id FROM agent_memory_items p
         JOIN users u ON u.id=p.user_id AND u.is_active=1
         LEFT JOIN agent_memory_items s ON s.user_id=p.user_id AND COALESCE(s.user_agent_id,0)=COALESCE(p.user_agent_id,0)
@@ -1043,18 +1054,26 @@ function vp3_initiative_sweep_v1(PDO $pdo,int $limit,bool $reviewsOnly=false): a
     // long-overdue role because a different agent has no plan yet.
     $deadline="COALESCE(CAST($cycleNext AS UNSIGNED),0)";
     $due=$candidates." AND (c.id IS NULL OR $deadline<=?)";
-    $order=" ORDER BY CASE WHEN c.id IS NULL THEN $databaseNow ELSE $deadline END,
+    $order=" ORDER BY CASE WHEN c.id IS NULL THEN $reviewNow ELSE $deadline END,
         COALESCE(c.last_seen_at,p.last_seen_at),p.user_id,p.id";
     $findStart=hrtime(true);
     try{
-        $rows=$reviewsOnly?[]:agent_job_fair_owners_v2($pdo,$sql,$parameters,$limit,'initiative-policies');
+        $rows=[];
+        if(!$reviewsOnly){
+            try{$rows=agent_job_fair_owners_v2($pdo,$sql,$parameters,$limit,'initiative-policies');}
+            catch(Throwable $error){
+                if($pdo->inTransaction())throw $error;
+                $service['failed']++;
+                agent_runtime_v125_trace('initiative.planning_selector_failed',vp3_specialist_fault_v1($error,'planning'));
+            }
+        }
         $plannerCount=count($rows);
         // Reserve four scope slots for short checks even with a single job slot.
         // A pending traversal competes with newly initialized agents on each pass.
-        $inspections=agent_job_fair_owners_v2($pdo,$due.$order,[$databaseNow],max(4,$limit),'initiative-reviews');
+        $inspections=agent_job_fair_owners_v2($pdo,$due.$order,[$reviewNow],max(4,$limit),'initiative-reviews');
         if($inspections&&count(array_unique(array_column($inspections,'user_id')))===1){
             $other=$pdo->prepare($due." AND p.user_id<>?".$order." LIMIT 1");
-            $other->execute([$databaseNow,(int)$inspections[0]['user_id']]);
+            $other->execute([$reviewNow,(int)$inspections[0]['user_id']]);
             if($row=$other->fetch(PDO::FETCH_ASSOC))array_splice($inspections,1,0,[$row]);
             $other->closeCursor();
         }
@@ -1080,7 +1099,7 @@ function vp3_initiative_sweep_v1(PDO $pdo,int $limit,bool $reviewsOnly=false): a
             agent_runtime_v125_trace('initiative.owner_unavailable',['user_id'=>$owner,'error_class'=>get_class($e)]);
         }
     }
-    $progress=vp3_review_rounds_v8($pdo,$targets);
+    $progress=vp3_review_rounds_v8($pdo,$targets,true);
     foreach(['failed','attempted','verified'] as $key)$service[$key]+=$progress[$key];
     foreach($targets as $target){
         if(!$target['coordinate'])continue;
@@ -2339,8 +2358,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 .'Inspection history lists observations in order. Historical results and counts describe prior coverage only. '
                 .'Only use current authorized evidence for decisions. '
                 .'Find a useful unfinished step, a grounded new idea or an appropriate onboarding invitation. '
-                .'Use only the exact supplied sources and ready tools. At most one new task per due specialist, within the total job budget. '
-                .'An unanswered owner question does not prevent different useful private work. Do not repeat handled findings or interrupt merely because time passed. '
+                .'Use only the exact supplied sources and ready tools. Assign multiple independent tasks to the same specialist when warranted within the shared job budget. '
+                .'Evaluate open work by source and progress. Continue independent steps while waiting for an answer. Reassess a blocked decision when facts change. Do not repeat handled findings or interrupt merely because time passed. '
                 .'Return no job when context, permission, ready tools, budget or useful evidence are missing. Resting is a truthful outcome.';
             if($specialistReports){
                 $request['specialist_reports']=$specialistReports;
@@ -2653,7 +2672,6 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 if(!$canvasDiscovery)$work['ob1_assessment_run_id']=(int)$run['id'];
                 if($canvasDiscovery)$work['opportunity_lane']='app_suggestions';
                 $jobSpecialist=vp3_initiative_goal_specialist_v1($work);
-                if(in_array($jobSpecialist,$payload['idle_specialist_reviews']??[],true)&&isset($idleAssignments[$jobSpecialist]))continue;
                 if(($evidence[$job['primary']]['kind']??null)==='transcript_research'){
                     require_once __DIR__.'/agent-transcript-research-policy-v1.php';
                     $work['transcript_research_queue_key']=vp3_initiative_transcript_research_queue_key_v1($binding,

@@ -55,6 +55,20 @@ ck($reply['feedback']['occurrence_id']===92&&$reply['feedback']['scheduled_at']=
 ck(occurrence_v8(92)['status']==='done'&&occurrence_v8(91)['status']==='pending'&&occurrence_v8(93)['status']==='pending'
     &&$pdo->query('SELECT next_at FROM agent_reminders_v1 WHERE id=81')->fetchColumn()==='2026-12-24T06:58:00Z',
     'Other overdue dates, a same-title series and tomorrow survive');
+require_once dirname(__DIR__).'/includes/agent-initiative-office-records-v1.php';
+require_once dirname(__DIR__).'/includes/agent-coordination-sources-v1.php';
+require_once dirname(__DIR__).'/includes/agent-specialist-diagnostics-v1.php';
+$officeScope=['user'=>$u,'principal'=>$p,'conversation_id'=>10,'agent_id'=>7];
+$source=['kind'=>'reminder','closed'=>false,'record'=>vp3_initiative_office_reminder_state_v1($pdo,$officeScope,81,true)];
+ck(($source['record']['after_completed_occurrence']??false)&&$source['record']['pending_occurrences']===[]
+    &&vp3_coordination_task_trigger_v1($source,[],$now)===null
+    &&vp3_coordination_task_trigger_v1($source,['followup_question'=>'Is this paid?'],$now)===null
+    &&vp3_coordination_task_trigger_v1($source,[],new DateTimeImmutable('2026-12-24T06:59:00Z'))==='overdue',
+    'the next daily payment is silent through the planning window and eligible only at its own due time');
+$debug=vp3_specialist_reminder_debug_v1($pdo,$u,7,10);
+$byDate=array_column($debug['items']??[],null,'occurrence');
+ck(($byDate[92]['state']??'')==='done'&&$byDate[92]['series']===81&&$byDate[93]['series']===82
+    &&!str_contains(json_encode($debug),'Payment due'),'the scoped trace distinguishes two series without exporting their titles');
 ck(occurrence_v8(92)['lease_token']===''&&$pdo->query('SELECT COUNT(*) FROM notifications WHERE source_id=92 AND is_read=1')->fetchColumn()==2
     &&$pdo->query('SELECT COUNT(*) FROM agent_reminder_followup_state_v2 WHERE occurrence_id=92')->fetchColumn()==0
     &&$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE state='cancelled'")->fetchColumn()==1

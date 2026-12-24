@@ -873,7 +873,7 @@ function vp3_coordination_other_chat_delivered_v1(PDO $pdo,array $user,array $go
     return false;
 }
 
-/* Unrelated subjects share one minute of spacing in either Chat state.
+/* Only the same matter can hold a follow-up. Independently actionable questions can coexist.
  * Keep an unanswered revision tied to its own reply, not the latest user turn. */
 function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,int $now,?array $user=null,array $evidence=[]): string
 {
@@ -922,7 +922,8 @@ function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,in
         // to the primary revision is eligible for a new decision.
         $same=!empty($prior['situation_id'])&&$prior['situation_id']===($output['situation_id']??null);
         $related=$same||($primary!==''&&isset($before[$primary]))||!$before||!$revisions;
-        if(!$urgent&&$age<($related?300:60))$pending=true;
+        // An unrelated open question never consumes this subject's turn.
+        if(!$urgent&&$related&&$age<300)$pending=true;
     }
     return $pending?'question_spacing':'ready';
 }
