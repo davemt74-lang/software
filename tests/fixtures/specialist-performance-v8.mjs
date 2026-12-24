@@ -71,17 +71,29 @@ export async function contention({origin,owner,alternate,request,headers,php,tem
     console.log('PASS one submission and one saved response after reload');
     // Check the actual controls separately from the API response timings.
     // The disposable schema check is read-only. Never submit an upgrade.
-    for(let sample=1;sample<=3;sample++){
+    page.on('response',r=>{
+      const url=new URL(r.url());
+      if(url.pathname==='/api/cognitive-presentation-v510.php'&&r.status()>=400)
+        console.log('PRESENTATION8',url.searchParams.get('action'),r.status());
+    });
+    for(let sample=1;sample<=4;sample++){
+      const returning=sample===4;
       // Take independent samples on a fresh Chat document after each
-      // separate Upgrade tab. Wait for restoration before using the shortcut.
+      // separate Upgrade tab. The last sample returns without reloading.
       await page.bringToFront();
-      if(sample>1)await page.reload({waitUntil:'domcontentloaded'});
+      if(sample>1&&!returning)await page.reload({waitUntil:'domcontentloaded'});
       await page.locator('[data-chat-message-id="103"]').waitFor({timeout:5000});
       await page.waitForFunction(()=>{
         const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87;
         return chat?.conversationId?.()===8&&chat.isReady()&&!chat.isRestoring();
       },null,{timeout:5000});
-      await page.evaluate(()=>document.activeElement?.blur());
+      await page.evaluate(()=>{
+        document.activeElement?.blur();
+        window.dddKeyTargets=[];
+        document.addEventListener('keydown',e=>{
+          if(e.key==='d')window.dddKeyTargets.push(e.target.tagName);
+        },{capture:true});
+      });
       const diagnostics=page.waitForResponse(r=>{
         const url=new URL(r.url());
         return url.pathname==='/api/cognitive-presentation-v510.php'
@@ -89,7 +101,15 @@ export async function contention({origin,owner,alternate,request,headers,php,tem
       },{timeout:5000});
       const start=performance.now();
       await page.keyboard.type('ddd');
-      const report=await diagnostics;
+      const report=await diagnostics.catch(async error=>{
+        const details=await page.evaluate(()=>({
+          keys:window.dddKeyTargets,hasFocus:document.hasFocus(),hidden:document.hidden,
+          leaving:window.VP3PageLeavingV1?.(),dialog:!!document.querySelector('dialog.chat-initiative-debug[open]'),
+          view:document.querySelector('#chatThread')?.dataset.view
+        }));
+        console.log('DASHBOARD8',sample,details);
+        throw error;
+      });
       assert.equal(report.status(),200);
       assert.equal((await report.json()).diagnostics.conversation_id,8);
       const dialog=page.locator('dialog.chat-initiative-debug[open]');
@@ -100,8 +120,9 @@ export async function contention({origin,owner,alternate,request,headers,php,tem
       await dialog.locator('[data-initiative-debug-close]').click({timeout:5000});
       await dialog.waitFor({state:'hidden',timeout:5000});
       const elapsed=Math.ceil(performance.now()-start);
-      console.log('INTERACTIVE8 DDD',sample,elapsed);
+      console.log(returning?'INTERACTIVE8 Reopen':'INTERACTIVE8 DDD',sample,elapsed);
       assert.ok(elapsed<5000);
+      if(returning)break;
       const upgrade=await ctx.newPage();
       await upgrade.route('**/*',r=>new URL(r.request().url()).origin===origin&&r.request().method()==='GET'?r.continue():r.abort());
       const began=performance.now();
