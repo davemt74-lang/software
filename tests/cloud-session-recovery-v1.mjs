@@ -34,14 +34,38 @@ try{
     $db->exec("UPDATE users SET role='admin' WHERE id=1;
       INSERT OR IGNORE INTO permissions VALUES ('admin.access'),('users.manage');
       INSERT OR IGNORE INTO role_permissions VALUES ('admin','admin.access'),('admin','chat.access'),('admin','account.access'),('admin','users.manage');
-      CREATE TABLE IF NOT EXISTS cognitive_presentation_state_v510(test_id INTEGER);
-      CREATE TABLE IF NOT EXISTS cognitive_return_digests_v510(test_id INTEGER)");
+      CREATE TABLE IF NOT EXISTS cognitive_presentation_state_v510(
+        owner_user_id INTEGER NOT NULL,agent_namespace TEXT NOT NULL,last_meaningful_at TEXT NOT NULL,
+        baseline_notification_id INTEGER NOT NULL DEFAULT 0,last_voice_notification_id INTEGER NOT NULL DEFAULT 0,
+        last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(owner_user_id,agent_namespace));
+      CREATE TABLE IF NOT EXISTS cognitive_return_digests_v510(
+        id INTEGER PRIMARY KEY,public_id TEXT NOT NULL UNIQUE,owner_user_id INTEGER NOT NULL,
+        agent_namespace TEXT NOT NULL,start_notification_id INTEGER NOT NULL DEFAULT 0,
+        end_notification_id INTEGER NOT NULL DEFAULT 0,idle_minutes INTEGER NOT NULL DEFAULT 0,
+        summary TEXT NOT NULL,items_json TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'presented',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,acknowledged_at TEXT,dismissed_at TEXT,
+        UNIQUE(owner_user_id,agent_namespace,end_notification_id))");
   `,join(temp,'data.sqlite')]);
   const httpOnly=process.argv.includes('--phase2-http');
   const phase2=httpOnly||process.argv.includes('--phase2');
   if(phase2){
     // Real Send route and persistence. Only the disposable site substitutes
     // its inference decisions and uses a SQLite equivalent of MySQL NOW().
+    // Use SQLite's clock in this disposable copy. Exercise the actual state
+    // reader and idle timestamp with the full presentation tables.
+    const presentation='api/cognitive-presentation-v510.php';
+    edit(presentation,'$pdo=db();',"$pdo=db(); if($pdo)$pdo->sqliteCreateFunction('UTC_TIMESTAMP',static fn()=>gmdate('Y-m-d H:i:s'));");
+    edit('includes/cognitive-presentation-v510.php','DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE)',"datetime('now','-5 minutes')");
+    edit(presentation,'    http_response_code($status);',`
+      global $action,$e;
+      if($status>=400){
+        $code=$payload['error']??'';
+        $where=($e??null) instanceof Throwable?basename($e->getFile()).':'.$e->getLine():'';
+        file_put_contents(dirname(STONEFELLOW_ROOT).'/presentation-failure.log',
+          json_encode([$status,$action??'',preg_match('/^[a-z_]+$/D',$code)?$code:'',$where]).PHP_EOL,FILE_APPEND);
+      }
+      http_response_code($status);`);
     const runtime='includes/agent-chat-runtime-v2160.php';
     edit('api/chat-v236.php',"$brainAllowed=personal_capability_has_v242(",
       "$pdo->sqliteCreateFunction('NOW',static fn()=>gmdate('Y-m-d H:i:s')); $brainAllowed=personal_capability_has_v242(");
@@ -290,9 +314,15 @@ try{
     const voiceStall=request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'X-Fixture-Stall-Voice':'1','Content-Type':'application/json'},
       body:JSON.stringify({action:'warm',agent:7,csrf_token:owner.csrf})});
     await started('voice');
+    const failures=join(temp,'presentation-failure.log');
+    rmSync(failures,{force:true});
     const began=performance.now();
     try{
+      const snapshot=await request(3,endpoint+'?action=state&agent_id=7&conversation_id=8&include_return_digest=0&include_working_attention=0&include_live_context=1&include_initiative_runtime=1',nav());
+      assert.equal(snapshot.status,200,'Full Chat state during voice verification');
+      assert.ok((await snapshot.json()).state);
       await contention({origin:urls[3].slice(0,-1),owner,alternate,request,headers,php,temp,httpOnly});
+      if(existsSync(failures))assert.ok(!/^\[5/m.test(readFileSync(failures,'utf8')),'Presentation API failures on foreground pages');
       if(!httpOnly){
         const {autonomousColdStarts}=await import('./fixtures/autonomous-cold-v7.mjs');
         await autonomousColdStarts(urls[3].slice(0,-1),owner.session,read,diagnostics,began,true);
@@ -311,12 +341,14 @@ try{
         }
       }
       console.log('VOICE8',Math.floor(performance.now()-began));
+      if(existsSync(failures))assert.ok(!/^\[5/m.test(readFileSync(failures,'utf8')),'Presentation API failures on cold starts');
     }catch(error){
       const probe=join(temp,'browser-probe.log');
       if(existsSync(probe))console.log('BROWSER8',readFileSync(probe,'utf8').trim().split('\n').slice(-8));
       throw error;
     }finally{
       release('voice');
+      if(existsSync(failures))console.log('PRESENTATION8 issues',[...new Set(readFileSync(failures,'utf8').trim().split('\n'))].slice(-10));
       const warmLog=join(temp,'background-warm.log');
       console.log('WARM8 additional browser checks',existsSync(warmLog)?readFileSync(warmLog,'utf8').trim().split('\n').length:0);
     }
