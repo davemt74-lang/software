@@ -662,6 +662,14 @@ do{
         }catch(Throwable $error){
             agent_runtime_v125_trace('initiative.wake_failed',['error_class'=>get_class($error)]);
         }
+        // Recover one missed phone launch or expired vision lease independently
+        // of video export. The shared runner lock has already been released.
+        try{
+            require_once __DIR__.'/includes/phone-video-scenes-v1.php';
+            vp3_scene_live_work_v1($pdo);
+        }catch(Throwable $error){
+            agent_runtime_v125_trace('phone.scene.deferred',['error_class'=>get_class($error)]);
+        }
     }
     if($loop){
         if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::finish();

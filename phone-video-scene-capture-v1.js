@@ -8,20 +8,26 @@ window.VP3PhoneSceneCapture = function(request) {
   const current = job => jobs.get(job.key) === job && device?.id === job.device && device?.generation === job.generation;
   function frame(job) {
     const video=job.video;
-    if (!current(job) || video.dataset.sceneSource !== job.id || !video.videoWidth || video.readyState<2) return null;
-    const scale=Math.min(1,480/Math.max(video.videoWidth,video.videoHeight));
+    if (!current(job) || video.dataset.sceneSource !== job.id || !video.videoWidth || !video.videoHeight || video.readyState<2) return null;
     const canvas=document.createElement('canvas');
-    canvas.width=Math.max(1,Math.round(video.videoWidth*scale));
-    canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
-    canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
-    return canvas.toDataURL('image/jpeg',.65);
+    // The endpoint accepts at most 100,000 characters including the data URL.
+    // High-detail camera frames can exceed that limit even at a modest size.
+    for (const [edge,quality] of job.kind==='live'?[[640,.76],[480,.63],[320,.5]]:[[480,.65],[320,.5]]) {
+      const scale=Math.min(1,edge/Math.max(video.videoWidth,video.videoHeight));
+      canvas.width=Math.max(1,Math.round(video.videoWidth*scale));
+      canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+      canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+      const image=canvas.toDataURL('image/jpeg',quality);
+      if(image.startsWith('data:image/jpeg;base64,')&&image.length<=100000)return image;
+    }
+    return null;
   }
   async function deliver(job,ms) {
     const image=frame(job);
     if (!image) return false;
-    await request('video_scene_frame',{kind:job.kind,source_id:job.id,device_id:job.device,
+    const result=await request('video_scene_frame',{kind:job.kind,source_id:job.id,device_id:job.device,
       generation:job.generation,offset_ms:ms,image});
-    return true;
+    return result?.accepted===true;
   }
   function start(kind,id,video) {
     const key=kind+':'+id;
@@ -40,19 +46,25 @@ window.VP3PhoneSceneCapture = function(request) {
   }
   function sync(session,stream) {
     if (!session || !stream) { endLive(); return; }
-    if (live?.id===session || !device) return;
+    if (!device || (live?.id===session && live.stream===stream)) return;
     endLive();
     const video=document.getElementById('phone-camera-preview');
     if(!video)return;
     const job=live=start('live',session,video);
     const started=performance.now();
-    let samples=0;
+    job.stream=stream;
+    // Never sample a preview, the viewer popup, or a recorded clip. The
+    // holder hands over the exact stream only after camera_start succeeds.
     async function tick() {
       if (!current(job) || document.hidden) return;
       try {
-        if(video.srcObject===stream && await deliver(job,Math.round(performance.now()-started)))samples++;
-      } catch { /* Retry only while this source is still sharing. */ }
-      if(current(job)&&samples<3&&performance.now()-started<30000)job.timer=setTimeout(tick,samples?6000:750);
+        const track=stream.getVideoTracks()[0];
+        if(video.srcObject===stream&&track?.readyState==='live'&&!track.muted&&
+          await deliver(job,Math.round(performance.now()-started)))return;
+      } catch (error) {
+        if([401,403,409,419].includes(error?.status))return;
+      }
+      if(current(job)&&performance.now()-started<30000)job.timer=setTimeout(tick,750);
     }
     job.timer=setTimeout(tick,250);
   }

@@ -93,6 +93,35 @@ jobs:
           bash "$GITHUB_WORKSPACE/tools/install-ci-chromium.sh"
       - name: Check the live DDD panel independently on the Cloud workflow runtime
         run: node tests/chat-ddd-live-browser-v1.mjs
+  phone-camera:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Set up the paired camera and recording fixtures
+        run: |
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          cd ..
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          bash "$GITHUB_WORKSPACE/tools/install-ci-chromium.sh"
+      - name: Check live video and the separate Agent Eyes post with Chat open and closed
+        run: |
+          php tests/phone-camera-v1.php
+          php tests/phone-camera-recording-v1.php
+          php tests/phone-tracking-chat-v1.php
+          node tests/phone-camera-e2e.mjs --receipts
+          node tests/phone-chat-video-browser-v1.mjs
+          node tests/phone-camera-e2e.mjs
   rehearsal:
     runs-on: ubuntu-latest
     timeout-minutes: 20

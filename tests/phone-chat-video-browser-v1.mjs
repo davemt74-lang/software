@@ -14,6 +14,8 @@ let server,browser,errors='',checks=0;
 const check=(v,label)=>{assert.ok(v,label);console.log('PASS '+label);checks++;};
 try{
  const users=preparePhoneSite(repo,site,sessions,php),owner=users[0];
+ // Simulate a shared host where the detached PHP launcher is unavailable.
+ rmSync(site+'/phone-live-scene-worker-v1.php');
  const sql=code=>execFileSync(php,['-r',`$p=new PDO('sqlite:'.$argv[1]);$p->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);${code}`,root+'/data.sqlite'],{encoding:'utf8'});
  sql("$p->exec('CREATE TABLE user_media_assets(id INTEGER PRIMARY KEY,user_id INTEGER,media_type TEXT,title TEXT,mime_type TEXT,file_path TEXT,file_size INTEGER,duration_seconds REAL,source TEXT,metadata_json TEXT,created_at TEXT,updated_at TEXT)');$p->exec(\"CREATE TABLE video_editor_projects(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,settings_json TEXT,timeline_json TEXT,created_at TEXT,updated_at TEXT)\");$p->exec(\"INSERT INTO video_editor_projects VALUES(1,1,'Original project','{}','[]',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)\");");
  const origin='http://127.0.0.1:'+await localPort();server=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S',origin.slice(7),'-t',site],{stdio:['ignore','ignore','pipe']});
@@ -68,13 +70,40 @@ try{
  await page.locator('#phone-camera-start').click();
  await page.waitForFunction(()=>!document.getElementById('clip-controls').hidden);
  const cid=Number(rows[0].conversation_id);
- await page.locator('#clip-mic').check();
+ const settings=page.locator('#phone-app-settings');
+ const openSettings=()=>page.getByRole('button',{name:'Camera settings'}).click();
+ const doneSettings=()=>settings.getByRole('button',{name:'Done'}).click();
+ check(!await page.locator('#clip-mic').isVisible()&&!await page.locator('#phone-camera-editor').isVisible()&&
+   !await page.locator('#phone-camera-title').isVisible()&&!await page.locator('#phone-camera-scene-note').count(),
+   'no header, microphone, Editor or explanatory banner on the camera surface');
+ for(const [width,height] of [[320,568],[390,844],[844,390]]){
+   await page.setViewportSize({width,height});
+   const fits=await page.evaluate(()=>{
+     const rect=id=>document.querySelector(id).getBoundingClientRect();
+     const view=rect('#phone-camera-preview'),close=rect('#phone-camera-close'),badge=rect('#phone-camera-mode');
+     const footer=rect('.camera-toolbar'),gear=rect('#phone-camera-settings'),record=rect('#clip-record'),stop=rect('#phone-camera-stop');
+     return view.top===0&&view.left===0&&view.width===innerWidth&&Math.abs(view.bottom-footer.top)<1&&
+       close.left<32&&close.top<32&&close.width>=44&&close.right<badge.left&&
+       gear.right<record.left&&record.right<stop.left&&stop.right<=innerWidth&&record.top>=footer.top&&
+       Math.abs(footer.bottom-innerHeight)<1&&document.getElementById('phone-camera').scrollHeight<=innerHeight;
+   });
+   check(fits,'edge-to-edge preview, separated controls and bottom dock at '+width+'×'+height);
+ }
+ await page.setViewportSize({width:390,height:844});
+ await openSettings();
+ check(await settings.locator('#phone-camera-editor').isVisible()&&!await settings.locator('#clip-mic').isChecked(),
+   'camera settings include authorized Editor uploads and microphone defaults off');
+ await settings.locator('#clip-mic').check();
+ await doneSettings();
  await page.locator('#clip-record').click();
  await page.getByText('Recording with microphone audio.').waitFor();
  const captured=()=>JSON.parse(sql('echo json_encode($p->query("SELECT kind,source_id,frames FROM vp3_phone_video_scenes_v1 ORDER BY kind,source_id")->fetchAll(PDO::FETCH_ASSOC));'));
  for(let i=0;i<40&&!captured().find(job=>job.kind==='live'&&job.frames);i++)await delay(150);
  const liveJob=captured().find(job=>job.kind==='live');
  check(liveJob?.frames&&await page.locator('#phone-camera-preview').getAttribute('data-scene-source')===liveJob.source_id,'a live session automatically supplies pixels from its own tagged element');
+ const state=()=>JSON.parse(sql(`echo json_encode($p->query("SELECT state,attempts,next_at,created_at,frames FROM vp3_phone_video_scenes_v1 WHERE kind='live' AND source_id='${liveJob.source_id}'")->fetch(PDO::FETCH_ASSOC));`));
+ check(Object.keys(JSON.parse(liveJob.frames)).length===1&&Number(state().next_at)-Number(state().created_at)<20,
+   'one accepted live snapshot becomes immediately eligible without the export worker');
  const invite2=await ownerCall('invite',{request_id:randomUUID()});
  const claimReply=await fetch(origin+'/api/phone-location-v1.php',{method:'POST',headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({action:'claim',invite:invite2.invite,name:'Second phone'})});
  const claim2=await claimReply.json();
@@ -89,6 +118,10 @@ try{
  const ownFrame=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=64;canvas.height=48;
    const ctx=canvas.getContext('2d');ctx.fillStyle='#ff00ff';ctx.fillRect(0,0,64,48);return canvas.toDataURL('image/jpeg');});
  assert.notEqual(ownFrame,Object.values(JSON.parse(liveJob.frames))[0]);
+ const beforeRetry=state();
+ const repeated=await holder('video_scene_frame',{...binding,kind:'live',source_id:liveJob.source_id,offset_ms:1,image:ownFrame});
+ check(repeated.accepted&&state().frames===beforeRetry.frames&&state().next_at===beforeRetry.next_at,
+   'a second or retried screenshot cannot replace the pending image or change its deadline');
  const frame2={...secondBind,kind:'live',source_id:secondId,offset_ms:0,image:ownFrame};
  check((await holder('video_scene_frame',frame2,{Cookie:cookie2})).ok,'a second phone can share in the same Chat while the first stream is live');
  check((await holder('video_scene_frame',{...frame2,...binding})).status===403,'one paired phone cannot supply frames for the other live session');
@@ -128,12 +161,23 @@ try{
    $calls++;$dimensions=getimagesizefromstring(base64_decode(explode(',',$images[0],2)[1]));
    return ['ok'=>true,'answer'=>'Test observation from '.count($images).' chronological frames. Sample '.$dimensions[0].'x'.$dimensions[1].'.'];
  };
+ foreach([1,2] as $n){
+   if(!vp3_scene_live_work_v1(db(),null,$provider)||$calls!==$n)throw new LogicException('Live recovery did not claim one session');
+ }
+ if(vp3_scene_live_work_v1(db(),null,$provider))throw new LogicException('Live recovery touched an upload or repeated a report');
  while(vp3_scene_work_v1(db(),$provider)){}
  echo $calls;`,site],{encoding:'utf8'});
  check(calls==='4','the owner agent receives four separate vision requests for two streams and two uploads');
  const results=JSON.parse(sql('echo json_encode($p->query("SELECT j.kind,j.source_id,j.frames,j.state,t.answer,t.map_device_id FROM vp3_phone_video_scenes_v1 j JOIN vp3_phone_chat_turns_v1 t ON t.assistant_message_id=j.message_id")->fetchAll(PDO::FETCH_ASSOC));'));
  check(results.length===4&&results.every(r=>r.state==='done'&&r.frames===null&&r.source_id===r.map_device_id&&r.answer.includes('Agent Eyes · '+(r.source_id===secondId?'Second phone':'Camera phone'))&&r.answer.includes('Test observation')),'each source gets one durable private Chat reply and releases its sampled images');
  check(results.every(r=>r.answer.includes('Sample 64x48.')===(r.source_id===secondId)),'only the second stream’s Chat reply refers to its distinctive frame');
+ await page.locator('#clip-discard').click();
+ await page.locator('#phone-apps-toggle').click();
+ await page.locator('#phone-app-camera').click();
+ await openSettings();
+ await settings.locator('#phone-camera-editor').click();
+ await page.locator('#phone-editor').waitFor({state:'visible'});
+ check(!await settings.isVisible()&&!await page.locator('#phone-camera').isVisible(),'Editor opens from settings after closing both camera dialogs');
  check(!errors,errors||'no PHP warnings');
 } finally {
  await browser?.close();server?.kill();rmSync(root,{recursive:true,force:true});

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { localPort, preparePhoneSite } from './fixtures/phone-site-v1.mjs';
 import { tmpdir } from 'node:os';
@@ -385,6 +385,21 @@ async function ended(editor, phone) {
 }
 
 async function quickShareHistory(origin,desktop,owner) {
+  // Substitute only the model in the disposable site. Run the normal HTTP
+  // capture, detached worker, lease, permission checks and Chat storage.
+  const worker=path.join(site,'phone-live-scene-worker-v1.php');
+  const original=readFileSync(worker,'utf8');
+  const simulated=original.replace('vp3_scene_live_work_v1(db(),$argv[1]);',`vp3_scene_live_work_v1(db(),$argv[1],static function($prompt,$frames,$user){
+      if((int)$user['id']!==1||count($frames)!==1||!str_contains($prompt,'single snapshot'))throw new LogicException('Unexpected scope');
+      $size=getimagesizefromstring(base64_decode(explode(',',$frames[0],2)[1],true));
+      if(!$size||$size[2]!==IMAGETYPE_JPEG||max($size[0],$size[1])>640)throw new LogicException('Missing snapshot');
+      file_put_contents(dirname(__DIR__).'/captures','1',FILE_APPEND|LOCK_EX);
+      $gate=dirname(__DIR__).'/hold-response';
+      for($n=0;$n<450&&is_file($gate);$n++){usleep(100000);clearstatcache(true,$gate);}
+      return ['ok'=>true,'answer'=>'Test observation from the shared camera snapshot.'];
+  });`);
+  assert.notEqual(simulated,original);
+  writeFileSync(worker,simulated);
   const {phone,context,device}=await pair(origin,desktop,owner,'Pocket camera');
   await phone.locator('#phone-tab-chat').click();
   await phone.locator('#phone-apps-toggle').click();
@@ -402,6 +417,15 @@ async function quickShareHistory(origin,desktop,owner) {
   const live=(await load()).messages.find(m=>m.message===startText);
   assert.ok(live,'private history includes start before the first activity poll');
   assert.match(JSON.stringify(live),/Show live stream/);
+  const observation='Test observation from the shared camera snapshot.';
+  const reports=async()=> (await load()).messages.filter(m=>m.message.includes(observation));
+  await eventually('a separate analysis must arrive before stop, without opening a viewer or running video export',async()=>(await reports()).length===1,12000);
+  const report=(await reports())[0];
+  assert.ok(Number(report.id)>Number(live.id)&&report.role==='assistant');
+  assert.match(report.message,/Agent Eyes · Pocket camera/);
+  assert.doesNotMatch(JSON.stringify(report),/Show live stream|data:image/);
+  assert.equal(readFileSync(path.join(temp,'captures'),'utf8'),'1');
+  console.log('PASS first live JPEG triggers one independent Agent Eyes report in the original private Chat while still sharing');
   const stopped=phone.waitForResponse(r=>new URL(r.url()).pathname===holderEndpoint && r.request().postDataJSON()?.action==='camera_stop');
   await phone.locator('#phone-camera-stop').click();
   assert.equal((await (await stopped).json()).ok,true);
@@ -417,12 +441,30 @@ async function quickShareHistory(origin,desktop,owner) {
   execFileSync(php,['-r',"(new PDO('sqlite:'.$argv[1]))->exec(file_get_contents($argv[2]));",path.join(temp,'data.sqlite'),schema]);
   const chat=await desktop.newPage();
   await chat.goto('/chat.php?agent='+(camera.agent_id||'system')+'&conversation_id='+camera.conversation_id);
-  for(const text of [startText,stopText]){
+  for(const text of [startText,observation,stopText]){
     const message=chat.locator('#chatThread .message.assistant').filter({hasText:text});
     await message.waitFor({timeout:20000});assert.equal(await message.count(),1);
   }
   assert.equal(await chat.getByRole('button',{name:'Show live stream',exact:true}).count(),0);
   console.log('PASS companion camera start and stop with Chat closed, live-only action, ordered saved history and duplicate suppression');
+  // A second stream starts with the owner's Chat already open. Let the
+  // viewer connect before releasing the delayed model response.
+  const gate=path.join(temp,'hold-response');
+  writeFileSync(gate,'hold');
+  try{
+    await phone.locator('#phone-camera-start').click();
+    const announcement=chat.locator('#chatThread .message.assistant').filter({hasText:startText}).last();
+    await eventually('new start post while Chat stays open',async()=>await chat.locator('#chatThread .message.assistant').filter({hasText:startText}).count()===2);
+    await openChatStream(chat,announcement);
+    assert.equal((await reports()).length,1,'no second analysis before the model responds');
+  }finally{rmSync(gate,{force:true});}
+  const posted=chat.locator('#chatThread .message.assistant').filter({hasText:observation});
+  await eventually('analysis arrives with the live viewer open',async()=>await posted.count()===2);
+  assert.equal((await reports()).length,2);
+  assert.equal(readFileSync(path.join(temp,'captures'),'utf8'),'11');
+  assert.ok(await chat.locator('.vp3-footer-stream[data-state="live"]').isVisible());
+  await phone.locator('#phone-camera-stop').click();
+  console.log('PASS a delayed report appears exactly once in the open Chat without closing the active stream viewer');
 }
 
 async function verifyPreviews(origin,desktop,owner,outsider){

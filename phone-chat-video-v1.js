@@ -20,7 +20,11 @@ window.VP3PhoneChatVideo = function (scenes) {
     el('attach').disabled = !approved() || !!capture;
     el('controls').hidden = !(source || capture || take?.session);
     el('mic').disabled = !!capture || !!take;
-    el('record').textContent = capture ? 'Stop recording' : take ? 'Review video' : 'Record this stream';
+    const label = capture ? 'Stop recording' : take ? 'Review video' : 'Record';
+    el('record').textContent = label;
+    el('record').setAttribute('aria-label', capture || take ? label : 'Record this stream');
+    el('record').dataset.state = capture ? 'recording' : take ? 'review' : 'ready';
+    if (el('controls').hidden) el('camera-status').textContent = '';
     el('record').disabled = !capture && !take && !(source && window.MediaRecorder && approved());
     el('send').disabled = !maySend() || !!upload;
     el('caption').disabled = !!take?.attempt;
@@ -42,6 +46,7 @@ window.VP3PhoneChatVideo = function (scenes) {
     if (dialog.open) dialog.close();
     if (take) URL.revokeObjectURL(take.url);
     take = null;
+    el('camera-status').textContent = '';
     el('preview').removeAttribute('src');
     el('preview').load();
     el('save').removeAttribute('href');
