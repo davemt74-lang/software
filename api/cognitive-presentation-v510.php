@@ -85,8 +85,16 @@ try{
                 if(empty($policy['enabled'])||($policy['conversation_id']??null)!==$liveConversationId)
                     return ['state'=>'unavailable'];
                 $live=vp3_initiative_access_v1($pdo,$context['user'],$policy);
-                $assessment=vp3_initiative_runtime_assessments_v1($pdo,(int)$live['id'],$agentId,$policy,time());
-                $latest=$assessment['latest_assessment_run'];
+                // A missing or busy workflow store is an unverified read.
+                // Keep the authenticated worker observations, never infer an empty queue.
+                $diagnostic=null;
+                try{
+                    $assessment=vp3_initiative_runtime_assessments_v1($pdo,(int)$live['id'],$agentId,$policy,time());
+                }catch(PDOException $error){
+                    $assessment=[];
+                    $diagnostic=vp3_initiative_health_diagnostic_v1($error,'assessment_read',(int)$live['id'],$agentId,$liveConversationId);
+                }
+                $latest=$assessment['latest_assessment_run']??null;
                 $timeline=[];
                 try{
                     if(is_file(dirname(__DIR__).'/includes/agent-initiative-response-v1.php')){
@@ -100,9 +108,10 @@ try{
                 $minute=vp3_minute_status_v1(time());
                 require_once dirname(__DIR__).'/includes/agent-initiative-wake-v1.php';
                 $wake=vp3_initiative_wake_status_v1((int)$live['id'],$agentId,$liveConversationId,$policy['revision']);
-                return ['state'=>$latest['status']??'waiting','run_id'=>$latest['run_id']??null,'run_at'=>$latest['at']??null,
+                return ['state'=>$diagnostic!==null?'unavailable':($latest['status']??'waiting'),'run_id'=>$latest['run_id']??null,'run_at'=>$latest['at']??null,
                     'worker'=>$worker['state'],'last_sweep'=>$worker['last_success_at']??'','minute'=>$minute['state'],'wake'=>$wake['state'],
                     'verified_run_id'=>$assessment['last_assessment']['run_id']??null,'revision'=>$policy['revision']]
+                    +($diagnostic!==null?['assessment_diagnostic'=>$diagnostic]:[])
                     +($timeline?['execution_timeline'=>$timeline]:[])
                     +(in_array($minute['expected_seconds']??0,[300,900],true)?['schedule_seconds'=>$minute['expected_seconds']]:[]);
             });

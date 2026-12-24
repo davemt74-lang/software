@@ -354,6 +354,17 @@ try{
   // seconds while optional styles and scripts are stuck behind background work.
   if(phase2){
     const {contention}=await import('./fixtures/specialist-performance-v8.mjs');
+    // This site deliberately has no workflow tables yet. Exercise the fast
+    // checkpoint directly even if a fast full report wins the browser race.
+    const assessmentRead=await request(1,diagnostics+'&scope=assessment',nav());
+    assert.equal(assessmentRead.status,200);
+    const {checkpoint}=await assessmentRead.json();
+    assert.equal(checkpoint.state,'unavailable');
+    assert.equal(checkpoint.assessment_diagnostic.code,'storage_schema');
+    assert.equal(checkpoint.run_id,null);
+    assert.equal(checkpoint.verified_run_id,null);
+    assert.doesNotMatch(JSON.stringify(checkpoint.assessment_diagnostic),/agent_workflow|SELECT|no such table/);
+    console.log('PASS OB1 reports a missing workflow schema without an invented run or private SQL');
     const alternate='second'+owner.session;
     cpSync(join(sessions,'sess_'+owner.session),join(sessions,'sess_'+alternate));
     const changed=await request(1,'api/agent-activity-v94.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},

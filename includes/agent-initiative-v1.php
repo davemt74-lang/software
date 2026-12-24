@@ -774,6 +774,7 @@ function vp3_initiative_coordination_failure_v1(Throwable $error,string $phase):
         if($number!==false)$failure['database_code']=$number;
         $failure['code']=match($number){
             1054,1146=>'storage_schema',
+            1=>preg_match('/^no such (?:table|column): /i',(string)($error->errorInfo[2]??''))?'storage_schema':'storage_error',
             1205,1213,3572=>'storage_contention',
             1062=>'storage_duplicate',
             1267=>'storage_collation',

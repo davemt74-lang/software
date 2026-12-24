@@ -900,6 +900,7 @@
     if (['storage_error','storage_schema','storage_contention','storage_duplicate','storage_collation','invalid_internal_type','invalid_data',
       'access_changed','state_changed','verification_unavailable','code_error','unconfirmed'].includes(diagnostic?.code)) {
       rows.push([checkLabel,diagnostic.code]);
+      if(diagnostic.code==='storage_schema')rows.push(['Database setup','A required table or column is missing. Check the VP3 database upgrade.']);
     }
     if (/^[A-Z0-9]{5}$/.test(diagnostic?.sqlstate || '')) {
       const code = Number.isSafeInteger(diagnostic.database_code) && diagnostic.database_code >= 1 && diagnostic.database_code <= 65535
@@ -2796,13 +2797,16 @@
       });
       const check=data?.checkpoint;
       const hasRun=Number.isSafeInteger(check?.run_id)&&check.run_id>0;
+      const unavailable=!hasRun&&check?.state==='unavailable'&&check.assessment_diagnostic;
       if(controller.signal.aborted||current.request!==full||!canRefreshInitiativeDebug(current)
           ||check?.agent_id!==pageAgent||check.conversation_id!==current.conversationId
-          ||(!hasRun&&check.state!=='waiting')||!/^[a-z_]{2,32}$/.test(check.state||'')||!/^[a-f0-9]{32}$/.test(check.revision||'')
+          ||(!hasRun&&!unavailable&&check.state!=='waiting')||!/^[a-z_]{2,32}$/.test(check.state||'')||!/^[a-f0-9]{32}$/.test(check.revision||'')
           ||!Number.isFinite(Date.parse(check.observed_at))||initiativeSupersededRevisions.has(check.revision))return;
       // A fresh checkpoint must never re-date old specialist or delivery evidence.
       const state=check.state==='completed'&&check.verified_run_id!==check.run_id?'unverified':check.state;
-      const facts=['OB1 check',hasRun?'Run '+check.run_id:'No run recorded',state.replaceAll('_',' ')];
+      const facts=unavailable?['OB1 assessment could not be verified',
+        ...initiativeDebugCheckRows(check.assessment_diagnostic,'Assessment read','Database code').map(pair=>pair.join(' '))]
+        :['OB1 check',hasRun?'Run '+check.run_id:'No run recorded',state.replaceAll('_',' ')];
       if(hasRun&&Number.isFinite(Date.parse(check.run_at)))facts.push('Run time '+initiativeDebugTime(check.run_at));
       for(const [label,key] of [['Chat wake','wake'],['Server worker','worker'],[[300,900].includes(check.schedule_seconds)?(check.schedule_seconds/60)+'-minute worker':'Minute worker','minute']]){
         if(typeof check[key]==='string'&&/^[a-z_]{2,32}$/.test(check[key]))facts.push(label+' '+check[key].replaceAll('_',' '));
