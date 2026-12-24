@@ -178,9 +178,10 @@ function reminder_list_entry_v1(array $r,?array $occurrence,bool $delivered,stri
     }
     if($occurrence){
         $r['list_at']=$occurrence['wake_at'];
+        $r['list_scheduled_at']=$occurrence['scheduled_at'];
         $r['list_state']=$occurrence['status']==='pending'?($occurrence['wake_at']<$stamp?'overdue':'pending'):$occurrence['status'];
     }elseif($r['next_at']!==null){
-        $r['list_at']=$r['next_at'];$r['list_state']=$r['status'];
+        $r['list_scheduled_at']=$r['list_at']=$r['next_at'];$r['list_state']=$r['status'];
     }
     if($delivered)$r['list_state']='revisited';
     return $r;
@@ -200,6 +201,12 @@ function reminder_label_v1(array $r,bool $includeTitle=true): string
     $at=$r['next_at']??null;
     $when=$at?(new DateTimeImmutable($at))->setTimezone(new DateTimeZone($r['timezone']))->format('D, M j, g:i A'):'no upcoming delivery';
     return $prefix.$when.' · '.$r['timezone'].' · '.(['none'=>'once','daily'=>'daily','weekdays'=>'weekdays','weekly'=>'weekly'][$r['recurrence']]).' · '.$r['delivery'].' · '.$r['status'];
+}
+/** The original instant survives snooze, local midnight and subsequent repeats. */
+function reminder_date_label_v1(string $scheduled,string $timezone): string
+{
+    $zone=new DateTimeZone(reminder_zone_v1($timezone));
+    return (new DateTimeImmutable($scheduled))->setTimezone($zone)->format('D, M j, Y \a\t g:i A T (P)');
 }
 function reminder_notice_text_v1(array $row): string{return 'Reminder #'.$row['id'].': '.$row['title'].'. Done, or would you like to snooze it?';}
 /** Tick is transactional with the existing notification and Chat records. No external transport in this transaction. */
@@ -264,7 +271,7 @@ function reminder_tick_v1(PDO $pdo,?int $owner=null,?DateTimeImmutable $now=null
                     $pdo->commit();continue;
                 }
             }
-            $text=reminder_notice_text_v1($r);$nid=null;$mid=null;
+            $text=reminder_notice_text_v1($r).' Scheduled for '.reminder_date_label_v1($o['scheduled_at'],$r['timezone']).'.';$nid=null;$mid=null;
             if(in_array($r['delivery'],['notification','both'],true)){
                 $pdo->prepare('INSERT INTO notifications(user_id,type,title,body,target_url,source_type,source_id,created_at) VALUES(?,?,?,?,?,?,?,?)')->execute([$r['owner_user_id'],'personal_reminder','Reminder: '.mb_substr($r['title'],0,175),mb_substr($text,0,500),url('/chat.php'),'personal_reminder',(int)$oid,$now->format('Y-m-d H:i:s')]);$nid=(int)$pdo->lastInsertId();
             }
@@ -405,7 +412,8 @@ function reminder_execute_locked_v1(PDO $pdo,int $uid,string $thread,string $key
                     if($once)$pdo->prepare("UPDATE agent_reminders_v1 SET status='finished' WHERE id=?")->execute([$id]);
                     $result['answer']=($op==='complete'?'Marked reminder #'.$id.' done.':'Dismissed reminder #'.$id.'.').(!$once?' Future repeats remain scheduled.':'');
                 }
-                if($o['notification_id'])$pdo->prepare('UPDATE notifications SET is_read=1 WHERE id=? AND user_id=?')->execute([$o['notification_id'],$uid]);
+                $result['occurrence']=['occurrence_id'=>(int)$o['id'],'scheduled_at'=>$o['scheduled_at'],'timezone'=>$r['timezone']];
+                vp3_task_daily_retire_v2($pdo,$uid,$id,(int)$o['id'],$now->getTimestamp());
                 $pdo->prepare('UPDATE agent_reminders_v1 SET revision=revision+1,updated_at=? WHERE id=?')->execute([$stamp,$id]);
             }
         }
@@ -418,7 +426,7 @@ function reminder_execute_locked_v1(PDO $pdo,int $uid,string $thread,string $key
 }
 function reminder_close_occurrences_v1(PDO $pdo,int $uid,int $id): void
 {
-    $pdo->prepare("UPDATE notifications SET is_read=1 WHERE user_id=? AND source_type='personal_reminder' AND source_id IN (SELECT id FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND reminder_id=?)")->execute([$uid,$uid,$id]);
+    vp3_task_daily_retire_v2($pdo,$uid,$id,null,time());
     $pdo->prepare("UPDATE agent_reminder_occurrences_v1 SET status='dismissed',lease_token='',lease_until=NULL WHERE owner_user_id=? AND reminder_id=? AND status='pending'")->execute([$uid,$id]);
 }
 function reminder_intent_v1(string $query,array $state=[]): bool

@@ -45,11 +45,12 @@ function vp3_main_push_install_v1(PDO $pdo):void
         outcome VARCHAR(24) NOT NULL DEFAULT 'uncertain',
         FOREIGN KEY (installation) REFERENCES vp3_main_push_v1(installation) ON DELETE CASCADE
     )".$engine);
-    foreach(['message_id'=>'BIGINT NOT NULL DEFAULT 0','open_hash'=>'CHAR(64) NULL','opened_epoch'=>'BIGINT NOT NULL DEFAULT 0'] as $column=>$type){
+    foreach(['source_ref'=>'VARCHAR(64) NULL','message_id'=>'BIGINT NOT NULL DEFAULT 0','open_hash'=>'CHAR(64) NULL','opened_epoch'=>'BIGINT NOT NULL DEFAULT 0'] as $column=>$type){
         if(!schema_metadata_column_exists($pdo,'vp3_main_receipts_v2',$column)){
             $pdo->exec("ALTER TABLE vp3_main_receipts_v2 ADD COLUMN $column $type");
         }
     }
+    schema_metadata_ensure_index($pdo,'vp3_main_receipts_v2','main_receipt_source',['installation','category','source_ref','attempt_epoch']);
     schema_metadata_ensure_index($pdo,'vp3_main_receipts_v2','main_receipt_message',['message_id','installation','attempt_epoch']);
     schema_metadata_ensure_index($pdo,'vp3_main_receipts_v2','main_history',['installation','attempt_epoch']);
     schema_metadata_ensure_index($pdo,'vp3_main_receipts_v2','main_prune',['attempt_epoch']);

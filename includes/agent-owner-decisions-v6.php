@@ -317,7 +317,12 @@ function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paire
             $mid=(int)$r['message_id'];
             if(($exact[$mid]??null)!==[$r['decision_id'],(int)$r['run_id']]||$r['receipt_json']!==$r['result_json'])continue;
             $result=json_decode((string)$r['result_json'],true,64);
-            if(!in_array($result['initiative_message_id']??null,[$mid,(string)$mid],true)||($result['initiative_delivery']??null)!=='delivered')continue;
+            if(($result['initiative_delivery']??'')==='private'){
+                require_once __DIR__.'/agent-review-obligations-v8.php';
+                $read=$db->prepare("SELECT message FROM chat_messages WHERE conversation_id=? AND id=? AND role='assistant'");
+                $read->execute([$scope[2],$mid]);
+                if(!vp3_review_summary_proof_v8($db,$scope,(int)$r['run_id'],$mid,(string)$read->fetchColumn(),$result))continue;
+            }elseif(!in_array($result['initiative_message_id']??null,[$mid,(string)$mid],true)||($result['initiative_delivery']??null)!=='delivered')continue;
             $out[$mid]['work']='verified';
             $voice=$result['initiative_voice']??null;
             if(isset($out[$mid])&&($voice['message_id']??null)===$mid

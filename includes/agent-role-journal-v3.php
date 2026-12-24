@@ -21,6 +21,9 @@ function vp3_role_install_v3(PDO $db):void
     schema_metadata_ensure_index($db,'vp3_role_journal_v3','role_expiry_v3',['expiry_epoch','id']);
     schema_metadata_ensure_index($db,'vp3_role_journal_v3','role_inbox_v7',
         ['owner_id','agent_id','chat_id','policy_revision','kind','ob1_epoch','role_id','id']);
+    schema_metadata_ensure_index($db,'vp3_role_journal_v3','role_objective_v8',
+        ['owner_id','agent_id','chat_id','policy_revision','kind','evidence']);
+    schema_metadata_ensure_index($db,'vp3_role_journal_v3','role_delivery_v8',['kind','status','run_id']);
     require_once __DIR__.'/agent-owner-decisions-v6.php';
     vp3_owner_install_v6($db);
 }

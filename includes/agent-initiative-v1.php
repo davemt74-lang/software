@@ -20,6 +20,7 @@ require_once __DIR__.'/agent-initiative-specialist-evidence-v1.php';
 require_once __DIR__.'/agent-initiative-result-evidence-v1.php';
 require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
 require_once __DIR__.'/agent-review-scheduler-v8.php';
+require_once __DIR__.'/agent-review-obligations-v8.php';
 
 /** Compatibility: callers that only dispatch work retain the original jobs array. */
 function vp3_initiative_plan_v1(string $answer,array $evidence,array $allowedTools=['work.prepare_private']): array
@@ -509,9 +510,9 @@ function vp3_initiative_transcript_research_fallback_v1(PDO $pdo,array $user,arr
         'focus'=>'Check whether public sources can answer this saved transcript question.','report'=>true];
 }
 
-function vp3_initiative_enqueue_v1(PDO $pdo,array $user,string $capability,array $payload,string $hash,?int &$queuedRun=null): bool
+function vp3_initiative_enqueue_v1(PDO $pdo,array $user,string $capability,array $payload,string $hash,?int &$queuedRun=null,?int &$answerId=null): bool
 {
-    $queuedRun=null;
+    $queuedRun=$answerId=null;
     unset($payload['_role_guard_v3'],$payload['_specialist_management']);
     if(!is_array($payload['binding']??null))throw new RuntimeException('Initiative binding is invalid.',403);
     $live=vp3_initiative_access_v1($pdo,$user,$payload['binding']);
@@ -536,6 +537,11 @@ function vp3_initiative_enqueue_v1(PDO $pdo,array $user,string $capability,array
         if(vp3_initiative_canvas_proposal_exists_v1($pdo,$uid,$payload['binding'],$primary,$payload['sources'][$primary]))return false;
     }
     $dedupe=hash('sha256',$capability.'|'.$hash);
+    $identity=$capability==='initiative.prepare'&&$pdo->inTransaction()?vp3_review_identity_v8($payload):null;
+    if($identity!==null){
+        $dedupe=vp3_review_admission_v8($pdo,$live,$payload,$identity,$dedupe,$answerId);
+        if($dedupe===null)return false;
+    }
     $existing=$pdo->prepare('SELECT id FROM agent_workflow_runs WHERE owner_user_id=? AND dedupe_key=?');
     $existing->execute([$uid,$dedupe]);
     if($existing->fetchColumn())return false;
@@ -600,6 +606,7 @@ function vp3_initiative_enqueue_v1(PDO $pdo,array $user,string $capability,array
         ->execute([$uid,($agent=vp3_initiative_binding_agent_v1($payload['binding']))>0?$agent:null,$sourceKey,substr($hash,0,40),$dedupe,$label,json_encode($payload,JSON_THROW_ON_ERROR),$capability]);
     $run=(int)$pdo->lastInsertId();
     $queuedRun=$run;
+    if($identity!==null)vp3_review_bind_v8($pdo,$live,$payload,$identity,$run,time());
     if(agent_job_control_ready_v1900($pdo)){
         $priority=($payload['office_entry']??null)===true&&!isset($payload['followthrough'])?5:10;
         if(($payload['tool']??null)==='coordination.review')$priority=($payload['coordination_priority']??null)==='high'||isset($payload['followthrough'])?20:10;
@@ -1637,6 +1644,7 @@ function vp3_initiative_report_v1(PDO $pdo,array $user,int $cid,string $draft,ar
         VALUES (?,NULL,'assistant',?,?,NOW())")->execute([$cid,$draft,json_encode($context,JSON_THROW_ON_ERROR)]);
     $messageId=(int)$pdo->lastInsertId();
     if(isset($context['owner_decision_id']))vp3_owner_message_v6($pdo,$scope,$context['owner_decision_id'],$messageId);
+    vp3_review_answer_v8($pdo,$user,$reportGoal,$runId,$messageId);
     if($playlist!==null){
         agent_connection_youtube_results_save_v1($pdo,(int)$user['id'],$cid,$messageId,$playlist);
         vp3_initiative_youtube_playlist_remove_v1($pdo,(int)$user['id'],$runId);
@@ -1762,6 +1770,7 @@ function vp3_initiative_deliver_pending_scoped_v1(PDO $pdo,array $user): bool
     }
     $candidates=vp3_initiative_pending_results_v1($pdo,$owner,$agent,true,$deferMedia);
     if(!$candidates){
+        if(vp3_review_recover_v8($pdo,$live,$policy))return true;
         if(vp3_learning_pending_v1($pdo,$live,$policy))return true;
         try{
             require_once __DIR__.'/hardware-specialist-v1.php';
@@ -1918,13 +1927,19 @@ function vp3_initiative_delivery_sweep_v1(PDO $pdo,int $limit): int
 {
     $pending="JSON_EXTRACT(CASE WHEN JSON_VALID(a.result_json) THEN a.result_json ELSE '{}' END,'$.initiative_delivery')";
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$pending="JSON_UNQUOTE($pending)";
+    $revision="JSON_EXTRACT(CASE WHEN JSON_VALID(p.metadata_json) THEN p.metadata_json ELSE '{}' END,'$.revision')";
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$revision="JSON_UNQUOTE($revision)";
+    $due=vp3_role_ready_v3($pdo)?" OR ($pending='private' AND EXISTS (
+        SELECT 1 FROM vp3_role_journal_v3 j WHERE j.owner_id=r.owner_user_id AND j.agent_id=COALESCE(r.agent_id,0)
+        AND j.kind='obligation' AND j.role_id='planning' AND j.run_id=r.id AND j.status='summary_due' AND j.message_id=0
+        AND j.policy_revision=$revision))":'';
     $stmt=$pdo->prepare("SELECT r.owner_user_id,COALESCE(r.agent_id,0) AS agent_id FROM agent_workflow_runs r
         JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
         JOIN users u ON u.id=r.owner_user_id AND u.is_active=1
         JOIN agent_memory_items p ON p.user_id=r.owner_user_id AND COALESCE(p.user_agent_id,0)=COALESCE(r.agent_id,0)
             AND p.memory_type='initiative_policy' AND p.subject='owner-opt-in' AND p.is_active=1
         WHERE r.source_kind='agent_initiative' AND r.status='completed'
-            AND a.status='completed' AND a.capability_key='initiative.prepare' AND $pending='pending'
+            AND a.status='completed' AND a.capability_key='initiative.prepare' AND ($pending='pending'$due)
             AND CAST(JSON_EXTRACT(CASE WHEN JSON_VALID(p.metadata_json) THEN p.metadata_json ELSE '{}' END,'$.enabled') AS CHAR) IN ('true','1')
         GROUP BY r.owner_user_id,COALESCE(r.agent_id,0) ORDER BY MIN(COALESCE(a.updated_at,a.completed_at)),r.owner_user_id LIMIT ".max(1,min(25,$limit)));
     $stmt->execute();$delivered=0;

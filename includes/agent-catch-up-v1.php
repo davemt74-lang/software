@@ -89,7 +89,7 @@ function vp3_catch_up_reminders_v1(PDO $pdo,array $user,array $principal,DateTim
     $holds=$rows?vp3_task_review_holds_v1($pdo,(int)$user['id'],(int)($principal['agent_id']??0),$now):[];
     foreach($rows as $row){
         $id=(int)$row['id'];
-        if($holds&&isset($holds[vp3_task_review_key_v1('reminder',$id,$row['title'],(string)($row['list_at']??''),$row['recurrence'])]))continue;
+        if($holds&&isset($holds[vp3_task_review_key_v1('reminder',$id,$row['title'],(string)($row['list_scheduled_at']??''),$row['recurrence'])]))continue;
         if(!vp3_participant_resource_v1($pdo,$user,$principal,'reminder',$id))continue;
         if(!reminder_initiative_agent_visible_v1($pdo,$row,$principal))continue;
         if(!empty($row['followup_action_id'])||!empty($row['research_origin_json'])){if(!function_exists('reminder_initiative_agent_visible_v1'))throw new RuntimeException('Follow-up scope verification is unavailable.',503);if(!reminder_initiative_agent_visible_v1($pdo,$row,$principal))continue;}
@@ -103,13 +103,14 @@ function vp3_catch_up_reminders_v1(PDO $pdo,array $user,array $principal,DateTim
             $path.='&conversation_id='.$conversation;
         }
         $items[]=vp3_catch_up_item_v1('reminder:'.$id,(string)$row['title'],
-            'This reminder was due '.$local->format('D, M j \a\t g:i A T').'.',
+            'This reminder was due '.reminder_date_label_v1($row['list_scheduled_at'],$row['timezone']).'.'
+                .($row['list_at']===$row['list_scheduled_at']?'':' Snoozed until '.$local->format('M j, Y g:i A T').'.'),
             'Reminders',$path,90,$at)
             // Delivery advances next_at/revision while the same pending occurrence
             // remains visible. Bind to its meaningful schedule and state, not tick telemetry.
-            +['_source_revision'=>hash('sha256',json_encode(array_intersect_key($row,array_flip([
+            +['_scheduled_at'=>$row['list_scheduled_at'],'_source_revision'=>hash('sha256',json_encode(array_intersect_key($row,array_flip([
                 'id','owner_user_id','title','timezone','start_local','recurrence','delivery','status',
-                'conversation_id','list_at','list_timezone',
+                'conversation_id','list_at','list_scheduled_at','list_timezone',
             ])),JSON_THROW_ON_ERROR))];
     }
     return [count($rows)>=100?'limited':'ready',$items];
@@ -238,7 +239,7 @@ function vp3_catch_up_rewards_v1(PDO $pdo,array $user,DateTimeImmutable $now): a
 }
 
 /** Collect authorized current records before each surface applies its presentation budget. */
-function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int $agentId=0,bool $includeWorkingSources=true,?DateTimeImmutable $now=null,bool $includeActiveMissions=false,int $conversationId=0,?array &$sourcePriorities=null): array
+function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int $agentId=0,bool $includeWorkingSources=true,?DateTimeImmutable $now=null,bool $includeActiveMissions=false,int $conversationId=0,?array &$sourcePriorities=null,?array &$reminderDates=null): array
 {
     if(!in_array($scope,['all','office','commerce'],true)||$agentId<0||$conversationId<0||$conversationId>9007199254740991)throw new InvalidArgumentException('Invalid catch-up scope.');
     if((int)($user['id']??0)<1||!has_permission('chat.access',$user)||!has_permission('account.access',$user)
@@ -287,6 +288,8 @@ function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int
         if(isset($selected[$item['id']])||(str_starts_with($item['id'],'calendar:')
             &&isset($preparedStarts[$item['_calendar_event_id']][$item['time']])))continue;
         $sourceKinds[$item['id']]=$item['_source_kind'];
+        if(isset($item['_scheduled_at'])&&is_array($reminderDates))$reminderDates[$item['id']]=$item['_scheduled_at'];
+        unset($item['_scheduled_at']);
         $revision=$item;
         unset($revision['priority'],$revision['_source_kind']);
         if(($revision['status']??'')==='active')unset($revision['time'],$revision['source_updated_at']);

@@ -5,6 +5,22 @@ on:
     paths:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
+      - 'includes/agent-role-journal-v3.php'
+      - 'includes/agent-reminders-v1.php'
+      - 'includes/agent-owner-decisions-v6.php'
+      - 'includes/agent-initiative-followthrough-v1.php'
+      - 'includes/agent-task-controls*.php'
+      - 'includes/agent-activity-task-inventory-v1.php'
+      - 'includes/agent-catch-up-v1.php'
+      - 'includes/agent-morning-brief-actions-v1.php'
+      - 'includes/task-reminder-followthrough-v2.php'
+      - 'includes/main-feed-push-*.php'
+      - 'task-chat-actions-v1.js'
+      - 'tests/specialist-obligations-v8.php'
+      - 'tests/specialist-occurrences-v8.*'
+      - 'tests/agent-initiative-followups-v1.php'
+      - 'tests/fixtures/main-feed-push-v1.php'
+      - 'tests/fixtures/specialist-chat-writers-v8.json'
       - 'includes/agent-specialist-review-v2.php'
       - 'includes/agent-initiative-v1.php'
       - 'tests/agent-team-rotation-v7.php'
@@ -12,10 +28,44 @@ on:
     paths:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
+      - 'includes/agent-role-journal-v3.php'
+      - 'includes/agent-reminders-v1.php'
+      - 'includes/agent-owner-decisions-v6.php'
+      - 'includes/agent-initiative-followthrough-v1.php'
+      - 'includes/agent-task-controls*.php'
+      - 'includes/agent-activity-task-inventory-v1.php'
+      - 'includes/agent-catch-up-v1.php'
+      - 'includes/agent-morning-brief-actions-v1.php'
+      - 'includes/task-reminder-followthrough-v2.php'
+      - 'includes/main-feed-push-*.php'
+      - 'task-chat-actions-v1.js'
+      - 'tests/specialist-obligations-v8.php'
+      - 'tests/specialist-occurrences-v8.*'
+      - 'tests/agent-initiative-followups-v1.php'
+      - 'tests/fixtures/main-feed-push-v1.php'
+      - 'tests/fixtures/specialist-chat-writers-v8.json'
       - 'tests/agent-team-rotation-v7.php'
 permissions:
   contents: read
 jobs:
+  obligations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_sqlite, mbstring, dom, curl
+          coverage: none
+      - name: Check report recovery, saved actions and notification attempts
+        run: |
+          node tests/specialist-occurrences-v8.cjs
+          for suite in specialist-obligations-v8 specialist-occurrences-v8 agent-initiative-followups-v1 agent-role-continuity-v3 agent-reminders-v1 agent-task-controls-v1 task-daily-controls-v2 agent-catch-up-v1 agent-initiative-followthrough-v1 phone-push-cancellation-v8 specialist-chat-writers-v8; do
+            php -d allow_url_fopen=0 "tests/$suite.php"
+          done
   reviews:
     runs-on: ubuntu-latest
     timeout-minutes: 12

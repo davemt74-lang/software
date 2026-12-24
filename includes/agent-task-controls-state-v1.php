@@ -28,7 +28,8 @@ function vp3_task_controls_pause_v1(PDO $pdo,int $owner,int $agent,string $kind,
     $args=[$owner,$agent,$kind,$id];$q->execute($args);$rid=(int)$q->fetchColumn();if(!$rid)return;
     $pdo->prepare("UPDATE agent_reminders_v1 SET status='paused',revision=revision+1,updated_at=? WHERE id=? AND owner_user_id=? AND status='active'")->execute([gmdate('Y-m-d\TH:i:s\Z'),$rid,$owner]);
     $pdo->prepare('UPDATE agent_task_reminder_links_v1 SET pause_reason=? WHERE owner_user_id=? AND agent_scope_id=? AND kind=? AND record_id=?')->execute([$reason,...$args]);
-    $pdo->prepare("UPDATE agent_reminder_occurrences_v1 SET status='dismissed',lease_token='',lease_until=NULL WHERE owner_user_id=? AND reminder_id=? AND status='pending'")->execute([$owner,$rid]);
+    require_once __DIR__.'/agent-reminders-v1.php';
+    reminder_close_occurrences_v1($pdo,$owner,$rid);
 }
 function vp3_task_controls_reminder_current_v1(PDO $pdo,array $reminder): bool
 {

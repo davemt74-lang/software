@@ -212,8 +212,19 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         ppd_check(vp3_main_push_tick_v1($db,$stamp,$busy)==='retry'
             &&!vp3_cloud_alert_due_v1($db,$stamp+28)&&vp3_main_push_tick_v1($db,$stamp+30,$fast)==='accepted'
             &&!vp3_cloud_alert_due_v1($db,$stamp+30),'native alerts honor retry backoff and do not repeat');
+        ppd_check((int)$db->query("SELECT COUNT(DISTINCT event_ref) FROM vp3_main_receipts_v2
+            WHERE category='github_update' AND source_ref='103'")->fetchColumn()===2,
+            'Both attempts retain the native notice reference after the pending row is consumed');
         $db->exec("UPDATE vp3_main_push_v1 SET next_at=0");
         $countBefore=$eventWrites;
+        vp3_main_queue_v2($db,1,'github_update','103',$stamp);
+        ppd_check(vp3_main_push_tick_v1($db,$stamp+31,$fast)==='idle'&&$countBefore===$eventWrites,
+            'Recovering a pending row never repeats an accepted notice');
+        $notice(104);
+        $db->exec("INSERT INTO vp3_main_receipts_v2(event_ref,installation,category,post_epoch,attempt_epoch,source_ref)
+            SELECT 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',installation,'github_update',$stamp,$stamp,'104' FROM vp3_main_push_v1");
+        ppd_check(vp3_main_push_tick_v1($db,$stamp+32,$fast)==='idle'&&$countBefore===$eventWrites,
+            'A lost provider result blocks another native send');
         for($i=0;$i<5;$i++)$post(11);
         ppd_check(vp3_cloud_alert_drain_v2($db,$fast)==='checked'&&$eventWrites===$countBefore+5
             &&!vp3_cloud_alert_due_v1($db,time()),'a burst of five posts drains across bounded event passes');

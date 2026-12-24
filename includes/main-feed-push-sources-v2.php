@@ -105,7 +105,17 @@ function vp3_main_next_native_v2(PDO $pdo,array $row,int $now):?array
     if(!schema_metadata_table_exists($pdo,'vp3_main_pending_v2'))return null;
     $items=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_main_pending_v2 WHERE installation=?
         ORDER BY created_epoch,kind,LENGTH(source_ref),source_ref LIMIT 24',[$row['installation']])->fetchAll(PDO::FETCH_ASSOC);
+    // A pending row can be restored independently of its previous attempt.
+    // A confirmed rejection can retry. An accepted or uncertain attempt cannot.
+    $proof=schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','source_ref')
+        ?$pdo->prepare("SELECT 1 FROM vp3_main_receipts_v2 WHERE installation=? AND category=? AND source_ref=?
+            AND outcome<>'retry' LIMIT 1"):null;
     foreach($items as $item){
+        if($proof){
+            $proof->execute([$row['installation'],$item['kind'],$item['source_ref']]);
+            $sent=$proof->fetchColumn();$proof->closeCursor();
+            if($sent){vp3_main_pending_remove_v2($pdo,$item);continue;}
+        }
         try{$data=vp3_main_native_v2($pdo,$row,$item,$now);}
         catch(RuntimeException $e){
             if($e instanceof PDOException||!in_array($e->getCode(),[401,403,404,409,410,422],true))throw $e;

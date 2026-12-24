@@ -308,8 +308,18 @@ function vp3_initiative_followthrough_origin_load_v1(PDO $pdo,array $user,array 
         $q->execute([(int)$run['id'],(int)$live['id']]);$action=$q->fetch(PDO::FETCH_ASSOC);
         $result=$action?json_decode((string)$action['result_json'],true,32,JSON_THROW_ON_ERROR):null;
         $receipt=$action?json_decode((string)$action['receipt_result'],true,32,JSON_THROW_ON_ERROR):null;
-        if(!is_array($result)||$result!==$receipt||($result['effect_state']??'')!=='private_draft_ready'
-            ||($result['initiative_delivery']??'')!=='delivered'||vp3_initiative_followthrough_id_v1($result['initiative_message_id']??null)!==$messageId
+        if(!is_array($result)||$result!==$receipt||($result['effect_state']??'')!=='private_draft_ready')
+            throw new RuntimeException('Proposal receipt changed.',409);
+        if(($result['initiative_delivery']??'')==='private'){
+            require_once __DIR__.'/agent-review-obligations-v8.php';
+            if(!vp3_review_summary_proof_v8($pdo,vp3_role_scope_v3($live,$goal['binding']),(int)$run['id'],$messageId,(string)$message['message'],$result))
+                throw new RuntimeException('Summary receipt changed.',409);
+            $result['initiative_draft']=$message['message'];
+            $result['initiative_tool_result']=['draft'=>$message['message']];
+            $result['initiative_delivery']='delivered';
+            $result['initiative_message_id']=$messageId;
+            unset($result['initiative_delivery_reason']);
+        }elseif(($result['initiative_delivery']??'')!=='delivered'||vp3_initiative_followthrough_id_v1($result['initiative_message_id']??null)!==$messageId
             ||($result['initiative_draft']??null)!==(string)$message['message'])throw new RuntimeException('Proposal receipt changed.',409);
         if(in_array($goal['tool']??null,['topic.research','artist.research'],true)){
             require_once __DIR__.'/agent-initiative-research-canvas-v1.php';

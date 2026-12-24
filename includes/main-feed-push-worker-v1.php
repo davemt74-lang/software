@@ -148,6 +148,9 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
             vp3_phone_sql_v1($pdo,'INSERT INTO vp3_main_receipts_v2
                 (event_ref,installation,proof_hash,category,post_epoch,attempt_epoch) VALUES(?,?,?,?,?,?)',
                 [$event,$id,hash('sha256',$proof),$category,$posted,$now]);
+            // Retain the exact bell or reminder event after consuming the pending row.
+            if($native&&schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','source_ref'))
+                vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET source_ref=? WHERE event_ref=?',[$native[0]['source_ref'],$event]);
             if($message&&schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','message_id'))
                 vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET message_id=? WHERE event_ref=?',[$message,$event]);
             if($tap!==null)vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET open_hash=? WHERE event_ref=?',
@@ -183,7 +186,7 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
         vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET last_result=?,attempts=?,cursor_id=?,test_pending=?,next_at=?
             WHERE installation=? AND last_event=?',
             [$state,$retry?$attempts:0,$retry?$row['cursor_id']:$cursor,$testPending,$finished+$delay,$id,$event]);
-        if($native&&$retry){
+        if($native&&$retry&&vp3_main_native_v2($pdo,$live,$native[0],$finished)===$native[1]){
             $p=$native[0];
             vp3_phone_sql_v1($pdo,'INSERT INTO vp3_main_pending_v2 (installation,kind,source_ref,created_epoch) VALUES(?,?,?,?)',
                 [$id,$p['kind'],$p['source_ref'],$p['created_epoch']]);

@@ -563,6 +563,7 @@
     "vp3_image_execute_v1 <- includes/agent-worker-cloud-v1910.php#agent_worker_cloud_execute_once_v1910 *1",
     "vp3_image_execute_v1 <- phone-test-mode-worker.php#@entry *1",
     "vp3_improve_pending_v1 <- includes/agent-learning-activity-v1.php#vp3_learning_pending_v1 *1",
+    "vp3_initiative_report_v1 <- includes/agent-review-obligations-v8.php#vp3_review_recover_v8 *1",
     "vp3_initiative_report_v1 <- includes/agent-initiative-v1.php#vp3_initiative_deliver_pending_scoped_v1 *1",
     "vp3_initiative_report_v1 <- includes/agent-initiative-v1.php#vp3_initiative_execute_scoped_v1 *1",
     "vp3_learning_post_v1 <- includes/agent-discovery-v1.php#vp3_discovery_publish_v1 *1",
