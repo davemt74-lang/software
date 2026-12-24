@@ -60,7 +60,7 @@
   const samePage=()=>window.STONEFELLOW_CHAT?.userId===owner&&window.STONEFELLOW_CHAT?.agentId===agent
     &&window.STONEFELLOW_CHAT?.workingAttentionBinding===binding;
   let ready=false,active=0,peak=0,scheduled=0,retired=false;
-  let firstActivity=true,nextShortcut=0,openedAt=Infinity,leaving=false,ramp,resumeTimer,navigationTimer;
+  let firstActivity=true,firstChatPoll=true,nextShortcut=0,openedAt=Infinity,leaving=false,ramp,resumeTimer,navigationTimer;
   const warming=()=>performance.now()<openedAt+2000;
   let joined=0,cancelled=0,timedOut=0,waitMax=0,overflow=0;
   const runningReads=new Set(),queue=new Set(),inflight=new Map(),initial=new Set(),timely=new Map();
@@ -143,7 +143,10 @@
       // Give the first authorized activity heartbeat one reserved turn
       // after visible app icons. Later heartbeats cannot jump the queue.
       const activity=firstActivity&&warming()&&timely.get('agent-activity-v94.php');
-      let job=shortcuts||activity||(now-oldest.at>=1500 ? oldest :
+      // Read saved Chat arrivals before optional setup can age the whole queue.
+      // One reserved turn at startup, within the existing concurrency limit.
+      const chatPoll=firstChatPoll&&timely.get('chat-v236.php');
+      let job=shortcuts||activity||chatPoll||(now-oldest.at>=1500 ? oldest :
         (timely.size?timely:initial.size?initial:queue).values().next().value);
       // Two long polls must not take the last place needed for Chat status.
       // Expired, duplicate and already cooling polls do not get a second turn.
@@ -157,6 +160,7 @@
       if(!samePage()||job.signal?.aborted||performance.now()-job.at>=job.budget){job.cancel();continue;}
       if(shortcuts)nextShortcut=now+1500;
       if(job===activity||!warming())firstActivity=false;
+      if(job.name==='chat-v236.php')firstChatPoll=false;
       job.start();
     }
   }

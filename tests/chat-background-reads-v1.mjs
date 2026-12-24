@@ -215,20 +215,28 @@ assert.equal(snap().queued,0);
 console.log('PASS duplicate reads, cloned bodies, burst at 25 minutes, Send bypass, abort, no sharing across writes or bindings, timeout and cleanup');
 
 // The first activity check cannot spend seconds behind optional startup work.
-{
+for(const delay of [0,1600]){
   const tab=new EventTarget(), issued=[], timers=new Map();
+  let elapsed=0;
   tab.document={readyState:'complete'};
   tab.STONEFELLOW_CHAT={userId:3,agentId:4,mainFeedConversationId:9,workingAttentionBinding:'session'};
   tab.fetch=async(url,options)=>{issued.push([url,options.priority]);return Response.json({ok:true});};
-  runInNewContext(source,{window:tab,performance:{now:()=>0},location:new URL('https://example.test/chat.php'),
+  runInNewContext(source,{window:tab,performance:{now:()=>elapsed},location:new URL('https://example.test/chat.php'),
     setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
     URL,Headers,AbortController,AbortSignal,DOMException,requestAnimationFrame:fn=>fn()});
   const icons='/api/coding-canvas-v1.php?action=list', beat='/api/agent-activity-v94.php?action=heartbeat';
   const jobs=[tab.fetch(read),tab.fetch(beat),tab.fetch(icons)];
+  const arrival='/api/chat-v236.php';
+  if(delay){
+    const poll=()=>tab.fetch(arrival,{method:'POST',body:'{"action":"activity","conversation_id":9}'});
+    elapsed=delay;
+    jobs.push(poll(),poll());
+  }
   tab.dispatchEvent(new Event('vp3:chat-context-ready'));
   for(const [fn,ms] of timers)if(ms===500)fn();
   await Promise.all(jobs);
-  assert.deepEqual(issued,[[icons,'low'],[beat,'auto'],[read,'low']]);
+  assert.deepEqual(issued,[[icons,'low'],[beat,'auto'],...(delay?[[arrival,'low'],[read,'low'],[arrival,'low']]:[[read,'low']])]);
+  assert.equal(tab.VP3ChatStartupRequestsV1.snapshot().peak,1);
   tab.dispatchEvent(new Event('pagehide'));
-  console.log('PASS first Chat heartbeat follows visible shortcuts before the optional queue');
+  console.log(delay?'PASS only the first Chat arrival check goes ahead of delayed setup work':'PASS first Chat heartbeat follows visible shortcuts before the optional queue');
 }
