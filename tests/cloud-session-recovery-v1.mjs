@@ -57,9 +57,11 @@ try{
       require $argv[1].'/includes/agent-brain-v122.php';
       require $argv[1].'/includes/agent-memory-scope-v410.php';
       $db=new PDO('sqlite:'.$argv[2]);
-      $db->exec("CREATE TABLE IF NOT EXISTS team_user_presence(
-        user_id INTEGER PRIMARY KEY,presence_mode TEXT,social_chat_enabled INTEGER,
-        sound_enabled INTEGER,agent_voice_enabled INTEGER,auto_greet_enabled INTEGER);
+      $db->exec("ALTER TABLE team_user_presence ADD COLUMN presence_mode TEXT DEFAULT 'online';
+        ALTER TABLE team_user_presence ADD COLUMN social_chat_enabled INTEGER DEFAULT 1;
+        ALTER TABLE team_user_presence ADD COLUMN sound_enabled INTEGER DEFAULT 1;
+        ALTER TABLE team_user_presence ADD COLUMN agent_voice_enabled INTEGER DEFAULT 1;
+        ALTER TABLE team_user_presence ADD COLUMN auto_greet_enabled INTEGER DEFAULT 0;
         INSERT INTO team_user_presence(user_id,presence_mode,social_chat_enabled,sound_enabled,agent_voice_enabled,auto_greet_enabled)
         VALUES (1,'online',1,1,1,0)");
       $policy=['enabled'=>true,'owner_user_id'=>1,'agent_id'=>7,'conversation_id'=>8,'revision'=>str_repeat('a',32)];
