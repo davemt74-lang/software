@@ -18,6 +18,11 @@ on:
       - 'tests/phone-push-cancellation-v8.php'
       - 'includes/phone-push-delivery-v1.php'
       - 'includes/agent-worker-interval-v1.php'
+      - 'agent-worker-v1910.php'
+      - 'includes/agent-initiative-v1.php'
+      - 'includes/agent-review-scheduler-v8.php'
+      - 'includes/agent-report-attention-v8.php'
+      - 'includes/specialist-events-v1.php'
   pull_request:
     paths:
       - '.github/workflows/specialist-contention.yml'
@@ -28,6 +33,11 @@ on:
       - 'tests/phone-push-cancellation-v8.php'
       - 'includes/phone-push-delivery-v1.php'
       - 'includes/agent-worker-interval-v1.php'
+      - 'agent-worker-v1910.php'
+      - 'includes/agent-initiative-v1.php'
+      - 'includes/agent-review-scheduler-v8.php'
+      - 'includes/agent-report-attention-v8.php'
+      - 'includes/specialist-events-v1.php'
 permissions:
   contents: read
 jobs:
