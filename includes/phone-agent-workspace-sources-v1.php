@@ -278,6 +278,16 @@ function vp3_phone_gmail_arrival_v1(PDO $pdo,array $scope,string $id,int $now): 
         : agent_connection_gmail_inbox_update_history_v1($pdo,$mailbox,$agent,$chat,$context,(int)$id);
     $items=$view['review']['items']??[];
     if (!$items) return null;
+    $scan=$context['gmail_scan_v8']??null;
+    $batch=agent_connection_gmail_inbox_batch_v1($pdo,$mailbox,$view['run_id']);
+    $report=$batch?agent_connection_gmail_inbox_batch_report_v1($batch['report_json']):null;
+    if(!$report||!empty($report['history_only_v8']))return null;
+    if(isset($report['scan_v8'])||$scan!==null){
+        if(!is_array($scan)||!is_bool($scan['notify']??null))return null;
+        $proof=vp3_gmail_scan_card_v8($mailbox,$batch,$report,$agent,$chat,
+            $priority?$context['gmail_inbox_priority_v1']['item_index']:-1,$scan['notify']);
+        if(($proof['gmail_scan_v8']??null)!==$scan)return null;
+    }
     $when=vp3_phone_agent_source_epoch_v1($row['created_at'],0);
     if ($when<1||$when>$now) return null;
     $title=count($items)===1 ? ($items[0]['subject']?:'New email') : count($items).' new Gmail messages';
@@ -286,7 +296,8 @@ function vp3_phone_gmail_arrival_v1(PDO $pdo,array $scope,string $id,int $now): 
     $summary=count($items)===1 ? 'From '.$items[0]['from'] : implode("\n",$lines);
     return vp3_phone_agent_source_item_v1($scope,'gmail_arrival',$id,[$mailbox['generation'],$view['report_ref'],$lines],
         $title,$summary,'ready',false,$priority?'important':'normal',$when,$when,['kind'=>'chat_message','message_id'=>(int)$id])
-        +['arrival_count'=>count($items)];
+        +['arrival_count'=>$scan['count']??count($items),'notification_eligible'=>$scan['notify']??true,
+            'arrival_ref'=>$scan['id']??null];
 }
 
 function vp3_phone_ad_card_v1(PDO $pdo,array $user,int $agent,string $id,int $now):?array

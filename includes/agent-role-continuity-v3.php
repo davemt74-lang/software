@@ -134,6 +134,7 @@ function vp3_role_stage_v3(PDO $db,array $user,array $policy,array $authority,in
         if(!$row['mind_epoch'])$project[]=$entry;
         if(!$row['ob1_epoch'])$waiting[]=$key;
     }
+    vp3_attention_revisit_v8($db,$scope,$live,$authority['report_keys'],$now);
     // This is the persistent Top of Mind projection, not a claim that the owner saw a report.
     vp3_role_accept_v3($db,$scope,$project,'mind',$now);
     foreach($coverage as $id=>$status){

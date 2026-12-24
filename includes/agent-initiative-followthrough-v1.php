@@ -418,7 +418,16 @@ function vp3_initiative_followthrough_load_v1(PDO $pdo,array $user,array $princi
             require_once __DIR__.'/agent-initiative-action-sources-v1.php';
             $evidence=vp3_initiative_action_sources_current_v1($pdo,$loaded,$domainAction['goal']['plan'],
                 $domainAction['result']['domain_result'],$domainAction['result']['source_transition']);
-        }else $evidence=vp3_initiative_followthrough_sources_v1($pdo,$live,$principal,$goal,$result,isset($loaded['meeting_research']));
+        }else{
+            // Summary replies expose only the saved public text. Verify a read
+            // against its original matched action/receipt, never that projection.
+            $verify=$result;
+            if(in_array($goal['tool']??null,['tasks.read','calendar.read'],true)){
+                $original=json_decode($action['receipt_result'],true,32,JSON_THROW_ON_ERROR);
+                if(($original['initiative_delivery']??'')==='private')$verify=$original;
+            }
+            $evidence=vp3_initiative_followthrough_sources_v1($pdo,$live,$principal,$goal,$verify,isset($loaded['meeting_research']));
+        }
         $followupCopy=$loaded;$followupCopy['state']['action_run_id']=$state['followup_run_id']??0;
         $followupAction=vp3_initiative_action_load_v1($pdo,$followupCopy);
         if($followupAction!==null&&$followupAction['result']!==null){

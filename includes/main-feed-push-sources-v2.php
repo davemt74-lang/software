@@ -156,6 +156,7 @@ function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $
         }
         $label=vp3_specialist_catalog_v1()[$event['specialist']]['label']??'Specialist';
         return match($event['kind']){
+            'report_decision'=>$label.' has a time-sensitive decision for you.',
             'ob1_adjustment'=>'A time-sensitive schedule adjustment needs review.',
             'opportunity'=>$label.' has a high-priority opportunity for you.',
             'assignment'=>'You have a new production assignment.',

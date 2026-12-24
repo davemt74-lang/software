@@ -137,6 +137,9 @@ function vp3_specialist_event_deliver_v1(PDO $db,array $row,array $scope): array
 {
     $recovery=time()-(int)$row['created_epoch']>=900;
     switch($row['kind']){
+        case 'report_decision':
+            $choice=vp3_attention_text_v8($db,$row,$scope['user'],time());
+            return $choice===null?['superseded',0]:['posted',vp3_specialist_event_chat_v1($db,$row,$choice)];
         case 'ob1_adjustment':
             return vp3_ob1_deliver_v4($db,$row,$scope);
         case 'opportunity':
@@ -195,13 +198,21 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit): array
                         $bound=vp3_owner_event_scope_v6($row);
                         $key=vp3_owner_event_id_v6($row);
                         $hold=vp3_owner_gate_v6($db,$bound,$key,time());
+                        if($row['kind']==='report_decision'){
+                            if(!vp3_attention_ready_v8($db))throw new RuntimeException('Report review unavailable.',410);
+                            $deadline=$db->prepare('SELECT deadline_epoch FROM vp3_report_attention_v8 WHERE decision_id=?');
+                            $deadline->execute([$key]);
+                            if((int)$deadline->fetchColumn()<=time())throw new RuntimeException('Decision expired.',410);
+                            if(!$hold&&vp3_attention_busy_v8($db,$scope['user'],(int)$row['chat_id']))$hold='composing';
+                            if($hold)$db->prepare('UPDATE vp3_report_attention_v8 SET basis=? WHERE decision_id=?')->execute([$hold,$key]);
+                        }
                         if($hold==='expired'||($row['kind']==='opportunity'&&(int)$row['created_epoch']+604800<=time()))
                             throw new RuntimeException('Review expired.',410);
                         if($hold!==''){
                             // Keep this occurrence reversible until it expires. Owner choices
                             // are not failed sends and never increment the attempt counter.
                             $db->prepare("UPDATE vp3_specialist_events_v1 SET next_epoch=?,checked_epoch=? WHERE id=?")
-                                ->execute([time()+(in_array($hold,['quiet','deferred'],true)?60:900),time(),$id]);
+                                ->execute([time()+(in_array($hold,['quiet','deferred','composing'],true)?60:900),time(),$id]);
                             $db->commit();
                             continue;
                         }
@@ -220,6 +231,10 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit): array
             }
             $db->prepare('UPDATE vp3_specialist_events_v1 SET state=?,message_id=?,checked_epoch=?,attempts=attempts+1 WHERE id=?')
                 ->execute([$state,$mid,time(),$id]);
+            if($row['kind']==='report_decision'&&vp3_attention_ready_v8($db)){
+                $db->prepare('UPDATE vp3_report_attention_v8 SET disposition=?,basis=?,reviewed_epoch=?,due_epoch=0 WHERE decision_id=?')
+                    ->execute([$state,$mid?'capture_deadline':'source_changed',time(),vp3_owner_event_id_v6($row)]);
+            }
             $db->commit();++$stats[$state];
         }catch(Throwable $error){
             if($db->inTransaction())$db->rollBack();
@@ -247,6 +262,7 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
             $card=vp3_opportunity_event_card($db,$row,$user);
             return $card?'High priority · '.$card['lead']."\n".$card['objective']."\n".$card['rationale']."\nTop of Mind → Opportunities":$hidden;
         }
+        if($row['kind']==='report_decision')return vp3_attention_text_v8($db,$row,$user,time())??$hidden;
         if($row['kind']==='ob1_adjustment')return vp3_ob1_history_v4($db,$row,$user);
         if($row['kind']==='test')return $post['message'];
         if($row['kind']==='finding_due')return 'A deferred finding reached its review time. '.url('/agent-finding-report.php?'.http_build_query([

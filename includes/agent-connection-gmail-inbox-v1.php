@@ -551,6 +551,7 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             } else {
                 $review['arrival_list'] = true;
             }
+            vp3_gmail_scan_bind_v8($live,$review,$digest);
         }
         if ($digest !== null) {
             foreach ($review['items'] as &$item) {
@@ -570,6 +571,7 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             $items = array_column($recovered,'item');
             $recoveredDigest = agent_connection_gmail_inbox_routine_digest_v1(['at'=>$now,'items'=>$items],true);
             if ($recoveredDigest) {
+                $recoveredDigest['history_only_v8']=true;
                 $routineCount = $recoveredDigest['total'];
                 $routineRaw = json_encode($recoveredDigest,JSON_THROW_ON_ERROR);
                 agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$routineRaw);
@@ -650,6 +652,7 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
                 static fn(array $item):bool=>!empty($item['important']))),
                 'replies'=>count(array_filter($priorityItems,static fn(array $item):bool=>$item['category']==='reply')),
                 'triage_enabled'=>true,'priority_count'=>count($priorityItems),'items'=>$priorityItems];
+            $priorityReview['history_only_v8']=true;
             $priorityRaw = json_encode($priorityReview,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
             $notice = agent_connection_gmail_inbox_notify_v1($pdo,$owner,$priorityReview,$live);
             agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$priorityRaw,$notice);
@@ -670,6 +673,7 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
         $trigger = $policy['_scan_trigger'] ?? null;
         if ($trigger !== null && array_key_exists('scheduled_scan_result_json',$live)) {
             $receipt = ['at'=>$now,'state'=>$status];
+            if(isset($review['scan_v8']))$receipt['arrival_ref']=$review['scan_v8']['id'];
             if ($historical || $status === 'checked') {
                 $routineBatch = $routineRaw === null ? null : agent_connection_gmail_inbox_batch_id_v1($live,$routineRaw);
                 $priorityBatch = $priorityRaw === null ? null : agent_connection_gmail_inbox_batch_id_v1($live,$priorityRaw);

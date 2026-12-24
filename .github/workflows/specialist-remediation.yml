@@ -5,6 +5,21 @@ on:
     paths:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
+      - 'includes/agent-report-attention-v8.php'
+      - 'includes/agent-owner-experience-v6.php'
+      - 'tests/specialist-pace-v8.php'
+      - 'includes/agent-ob1-executive-v1.php'
+      - 'includes/agent-role-continuity-v3.php'
+      - 'includes/agent-coordination-work-v1.php'
+      - 'includes/agent-connection-gmail-inbox*.php'
+      - 'includes/phone-agent-workspace-sources-v1.php'
+      - 'includes/phone-push-events-v1.php'
+      - 'includes/specialist-events-v1.php'
+      - 'tests/specialist-attention-v8.php'
+      - 'tests/specialist-engagement-v8.php'
+      - 'tests/fixtures/mail-alerts-v8.php'
+      - 'tests/fixtures/gmail-live-chat-routing-v1.php'
+      - 'tests/phone-agent-workspace-sources-v1.php'
       - 'includes/agent-role-journal-v3.php'
       - 'includes/agent-reminders-v1.php'
       - 'includes/agent-owner-decisions-v6.php'
@@ -30,6 +45,21 @@ on:
     paths:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
+      - 'includes/agent-report-attention-v8.php'
+      - 'includes/agent-owner-experience-v6.php'
+      - 'tests/specialist-pace-v8.php'
+      - 'includes/agent-ob1-executive-v1.php'
+      - 'includes/agent-role-continuity-v3.php'
+      - 'includes/agent-coordination-work-v1.php'
+      - 'includes/agent-connection-gmail-inbox*.php'
+      - 'includes/phone-agent-workspace-sources-v1.php'
+      - 'includes/phone-push-events-v1.php'
+      - 'includes/specialist-events-v1.php'
+      - 'tests/specialist-attention-v8.php'
+      - 'tests/specialist-engagement-v8.php'
+      - 'tests/fixtures/mail-alerts-v8.php'
+      - 'tests/fixtures/gmail-live-chat-routing-v1.php'
+      - 'tests/phone-agent-workspace-sources-v1.php'
       - 'includes/agent-role-journal-v3.php'
       - 'includes/agent-reminders-v1.php'
       - 'includes/agent-owner-decisions-v6.php'
@@ -67,6 +97,14 @@ jobs:
       - name: Check report recovery, saved actions and notification attempts
         run: |
           php -l upgrade.php
+          php -d allow_url_fopen=0 tests/specialist-engagement-v8.php --open
+          php -d allow_url_fopen=0 tests/specialist-engagement-v8.php --closed
+          php -d allow_url_fopen=0 tests/specialist-engagement-v8.php --closed --fresh
+          php -d allow_url_fopen=0 tests/specialist-engagement-v8.php --open --fresh
+          php -d allow_url_fopen=0 tests/specialist-attention-v8.php
+          php -d allow_url_fopen=0 tests/specialist-pace-v8.php --open
+          php -d allow_url_fopen=0 tests/specialist-pace-v8.php --closed
+          php -d allow_url_fopen=0 tests/agent-coordination-pipeline-v1.php
           node tests/specialist-occurrences-v8.cjs
           for suite in specialist-delivery-upgrade-v8 specialist-obligations-v8 specialist-occurrences-v8 agent-initiative-followups-v1 agent-role-continuity-v3 agent-reminders-v1 agent-task-controls-v1 task-daily-controls-v2 agent-catch-up-v1 agent-initiative-followthrough-v1 phone-push-cancellation-v8 specialist-chat-writers-v8; do
             php -d allow_url_fopen=0 "tests/$suite.php"
@@ -97,5 +135,37 @@ jobs:
       - name: Verify access, leases, worker behavior and phone receipts
         run: |
           for suite in agent-specialist-isolation-v2 specialist-remediation-v8 agent-initiative-worker-v1 agent-initiative-scope-v1 agent-ob1-executive-v1 agent-ob1-commitments-v4 phone-push-delivery-v1 phone-push-worker-v1; do
+            php -d allow_url_fopen=0 "tests/$suite.php"
+          done
+
+  mail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: disposable
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - name: Check Gmail scan identity and encrypted requests with disposable accounts
+        env:
+          VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=${{ job.services.mariadb.ports[3306] }};charset=utf8mb4
+          VP3_TEST_MYSQL_USER: root
+          VP3_TEST_MYSQL_PASS: disposable
+        run: |
+          for suite in agent-connection-gmail-inbox-v1 agent-connection-gmail-inbox-initial-v1 phone-push-events-v1 phone-agent-workspace-sources-v1; do
             php -d allow_url_fopen=0 "tests/$suite.php"
           done

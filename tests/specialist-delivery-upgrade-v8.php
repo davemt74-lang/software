@@ -26,6 +26,12 @@ $db->exec("CREATE TABLE vp3_main_receipts_v2(
     INSERT INTO vp3_main_receipts_v2(event_ref,installation,category,post_epoch,attempt_epoch,message_id)
         VALUES('past','device','chat',10,20,242)");
 vp3_specialist_events_install_v1($db);
+$db->exec('DROP TABLE vp3_report_attention_v8');
+installation_v8(!vp3_attention_ready_v8($db)&&str_contains($upgrade,'&& vp3_attention_ready_v8($schemaConnection)'),
+    'An earlier installation requests the additive attention upgrade');
+vp3_specialist_events_install_v1($db);
+installation_v8(vp3_attention_ready_v8($db)&&schema_metadata_index_exists($db,'vp3_report_attention_v8','attention_due_v8'),
+    'Repeated installation restores the private decision review and due index');
 $before=$db->query('PRAGMA schema_version')->fetchColumn();
 installation_v8(!vp3_role_delivery_schema_ready_v8($db)&&$db->query('PRAGMA schema_version')->fetchColumn()===$before,
     'Checking an existing installation detects missing receipt storage without running DDL');

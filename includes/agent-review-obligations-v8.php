@@ -67,6 +67,7 @@ function vp3_review_bind_v8(PDO $db,array $user,array $goal,string $identity,int
     if($goal['report']&&$preparation!==null&&!$preparation['report']&&$goal['tool']==='work.prepare_private'
         &&$role==='planning'&&str_starts_with($goal['primary'],'calendar:event:')&&count($goal['sources'])===1
         &&!vp3_initiative_proactive_specialist_v1($preparation))$status='summary_due';
+    if($goal['report']&&$role==='tasks'&&vp3_review_task_source_v8($goal))$status='summary_due';
     $key=vp3_role_record_v3($db,$scope,$role,'obligation',$identity,$goal['_role_guard_v3']['digest'],
         $identity,$status,1,$now,$now,0,$run);
     // A private request never downgrades a report already owed. A replacement
@@ -74,8 +75,8 @@ function vp3_review_bind_v8(PDO $db,array $user,array $goal,string $identity,int
     if($goal['report']){
         $db->prepare("UPDATE vp3_role_journal_v3 SET status=?,
             item_count=item_count+CASE WHEN run_id<>? THEN 1 ELSE 0 END,run_id=?,observed_epoch=?
-            WHERE entry_key=? AND status IN ('private','pending','summary_due') AND message_id=0 AND (run_id<>? OR status='private')")
-            ->execute([$status,$run,$run,$now,$key,$run]);
+            WHERE entry_key=? AND status IN ('private','pending','summary_due','rule_hold') AND message_id=0 AND (run_id<>? OR status='private' OR (status IN ('pending','rule_hold') AND ?='summary_due'))")
+            ->execute([$status,$run,$run,$now,$key,$run,$status]);
     }
     return vp3_review_obligation_v8($db,$scope,$identity);
 }
@@ -145,23 +146,49 @@ function vp3_review_answer_v8(PDO $db,array $user,array $goal,int $run,int $mid)
  */
 function vp3_review_summary_proof_v8(PDO $db,array $scope,int $run,int $message,string $body,array $result):bool
 {
-    if(($result['initiative_delivery']??'')!=='private'||($result['initiative_delivery_reason']??'')!=='private'
+    if(($result['initiative_delivery']??'')!=='private'||!in_array($result['initiative_delivery_reason']??'',['private','specialist_report'],true)
         ||!empty($result['initiative_message_id'])||!vp3_role_ready_v3($db))return false;
-    $q=$db->prepare("SELECT entry_key,authority,evidence FROM vp3_role_journal_v3 WHERE ".VP3_ROLE_WHERE_V3."
+    $q=$db->prepare("SELECT entry_key,authority,evidence,role_id FROM vp3_role_journal_v3 WHERE ".VP3_ROLE_WHERE_V3."
         AND run_id=? AND message_id=? AND kind='obligation' AND status='answered'");
     $q->execute([...$scope,$run,$message]);$duty=$q->fetch(PDO::FETCH_ASSOC);
     if(!$duty)return false;
-    $key=vp3_role_hash_v3([$scope,'planning','summary',$duty['entry_key'],$duty['authority']]);
+    if(!in_array($duty['role_id'],['planning','tasks'],true)
+        ||($duty['role_id']==='tasks')!==($result['initiative_delivery_reason']==='specialist_report'))return false;
+    $key=vp3_role_hash_v3([$scope,$duty['role_id'],'summary',$duty['entry_key'],$duty['authority']]);
     $q=$db->prepare("SELECT 1 FROM vp3_role_journal_v3 WHERE ".VP3_ROLE_WHERE_V3."
         AND entry_key=? AND kind='summary' AND status='published' AND run_id=? AND message_id=? AND evidence=?");
     $q->execute([...$scope,$key,$run,$message,vp3_role_hash_v3([$duty['evidence'],$result['initiative_draft']??null,$body])]);
     return (bool)$q->fetchColumn();
 }
 
-/** A planner's report flag does not override a specialist's private-only rule.
- * The calendar path here is the same generic, non-Office path that may report
- * directly. Never send the private draft, hidden inputs, or arbitrary tool data.
- */
+function vp3_review_task_source_v8(array $goal):bool
+{
+    $ref=$goal['primary']??'';
+    return is_string($ref)&&preg_match('/\Atask:[1-9]\d*\z/D',$ref)===1
+        &&($goal['capability_sources'][$ref]??null)==='tasks.read'
+        &&in_array($goal['tool']??null,['work.prepare_private','tasks.read'],true)
+        &&count($goal['sources']??[])===1&&isset($goal['sources'][$ref])&&vp3_review_identity_v8($goal)!==null;
+}
+
+/** Project only the verified native title, status and deadline. A private
+ * analysis, note, recommendation or model response is never the message. */
+function vp3_review_task_summary_v8(PDO $db,array $live,array $scope,array $item):?string
+{
+    if(($item['kind']??'')!=='task'||($item['office_tool']??'')!=='tasks.read'
+        ||empty($item['title'])||!in_array($item['task_status']??null,['open','waiting','in_progress'],true))return null;
+    $attention=$item['task_attention']??[];
+    $triggers=array_filter([!empty($attention['waiting'])?'waiting_owner':null,
+        ($attention['deadline']??null)==='overdue'?'overdue':null,
+        in_array($attention['deadline']??null,['due_today','due_soon'],true)?'due_soon':null]);
+    require_once __DIR__.'/agent-coordination-rules-v1.php';
+    $route=vp3_coordination_route_v1(vp3_coordination_rules_v1($db,$live,$scope[1]),'tasks',$triggers);
+    if(!in_array($route['action'],['ask','report'],true))return null;
+    $status=match($item['task_status']){'waiting'=>'waiting','in_progress'=>'in progress',default=>'open'};
+    $due=match($attention['deadline']??null){'overdue'=>' and overdue','due_today'=>' and due today','due_soon'=>' and due soon',default=>''};
+    return '“'.mb_substr($item['title'],0,160).'” is '.$status.$due.'.';
+}
+
+/** Recheck the original authority and the current rule before any summary. */
 function vp3_review_recover_v8(PDO $db,array $user,array $policy):bool
 {
     if(!vp3_role_ready_v3($db)||!vp3_owner_ready_v6($db))return false;
@@ -169,7 +196,7 @@ function vp3_review_recover_v8(PDO $db,array $user,array $policy):bool
     $q=$db->prepare("SELECT j.id FROM vp3_role_journal_v3 j JOIN agent_workflow_runs r
         ON r.id=j.run_id AND r.owner_user_id=j.owner_id AND COALESCE(r.agent_id,0)=j.agent_id
         WHERE j.owner_id=? AND j.agent_id=? AND j.chat_id=? AND j.policy_revision=?
-        AND j.kind='obligation' AND j.status='summary_due' AND j.role_id='planning'
+        AND j.kind='obligation' AND j.status='summary_due' AND j.role_id IN ('planning','tasks')
         AND j.message_id=0 AND r.status='completed' ORDER BY j.observed_epoch,j.id LIMIT 2");
     $q->execute($scope);$ids=$q->fetchAll(PDO::FETCH_COLUMN);
     if(!$ids)return false;
@@ -192,23 +219,36 @@ function vp3_review_recover_v8(PDO $db,array $user,array $policy):bool
             // An unverifiable or expired result remains owed, but cannot occupy a
             // delivery slot every minute. The next admission can replace it.
             $defer=$db->prepare("UPDATE vp3_role_journal_v3 SET observed_epoch=?,status=? WHERE id=? AND status='summary_due'");
-            if(!$result||vp3_review_identity_v8($goal)!==$duty['evidence']||$goal['binding']!==$policy
-                ||$goal['tool']!=='work.prepare_private'||$goal['report']!==false
-                ||vp3_initiative_proactive_specialist_v1($goal)||count($goal['sources'])!==1
-                ||!str_starts_with($goal['primary'],'calendar:event:')||array_diff_key($result['initiative_tool_result']??[],['draft'=>true])
-                ||($result['initiative_delivery']??null)!=='private'||($result['initiative_delivery_reason']??null)!=='private'
+            $task=$duty['role_id']==='tasks';
+            $permitted=$task
+                ?vp3_review_task_source_v8($goal)&&($result['initiative_delivery_reason']??null)==='specialist_report'
+                :($goal['tool']??'')==='work.prepare_private'&&$goal['report']===false
+                    &&!vp3_initiative_proactive_specialist_v1($goal)&&count($goal['sources'])===1
+                    &&str_starts_with($goal['primary'],'calendar:event:')&&!array_diff_key($result['initiative_tool_result']??[],['draft'=>true])
+                    &&($result['initiative_delivery_reason']??null)==='private';
+            if(!$result||!$permitted||vp3_review_identity_v8($goal)!==$duty['evidence']||$goal['binding']!==$policy
+                ||($result['initiative_delivery']??null)!=='private'
                 ||!empty($result['initiative_message_id'])||vp3_initiative_sql_timestamp_v1($row['completed_at'])<=$now-86400){
                 $defer->execute([$now,'pending',$id]);
                 continue;
             }
             $defer->execute([$now,'summary_due',$id]);
             try{
-                if(vp3_review_delivery_access_v8($db,$live,$goal,$scope[1],$scope[2])!=='planning')continue;
+                if(vp3_review_delivery_access_v8($db,$live,$goal,$scope[1],$scope[2])!==$duty['role_id'])continue;
                 $evidence=vp3_initiative_work_sources_v1($db,$live,$policy,$goal);
                 vp3_initiative_result_current_v1($db,$live,$policy,$goal,$result['initiative_tool_result']??[],$evidence);
                 $item=$evidence[$goal['primary']]??[];
-                if(($item['kind']??'')!=='calendar'||empty($item['title'])||empty($item['detail'])
-                    ||!empty($item['meeting_prep'])||!vp3_initiative_suggestion_delivery_ready_v1($db,$live,$goal,$run))continue;
+                if(!vp3_initiative_suggestion_delivery_ready_v1($db,$live,$goal,$run))continue;
+                if($task){
+                    $text=vp3_review_task_summary_v8($db,$live,$scope,$item);
+                    if($text===null){
+                        $defer->execute([$now,'rule_hold',$id]);
+                        continue;
+                    }
+                }else{
+                    if(($item['kind']??'')!=='calendar'||empty($item['title'])||empty($item['detail'])||!empty($item['meeting_prep']))continue;
+                    $text='Your calendar shows “'.mb_substr($item['title'],0,180).'”. '.mb_substr($item['detail'],0,240);
+                }
             }catch(RuntimeException $error){
                 if($error instanceof PDOException)throw $error;
                 if($error instanceof Vp3InitiativeSourcesChangedV1||$error->getCode()===403){
@@ -216,13 +256,12 @@ function vp3_review_recover_v8(PDO $db,array $user,array $policy):bool
                 }elseif(!in_array($error->getCode(),[409,503],true))throw $error;
                 continue;
             }
-            $text='Your calendar shows “'.mb_substr($item['title'],0,180).'”. '.mb_substr($item['detail'],0,240);
             $mid=vp3_initiative_report_v1($db,$live,$scope[2],$text,$evidence,$run);
-            vp3_role_record_v3($db,$scope,'planning','summary',$duty['entry_key'],$duty['authority'],
+            vp3_role_record_v3($db,$scope,$duty['role_id'],'summary',$duty['entry_key'],$duty['authority'],
                 vp3_role_hash_v3([$duty['evidence'],$result['initiative_draft'],$text]),'published',1,$now,$now,0,$run,$mid);
-            if(!vp3_review_summary_proof_v8($db,$scope,$run,$mid,$text,$result))throw new RuntimeException('Calendar answer could not be verified.',409);
+            if(!vp3_review_summary_proof_v8($db,$scope,$run,$mid,$text,$result))throw new RuntimeException('Requested answer could not be verified.',409);
             agent_workflow_event_v1400($db,$scope[0],$run,'initiative_reported','completed','completed','system',
-                'Verified calendar summary delivered to the linked Chat.',['message_id'=>$mid]);
+                'Verified summary delivered to the linked Chat.',['message_id'=>$mid]);
             return true;
         }
         return false;

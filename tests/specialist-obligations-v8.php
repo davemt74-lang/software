@@ -53,6 +53,7 @@ function prepare_work_v8(int $run,string $text):void
         static fn()=>json_encode(['draft'=>$text],JSON_THROW_ON_ERROR));
     scope_check($out['ok'],'Native execution succeeded for run '.$run);
 }
+if(defined('VP3_PHASE4_FIXTURE'))return;
 $scope=vp3_role_scope_v3($one,$binding);
 [$ok,$run]=request_work(false);
 scope_check($ok&&$run>0,'First private calendar preparation admitted');

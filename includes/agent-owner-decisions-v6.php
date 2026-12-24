@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-role-journal-v3.php';
+require_once __DIR__.'/agent-report-attention-v8.php';
 
 /** A projection of decisions, never another job queue. The original report,
  * outbox, Chat and delivery receipts remain authoritative. No free text. */
@@ -24,6 +25,7 @@ function vp3_owner_install_v6(PDO $db):void
         decision_id CHAR(64) NOT NULL,version_no BIGINT NOT NULL,action_name VARCHAR(20) NOT NULL,
         observed_epoch BIGINT NOT NULL,until_epoch BIGINT NOT NULL DEFAULT 0,
         PRIMARY KEY(decision_id,version_no))");
+    vp3_attention_install_v8($db);
     $db->exec("CREATE TABLE IF NOT EXISTS vp3_owner_quiet_v6 (
         owner_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,chat_id BIGINT NOT NULL,policy_revision CHAR(32) NOT NULL,
         start_minute INT NOT NULL,end_minute INT NOT NULL,zone_name VARCHAR(64) NOT NULL,version_no BIGINT NOT NULL,
@@ -51,7 +53,7 @@ function vp3_owner_key_v6(array $scope,string $role,string $kind,string $report)
 /** Use the exact verified handoff or native occurrence. Replaying a receipt
  * must never renew its age, replace an owner choice or grant another post. */
 function vp3_owner_record_v6(PDO $db,array $scope,string $role,string $kind,string $report,string $topic,
-    string $authority,string $reason,string $priority,int $now,int $expires,int $run=0):string
+    string $authority,string $reason,string $priority,int $now,int $expires,int $run=0,bool $sharedCapture=false):string
 {
     $key=vp3_owner_key_v6($scope,$role,$kind,$report);
     if(!vp3_owner_ready_v6($db))return $key;
@@ -63,7 +65,7 @@ function vp3_owner_record_v6(PDO $db,array $scope,string $role,string $kind,stri
     $db->prepare('INSERT INTO vp3_owner_decisions_v6
         (decision_id,owner_id,agent_id,chat_id,policy_revision,role_id,kind,report_id,topic,authority,
         reason,importance,created_epoch,changed_epoch,expiry_epoch,run_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'.$suffix)
-        ->execute([$key,...$scope,$role,$kind,$report,vp3_role_hash_v3([$scope,$role,$kind,$topic]),$authority,
+        ->execute([$key,...$scope,$role,$kind,$report,vp3_role_hash_v3([$scope,$sharedCapture?'capture':$role,$kind,$topic]),$authority,
             $reason,$priority==='normal'?'normal':vp3_owner_importance_v6($priority),$now,$now,$expires,$run]);
     return $key;
 }
@@ -114,9 +116,10 @@ function vp3_owner_reviewed_v6(PDO $db,array $user,array $policy,array $selected
             'buyer_followup','open_ticket_exception','component_conflict','simulation_fault','review_proof','creative_review'=>'normal',
             'saved_option_only'=>'low',default=>'informational'
         };
-        $topic=$item['case_ref']??$item['source_ref']??$entry;
-        vp3_owner_record_v6($db,$scope,$row['role_id'],'report',$entry,is_string($topic)?$topic:$entry,
-            $row['authority'],$reason,$priority,$now,(int)$row['expiry_epoch'],$run);
+        $topic=$item['shot_key']??$item['case_ref']??$item['source_ref']??$entry;
+        $key=vp3_owner_record_v6($db,$scope,$row['role_id'],'report',$entry,is_string($topic)?$topic:$entry,
+            $row['authority'],$reason,$priority,$now,(int)$row['expiry_epoch'],$run,vp3_attention_facts_v8($item)[0]);
+        vp3_attention_decide_v8($db,$scope,$item,$key,$now);
     }
 }
 
@@ -163,7 +166,7 @@ function vp3_owner_gate_v6(PDO $db,array $scope,string $key,int $now):string
     if(!$row)return vp3_owner_quiet_v6($db,$scope,$now)['active']?'quiet':''; // Pre-upgrade entry.
     if($hold=vp3_owner_hold_v6($row,$now))return $hold;
     if(vp3_owner_quiet_v6($db,$scope,$now)['active'])return 'quiet';
-    return $row['kind']==='opportunity'?vp3_owner_preference_v6($db,$scope,$row,$now):'';
+    return in_array($row['kind'],['opportunity','report'],true)?vp3_owner_preference_v6($db,$scope,$row,$now):'';
 }
 
 function vp3_owner_event_scope_v6(array $event):array
@@ -173,15 +176,15 @@ function vp3_owner_event_scope_v6(array $event):array
 
 function vp3_owner_event_id_v6(array $event):string
 {
-    return vp3_owner_key_v6(vp3_owner_event_scope_v6($event),$event['specialist'],$event['kind'],$event['source_key']);
+    return vp3_owner_key_v6(vp3_owner_event_scope_v6($event),$event['specialist'],
+        $event['kind']==='report_decision'?'report':$event['kind'],$event['source_key']);
 }
 
 /** A provider or specialist cannot promote an arbitrary payload into an
- * interruption. Only the two native, independently rechecked OB1 paths
- * qualify. Required reminders, phone notices and requested replies stay native. */
+ * interruption. Each route requires its own independent proof. Required reminders, phone notices and requested replies stay native. */
 function vp3_owner_interruption_v6(array $event):bool
 {
-    return ($event['kind']==='ob1_adjustment'&&$event['specialist']==='ob1')
+    return $event['kind']==='report_decision'||($event['kind']==='ob1_adjustment'&&$event['specialist']==='ob1')
         ||($event['kind']==='opportunity'&&$event['specialist']==='brainstorm');
 }
 
@@ -201,6 +204,7 @@ function vp3_owner_alert_current_v6(PDO $db,array $event,array $user,int $now):b
     if(!vp3_owner_interruption_v6($event)||!vp3_ob1_target_v4($db,$event))return false;
     $scope=vp3_owner_event_scope_v6($event);
     if($scope[0]!== (int)$user['id']||vp3_owner_gate_v6($db,$scope,vp3_owner_event_id_v6($event),$now)!=='')return false;
+    if($event['kind']==='report_decision')return vp3_attention_text_v8($db,$event,$user,$now)!==null;
     if($event['kind']==='opportunity'){
         require_once __DIR__.'/agent-opportunity-board.php';
         if(!vp3_owner_opportunity_allowed_v6($db,$event,$user))return false;
@@ -387,6 +391,7 @@ function vp3_owner_prune_v6(PDO $db,int $now):void
     $ids=$q->fetchAll(PDO::FETCH_COLUMN);
     if(!$ids)return;
     $slots=implode(',',array_fill(0,count($ids),'?'));
+    if(vp3_attention_ready_v8($db))$db->prepare("DELETE FROM vp3_report_attention_v8 WHERE decision_id IN ($slots)")->execute($ids);
     foreach(['vp3_owner_feedback_v6','vp3_owner_decisions_v6'] as $table)
         $db->prepare("DELETE FROM $table WHERE decision_id IN ($slots)")->execute($ids);
 }

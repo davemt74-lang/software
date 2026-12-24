@@ -29,7 +29,8 @@ function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,i
     if(($context['source']??'')==='agent_connection_gmail_inbox_update'){
         require_once __DIR__.'/phone-agent-workspace-sources-v1.php';
         $mail=vp3_phone_agent_source_resolve_v1($pdo,$user,$feed['agent_id'],'gmail_arrival',(string)$post['id'],$now);
-        if(!$mail||$mail['conversation_id']!==$feed['conversation_id'])return null;
+        if(!$mail||$mail['conversation_id']!==$feed['conversation_id']||empty($mail['notification_eligible']))return null;
+        if(!empty($mail['arrival_ref']))return $mail['arrival_count'].' new email'.($mail['arrival_count']===1?'':'s').' in Gmail.';
         if($mail['priority']==='important')return 'A priority email arrived in Gmail.';
         if(($mail['arrival_count']??0)>1)return $mail['arrival_count'].' new Gmail messages.';
         return 'New email in Gmail.';

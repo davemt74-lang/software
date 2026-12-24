@@ -465,6 +465,7 @@ try{
         && str_contains($caption[1],'delivery@example.test') && $caption[0]==='New email in Gmail'
         && count(vp3_phone_agent_item_caption_v1($pdo,$phoneScope,$ref,'action'))===1,
         'arrival preview names the exact sender and subject while action-only mode hides them');
+    if(PHP_VERSION_ID>=80200)require __DIR__.'/fixtures/mail-alerts-v8.php';
 
     // Explicit main-app Canvas delivery creates a separately approved no-login device grant.
     require_once dirname(__DIR__).'/includes/coding-canvas-phone-v1.php';

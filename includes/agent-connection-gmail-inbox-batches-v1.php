@@ -47,6 +47,46 @@ function agent_connection_gmail_inbox_batch_id_v1(array $policy,string $raw): st
     return substr(agent_connection_gmail_inbox_key_v1($policy,'review-batch:'.hash('sha256',$raw)),0,32);
 }
 
+/* The cursor transaction has already excluded repeated or ignored IDs.
+ * Both projections carry the same opaque identity. Only the designated batch
+ * can alert, even if the other one is posted on a later worker pass. */
+function vp3_gmail_scan_bind_v8(array $policy,array &$review,?array &$digest):void
+{
+    $total=$review['total'];
+    if(!is_int($total)||$total<1||$total>50||count($review['items'])!==$total)
+        throw new RuntimeException('Incomplete live inbox review.',409);
+    // A retry can re-encrypt the same native IDs or receive them in a different order.
+    $ids=[];
+    foreach($review['items'] as $item){
+        $id=agent_connection_gmail_id_v1(ai_decrypt_secret($item['message_id_enc']??''));
+        if($id===''||isset($ids[$id]))throw new RuntimeException('Invalid live scan membership.',409);
+        $ids[$id]=true;
+    }
+    $members=array_keys($ids);
+    sort($members,SORT_STRING);
+    $identity=substr(agent_connection_gmail_inbox_key_v1($policy,'live-scan:'.hash('sha256',
+        json_encode($members,JSON_THROW_ON_ERROR))),0,32);
+    $scan=['id'=>$identity,'count'=>$total];
+    $priority=($review['priority_count']??0)>0;
+    $review['scan_v8']=$scan+['notify'=>$priority||$digest===null];
+    if($digest!==null)$digest['scan_v8']=$scan+['notify'=>!$priority];
+}
+
+/** Bind the permitted alert to one saved card, without copying mail into a notification. */
+function vp3_gmail_scan_card_v8(array $scope,array $row,array $report,int $agent,int $chat,int $index,bool $first):array
+{
+    if(!isset($report['scan_v8']))return [];
+    $scan=$report['scan_v8'];
+    if(!is_array($scan)||!is_string($scan['id']??null)||!preg_match('/\A[a-f0-9]{32}\z/D',$scan['id'])
+        ||!is_int($scan['count']??null)||$scan['count']<1||$scan['count']>50||!is_bool($scan['notify']??null)
+        ||!hash_equals($row['batch_id'],agent_connection_gmail_inbox_batch_id_v1($scope['policy'],$row['report_json'])))
+        throw new RuntimeException('Gmail scan binding changed.',409);
+    $scan['notify']=$scan['notify']&&$first;
+    $scan['proof']=agent_connection_gmail_inbox_key_v1($scope['policy'],implode(':',[
+        'scan-card',$scope['generation'],$row['batch_id'],$agent,$chat,$index,(int)$scan['notify']]));
+    return ['gmail_scan_v8'=>$scan];
+}
+
 function agent_connection_gmail_inbox_batch_report_v1(string $raw): ?array
 {
     $report = json_decode($raw,true,12);

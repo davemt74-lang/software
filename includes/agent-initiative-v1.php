@@ -1931,7 +1931,7 @@ function vp3_initiative_delivery_sweep_v1(PDO $pdo,int $limit): int
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$revision="JSON_UNQUOTE($revision)";
     $due=vp3_role_ready_v3($pdo)?" OR ($pending='private' AND EXISTS (
         SELECT 1 FROM vp3_role_journal_v3 j WHERE j.owner_id=r.owner_user_id AND j.agent_id=COALESCE(r.agent_id,0)
-        AND j.kind='obligation' AND j.role_id='planning' AND j.run_id=r.id AND j.status='summary_due' AND j.message_id=0
+        AND j.kind='obligation' AND j.role_id IN ('planning','tasks') AND j.run_id=r.id AND j.status='summary_due' AND j.message_id=0
         AND j.policy_revision=$revision))":'';
     $stmt=$pdo->prepare("SELECT r.owner_user_id,COALESCE(r.agent_id,0) AS agent_id FROM agent_workflow_runs r
         JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id

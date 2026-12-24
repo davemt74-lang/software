@@ -176,6 +176,12 @@ function vp3_ob1_due_clause_v4(PDO $db,int $now,string $floor,array &$values):st
             AND d.disposition<>'withdrawn' AND d.due_epoch<=? AND d.expiry_epoch>?)";
         array_push($values,$now,$now);
     }
+    if(schema_metadata_column_exists($db,'vp3_report_attention_v8','due_epoch')){
+        $clauses[]="EXISTS(SELECT 1 FROM vp3_owner_decisions_v6 d JOIN vp3_report_attention_v8 a
+            ON a.decision_id=d.decision_id WHERE $binding AND d.kind='report' AND d.message_id=0
+            AND a.due_epoch>0 AND a.due_epoch<=? AND d.expiry_epoch>?)";
+        array_push($values,$now,$now);
+    }
     // A newly completed important scan can wake only the linked private Main Feed.
     // A counter is not message coverage. The grant and connection are verified by Gmail.
     if(schema_metadata_column_exists($db,'agent_email_matter_scans_v1','important')

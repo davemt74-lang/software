@@ -873,18 +873,22 @@ function vp3_coordination_other_chat_delivered_v1(PDO $pdo,array $user,array $go
     return false;
 }
 
-/** Evaluate under the owner delivery lock, after the source and delivery rule checks.
- * In a quiet, focused Chat, independent questions can advance once a minute.
- * Retain the full five-minute comparison for repeats and related evidence,
- * and the slower pace for away or busy owners. Priority events bypass this path.
- */
-function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,int $now,?array $user=null): string
+/* Unrelated subjects share one minute of spacing in either Chat state.
+ * Keep an unanswered revision tied to its own reply, not the latest user turn. */
+function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,int $now,?array $user=null,array $evidence=[]): string
 {
     if(($goal['tool']??null)!=='coordination.review'||($output['state']??null)!=='needs_owner'
-        ||empty($output['question'])||isset($goal['followthrough'])||isset($goal['followup'])||isset($goal['coordination_work'])
-        ||($goal['coordination_priority']??null)==='high'
-        ||(($goal['coordination_route']['specialist']??null)==='planning'&&($goal['coordination_route']['trigger']??null)==='conflict'))return 'ready';
+        ||empty($output['question'])||isset($goal['followthrough'])||isset($goal['followup'])||isset($goal['coordination_work']))return 'ready';
     $scope=$goal['binding'];
+    $owner=(int)($scope['owner_user_id']??$user['id']??0);
+    $primary=$goal['primary']??'';
+    require_once __DIR__.'/agent-owner-decisions-v6.php';
+    $urgent=vp3_attention_coordination_v8($pdo,$user,$goal,$output,$evidence,$now);
+    if($user!==null){
+        if((int)$user['id']!==$owner)return 'question_spacing';
+        if(vp3_owner_ready_v6($pdo)&&vp3_owner_quiet_v6($pdo,vp3_role_scope_v3($user,$scope),$now)['active'])return 'question_spacing';
+        if(vp3_attention_busy_v8($pdo,$user,(int)$scope['conversation_id']))return 'question_spacing';
+    }
     require_once __DIR__.'/agent-initiative-engagement-status-v1.php';
     $epoch=vp3_initiative_db_wall_epoch_sql_v1($pdo,'m.created_at');
     $source=vp3_initiative_engagement_json_v1($pdo,'m.context_json','source');
@@ -894,11 +898,10 @@ function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,in
         JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=?
         WHERE m.conversation_id=? AND m.role='assistant' AND m.user_id IS NULL
           AND m.created_at>= ".($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?"datetime(?,'unixepoch')":"FROM_UNIXTIME(?)")."
-          AND m.id>COALESCE((SELECT MAX(reply.id) FROM chat_messages reply WHERE reply.conversation_id=m.conversation_id AND reply.role='user'),0)
           AND $source='agent_initiative' AND $state='open' AND $needs='needs_owner'
-          AND ($epoch+0)<=?+0 ORDER BY m.id DESC LIMIT 12");
-    $query->execute([$scope['owner_user_id'],$scope['conversation_id'],$now-299,$now]);
-    $pending=false;$independent=false;
+          AND ($epoch+0)<=?+0 ORDER BY m.id DESC LIMIT 80");
+    $query->execute([$owner,$scope['conversation_id'],$now-604800,$now]);
+    $pending=false;
     $normalize=static fn(string $text):string=>mb_strtolower(rtrim(preg_replace('/\s+/u',' ',trim($text))??$text,'.!?'),'UTF-8');
     $revisions=$output['evidence_revisions']??[];
     foreach($query->fetchAll(PDO::FETCH_ASSOC) as $row){
@@ -914,18 +917,12 @@ function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,in
                 || (($prior['situation_id']??null)===($output['situation_id']??'')
                     && !empty($prior['next_step'])&&$prior['next_step']===($output['next_step']??null)
                     && count($shared)===count($before)&&count($shared)===count($revisions))))return 'duplicate';
-        if($shared||!$before||!$revisions||!is_numeric($row['posted_epoch'])||(int)$row['posted_epoch']>$now-60)$pending=true;
-        else $independent=true;
-    }
-    if(!$pending&&$independent){
-        $pending=true;
-        if($user!==null&&(int)$user['id']===(int)$scope['owner_user_id']){
-            // Only an actual focused conversation can accelerate delivery.
-            // A generic account-page heartbeat has no Chat observation.
-            $observation=null;
-            $quiet=vp3_initiative_presence_v1($pdo,$user,(int)$scope['conversation_id'],true,$observation);
-            if($quiet==='quiet'&&($observation['chat_focused']??false)===true)$pending=false;
-        }
+        $age=$now-(int)$row['posted_epoch'];
+        // Same matter and shared context have separate identities. A change
+        // to the primary revision is eligible for a new decision.
+        $same=!empty($prior['situation_id'])&&$prior['situation_id']===($output['situation_id']??null);
+        $related=$same||($primary!==''&&isset($before[$primary]))||!$before||!$revisions;
+        if(!$urgent&&$age<($related?300:60))$pending=true;
     }
     return $pending?'question_spacing':'ready';
 }
@@ -994,7 +991,7 @@ function vp3_coordination_should_report_v1(PDO $pdo,array $user,array $goal,int 
     if($pendingMaterial||($latestMaterial!==null&&(vp3_coordination_material_same_v1($goal,$latestMaterial['goal'])
         ||($latestMaterial['goal']['coordination_material']['observed_at']??0)>($goal['coordination_material']['observed_at']??0))))return false;
     if(vp3_coordination_other_chat_delivered_v1($pdo,$user,$goal,$output))return false;
-    $gate=vp3_coordination_question_gate_v1($pdo,$goal,$output,time(),$user);
+    $gate=vp3_coordination_question_gate_v1($pdo,$goal,$output,time(),$user,$evidence);
     $spaced=$gate==='question_spacing';
     return $gate!=='duplicate';
 }

@@ -375,10 +375,11 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
         foreach ($priorityRows as $index=>$item) {
             if (isset($covered[$item['provider_id']])) continue;
             $ref = agent_connection_gmail_inbox_priority_chat_ref_v1($scope,$row['batch_id'],$item['item_ref'],$agentId,$conversationId);
-            $context = ['source'=>'agent_connection_gmail_inbox_update','phone_arrival_v1'=>true,'skip_brain_archive'=>true,
+            $context = ['source'=>'agent_connection_gmail_inbox_update','phone_arrival_v1'=>empty($report['history_only_v8']),'skip_brain_archive'=>true,
                 'tool_receipt'=>vp3_tool_receipt_v1('email.read','review_status','read_complete'),
                 'gmail_inbox_priority_v1'=>['run_id'=>$row['batch_id'],'item_index'=>$index,
                     'item_ref'=>$item['item_ref'],'report_ref'=>$ref]];
+            $context+=vp3_gmail_scan_card_v8($scope,$row,$report,$agentId,$conversationId,$index,!$priorityPosts);
             $insert->execute([$conversationId,'A high-priority Gmail message needs your attention.',json_encode($context,JSON_THROW_ON_ERROR),$now]);
             $messageId = (int)$pdo->lastInsertId();
             if ($messageId<1) throw new RuntimeException('Priority Gmail Chat post could not be verified.',503);
@@ -426,13 +427,14 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
             }
             continue;
         }
-        $context = ['source'=>'agent_connection_gmail_inbox_update','phone_arrival_v1'=>true,'skip_brain_archive'=>true,
+        $context = ['source'=>'agent_connection_gmail_inbox_update','phone_arrival_v1'=>empty($report['history_only_v8']),'skip_brain_archive'=>true,
             'tool_receipt'=>vp3_tool_receipt_v1('email.read','review_status','read_complete'),
             'gmail_inbox_update_v1'=>array_intersect_key($binding,array_flip(['run_id','report_ref']))];
         $suppressed = array_column(array_intersect_key($alerts,$covered),'item_ref');
         if ($priorityPosts) $suppressed = array_merge($suppressed,array_map(static fn(int $index):string=>$priorityRows[$index]['item_ref'],array_keys($priorityPosts)));
         if ($suppressed) $context['gmail_inbox_update_v1']['suppressed_item_refs'] = array_values(array_unique($suppressed));
         if ($digest) $context['gmail_inbox_update_v1']['routine_digest'] = true;
+        $context+=vp3_gmail_scan_card_v8($scope,$row,$report,$agentId,$conversationId,-1,!$priorityPosts);
         $intro = $digest ? 'I imported the latest emails.' : 'Your Gmail inbox update is ready.';
         $insert->execute([$conversationId,$intro,json_encode($context,JSON_THROW_ON_ERROR),$now]);
         $message = (int)$pdo->lastInsertId();

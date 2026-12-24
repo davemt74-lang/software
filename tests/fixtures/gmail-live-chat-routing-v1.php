@@ -33,9 +33,22 @@ inbox_check(count($byType)===2 && ($byType['ordinary'][1]['routine_digest']??fal
     'an important untagged request posts silently and the watched email gets its own exact summary');
 inbox_check($monitor()['scheduled_scan']['summary']==='1 routine · 1 priority · 2 Chat posts · Routine update posted',
     'mixed mail counts one quiet post and one priority post from the same scan');
+$bindingForPost=static function(array $post)use($pdo):array{
+    $raw=$pdo->prepare('SELECT context_json FROM chat_messages WHERE id=?');
+    $raw->execute([$post['id']]);
+    return json_decode($raw->fetchColumn(),true,32,JSON_THROW_ON_ERROR)['gmail_scan_v8'];
+};
+$routineBinding=$bindingForPost($byType['ordinary'][0]);
+$priorityBinding=$bindingForPost($byType['priority'][0]);
+inbox_check($routineBinding['count']===2&&$priorityBinding['count']===2
+    &&$routineBinding['id']===$priorityBinding['id']&&!$routineBinding['notify']&&$priorityBinding['notify'],
+    'One alert identity covers priority and digest cards from a committed scan');
 inbox_check($commitArrivals($messages)===[],'replaying the live scan creates no additional Chat post');
 $priorityOnly=$mailMeta('priority-only-marker','vip@example.test','Second dispatch');
 $posts=$commitArrivals(['priority-only-marker'=>$priorityOnly]);
+$nextBinding=$bindingForPost($posts[0]);
+inbox_check($nextBinding['notify']&&$nextBinding['count']===1&&$nextBinding['id']!==$priorityBinding['id'],
+    'A second live scan has an independent identity and count');
 $inbox=agent_connection_gmail_inbox_bound_scope_v1($pdo,$owner);
 $latest=agent_connection_gmail_inbox_update_latest_v1($pdo,$inbox);
 inbox_check(count($posts)===1 && $latest['message_id']===(int)$posts[0]['id']

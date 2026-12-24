@@ -431,6 +431,21 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                 }
             }
         }
+        if($type==='agent_item'&&($kind??null)==='gmail_arrival'){
+            // The action-only mode must also use the selected agent and scan count.
+            $saved=vp3_phone_sql_v1($pdo,'SELECT agent_id,source_id FROM vp3_phone_agent_items_v1
+                WHERE owner_user_id=? AND item_ref=? AND source_kind=?',[$owner,$id,$kind])->fetch(PDO::FETCH_ASSOC);
+            if(!$saved)return $empty;
+            $agentId=(int)$saved['agent_id'];
+            $mail=vp3_phone_agent_workspace_source_v1($pdo,vp3_phone_agent_workspace_user_v1($pdo,$owner),
+                $agentId,'gmail_arrival',$saved['source_id'],$now);
+            if(!$mail||empty($mail['notification_eligible']))return $empty;
+            if(!empty($mail['arrival_ref'])){
+                $agent=vp3_phone_agent_workspace_agent_v1($pdo,$owner,$agentId);
+                $sender=vp3_phone_push_caption_v1($agent['name'],40)?:$sender;
+                $caption[0]=$mail['arrival_count'].' new email'.($mail['arrival_count']===1?'':'s').' in Gmail';
+            }
+        }
         if(!$caption)return $empty+['preview_result'=>'no_template'];
         if($type==='agent_item'&&!empty($source['wake_revision']))$caption[0]='Reminder · '.$caption[0];
         [$action]=$caption;
