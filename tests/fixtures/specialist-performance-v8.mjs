@@ -43,11 +43,16 @@ export async function contention({origin,owner,alternate,request,headers,php,tem
     await page.goto(origin+'/chat.php',{waitUntil:'domcontentloaded'});
     await page.locator('[data-chat-message-id="103"]').waitFor({timeout:5000});
     await page.locator('#chatInput').fill(marker);
-    const sent=page.waitForResponse(r=>r.request().postData()?.includes(marker),{timeout:8000});
+    const sent=page.waitForResponse(r=>{
+      if(new URL(r.url()).pathname!=='/api/chat-v236.php'||r.request().method()!=='POST')return false;
+      const body=r.request().postDataJSON();
+      return body?.action==='send'&&body.message===marker&&Number(body.conversation_id)===8;
+    },{timeout:8000});
     await page.locator('#sendChatButton').click({timeout:3000});
     const response=await sent;
     console.log('SUBMIT8',new URL(response.url()).pathname,response.status());
     assert.equal(response.status(),200);
+    assert.equal((await response.json()).ok,true);
     const row=text=>page.locator('[data-chat-message-id]').filter({hasText:text});
     await row('Offline acknowledgment 817').first().waitFor({timeout:6000});
     await page.reload({waitUntil:'domcontentloaded'});
@@ -64,5 +69,37 @@ export async function contention({origin,owner,alternate,request,headers,php,tem
     `,join(temp,'data.sqlite'),marker,'Offline acknowledgment 817'],{encoding:'utf8'});
     assert.equal(counts,'11');
     console.log('PASS one submission and one saved response after reload');
+    // Check the actual controls separately from the API response timings.
+    // The disposable schema check is read-only. Never submit an upgrade.
+    for(let sample=1;sample<=3;sample++){
+      await page.locator('[data-chat-message-id="103"]').waitFor({timeout:5000});
+      await page.evaluate(()=>document.activeElement?.blur());
+      const diagnostics=page.waitForResponse(r=>{
+        const url=new URL(r.url());
+        return url.pathname==='/api/cognitive-presentation-v510.php'
+          &&url.searchParams.get('action')==='initiative_diagnostics';
+      },{timeout:5000});
+      const start=performance.now();
+      await page.keyboard.type('ddd');
+      const report=await diagnostics;
+      assert.equal(report.status(),200);
+      assert.equal((await report.json()).diagnostics.conversation_id,8);
+      const dialog=page.locator('dialog.chat-initiative-debug[open]');
+      await dialog.locator('[data-initiative-debug-specialist]').first().waitFor({timeout:5000});
+      await dialog.locator('[data-initiative-debug-close]').click({timeout:5000});
+      await dialog.waitFor({state:'hidden',timeout:5000});
+      const elapsed=Math.ceil(performance.now()-start);
+      console.log('INTERACTIVE8 DDD',sample,elapsed);
+      assert.ok(elapsed<5000);
+      const upgrade=await ctx.newPage();
+      await upgrade.route('**/*',r=>new URL(r.request().url()).origin===origin&&r.request().method()==='GET'?r.continue():r.abort());
+      const began=performance.now();
+      await upgrade.goto(origin+'/upgrade.php',{waitUntil:'domcontentloaded',timeout:5000});
+      await upgrade.locator('#upgradeNeeded button[type="submit"]').click({trial:true,timeout:5000});
+      const ready=Math.ceil(performance.now()-began);
+      console.log('INTERACTIVE8 Upgrade',sample,ready);
+      assert.ok(ready<5000);
+      await upgrade.close();
+    }
   }finally{await browser.close();}
 }
