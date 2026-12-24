@@ -50,6 +50,25 @@ try{
   const httpOnly=process.argv.includes('--phase2-http');
   const phase2=httpOnly||process.argv.includes('--phase2');
   if(phase2){
+    // Persist the actual owner and agent scope for the voice-candidate read.
+    // The temporary site has no live presence, so the reader should defer.
+    execFileSync(php,['-r',`
+      require $argv[1].'/includes/agent-brain-v82.php';
+      require $argv[1].'/includes/agent-brain-v122.php';
+      require $argv[1].'/includes/agent-memory-scope-v410.php';
+      $db=new PDO('sqlite:'.$argv[2]);
+      $db->exec("CREATE TABLE IF NOT EXISTS team_user_presence(
+        user_id INTEGER PRIMARY KEY,presence_mode TEXT,social_chat_enabled INTEGER,
+        sound_enabled INTEGER,agent_voice_enabled INTEGER,auto_greet_enabled INTEGER);
+        INSERT INTO team_user_presence(user_id,presence_mode,social_chat_enabled,sound_enabled,agent_voice_enabled,auto_greet_enabled)
+        VALUES (1,'online',1,1,1,0)");
+      $policy=['enabled'=>true,'owner_user_id'=>1,'agent_id'=>7,'conversation_id'=>8,'revision'=>str_repeat('a',32)];
+      $hash=vp3_agent_memory_scope_hash_v410(7,agent_brain_v122_memory_hash('initiative_policy','owner-opt-in'));
+      $db->prepare("INSERT INTO agent_memory_items
+        (user_id,user_agent_id,subject,memory_text,memory_hash,memory_type,is_active,metadata_json,last_seen_at)
+        VALUES (1,7,'owner-opt-in','Fixture policy',?,'initiative_policy',1,?,CURRENT_TIMESTAMP)")
+        ->execute([$hash,json_encode($policy,JSON_THROW_ON_ERROR)]);
+    `,root,join(temp,'data.sqlite')]);
     // Real Send route and persistence. Only the disposable site substitutes
     // its inference decisions and uses a SQLite equivalent of MySQL NOW().
     // Use SQLite's clock in this disposable copy. Exercise the actual state
@@ -114,10 +133,10 @@ try{
         in_array(basename($_SERVER['SCRIPT_FILENAME']),['chat.php','upgrade.php','cognitive-presentation-v510.php'],true) &&
         session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Lock held across feature loading');
     require_once __DIR__.'/homeserver-vp3.php';`);
-  // This small SQLite site has no workflow schema. Supply only the fixture
-  // policy, after the real private conversation and principal checks.
+  // The SQLite site has no job engine. Phase 2 uses the persisted policy
+  // and the production principal, Chat and agent authorization checks.
   edit('includes/agent-initiative-runtime-v1.php','if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo)){',
-    `return ['user'=>$live,'policy'=>['enabled'=>true,'conversation_id'=>8,'revision'=>str_repeat('a',32)]];
+    phase2?'if(!agent_brain_schema_ready()){':`return ['user'=>$live,'policy'=>['enabled'=>true,'conversation_id'=>8,'revision'=>str_repeat('a',32)]];
      if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo)){`);
   edit('api/agent-voice-v117.php','[$apiKey, $credentialState] = ai_elevenlabs_credential();',
     "[$apiKey, $credentialState] = ['fixture-only', 'ready'];");
@@ -321,8 +340,18 @@ try{
       const snapshot=await request(3,endpoint+'?action=state&agent_id=7&conversation_id=8&include_return_digest=0&include_working_attention=0&include_live_context=1&include_initiative_runtime=1',nav());
       assert.equal(snapshot.status,200,'Full Chat state during voice verification');
       assert.ok((await snapshot.json()).state);
+      const candidates=await request(1,endpoint,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+        body:JSON.stringify({action:'voice_candidates',agent_id:7,conversation_id:8,working_attention_binding:owner.binding,
+          activity_tab:'e'.repeat(32),csrf_token:owner.csrf})});
+      assert.equal(candidates.status,200,'Authorized voice candidate check');
+      const voiceResult=await candidates.json();
+      assert.equal(voiceResult.owner_user_id,1);
+      assert.equal(voiceResult.agent_id,7);
+      assert.equal(voiceResult.conversation_id,8);
+      assert.deepEqual(voiceResult.candidates,[]);
+      console.log('PASS full Chat state and authorized voice check during the provider delay');
       await contention({origin:urls[3].slice(0,-1),owner,alternate,request,headers,php,temp,httpOnly});
-      if(existsSync(failures))assert.ok(!/^\[5/m.test(readFileSync(failures,'utf8')),'Presentation API failures on foreground pages');
+      assert.ok(!existsSync(failures),'Presentation API failures on foreground pages');
       if(!httpOnly){
         const {autonomousColdStarts}=await import('./fixtures/autonomous-cold-v7.mjs');
         await autonomousColdStarts(urls[3].slice(0,-1),owner.session,read,diagnostics,began,true);
@@ -341,7 +370,7 @@ try{
         }
       }
       console.log('VOICE8',Math.floor(performance.now()-began));
-      if(existsSync(failures))assert.ok(!/^\[5/m.test(readFileSync(failures,'utf8')),'Presentation API failures on cold starts');
+      assert.ok(!existsSync(failures),'Presentation API failures on cold starts');
     }catch(error){
       const probe=join(temp,'browser-probe.log');
       if(existsSync(probe))console.log('BROWSER8',readFileSync(probe,'utf8').trim().split('\n').slice(-8));
