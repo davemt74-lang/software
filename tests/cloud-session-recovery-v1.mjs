@@ -103,7 +103,9 @@ try{
     'return true;');
   edit('api/agent-voice-v117.php','$verification = stonefellow_voice_v244_verify($apiKey, $voiceId);',
     `if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Voice held the session');
-     if($agentId===7){${gate('voice')}}else{${gate('revokedVoice')}}
+     if(isset($_SERVER['HTTP_X_FIXTURE_STALL_VOICE'])){
+       if($agentId===7){${gate('voice')}}else{${gate('revokedVoice')}}
+     }else{file_put_contents(dirname(STONEFELLOW_ROOT).'/background-warm.log',"warm\n",FILE_APPEND);}
      $verification=['ready'=>true,'verified'=>true,'status'=>200];`);
   edit('api/agent-voice-v117.php',"$ticketSource=(string)($ticket['voice_source']??'elevenlabs');",
     "if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Stream held the session'); http_response_code(204);exit;");
@@ -155,9 +157,18 @@ try{
     echo 'observed';
   `);
   writeFileSync(join(root,'fault.php'),`<?php require __DIR__.'/includes/bootstrap.php';require __DIR__.'/includes/sample-fault.php';`);
+  // Track PHP entry and exit on the single browser worker. Record filenames
+  // only, so failures show the active request without dumping private input.
+  const fileProbe=join(temp,'browser-probe.php');
+  if(phase2)writeFileSync(fileProbe,`<?php
+    $route8=basename($_SERVER['SCRIPT_FILENAME']);
+    file_put_contents(__DIR__.'/browser-probe.log','start '.$route8.PHP_EOL,FILE_APPEND);
+    register_shutdown_function(static function()use($route8){
+      file_put_contents(__DIR__.'/browser-probe.log','end '.$route8.PHP_EOL,FILE_APPEND);
+    });`);
   for(let i=0;i<4;i++){
     const port=await localPort();
-    servers.push(spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',root],{stdio:process.env.VP3_TEST_VERBOSE?'inherit':'ignore'}));
+    servers.push(spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0',...(i===3&&phase2?['-d','auto_prepend_file='+fileProbe]:[]),'-S','127.0.0.1:'+port,'-t',root],{stdio:process.env.VP3_TEST_VERBOSE?'inherit':'ignore'}));
     urls.push('http://127.0.0.1:'+port+'/');
   }
   await Promise.all(urls.map(async u=>{
@@ -276,7 +287,7 @@ try{
     const changed=await request(1,'api/agent-activity-v94.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
       body:JSON.stringify({action:'heartbeat',csrf_token:owner.csrf,context:{owner_user_id:2}})});
     assert.equal(changed.status,409);assert.equal((await changed.json()).code,'activity_changed');
-    const voiceStall=request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    const voiceStall=request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'X-Fixture-Stall-Voice':'1','Content-Type':'application/json'},
       body:JSON.stringify({action:'warm',agent:7,csrf_token:owner.csrf})});
     await started('voice');
     const began=performance.now();
@@ -300,7 +311,15 @@ try{
         }
       }
       console.log('VOICE8',Math.floor(performance.now()-began));
-    }finally{release('voice');}
+    }catch(error){
+      const probe=join(temp,'browser-probe.log');
+      if(existsSync(probe))console.log('BROWSER8',readFileSync(probe,'utf8').trim().split('\n').slice(-8));
+      throw error;
+    }finally{
+      release('voice');
+      const warmLog=join(temp,'background-warm.log');
+      console.log('WARM8 additional browser checks',existsSync(warmLog)?readFileSync(warmLog,'utf8').trim().split('\n').length:0);
+    }
     assert.equal((await voiceStall).status,200);
     rmSync(join(temp,'voice.started'));rmSync(join(temp,'voice.release'));
     const alternateBinding=execFileSync(php,['-d','session.save_path='+sessions,'-r',`
@@ -430,7 +449,7 @@ try{
   assert.equal(spoken.status,204);
   assert.equal((await request(1,stream)).status,404);
   console.log('PASS one-use voice ticket and playback skipped unrelated maintenance');
-  const warm=agent=>request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+  const warm=agent=>request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'X-Fixture-Stall-Voice':'1','Content-Type':'application/json'},
     body:JSON.stringify({action:'warm',agent,csrf_token:owner.csrf})});
   const voice=warm(7);
   await started('voice');
