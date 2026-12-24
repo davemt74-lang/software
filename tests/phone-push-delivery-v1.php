@@ -163,6 +163,22 @@ try{
     vp3_phone_sql_v1($pdo,'UPDATE push_fixture_sources SET current_source=0 WHERE source_id=?',[$s['id']]);
     ppd_check(vp3_phone_push_delivery_prepare_v1($pdo,$claim,$now+1,'ppd_source_current',$key)===null,'canonical source withdrawal between claim and send is fenced');
     $s=ppd_source($pdo,$b,$now);$event=ppd_enqueue($pdo,$b,$s,$now,$key);$claim=vp3_phone_push_delivery_claim_v1($pdo,$now,'ppd_source_current',$key);
+    // Lose the immediate wake, then lose the source reader while preparing a scheduled attempt.
+    $unreadable=static fn()=>throw new RuntimeException('Private outage details',503);
+    ppd_check(vp3_phone_push_delivery_prepare_v1($pdo,$claim,$now+1,$unreadable,$key)===null,
+        'An unavailable source after pickup cannot release a provider request');
+    $held=vp3_phone_push_delivery_event_v1($pdo,$event['event_ref']);
+    ppd_check($held['state']==='retry'&&(int)$held['attempts']===0&&$held['lease_token']===null
+        &&(int)$held['available_epoch']===$now+31&&!str_contains(json_encode($held),'Private outage'),
+        'A durable source retry has no provider attempt, lease or private error text');
+    $otherEvent=ppd_enqueue($pdo,$b,ppd_source($pdo,$b,$now),$now+2,$key);
+    ppd_check(ppd_run($pdo,$now+3,$key)['attempted']===1&&vp3_phone_push_delivery_event_v1($pdo,$otherEvent['event_ref'])['state']==='accepted',
+        'An unrelated queued alert proceeds without a browser wake');
+    $pass=vp3_phone_push_delivery_claim_v1($pdo,$now+31,$unreadable,$key);
+    ppd_check($pass['state']==='retry'&&ppd_run($pdo,$now+150,$key)['attempted']===0
+        &&ppd_run($pdo,$now+151,$key)['attempted']===1&&ppd_run($pdo,$now+152,$key)['attempted']===0,
+        'A failed source read backs off twice and the recovered scheduled sender dispatches just once');
+    $s=ppd_source($pdo,$b,$now);$event=ppd_enqueue($pdo,$b,$s,$now,$key);$claim=vp3_phone_push_delivery_claim_v1($pdo,$now,'ppd_source_current',$key);
     $oldLease=$claim['lease_token'];$newClaim=vp3_phone_push_delivery_claim_v1($pdo,$now+61,'ppd_source_current',$key);
     ppd_check($newClaim['state']==='claimed'&&$newClaim['lease_token']!==$oldLease&&(int)$newClaim['attempts']===0,'lease recovery before dispatch safely reclaims without consuming an attempt');
     ppd_check(vp3_phone_push_delivery_prepare_v1($pdo,$claim,$now+62,'ppd_source_current',$key)===null,'old worker cannot use a replaced lease');

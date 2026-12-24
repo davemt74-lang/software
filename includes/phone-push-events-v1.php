@@ -185,8 +185,7 @@ function vp3_phone_action_caption_v1(string $kind,string $actor): array
 function vp3_phone_agent_item_caption_v1(PDO $pdo,array $scope,string $ref,string $mode): array
 {
     $item=vp3_phone_agent_workspace_item_v1($pdo,$scope,$ref)['item'];
-    $actor=($scope['agent']['id'] ? vp3_phone_push_caption_v1($scope['agent']['name'],40) : '')
-        ?: vp3_phone_lock_screen_agent_v1($pdo,(int)$scope['user']['id']);
+    $actor=vp3_phone_push_caption_v1((string)($scope['agent']['name']??''),40)?:'Your agent';
     $caption=vp3_phone_action_caption_v1($item['source_kind'],$actor);
     if ($mode==='preview') {
         if ($item['source_kind']==='gmail_arrival' && $item['priority']==='important') {
@@ -203,10 +202,11 @@ function vp3_phone_push_inbox_sender_v1(PDO $pdo,array $device,string $fallback)
 {
     $owner=(int)$device['owner_user_id'];
     $grant=vp3_phone_agent_workspace_enrollment_v1($pdo,$owner,$device['id']);
-    $id=(int)($grant['selected_agent_id']??0);
-    if(!$id)return $fallback;
+    if(!is_array($grant)||!isset($grant['selected_agent_id']))return $fallback;
+    // System agent 0 has its own name. A user's default can be an unrelated agent.
+    $id=(int)$grant['selected_agent_id'];
     $agent=vp3_phone_agent_workspace_agent_v1($pdo,$owner,$id);
-    return vp3_phone_push_caption_v1($agent['name'],40) ?: $fallback;
+    return vp3_phone_push_caption_v1($agent['name'],40) ?: 'Your agent';
 }
 
 /** A place suggestion and a task change use the same list route, with different actions. */
@@ -440,6 +440,8 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             $mail=vp3_phone_agent_workspace_source_v1($pdo,vp3_phone_agent_workspace_user_v1($pdo,$owner),
                 $agentId,'gmail_arrival',$saved['source_id'],$now);
             if(!$mail||empty($mail['notification_eligible']))return $empty;
+            // The exact inbox card owns sender and subject details. A push only needs the count.
+            unset($caption[1]);
             if(!empty($mail['arrival_ref'])){
                 $agent=vp3_phone_agent_workspace_agent_v1($pdo,$owner,$agentId);
                 $sender=vp3_phone_push_caption_v1($agent['name'],40)?:$sender;

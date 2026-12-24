@@ -105,6 +105,31 @@ cycle_check(array_column($history['planning'],'run_id')===array_reverse(array_sl
     'each specialist returns exactly its five newest assignments in stable chronological order');
 cycle_check(!str_contains(json_encode($history),'PRIVATE')&&$history['planning'][0]['last_engagement_epoch']===null,
     'unverified objectives stay private and a task with no engagement is reported honestly');
+// Damage one row, then the shared store. Never manufacture new tasks out of monitoring.
+$historyCheck=static function()use($pdo,$user,$policy,$now){
+    $issues=[];
+    return array_column(vp3_specialist_cycle_present_v1($pdo,$user,0,42,$policy,[],[],$now+700,true,$issues),null,'id');
+};
+$pdo->beginTransaction();
+try{
+    $pdo->exec("UPDATE agent_workflow_runs SET created_at='9999-13-40 82:17:00' WHERE id=".$ids[6]);
+    $v=$historyCheck();
+    cycle_check($v['planning']['task_history']['state']==='partial'&&count($v['planning']['recent_tasks'])===4
+        &&$v['tasks']['task_history']['state']==='empty'&&!$v['tasks']['recent_tasks']
+        &&strlen($v['planning']['task_history']['trace'])===12,'One damaged task leaves verified siblings and a genuine empty history intact');
+    $pdo->exec("ALTER TABLE agent_workflow_actions RENAME TO fixture_actions_unavailable");
+    $v=$historyCheck();
+    cycle_check(!isset($v['planning']['recent_tasks'])&&$v['planning']['task_history_unavailable']
+        &&$v['tasks']['task_history']['state']==='unavailable'&&!str_contains(json_encode($v),'fixture_actions'),
+        'Shared outage exposes a safe trace without old tasks, SQL or a false empty state');
+}finally{$pdo->rollBack();}
+$v=$historyCheck();
+cycle_check($v['planning']['task_history']['state']==='ready'
+    &&array_column($v['planning']['recent_tasks'],'run_id')===array_reverse(array_slice($ids,-5)),
+    'Restored history shows five exact authorized assignment IDs');
+$grants=vp3_specialist_cycle_access_v1($pdo,$user,false);$grants['planning']['allowed']=false;
+$issues=[];$denied=vp3_history_view_v8($pdo,$user,0,42,$policy,$grants,[],$now,$issues);
+cycle_check(!isset($denied['planning'])&&isset($denied['tasks']),'Denied history has no rows or timestamps');
 // A failed progress read must leave independently verified, permitted tasks readable.
 $pdo->beginTransaction();
 try{

@@ -63,10 +63,16 @@ voice_check($decisionV6['reason']==='check_in'&&$proofV6()['work']==='verified'&
 db()->exec("UPDATE vp3_owner_decisions_v6 SET response='dismissed'");
 voice_reject(fn()=>voice_call('voice_claim',$input),409,'dismissing the exact check-in stops an unclaimed voice turn');
 db()->exec("UPDATE vp3_owner_decisions_v6 SET response='suggested'");
+db()->prepare("INSERT INTO vp3_owner_quiet_v6 VALUES(?,?,?,?,0,1440,'UTC',1)")->execute($scopeV6);
+voice_check(voice_call('voice_candidates',$input)['candidates']===[],'Quiet hours hide the voice candidate without claiming it');
+voice_reject(fn()=>voice_call('voice_claim',$input),409,'A queued claim respects quiet hours at dispatch');
+db()->exec('DELETE FROM vp3_owner_quiet_v6');
 $claimed=voice_call('voice_claim',$input);$token=$claimed['claim']['token'];$saved=voice_saved($input['run_id']);
 voice_check($claimed['claim']['text']===$saved['initiative_draft']&&preg_match('/\A[a-f0-9]{64}\z/D',$token)===1
     &&!str_contains(json_encode($saved['initiative_voice']),$token)&&$saved['initiative_voice']['status']==='claimed',
     'the exact real Chat text is released only with a bound claim and a hash-only stored token');
+voice_check(vp3_voice_outcome_v8($saved['initiative_voice'],time()+121)['voice']==='expired',
+    'A claim with no client completion ages out without a spoken receipt');
 voice_check($claimed['owner_user_id']===1&&$claimed['agent_id']===17&&$claimed['conversation_id']===170
     &&$claimed['activity_tab']===$input['activity_tab']&&$claimed['live_session_id']===null,
     'a claim preserves exact owner Agent conversation page tab and no-sensor session binding');
@@ -112,9 +118,11 @@ checkin_change('user');voice_reject(fn()=>voice_call('voice_claim',$input),409,'
 $input=voice_seed();db()->exec("UPDATE initiative_scope_calendar SET title='Changed actual source' WHERE owner_id=1");
 voice_reject(fn()=>voice_call('voice_claim',$input),409,'a source edit before claim prevents speech despite already visible text');
 db()->exec("UPDATE initiative_scope_calendar SET title='Owner one private launch' WHERE owner_id=1");
-$input=voice_seed();$claimed=voice_call('voice_claim',$input);$suppressed=$input+['token'=>$claimed['claim']['token'],'outcome'=>'suppressed'];
+$input=voice_seed();$claimed=voice_call('voice_claim',$input);$suppressed=$input+['token'=>$claimed['claim']['token'],'outcome'=>'suppressed','suppression_reason'=>'no_speech_output'];
 voice_presence(['visible'=>false,'focused'=>false]);
 voice_check(voice_call('voice_finish',$suppressed)['status']==='suppressed','a hidden owner can finalize a previously bound suppressed claim without reopening playback');
+voice_check(vp3_voice_outcome_v8(voice_saved($input['run_id'])['initiative_voice'],time())['voice']==='unavailable',
+    'No audio output remains distinct from an intentional suppression');
 voice_check(voice_saved($input['run_id'])['initiative_voice']['status']==='suppressed','suppression is durable in the same action and receipt');
 $input=voice_seed();db()->exec("UPDATE chat_messages SET created_at='2000-01-01 00:00:00' WHERE id=".$input['message_id']);
 voice_check(voice_call('voice_candidates',$input)['candidates']===[],'old delivered check-ins cannot form a voice backlog on a later page load');

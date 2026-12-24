@@ -162,9 +162,23 @@
           data-specialist-rendered="${performance.now()}">${cycle.next_review_epoch>cycle.observed_epoch?'Next work check in '+elapsedLabel(cycle.next_review_epoch-cycle.observed_epoch)+'.':'Work check due · waiting for the server worker.'}</span>`:'';
     return `<p class="vp3-specialist-cycle">${idle}${checked}${status}${handoff}${retry}${outcomes[cycle.outcome]||''}${next}</p>`;
   }
+  // Only a verified time survives a failed refresh. Never keep old task data here.
+  const historyTimes=new Map();
   function specialistTasksMarkup(row){
     if(!Object.hasOwn(specialistNames,row?.id))return '';
-    const loaded=Array.isArray(row.recent_tasks);
+    const history=row.task_history;
+    const scope=/^[a-f0-9]{24}$/.test(history?.scope)?history.scope:null;
+    if(scope&&Number.isSafeInteger(history.verified)&&history.verified>0){
+      if(historyTimes.size>120)historyTimes.clear();
+      historyTimes.set(scope,history.verified);
+    }
+    const previous=scope&&historyTimes.get(scope);
+    const updated=previous?' Last verified '+new Date(previous*1000).toLocaleString()+'.':'';
+    const problem=history?.state==='partial'||row.task_history_unavailable;
+    const trace=problem&&/^[a-f0-9]{12}$/.test(history?.trace)?' Reference '+history.trace+'.':'';
+    const partial=problem?'<p>'+esc((row.task_history_unavailable?'Task history could not be read. Refresh to try again.':
+      'Partial history. Some assignments or engagement times could not be verified.')+updated+trace)+'</p>':'';
+    const loaded=!row.task_history_unavailable&&Array.isArray(row.recent_tasks);
     const taskLabels={...labels,completed:'Complete',assessed:'Review complete',step_completed:'Analysis step complete'};
     const tasks=Array.isArray(row.recent_tasks)?row.recent_tasks.slice(0,5).filter(task=>
       typeof task?.id==='string'&&/^(workflow|execution):[1-9][0-9]*$/.test(task.id)&&typeof task.title==='string'
@@ -187,9 +201,9 @@
     }).join('');
     return `<details class="vp3-specialist-recent-tasks" data-specialist-tasks="${esc(row.id)}">
       <summary data-specialist-task-summary="${esc(row.id)}">Recent tasks${loaded?' ('+tasks.length+'/5)':''}</summary>
-      ${row.task_history_unavailable?'<p>Task history could not be read. Refresh to try again.</p>':
+      ${partial}${row.task_history_unavailable?'':
         !loaded?'<p>No verified task history loaded. Refresh to try again.</p>':
-        rows?`<ol>${rows}</ol>`:'<p>No recorded tasks in this Chat yet.</p>'}</details>`;
+        rows?`<ol>${rows}</ol>`:problem?'':'<p>No recorded tasks in this Chat yet.</p>'}</details>`;
   }
   function startTaskClocks(){
     window.clearTimeout(taskClockTimer);taskClockTimer=0;
@@ -866,9 +880,15 @@
       (stale||!current.csrf||ownerSaving?' disabled':'')+'>'+label+'</button>';
     const items=view.items.filter(item=>/^[a-f0-9]{64}$/.test(item.id)&&Number.isSafeInteger(item.version));
     const device=(label,list)=>label+' · '+(list?.length?list.map((v,i)=>'#'+(i+1)+' '+terms(v)).join(', '):'no receipt');
+    const receipt=view.companion;
+    const attempts=receipt?'<details data-owner-fold="receipts"><summary>Connected phone · '+terms(receipt.reason)+'</summary>'+
+      (Number.isSafeInteger(receipt.oldest_unsent)?'<small>Oldest pending alert · '+elapsedLabel(receipt.oldest_unsent)+'</small>':'')+
+      (receipt.limited?'<small>Showing the latest attempts. Older attempts may be outside this view.</small>':'')+
+      (receipt.events||[]).slice(0,12).map(e=>'<small>'+terms(e.kind)+' · '+terms(e.state)+' · revision '+Number(e.revision)+
+        ' · '+Number(e.attempts)+' attempt(s) · '+esc(new Date(e.queued*1000).toLocaleString())+'</small>').join('')+'</details>':'';
     const phones=(view.phone||[]).map(entry=>'<details data-owner-fold="phone-'+Number(entry.message)+'">'+
       '<summary>Paired phone · Message '+Number(entry.message)+'</summary><small>'+
-      device('Main Feed push',entry.channels.main_push)+'</small><small>'+device('Paired phone',entry.channels.phone_push)+
+      device('Main Feed push',entry.channels.main_push)+'</small><small>'+device('Paired phone',entry.channels.phone_push)+' · Bell · '+terms(entry.channels.bell)+
       '</small>'+sourceLink(current,{message_id:entry.message,conversation_id:snapshot.conversation_id,chat_url:entry.chat_url},'Open exact post')+'</details>').join('');
     const cards=items.map(item=>{
       const role=item.role==='ob1'?'OB1':specialistNames[item.role]||'Specialist';
@@ -876,15 +896,17 @@
           chat_url:item.chat_url},item.kind==='work'?'Review work in Chat':'Open exact post'):'';
       const channels=item.channels;
       const work=item.execution?'<small>Preparation · '+terms(item.execution)+' · '+(item.verified?'Result verified':'Result unconfirmed')+'</small>':'';
-      const proof=channels?'<small>Chat · '+terms(channels.chat)+' · Voice · '+terms(channels.voice)+'</small><small>'+
-        device('Main Feed push',channels.main_push)+'</small><small>'+device('Paired phone',channels.phone_push)+'</small>':'';
+      const proof=channels?'<small>Chat · '+terms(channels.chat)+' · Bell · '+terms(channels.bell)+' · Voice · '+terms(channels.voice)+(channels.voice_reason?' ('+terms(channels.voice_reason)+')':'')+'</small><small>'+
+        device('Main Feed push',channels.main_push)+'</small><small>'+(channels.phone_push?.length?device('Paired phone',channels.phone_push):'Paired phone · '+terms(channels.phone_reason))+'</small>':'';
       const until=item.until>0&&item.until>view.observed?' until '+esc(new Date(item.until*1000).toLocaleString()):'';
       return '<details data-owner-fold="'+item.id+'" data-version="'+item.version+'"><summary><b>'+esc(role)+'</b> · '+
         terms(item.priority)+' · '+terms(item.route)+'<span>'+esc(item.summary)+'</span></summary>'+
         '<small>'+esc(new Date(item.at*1000).toLocaleString())+' · Decision '+item.id.slice(0,12)+' · Original priority '+terms(item.original)+'</small>'+
-        '<small>Response · '+terms(item.response)+until+' · Feedback · '+terms(item.outcome)+'</small>'+work+proof+link+
+        '<small>Progress · '+terms(item.stage)+' · Response · '+terms(item.response)+until+' · Feedback · '+terms(item.outcome)+'</small>'+work+proof+link+
         (item.route==='prior_decline'?'<small>Held because you declined a matching idea or marked it unhelpful. Reset choices to reconsider.</small>':'')+
         '<small>Review through '+esc(new Date(item.expires*1000).toLocaleString())+'</small>'+
+        (item.correctable?'<small>Flag the current source to hold suggestions that rely on this same version. Reset choices on the flagged item to undo.</small>':'')+
+        '<div>'+button('seen','Mark seen')+button('performed','I did this')+(item.correctable?button('correct','Flag incorrect source'):'')+'</div>'+
         '<div>'+button('accept','Accept idea')+button('snooze','Later')+button('decline','Decline')+button('dismiss','Dismiss')+'</div>'+
         '<div>Priority '+button('priority_high','High')+button('priority_medium','Medium')+button('priority_low','Low')+'</div>'+
         '<div>'+button('useful','Useful')+button('unhelpful','Not useful')+button('restore','Reset choices')+button('forget','Forget feedback')+'</div></details>';
@@ -892,7 +914,7 @@
     return '<details class="vp3-owner-review" data-owner-fold="review"><summary>OB1 review · '+items.length+
       (hours.active?' · Quiet hours':'')+'</summary><p>Choices affect suggestions only. Accepting an idea never starts work. Later holds it for up to one hour. Reset restores the defaults. Forget clears the feedback history for this item.</p>'+
       '<small>Accepted push means the provider accepted it. Observed and opened are separate device receipts.</small>'+
-      (view.state==='partial'?'<p>Some evidence is unavailable.</p>':'')+
+      attempts+(view.state==='partial'?'<p>Some evidence is unavailable.</p>':'')+
       '<p role="status" data-owner-status>'+esc(ownerStatusScope===key(current)?ownerStatus:'')+'</p>'+
       '<details data-owner-fold="hours"><summary>Quiet hours · '+(muted?esc(hours.start+' – '+hours.end+' '+timezone):'Off')+'</summary>'+
       '<div data-owner-hours data-version="'+hours.version+'"><label>From <input type="time" value="'+esc(hours.start||'22:00')+'"></label>'+

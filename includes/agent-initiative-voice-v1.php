@@ -24,7 +24,7 @@ function vp3_initiative_voice_suppression_reason_v1(mixed $value): bool
         'agent_voice_off','auto_greet_off','attention_unavailable','tab_changed','chat_not_focused','chat_busy',
         'microphone_active','live_context_changed','post_changed','post_unverified','page_closed','voice_unavailable',
         'draft_in_composer','reply_selected','manual_listening','another_announcement','participant_chat','no_speech_output',
-        'playback_cancelled','playback_failed','playback_autoplay','playback_device','playback_voice','playback_timeout',
+        'post_expired','playback_cancelled','playback_failed','playback_autoplay','playback_device','playback_voice','playback_timeout',
     ],true);
 }
 
@@ -80,6 +80,10 @@ function vp3_initiative_voice_context_v1(PDO $pdo,array $user,int $aid,int $cid,
     require_once __DIR__.'/chat-settings-v237.php';
     if(!chat_settings_schema_ready_v237($pdo)||!chat_settings_agent_voice_schema_ready_v237($pdo))
         throw new Vp3InitiativeVoiceRefusalV1('voice_settings_unavailable','Agent Voice settings are unavailable.',503);
+    require_once __DIR__.'/agent-owner-decisions-v6.php';
+    if(($policy['conversation_id']??null)===$cid&&vp3_owner_ready_v6($pdo)
+        &&vp3_owner_quiet_v6($pdo,vp3_role_scope_v3($scope['user'],$policy),time())['active'])
+        return $defer($result,'quiet_hours','Quiet hours are active.');
     if(!chat_settings_agent_voice_enabled_v237($pdo,$scope['user']))
         return $defer($result,'agent_voice_off','Agent Voice is off.');
     if($livePost&&!chat_settings_agent_auto_greet_enabled_v237($pdo,$scope['user']))
@@ -462,7 +466,7 @@ function vp3_initiative_voice_v1(PDO $pdo,array $user,int $agentId,int $conversa
     if(!is_string($token)||preg_match('/\A[a-f0-9]{64}\z/D',$token)!==1||!in_array($outcome,['spoken','suppressed'],true))
         throw new InvalidArgumentException('Invalid voice completion.');
     $suppressionReason=$input['suppression_reason']??null;
-    if(array_key_exists('suppression_reason',$input)&&(!$context['live_post']||$outcome!=='suppressed'
+    if(array_key_exists('suppression_reason',$input)&&($outcome!=='suppressed'
         ||!vp3_initiative_voice_suppression_reason_v1($suppressionReason)))
         throw new InvalidArgumentException('Invalid voice suppression reason.');
     return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$agentId,$conversationId,$input,$run,$message,$request,$token,$outcome,$suppressionReason):array{

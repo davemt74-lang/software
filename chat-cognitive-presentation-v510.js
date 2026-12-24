@@ -2203,16 +2203,25 @@
     if(!Array.isArray(view.items))return lines;
     const valid=value=>/^[a-z_]{2,25}$/.test(value||'')?value.replaceAll('_',' '):'unknown';
     const devices=items=>Array.isArray(items)&&items.length?items.map(valid).join(', '):'no receipt';
+    if(view.companion){
+      const receipt=view.companion;
+      lines.push('Phone dispatch · '+valid(receipt.reason)+(Number.isSafeInteger(receipt.oldest_unsent)?
+        ' · oldest pending '+receipt.oldest_unsent+'s':'')+(receipt.limited?' · partial history':''));
+      for(const e of (receipt.events||[]).slice(0,12)){
+        lines.push(valid(e.kind)+' · '+valid(e.state)+' · revision '+Number(e.revision)+' · attempts '+Number(e.attempts)
+          +['submitted','accepted','observed','opened'].filter(k=>e[k]===true).map(k=>' · '+k).join(''));
+      }
+    }
     for(const phone of (Array.isArray(view.phone)?view.phone:[]).slice(0,8)){
       if(Number.isSafeInteger(phone?.message)&&phone.message>0)lines.push('Message '+phone.message+' · Main push '+
-        devices(phone.channels?.main_push)+' · Paired phone '+devices(phone.channels?.phone_push));
+        devices(phone.channels?.main_push)+' · Paired phone '+devices(phone.channels?.phone_push)+' · Bell '+valid(phone.channels?.bell));
     }
     for(const item of view.items.slice(0,64)){
       if(!/^[a-f0-9]{12}$/.test(item?.id)||!debugSpecialists.some(([id])=>id===item.role))continue;
       const c=item.channels;
-      lines.push([item.id,item.role,valid(item.priority),valid(item.route),valid(item.response),valid(item.outcome),
+      lines.push([item.id,item.role,valid(item.priority),valid(item.route),valid(item.stage),valid(item.response),valid(item.outcome),
         ...(item.execution?['Preparation '+valid(item.execution),item.verified?'Result verified':'Result unconfirmed']:[]),
-        ...(c?['Voice '+valid(c.voice),'Main push '+devices(c.main_push),'Phone '+devices(c.phone_push)]:[])].join(' · '));
+        ...(c?['Bell '+valid(c.bell),'Voice '+valid(c.voice)+(c.voice_reason?' ('+valid(c.voice_reason)+')':''),'Main push '+devices(c.main_push),'Phone '+devices(c.phone_push)]:[])].join(' · '));
     }
     return lines;
   }
@@ -2594,6 +2603,15 @@
       const role=current.snapshot?.engagement?.owner_review?.roles?.[id];
       const parts=[name+': '+(signal?.label||'No activity verified'),'Panel: '+readLabel(read)];
       parts.push(...reviewDecisionLines(current.snapshot?.engagement?.role_reviews,id));
+      if(role?.history){
+        const h=role.history;
+        if(['ready','empty','partial','unavailable'].includes(h.state)){
+          const entries=(Array.isArray(h.rows)?h.rows:[]).slice(0,5).filter(t=>
+            /^(workflow|execution):[1-9][0-9]*$/.test(t?.id)&&/^[a-z_]{2,32}$/.test(t?.state));
+          parts.push('Recent tasks · '+h.state+(entries.length?' · '+entries.map(t=>t.id+' '+t.state.replaceAll('_',' ')).join(' · '):'')
+            +(/^[a-f0-9]{12}$/.test(h.trace)?' · reference '+h.trace:''));
+        }
+      }
       if(role&&Object.hasOwn(ownerReviewLabels,role.state)){
         parts.push(ownerReviewLabels[role.state][1]);
         for(const [field,title] of [['attempt','Attempt'],['checked','Completed'],['next','Next review'],['reviewed_by_ob1','OB1 read']]){

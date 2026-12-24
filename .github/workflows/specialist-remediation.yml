@@ -5,6 +5,18 @@ on:
     paths:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
+      - 'includes/agent-owner-*.php'
+      - 'includes/agent-specialist-task-history-v1.php'
+      - 'includes/agent-specialist-work-cycle-v1.php'
+      - 'includes/agent-initiative-voice-v1.php'
+      - 'includes/phone-push-events-v1.php'
+      - 'includes/phone-push-delivery-v1.php'
+      - 'agent-top-of-mind-v1.js'
+      - 'chat-initiative-voice-v1.js'
+      - 'tests/specialist-owner-v8.php'
+      - 'tests/agent-specialist-work-cycle-v1.php'
+      - 'tests/agent-initiative-voice-v1.php'
+      - 'tests/phone-push-delivery-v1.php'
       - 'includes/agent-idea-intent-v8.php'
       - 'includes/agent-coordination-*.php'
       - 'includes/agent-specialist-starters-v1.php'
@@ -66,6 +78,18 @@ on:
     paths:
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
+      - 'includes/agent-owner-*.php'
+      - 'includes/agent-specialist-task-history-v1.php'
+      - 'includes/agent-specialist-work-cycle-v1.php'
+      - 'includes/agent-initiative-voice-v1.php'
+      - 'includes/phone-push-events-v1.php'
+      - 'includes/phone-push-delivery-v1.php'
+      - 'agent-top-of-mind-v1.js'
+      - 'chat-initiative-voice-v1.js'
+      - 'tests/specialist-owner-v8.php'
+      - 'tests/agent-specialist-work-cycle-v1.php'
+      - 'tests/agent-initiative-voice-v1.php'
+      - 'tests/phone-push-delivery-v1.php'
       - 'includes/agent-idea-intent-v8.php'
       - 'includes/agent-coordination-*.php'
       - 'includes/agent-specialist-starters-v1.php'
@@ -139,6 +163,10 @@ jobs:
       - name: Compare all directions with Chat open and closed
         run: |
           node tests/specialist-diagnostics-v8.cjs
+          php -d allow_url_fopen=0 tests/specialist-owner-v8.php
+          php -d allow_url_fopen=0 tests/agent-specialist-work-cycle-v1.php
+          php -d allow_url_fopen=0 tests/agent-initiative-voice-v1.php
+          php -d allow_url_fopen=0 tests/phone-notification-audit-v1.php
           php -d allow_url_fopen=0 tests/specialist-annotation-v8.php --report
           php -d allow_url_fopen=0 tests/specialist-annotation-v8.php --withdraw
           php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --open --trace
@@ -245,8 +273,11 @@ jobs:
           VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=${{ job.services.mariadb.ports[3306] }};charset=utf8mb4
           VP3_TEST_MYSQL_USER: root
           VP3_TEST_MYSQL_PASS: disposable
+          VP3_INITIATIVE_VOICE_MYSQL_DSN: mysql:host=127.0.0.1;port=${{ job.services.mariadb.ports[3306] }};charset=utf8mb4
+          VP3_INITIATIVE_VOICE_MYSQL_USER: root
+          VP3_INITIATIVE_VOICE_MYSQL_PASSWORD: disposable
         run: |
           for suite in agent-specialist-work-cycle-mysql-v1 agent-connection-gmail-inbox-v1 agent-connection-gmail-inbox-initial-v1 phone-push-events-v1 phone-agent-workspace-sources-v1 \
-            agent-specialist-invitations-v1 specialist-invitations-pipeline-v1 agent-group-e-refund-mysql-v5; do
+            agent-specialist-invitations-v1 specialist-invitations-pipeline-v1 agent-group-e-refund-mysql-v5 agent-initiative-voice-mysql; do
             php -d allow_url_fopen=0 "tests/$suite.php"
           done

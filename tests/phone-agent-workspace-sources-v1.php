@@ -435,6 +435,27 @@ try{
     $arrivals=$pdo->query("SELECT o.* FROM vp3_phone_push_outbox_v1 o JOIN vp3_phone_agent_items_v1 i
         ON i.item_ref=o.source_id WHERE i.source_kind='gmail_arrival'")->fetchAll();
     pas_check(count($arrivals)===1,'repeat phone sweeps enqueue one existing push event for routine Gmail');
+    require_once dirname(__DIR__).'/includes/agent-owner-decisions-v6.php';
+    $scope8=[1,7,11,str_repeat('a',32)];
+    $attempts8=static fn()=>vp3_owner_companion_v8($pdo,$scope8,$clock+33);
+    $channel8=static fn()=>vp3_owner_channels_v6($pdo,$scope8,[$postId],[],$attempts8())[$postId]??[];
+    $stream=$attempts8();
+    pas_check(in_array('gmail_arrival',array_column($stream['events'],'kind'),true)
+        &&($channel8()['phone_push']??null)===['queued']&&$channel8()['main_push']===[]
+        &&!str_contains(json_encode($stream),$deviceId)&&!str_contains(json_encode($stream),'Delivery confirmed'),
+        'Gmail has a grant-bound phone attempt without inventing a browser receipt or leaking content');
+    $pdo->beginTransaction();
+    try{
+        $pdo->prepare("UPDATE vp3_phone_push_outbox_v1 SET state='failed' WHERE event_ref=?")->execute([$arrivals[0]['event_ref']]);
+        pas_check($channel8()['phone_push']===['failed'],'Phone failure remains separate from browser status');
+        $pdo->prepare("UPDATE vp3_phone_agent_items_v1 SET revision=revision+1 WHERE item_ref=?")->execute([$arrivals[0]['source_id']]);
+        pas_check(!$channel8()['phone_push'],'A previous item revision cannot supply a current receipt');
+    }finally{$pdo->rollBack();}
+    $pdo->beginTransaction();
+    try{
+        $pdo->prepare("UPDATE vp3_phone_agent_enrollments_v1 SET notifications_enabled=0 WHERE device_id=?")->execute([$deviceId]);
+        pas_check(!$channel8()['phone_push']&&$attempts8()['reason']==='notifications_off','Notifications Off removes the recipient and explains the empty result');
+    }finally{$pdo->rollBack();}
     $post=vp3_phone_sql_v1($pdo,'SELECT * FROM chat_messages WHERE id=?',[$postId])->fetch();
     $feed=vp3_saved_main_feed_v1($pdo,1);
     pas_check(vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$clock+33)==='New email in Gmail.',

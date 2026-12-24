@@ -5,6 +5,11 @@ on:
     paths:
       - '.github/workflows/specialist-contention.yml'
       - 'tests/cloud-session-recovery-v1.mjs'
+      - 'includes/agent-owner-*.php'
+      - 'agent-top-of-mind-v1.js'
+      - 'chat-cognitive-presentation-v510.js'
+      - 'chat-initiative-voice-v1.js'
+      - 'includes/agent-initiative-voice-v1.php'
       - 'tests/fixtures/specialist-performance-v8.mjs'
       - 'tests/fixtures/autonomous-cold-v7.mjs'
       - 'tests/agent-activity-recovery-v8.mjs'
@@ -27,6 +32,11 @@ on:
     paths:
       - '.github/workflows/specialist-contention.yml'
       - 'tests/cloud-session-recovery-v1.mjs'
+      - 'includes/agent-owner-*.php'
+      - 'agent-top-of-mind-v1.js'
+      - 'chat-cognitive-presentation-v510.js'
+      - 'chat-initiative-voice-v1.js'
+      - 'includes/agent-initiative-voice-v1.php'
       - 'tests/fixtures/specialist-performance-v8.mjs'
       - 'includes/request-performance.php'
       - 'tests/agent-worker-cadence-v8.php'
@@ -41,6 +51,29 @@ on:
 permissions:
   contents: read
 jobs:
+  owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the pinned browser
+        run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          bash tools/install-ci-chromium.sh
+      - name: Verify scoped recent tasks on mobile and desktop
+        run: node tests/agent-specialist-work-cycle-browser-v1.mjs
+      - name: Verify current voice claims, interruption and recovery
+        run: node tests/initiative-live-context-browser.mjs
   contention:
     runs-on: ubuntu-latest
     timeout-minutes: 12

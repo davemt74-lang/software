@@ -216,7 +216,7 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit,bool $decisionsOnly=f
                             throw new RuntimeException('Opportunity authority changed.',410);
                         $bound=vp3_owner_event_scope_v6($row);
                         $key=vp3_owner_event_id_v6($row);
-                        $hold=vp3_owner_gate_v6($db,$bound,$key,time());
+                        $hold=vp3_owner_gate_v6($db,$bound,$key,time(),$scope['user']);
                         if(!$hold&&vp3_attention_busy_v8($db,$scope['user'],(int)$row['chat_id']))$hold='composing';
                         if($row['kind']==='report_decision'){
                             if(!vp3_attention_ready_v8($db))throw new RuntimeException('Report review unavailable.',410);

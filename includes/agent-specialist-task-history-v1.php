@@ -49,7 +49,7 @@ function vp3_specialist_task_epoch_v1(mixed $value): int
 }
 
 /** Include the existing Coding and Image queues without hydrating prompts, source files or assets. */
-function vp3_specialist_task_native_sql_v1(PDO $pdo): array
+function vp3_specialist_task_native_sql_v1(PDO $pdo,bool $images=true): array
 {
     $id=vp3_specialist_task_sql_id_v1($pdo);
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
@@ -60,7 +60,7 @@ function vp3_specialist_task_native_sql_v1(PDO $pdo): array
     $cid='COALESCE('.$value('r.goal','binding.conversation_id').','.$value('r.goal','conversation_id').')';
     $join='';$config='r.goal';$scope="((r.source_kind='agent_initiative' AND r.capability_key IN ('initiative.plan','initiative.prepare'))
         OR (r.source_kind='coding_canvas' AND r.capability_key IN ('coding.build','coding.repair')))";
-    if(table_exists('agent_image_generations_v1')){
+    if($images&&table_exists('agent_image_generations_v1')){
         // Generation IDs are opaque, case-sensitive bytes. The image table
         // inherits the host default, which can differ from the workflow table.
         $generation=$sqlite?'g.generation_id=r.source_key':'CAST(g.generation_id AS BINARY)=CAST(r.source_key AS BINARY)';
@@ -182,32 +182,46 @@ function vp3_specialist_direct_task_steps_v1(PDO $pdo,int $owner,int $agentId,in
 
 /** Latest five canonical assignments per role, scoped to the exact private conversation.
  * Detailed titles/links come only from the existing source-verified feed. Old tasks retain safe kind/status metadata. */
-function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $cid,array $verifiedItems,int $now): array
+function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $cid,array $verifiedItems,int $now,array &$faults=[],?array $access=null,bool $images=true): array
 {
     if($cid<1)return [];
-    $owner=(int)$user['id'];$native=vp3_specialist_task_native_sql_v1($pdo);
+    $owner=(int)$user['id'];$native=vp3_specialist_task_native_sql_v1($pdo,$images);
+    require_once __DIR__.'/agent-top-of-mind-v1.php';
     $cidSql=$native['cid'];$attribution=$native['id'];
-    $q=$pdo->prepare("SELECT r.*,a.id AS task_action_id,a.status AS task_action_status,a.result_json AS task_result_json,
-        a.attempt_count AS task_attempt,a.completed_at AS task_completed_at,
-        (SELECT p.result_json FROM agent_workflow_receipts p WHERE p.owner_user_id=r.owner_user_id AND p.run_id=r.id
-            AND p.action_id=a.id AND p.attempt_no=a.attempt_count AND p.status='completed' AND p.executor='cloud'
-            ORDER BY p.id DESC LIMIT 1) AS task_receipt_json
-        FROM (
-            SELECT r.*,$attribution AS task_specialist_id,
-                ROW_NUMBER() OVER(PARTITION BY $attribution ORDER BY r.created_at DESC,r.id DESC) AS task_position
-            FROM agent_workflow_runs r {$native['join']}
-            WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=? AND {$native['scope']}
-                AND r.execution_target='cloud' AND CAST($cidSql AS CHAR)=?
-        ) r LEFT JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
-            AND a.sequence_no=1 AND a.execution_target='cloud'
-        WHERE r.task_position<=5 AND r.task_specialist_id IS NOT NULL ORDER BY r.created_at DESC,r.id DESC");
-    $verified=array_column($verifiedItems,null,'run_id');$out=[];$runIds=[];
-    $q->execute([$owner,(string)$agentId,(string)$cid]);
+    try{
+        $q=$pdo->prepare("SELECT r.*,a.id AS task_action_id,a.status AS task_action_status,a.result_json AS task_result_json,
+            a.attempt_count AS task_attempt,a.completed_at AS task_completed_at,
+            (SELECT p.result_json FROM agent_workflow_receipts p WHERE p.owner_user_id=r.owner_user_id AND p.run_id=r.id
+                AND p.action_id=a.id AND p.attempt_no=a.attempt_count AND p.status='completed' AND p.executor='cloud'
+                ORDER BY p.id DESC LIMIT 1) AS task_receipt_json
+            FROM (
+                SELECT r.*,$attribution AS task_specialist_id,
+                    ROW_NUMBER() OVER(PARTITION BY $attribution ORDER BY r.created_at DESC,r.id DESC) AS task_position
+                FROM agent_workflow_runs r {$native['join']}
+                WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=? AND {$native['scope']}
+                    AND r.execution_target='cloud' AND CAST($cidSql AS CHAR)=?
+            ) r LEFT JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
+                AND a.sequence_no=1 AND a.execution_target='cloud'
+            WHERE r.task_position<=5 AND r.task_specialist_id IS NOT NULL ORDER BY r.created_at DESC,r.id DESC");
+        $verified=array_column($verifiedItems,null,'run_id');$out=[];$runIds=[];
+        $q->execute([$owner,(string)$agentId,(string)$cid]);
+    }catch(PDOException $error){
+        // An incomplete image upgrade must not remove Planning or Coding history.
+        if(!$images||!$native['join'])throw $error;
+        vp3_history_fault_v8($faults,'images',$error);
+        return vp3_specialist_recent_tasks_v1($pdo,$user,$agentId,$cid,$verifiedItems,$now,$faults,$access,false);
+    }
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $run){
-            $id=$run['task_specialist_id'];
-            if($id!=='ob1'&&!isset(vp3_specialist_catalog_v1()[$id]))continue;
+        $id=$run['task_specialist_id'];
+        if($id!=='ob1'&&(!isset(vp3_specialist_catalog_v1()[$id])||($access!==null&&empty($access[$id]['allowed']))))continue;
+        try{
             $goal=json_decode((string)$run['goal'],true);
-            if($run['source_kind']==='agent_initiative'&&(!is_array($goal)||($goal['binding']['conversation_id']??null)!==$cid))continue;
+            if($run['source_kind']==='agent_initiative'){
+                if(!is_array($goal)||($goal['binding']['conversation_id']??null)!==$cid)throw new UnexpectedValueException('Invalid task binding');
+                if($access!==null&&!empty($access[$id]['ready'])&&isset($goal['_specialist_management'])
+                    &&$goal['_specialist_management']!==vp3_specialist_runtime_stamp_v1($access[$id]))continue;
+            }
+            if(!empty($run['created_at'])&&!vp3_specialist_task_epoch_v1($run['created_at']))throw new UnexpectedValueException('Invalid task time');
             if(!is_array($goal))$goal=[];
             $result=json_decode((string)($run['task_result_json']??''),true);
             $state=vp3_top_of_mind_state_v1($run,['id'=>(int)($run['task_action_id']??0),
@@ -251,9 +265,19 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
             if($state==='working')$task['lease_expires_epoch']=vp3_specialist_task_epoch_v1($run['lease_expires_at']);
             if(is_array($safe)&&is_string($safe['result_url']??null))$task['result_url']=$safe['result_url'];
             $out[$id][]=$task;$runIds[]=$runId;
+        }catch(Throwable $error){
+            vp3_history_fault_v8($faults,$id,$error);
+        }
     }
-    $mergeSteps=static function(array $tasks)use($pdo,$owner,$agentId,$cid,$now):array{
-        foreach(vp3_specialist_direct_task_steps_v1($pdo,$owner,$agentId,$cid,$now) as $id=>$steps){
+    $mergeSteps=static function(array $tasks)use($pdo,$owner,$agentId,$cid,$now,&$faults,$access):array{
+        try{
+            $direct=vp3_specialist_direct_task_steps_v1($pdo,$owner,$agentId,$cid,$now);
+        }catch(Throwable $error){
+            vp3_history_fault_v8($faults,'direct',$error);
+            return $tasks;
+        }
+        foreach($direct as $id=>$steps){
+            if($access!==null&&empty($access[$id]['allowed']))continue;
             $all=[...($tasks[$id]??[]),...$steps];
             usort($all,static fn(array $a,array $b):int=>($b['created_epoch']<=>$a['created_epoch'])?:strcmp($b['id'],$a['id']));
             $tasks[$id]=array_slice($all,0,5);
@@ -263,14 +287,19 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
     if(!$runIds)return $mergeSteps($out);
     $slots=implode(',',array_fill(0,count($runIds),'?'));
     // Scheduler approvals, worker checkpoints, delivered/read receipts and opening this panel are not engagement.
-    $events=$pdo->prepare("SELECT run_id,MAX(created_at) AS engaged_at FROM agent_workflow_events
-        WHERE owner_user_id=? AND run_id IN ($slots) AND actor_kind IN ('owner','user')
-            AND event_type IN ('initiative_owner_decision','approved','cancelled','retry_requested','pause_requested','paused','resumed',
-                'rescheduled','priority_changed','coding_requested','image_requested') GROUP BY run_id");
-    $events->execute([$owner,...$runIds]);$engagements=[];
-    foreach($events->fetchAll(PDO::FETCH_ASSOC) as $event){
-        $epoch=vp3_specialist_task_epoch_v1($event['engaged_at']);
-        if($epoch>0&&$epoch<=$now)$engagements[(int)$event['run_id']]=$epoch;
+    try{
+        $events=$pdo->prepare("SELECT run_id,MAX(created_at) AS engaged_at FROM agent_workflow_events
+            WHERE owner_user_id=? AND run_id IN ($slots) AND actor_kind IN ('owner','user')
+                AND event_type IN ('initiative_owner_decision','approved','cancelled','retry_requested','pause_requested','paused','resumed',
+                    'rescheduled','priority_changed','coding_requested','image_requested') GROUP BY run_id");
+        $events->execute([$owner,...$runIds]);$engagements=[];
+        foreach($events->fetchAll(PDO::FETCH_ASSOC) as $event){
+            $epoch=vp3_specialist_task_epoch_v1($event['engaged_at']);
+            if($epoch>0&&$epoch<=$now)$engagements[(int)$event['run_id']]=$epoch;
+        }
+    }catch(Throwable $error){
+        vp3_history_fault_v8($faults,'engagement',$error);
+        return $mergeSteps($out);
     }
     foreach($out as &$tasks)foreach($tasks as &$task){
         $epoch=$engagements[$task['run_id']]??null;
@@ -278,4 +307,38 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
     }
     unset($tasks,$task);
     return $mergeSteps($out);
+}
+
+/** Keep a safe correlation code in the UI. The underlying fault location stays on the server. */
+function vp3_history_fault_v8(array &$faults,string $source,Throwable $error):void
+{
+    if(in_array($error->getCode(),[401,403,404,409,422],true))throw $error;
+    $faults[$source]=substr(hash('sha256',implode('|',[$source,get_class($error),$error->getCode(),
+        basename($error->getFile()),$error->getLine()])),0,12);
+    if(method_exists('Vp3CloudProcessV1','faultLocation'))Vp3CloudProcessV1::faultLocation('history_'.$source,$error);
+}
+
+/** Read each shared store once. A single unreadable role or enrichment leaves verified siblings intact. */
+function vp3_history_view_v8(PDO $db,array $user,int $agent,int $chat,array $policy,array $access,
+    array $verified,int $now,array &$issues):array
+{
+    $faults=[];$result=[];
+    try{$tasks=vp3_specialist_recent_tasks_v1($db,$user,$agent,$chat,$verified,$now,$faults,$access);}
+    catch(Throwable $error){
+        vp3_history_fault_v8($faults,'storage',$error);
+        $tasks=[];
+    }
+    if($faults)$issues['task_history']=isset($faults['storage'])?'unavailable':'partial';
+    foreach(['ob1'=>[]]+$access as $id=>$grant){
+        if($id!=='ob1'&&empty($grant['allowed']))continue;
+        $trace=$faults['storage']??$faults[$id]??($id!=='ob1'?($faults['direct']??null):null)
+            ??(in_array($id,['image-generator','marketing'],true)?($faults['images']??null):null)
+            ??(!empty($tasks[$id])?($faults['engagement']??null):null);
+        $list=$tasks[$id]??[];
+        $state=$trace?($list?'partial':'unavailable'):($list?'ready':'empty');
+        $result[$id]=['state'=>$state,'trace'=>$trace,'verified'=>$trace?null:$now,'rows'=>$list,
+            'scope'=>substr(hash('sha256',json_encode([$user['id'],$agent,$chat,$policy['revision']??null,$id,
+                !empty($grant['ready'])?vp3_specialist_runtime_stamp_v1($grant):null],JSON_THROW_ON_ERROR)),0,24)];
+    }
+    return $result;
 }

@@ -628,7 +628,8 @@ function vp3_initiative_enqueue_v1(PDO $pdo,array $user,string $capability,array
             $role=$specialist??'ob1';
             $report=vp3_role_hash_v3(['work',$run,$payload['sources']??[]]);
             vp3_owner_record_v6($pdo,vp3_role_scope_v3($live,$payload['binding']),$role,'work',$report,$report,
-                vp3_role_epoch_v3($live,$role,$state??null),vp3_owner_purpose_v6($payload),'normal',time(),time()+604800,$run);
+                vp3_role_epoch_v3($live,$role,$state??null),vp3_owner_purpose_v6($payload),'normal',time(),time()+604800,$run,
+                sources:$payload['sources']??[],primary:$payload['primary']??null);
         }
     }
     agent_workflow_event_v1400($pdo,$uid,$run,'initiative_queued','','approved','system',$label);
@@ -1637,7 +1638,7 @@ function vp3_initiative_report_v1(PDO $pdo,array $user,int $cid,string $draft,ar
                 $context['owner_report_id']=$report;
                 $context['owner_decision_id']=vp3_owner_record_v6($pdo,$scope,$role,'work',$report,$report,
                     vp3_role_epoch_v3($user,$role,$state),$reviews?'canvas_review':vp3_owner_purpose_v6($reportGoal),'normal',
-                    time(),time()+604800,$runId);
+                    time(),time()+604800,$runId,sources:$reportGoal['sources']??[],primary:$reportGoal['primary']??null);
                 $previous=vp3_review_existing_post_v8($pdo,$scope,$context['owner_decision_id'],$runId,$draft);
                 if($previous)return $previous;
             }

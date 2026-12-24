@@ -226,7 +226,8 @@ function vp3_opportunity_announce(PDO $pdo,array $user,array $binding):void
             $prior->execute([...$scope,$card['id'],$card['previous']['id'],vp3_owner_opportunity_ref_v6($card['previous'])]);
             if($prior->fetchColumn()!==false)continue;
             vp3_owner_record_v6($pdo,$scope,'brainstorm','opportunity',$ref,$card['id'],$authority,
-                'opportunity',$card['priority'],$now,$now+604800,(int)$card['run']);
+                'opportunity',$card['priority'],$now,$now+604800,(int)$card['run'],
+                sources:$card['work']['sources'],primary:$card['work']['primary']);
         }
         if(!$board['alerts']||$card['priority']!=='high')continue;
         require_once __DIR__.'/specialist-events-v1.php';

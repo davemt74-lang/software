@@ -15,7 +15,7 @@
     && document.getElementById('chatThread')?.dataset.view === 'chat';
   const trace = (state,code,messageId) => window.VP3VoiceDiagnostics?.record('announcement',state,code,messageId);
   const refusals = new Set(['agent_voice_off','auto_greet_off','attention_unavailable','tab_changed','chat_not_focused',
-    'chat_busy','microphone_active','live_context_changed','voice_settings_unavailable','post_expired','post_changed',
+    'chat_busy','microphone_active','live_context_changed','voice_settings_unavailable','quiet_hours','post_expired','post_changed',
     'post_unverified','voice_already_claimed','voice_completion_unverified']);
   const attentionDeferrals = new Set(['attention_unavailable','tab_changed','chat_busy','chat_not_focused','microphone_active']);
   const browserDeferrals = new Set([...attentionDeferrals,'another_announcement','draft_in_composer','live_context_changed']);
@@ -52,6 +52,9 @@
       || Number(current.conversationId?.()) !== ctx.conversationId || String(cfg?.workingAttentionBinding || '') !== ctx.workingAttentionBinding
       || window.VP3ParticipantContinuity?.selectedContext?.()) return false;
     if (record.started) return true;
+    if (record.claimStarted && Date.now()-record.claimStarted>30000) {
+      record.suppressionReason='post_expired'; return false;
+    }
     if (!foreground() || String(document.getElementById('chatInput')?.value || '').trim() || current.isBusy?.()
       || window.VP3LiveContext?.voiceDeferral?.()?.defer) return false;
     const state = String(document.body?.dataset.stonefellowAgentState || '');
@@ -102,10 +105,11 @@
   async function finish(record, outcome) {
     if (record.finished || !record.token) return;
     record.finished = true;
-    const reason = record.suppressionReason;
+    clearTimeout(record.completionTimer);
+    const reason = record.suppressionReason || record.cancelReason || 'playback_cancelled';
     try { await request(record, 'voice_finish', {run_id:record.run,message_id:record.message,request_id:record.request,
       token:record.token,outcome,
-      ...(record.livePost && outcome === 'suppressed' && reason ? {suppression_reason:reason} : {})}, true); }
+      ...(outcome === 'suppressed' && reason ? {suppression_reason:reason} : {})}, true); }
     catch (_error) {
       if (record.traceCurrent?.()) trace(outcome === 'spoken' ? 'completed' : 'failed','voice_completion_unverified',record.message);
     }
@@ -119,6 +123,7 @@
     const old = active; active = null; epoch++;
     if (inFlight === old) inFlight = null;
     if (!old) return;
+    old.cancelReason = typeof reason === 'string' ? reason : 'playback_cancelled';
     old.controller.abort();
     if (old.attempted) window.STONEFELLOW_NOTIFICATION_CENTER?.cancelSpeech?.();
     void finish(old, old.completed === true ? 'spoken' : 'suppressed');
@@ -153,7 +158,8 @@
     if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) return false;
     const record = {ctx,controller:new AbortController(),livePost:true,notice,run:runId,message:messageId,request:requestId};
     const stillCurrent = () => !record.controller.signal.aborted && acceptsLive() && current();
-    const stillReady = () => stillCurrent() && ready() && (packet()?.session_id || null) === ctx.liveSession;
+    record.claimStarted=Date.now();
+    const stillReady = () => (record.started || Date.now()-record.claimStarted<=30000) && stillCurrent() && ready() && (packet()?.session_id || null) === ctx.liveSession;
     record.traceCurrent = stillCurrent;
     live = record;
     let spoken = false;
@@ -236,6 +242,7 @@
         }
         record.run = candidate.run_id; record.message = candidate.message_id; record.request = crypto.randomUUID(); record.stage = 'claim';
       }
+      record.claimStarted ||= Date.now();
       const data = await request(record, 'voice_claim', {run_id:record.run,message_id:record.message,request_id:record.request});
       if (active !== record || generation !== epoch || !matches(data, ctx)) return false;
       const claim = data.claim;
@@ -250,10 +257,16 @@
       const spoken = (await Promise.resolve(center.announceWhen(record.text, () => active === record && generation === epoch && safe(record)))) === true;
       if (active !== record) return false;
       if (!spoken) trace('failed','playback_failed',record.message);
-      if (!spoken || record.ended || !record.started) {
-        await finish(record, spoken && record.completed !== false ? 'spoken' : 'suppressed');
+      // A queue acknowledgement proves neither playback nor completion.
+      if (!spoken || !record.started) {
+        record.suppressionReason ||= spoken ? 'no_speech_output' : 'playback_failed';
+        await finish(record, 'suppressed');
         if (active === record) active = null;
+        return false;
       }
+      if (!record.ended) record.completionTimer=setTimeout(()=>{
+        if(active===record&&!record.finished)cancel('playback_timeout');
+      },120000);
       return spoken;
     } catch (error) {
       // Only a network failure before playback may recover this same request
@@ -270,7 +283,7 @@
       trace('speaking','legacy_playback_started',record.message);
     }
     if (event.detail.state === 'end') {
-      record.ended = true; record.completed = event.detail.completed === true;
+      record.ended = true; record.completed = record.started === true && event.detail.completed === true;
       trace(record.completed ? 'completed' : 'cancelled',record.completed ? 'playback_completed' : 'playback_cancelled',record.message);
       void finish(record, record.completed ? 'spoken' : 'suppressed');
       if (active === record) active = null;

@@ -136,18 +136,19 @@ function vp3_specialist_cycle_present_v1(PDO $pdo,array $user,int $agentId,int $
         if(!$permission['allowed']){unset($rows[$id]);continue;}
         $rows[$id]??=['id'=>$id,'state'=>'idle','detail'=>'','progress'=>null];
     }
-    $tasks=[];
-    if($includeTasks&&$cid>0){
-        $tasks=vp3_work_projection_v1('task_history',static fn()=>
-            vp3_specialist_recent_tasks_v1($pdo,$user,$agentId,$cid,$items,$now),$issues);
-    }
-    if($includeTasks)foreach($rows as $id=>&$row){
-        if($tasks===null)$row['task_history_unavailable']=true;
-        elseif($id==='ob1'||!empty($access[$id]['allowed']))$row['recent_tasks']=$tasks[$id]??[];
+    $tasks=$includeTasks&&$cid>0?vp3_history_view_v8($pdo,$user,$agentId,$cid,$policy,$access,$items,$now,$issues):[];
+    foreach($rows as $id=>&$row){
+        unset($row['recent_tasks'],$row['task_history_unavailable'],$row['task_history']);
+        if(!isset($tasks[$id]))continue;
+        $history=$tasks[$id];
+        if($history['state']==='unavailable')$row['task_history_unavailable']=true;
+        else $row['recent_tasks']=$history['rows'];
+        unset($history['rows']);
+        $row['task_history']=$history;
     }
     unset($row);
     $progress=vp3_work_projection_v1('cycle',static fn()=>
-        vp3_specialist_cycle_progress_v1($pdo,$user,$agentId,$cid,$policy,$access,$rows,$now,$tasks!==null&&$includeTasks),$issues);
+        vp3_specialist_cycle_progress_v1($pdo,$user,$agentId,$cid,$policy,$access,$rows,$now,!empty($tasks)&&($issues['task_history']??null)!=='unavailable'),$issues);
     return array_values($progress??$rows);
 }
 
