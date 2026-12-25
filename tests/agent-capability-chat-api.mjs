@@ -626,6 +626,20 @@ try{
  }
  for(const endpoint of ['chat-v236.php?agent=7','chat-stream-v121.php','chat.php']){
   const agent=endpoint.includes('v236')?7:0,context=endpoint.includes('stream')?{agent_context:{user_agent_id:agent}}:{};
+  // Deliberately disable image planning by the text model. Each direct
+  // request must reach the real tool through the Chat controller itself.
+  const noPlan={...imageHeaders,'X-Fixture-Participant-Owner-Plan':JSON.stringify({operation:'continue',ids:[]})};
+  for(const [message,asset] of [['Design a square album cover for Night Shift with a neon skyline',0],
+    ['Use this image as a reference and generate a logo for a coffee shop',1]]){
+   const turn=await queuedImage(endpoint,message,asset?{...context,image_reference_asset_id:asset}:context,agent,1,asset,noPlan);
+   const {data}=await imageControl('get',turn,agent);
+   check(data.generation.prompt===message,endpoint+' preserves the design brief even when text planning offers no image tool');
+   await cancelQueuedImage(turn,agent);
+  }
+  const beforePrompt=await imageState();
+  const promptOnly=await post(endpoint,'Generate an image prompt for a desert sunrise',context,imageModelHeaders);
+  check(promptOnly.data?.ok===true&&!promptOnly.data?.canvas_media?.generation_ids?.length
+    &&(await imageState()).generations===beforePrompt.generations,endpoint+' a prompt-only request cannot authorize a model-proposed paid job');
   const batch=await queuedImage(endpoint,'Create four images of a small desert observatory under a star-filled sky.',context,agent,4);
   await cancelQueuedImage(batch,agent);
   const edit=await queuedImage(endpoint,'Edit this image into a watercolor desert with a violet sky.',{...context,image_reference_asset_id:1},agent,1,1);
