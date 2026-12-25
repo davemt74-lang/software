@@ -97,6 +97,11 @@ if(!empty($input['seed_blocker'])){
       image_fixture_plan_v1(),['conversation_id'=>12,'chat_user_message_id'=>$turn]);
     $blocker+=['conversation_id'=>12,'agent_id'=>8,'user_message_id'=>$turn];
 }
+if(!empty($input['finish_job'])){
+    $view=vp3_image_tick_v1(db(),current_user(),vp3_image_row_v1(db(),current_user(),$input['finish_job']),
+      static fn($url,$body,$key)=>image_fixture_response_v1($body['size'],$body['n']));
+    echo json_encode(['ok'=>true,'generation'=>$view]);exit;
+}
 if(!empty($input['seed_batch'])){
     $plan=image_fixture_plan_v1();$plan['count']=4;$plan['title']='Desert variation';
     $generation=vp3_image_queue_v1(db(),current_user(),['kind'=>'user_agent','owner_user_id'=>1,'agent_id'=>7],$plan,image_fixture_turn_v1());
@@ -274,6 +279,7 @@ try {
     browser = await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
     const page = await browser.newPage({viewport:{width:1280,height:800}});
     page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));
+    let delayedJob=null;
     let uploadGate=null, referenceGate=null, sendGate=null, newChatGate=null, commandPlan=null, failUpload=false, referenceFailure=null, referenceMismatch=false;
     await page.route('**/api/**',async route=>{
       const request=route.request(), pathname=new URL(request.url()).pathname;
@@ -300,6 +306,14 @@ try {
       if(pathname==='/api/chat-canvas-media-v1.php'){
         // Keep browser sends at the real canonical queue boundary. The seeded
         // four-output generation above uses an explicit controlled transport.
+        if(delayedJob&&payload.generation_id===delayedJob.id){
+          const job=delayedJob;
+          if(payload.action==='get'&&++job.reads===2)return route.fulfill({status:503,json:{ok:false,error:'Temporary status failure'}});
+          if(payload.action==='tick'){
+            job.gate.entered.resolve();await job.gate.release.promise;
+            return route.fulfill({json:await control({finish_job:job.id})});
+          }
+        }
         if(payload.action==='tick'){
           const response=await route.fetch({postData:JSON.stringify({...payload,action:'get'})});
           return route.fulfill({response});
@@ -535,6 +549,7 @@ try {
       await input.fill('Generate 2 images: Put this album artwork on a warm cream background');
       await page.getByRole('button',{name:'Send message',exact:true}).click();await reached(sendGate);
       assert.equal(await selected.count(),1);assert.equal(sends().at(-1).image_reference_asset_id,currentAsset);
+      assert.match(await page.locator('#chatThread .typing [role=status]').innerText(),/Checking the reference image/);
       sendGate.release.resolve();sendGate=null;await selected.waitFor({state:'detached'});
       await page.waitForFunction(()=>!window.STONEFELLOW_CHAT_CONTINUITY_V87.isBusy());
       const job=(await control()).jobs.at(-1);assert.equal(job.config.count,2);assert.equal(job.config.reference.asset_id,currentAsset);assert.equal(job.config.reference.sha256,imageHash);
@@ -979,6 +994,48 @@ try {
       assert.equal(await page.evaluate(expected=>window.VP3ImageComposer.stagePrompt('A new garden image using these references.',{
         referenceAssetIds:expected.assetIds,referenceRevisions:expected.referenceRevisions,count:1,conversationId:11}),expected),true);
       assert.deepEqual((await page.evaluate(()=>window.VP3ImageComposer.requestContext(11))).assetIds,expected.assetIds);
+      await control({mode:'ordinary'});
+    });
+    await check('a direct design skips Automatic task routing, keeps the pending row steady and accepts a slow worker after a failed status read',async()=>{
+      await boot({clear:true,mediaCommands:true});
+      await control({mode:'queue'});
+      const routes=()=>calls.filter(call=>['task.route','task.prepare'].includes(call.action)).length;
+      const before=routes();
+      await page.evaluate(()=>{
+        window.VP3_COGNITIVE_PRESENTATION={followUpReference:(cid,opts)=>opts?.explicitOnly?null:'a'.repeat(64)};
+      });
+      sendGate=createGate();
+      await input.fill('Design a square album cover for Night Shift with a neon skyline');
+      await page.getByRole('button',{name:'Send message',exact:true}).click();await reached(sendGate);
+      assert.equal(routes(),before);
+      assert.equal('working_context_ref' in sends().at(-1),false);
+      const pending=page.locator('#chatThread .typing.image-request-pending');
+      assert.match(await pending.innerText(),/Preparing your image request/);
+      assert.equal(await pending.locator('[data-generation-id]').count(),0);
+      const heights=await pending.evaluate(async el=>{
+        const result=[];
+        for(let i=0;i<12;i++){result.push(el.getBoundingClientRect().height);await new Promise(r=>setTimeout(r,120));}
+        return result;
+      });
+      assert.equal(new Set(heights).size,1);
+      const job=(await control()).jobs.at(-1);
+      const card=page.locator('[data-generation-id="'+job.id+'"].vp3-image-request');
+      const activity=()=>calls.filter(c=>c.generation_id===job.id).map(c=>c.action);
+      delayedJob={id:job.id,gate:createGate(),reads:0};
+      await page.locator('#chatThread').evaluate(el=>el.scrollTo({top:0,behavior:'instant'}));
+      sendGate.release.resolve();sendGate=null;
+      await reached(delayedJob.gate);
+      await card.locator('button.vp3-image-cancel').waitFor();
+      assert.equal(activity()[0],'tick');
+      assert.equal(await page.locator('#chatThread').evaluate(el=>el.scrollTop),0);
+      await card.getByText('Checking image status again…',{exact:true}).waitFor();
+      assert.equal(await card.locator('button.vp3-image-cancel').count(),1);
+      delayedJob.gate.release.resolve();
+      await page.waitForFunction(id=>document.querySelector('.vp3-image-request[data-generation-id="'+id+'"]')?.dataset.state==='completed',job.id);
+      assert.equal(await card.count(),1);
+      assert.equal(activity().filter(a=>a==='tick').length,1);
+      assert.equal(await pending.count(),0);
+      delayedJob=null;
       await control({mode:'ordinary'});
     });
     await check('real Automatic and Chrome interceptors preserve private reference sends and local commands while ordinary routing still works',async()=>{

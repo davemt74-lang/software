@@ -73,7 +73,7 @@ if(vp3_agent_chat_auto_voice_image_v2160($input)||vp3_phone_chat_route_v1($pdo,$
     if (empty($done['phone_tracking_context'])) chat_v121_emit(['type'=>'delta','delta'=>$done['answer']]);
     chat_v121_emit(['type'=>'done','data'=>$done]);exit;
 }
-$newImageTurn=$imageReferenceId>0||vp3_agent_chat_reply_image_plan_v1($query)!==null||vp3_agent_chat_image_needs_scene_v1($query);
+$newImageTurn=$imageReferenceId>0||vp3_agent_chat_image_direct_v1($query);
 $initiativeRequest=null;
 $connectedSitePlan=$initiativeReply===null&&$participantActor===null&&empty($input['ephemeral_protocol'])
     ?vp3_connected_sites_chat_request_v1($pdo,$user,$principal,$query,$conversationId):null;
@@ -429,7 +429,7 @@ if($participantActor!==null){
     chat_v121_emit(['type'=>'start','conversation_id'=>$conversationId,'user_message_id'=>$done['user_message_id'],'assistant_message_id'=>$done['assistant_message_id'],'agent_id'=>$agentScopeId]);
     chat_v121_emit(['type'=>'delta','delta'=>$done['answer']]);chat_v121_emit(['type'=>'done','data'=>$done]);exit;
 }
-if($imageReferenceId>0||array_key_exists('initiative_reply',$input)||$initiativeRequest!==null||$youtubeRequest||$mediaRequest||$casualRequest||$publicResearchRequest||$initiativeStatusRead||$emailRequest||$meetingPrepRequest||$meetingActionRequest){
+if($newImageTurn||array_key_exists('initiative_reply',$input)||$initiativeRequest!==null||$youtubeRequest||$mediaRequest||$casualRequest||$publicResearchRequest||$initiativeStatusRead||$emailRequest||$meetingPrepRequest||$meetingActionRequest){
     // Use the same owner-scoped executor for these voice and typed turns.
     $input['conversation_id']=$conversationId;
     $done=vp3_agent_chat_send_v2160($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,allowConnectedSites:true);

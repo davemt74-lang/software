@@ -100,7 +100,7 @@
 
   const displayStreams=new WeakSet();
   const recording=()=>Boolean(document.querySelector('[data-recording="true"],.is-recording,.chat-media-studio button.recording,[data-agent-state="recording"]'));
-  const state=()=>{const current=window.VP3ConversationControls?.state().state||document.body.dataset.stonefellowAgentState;const pending=(!current||current==='idle')&&$('sendChatButton')?.disabled;return {state:audible||current==='speaking'?'speaking':preparing||pending?'thinking':current||'idle',recording:recording(),voiceEnabled:window.VP3ConversationControls?.isEnabled?.()??$('chatVoiceButton')?.getAttribute('aria-pressed')==='true'};};
+  const state=()=>{const current=window.VP3ConversationControls?.state().state||document.body.dataset.stonefellowAgentState;const pending=(!current||current==='idle')&&($('sendChatButton')?.disabled||$('chatThread')?.querySelector('.message.assistant.typing'));return {state:audible||current==='speaking'?'speaking':preparing||pending?'thinking':current||'idle',recording:recording(),voiceEnabled:window.VP3ConversationControls?.isEnabled?.()??$('chatVoiceButton')?.getAttribute('aria-pressed')==='true'};};
   // Recognition is local. Only a ready, focused owner Chat can export coarse
   // sensor observations to its existing proactive loop.
   function liveSensoryContext(){

@@ -2765,10 +2765,25 @@
     window.VP3PhoneOwnerReply?.mount(element,context.actions,sender);
   }
 
-  function addTyping() {
+  // Presentation only. PHP authorizes the request and returns the queue receipt.
+  function imageRequestHint(message, reference) {
+    const text=message.trim().replace(/^(?:(?:please|go ahead and)[\s,]+|(?:can|could|would|will) you\s+|I (?:want|need) you to\s+|let[’']?s\s+)*/i,'');
+    if (/\b(?:prompt only|not yet|tomorrow|do not|don[’']t|later|brainstorm|discuss)\b/i.test(text)) return '';
+    const direct=/^(?:generate|create|draw|make|render|design|produce)\b[^?!;\n]{0,120}\b(?:images?|pictures?|photos?|photographs?|renders?|illustrations?|posters?|logos?|graphics?|stickers?|thumbnails?|banners?|artworks?|portraits?|wallpapers?|(?:album|single|book|record|podcast|ep)[ -]covers?|(?:cover|album|concept|digital) art|t[ -]?shirt designs?)\b(?!\s+(?:prompts?|ideas?|generation|editors?|tools?|descriptions?)\b)/i.test(text);
+    if (reference && (direct || /^(?:use|using|based on|with|from|edit|modify|transform|restyle|remix|rework|change|turn|make|add|put|place|move|remove|erase|replace|blur|recolor|crop|resize|rotate|flip|mirror)\b/i.test(text))) {
+      const count=reference.assetIds?.length||1;
+      return count===1?'Checking the reference image':'Checking '+count+' reference images';
+    }
+    return direct?'Preparing your image request':'';
+  }
+
+  function addTyping(imageHint='') {
     if (welcome) welcome.hidden = true;
-    const el = messageElement('assistant', 'Searching your data');
+    const el = messageElement('assistant', imageHint || 'Searching your data');
     el.classList.add('typing');
+    const status=el.querySelector('.message-text');
+    status.setAttribute('role','status');
+    if(imageHint)el.classList.add('image-request-pending');
     const listening=thread.querySelector(':scope > .chat-listening-continuation');
     if(listening)thread.insertBefore(el,listening);else thread.appendChild(el);
     thread.scrollTop = thread.scrollHeight;
@@ -6503,7 +6518,9 @@
     recoveryStatus();
     showChatTurnNotice();
 
-    const workingContextRef=sourceRequest?null:window.VP3_COGNITIVE_PRESENTATION?.followUpReference?.(conversationId);
+    const imageHint=sourceRequest||gmailCaptureRequest||initiativeReply?'':imageRequestHint(message,imageReference);
+    const workingContextRef=sourceRequest?null:window.VP3_COGNITIVE_PRESENTATION?.followUpReference?.(conversationId,
+      {explicitOnly:Boolean(imageReference||imageHint)});
     document.dispatchEvent(new CustomEvent('stonefellow:chat-turn',{detail:{state:'pending',conversationId:Number(conversationId||0)}}));
 
     setChatCanvasView(
@@ -6551,7 +6568,7 @@
     input.value = '';
     autoSize();
 
-    const typing = addTyping(); request.typing=typing;
+    const typing = addTyping(imageHint); request.typing=typing;
     let gmailDraft = null;
 
     try {
@@ -6714,6 +6731,7 @@
         if(gmailCaptureDraft?.requestId===gmailCaptureRequest.request_id)clearGmailCaptureDraftV1();
       }
       if(sourceRequest){(existingUser||userMessage)._vp3ChatSources=data.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(existingUser||userMessage,data.chat_sources_v1);}
+      const followReply=thread.scrollHeight-thread.scrollTop-thread.clientHeight<96;
       typing.remove();
 
       const existingReply=storedRow(storedAssistantId,'assistant');
@@ -6729,9 +6747,16 @@
         data.system_app_action_card || null,
         data.knowledge_actions_r9 || null,
         data.canvas_media || null,
-        data.music_chat_v1 || data.music_history_v1 || data.music_preferences_v1 || data.music_session_v1 || data.music_performance_v1 ? null : data.youtube_results || null
+        data.music_chat_v1 || data.music_history_v1 || data.music_preferences_v1 || data.music_session_v1 || data.music_performance_v1 ? null : data.youtube_results || null,
+        followReply
       );
       if(!existingReply)bindStoredMessagePa3(reply,data.assistant_message_id);
+      // Only the fresh send may wake the worker immediately. History and
+      // idempotent replays always read the current state first.
+      if(!existingReply&&data.replayed!==true&&data.canvas_media?.generation_ids?.length===1){
+        const mediaHost=reply.querySelector('.vp3-canvas-media');
+        if(mediaHost)mediaHost._vp3LiveReceipt=data.tool_receipt;
+      }
       turn?.('reply');
       if(gmailCaptureRequest)bindGmailCaptureMessageV1(reply,{gmail_capture_ref_v1:data.gmail_capture_ref_v1});
       if(data.chat_sources_v1){reply._vp3ChatSources=data.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(reply,data.chat_sources_v1);}
@@ -7787,6 +7812,7 @@
     isVoice:() => Boolean(voiceMode),
     hasInitiativeReply:() => Boolean(initiativeReplyTarget),
     hasGmailCaptureDraft:() => Boolean(gmailCaptureDraft),
+    isDirectImageRequest:message=>Boolean(imageRequestHint(message,null)),
     parkFailedProactiveReply:parkCurrentProactiveReplyV1,
     showTurnNotice:showChatTurnNotice,
     phoneReplyCurrent:data => phoneReplyCurrentV1(data),

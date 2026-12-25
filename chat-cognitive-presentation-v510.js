@@ -4651,13 +4651,13 @@
   window.VP3_COGNITIVE_PRESENTATION = {
     refresh:refresh,openBrief,openDetails:openPopup,closeBrief:closePopup,openDiagnostics,mountInitiativeSettings,
     allowsMusicOffer:() => initiativeMayAdvance() && initiativeHealth()?.enabled === true,
-    followUpReference(conversationId) {
+    followUpReference(conversationId,{explicitOnly=false}={}) {
       const key = String(liveState?.attention?.key || '');
       if (pageController.signal.aborted || !liveHost || liveHost.hidden || liveConversation() !== conversationId
         || !/^[a-f0-9]{64}$/.test(key)) return null;
       const messages = thread.querySelectorAll('.message');
       const latestMessage = messages[messages.length - 1];
-      return explicitlySelectedReference === key || liveHost.contains(latestMessage) ? key : null;
+      return explicitlySelectedReference === key || (!explicitOnly && liveHost.contains(latestMessage)) ? key : null;
     }
   };
   function participantChanged() {

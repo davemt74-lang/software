@@ -248,7 +248,8 @@ form.addEventListener('submit',event=>{
  if(/^\s*\/(?:capture|emails|github|images|marketing|product)(?:\s|$)/i.test(chatInput?.value||'')
     ||window.VP3ChatSources?.hasSelection?.()||window.VP3ImageComposer?.hasSelection?.()||chat?.hasGmailCaptureDraft?.())return;
  if(directChatBypass||chat?.hasInitiativeReply?.()||window.VP3ConversationControls?.isSubmittingProactiveReply?.()
-    ||taskMode.value==='chat'||taskMode.value==='chrome'||(taskMode.value==='automatic'&&chatInput.value.trim().length>4000))return;
+    ||taskMode.value==='chat'||taskMode.value==='chrome'
+    ||(taskMode.value==='automatic'&&(chatInput.value.trim().length>4000||chat?.isDirectImageRequest?.(chatInput.value))))return;
  event.preventDefault();event.stopImmediatePropagation();void prepareChatTask();
 },true);
 

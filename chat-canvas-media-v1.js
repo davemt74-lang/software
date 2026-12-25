@@ -206,7 +206,7 @@ function failure(s,card,error){
  if(error.status===401||error.status===419)clearOrbJobs();
  else if(orbJobs.get(id)?.state===s){orbJobs.delete(id);syncOrbJobs(true);}
  if(!active(s))return;
- stop(s);forgetClock(s);clearSpecialist(s);s.generation=null;
+ s.worker=null;stop(s);forgetClock(s);clearSpecialist(s);s.generation=null;
  if(imageView?.s===s)closeImages(false);
  card.dataset.state='unavailable';
  s.caption.textContent='Image Generator';
@@ -230,7 +230,7 @@ function renderJob(s,card,g){
   else if(orbJobs.delete(id))syncOrbJobs(true);
  }
  showSpecialist(s,card,g,expiresAt);
- if(!Object.hasOwn(inProgress,g.status))stop(s);
+ if(!Object.hasOwn(inProgress,g.status)){s.worker=null;stop(s);}
  // Keep focused controls and expanded details in place on unchanged polls.
  const signature=JSON.stringify({...cardData,verified_active:Boolean(expiresAt)});
  if(s.generation&&signature===s.generation.signature)return;
@@ -292,7 +292,7 @@ function renderJob(s,card,g){
   const progress=progressPanel(s,card,g,count,expiresAt);s.details.append(progress);refreshClocks();
   const cancel=make('button','×');cancel.type='button';cancel.className='vp3-image-cancel';cancel.title='Cancel image';cancel.setAttribute('aria-label','Cancel image');cancel.onclick=async()=>{
    if(!active(s)||s.cancelling)return;
-   s.cancelling=true;cancel.disabled=true;stop(s);++s.ticket;
+   s.cancelling=true;s.worker=null;cancel.disabled=true;stop(s);++s.ticket;
    try{const d=await api('cancel',{generation_id:g.id,confirmed:true},s);renderJob(s,card,d.generation);}
    catch(e){failure(s,card,e);}
    finally{s.cancelling=false;if(s.generation&&Object.hasOwn(inProgress,s.generation.status))schedule(s,card,g.id);}
@@ -301,6 +301,29 @@ function renderJob(s,card,g){
  if(g.status==='cancelled'&&g.provider_started)s.details.appendChild(make('p','Cancelled. OpenAI may already have processed the request; no output will be published by this job.'));
 }
 function schedule(s,card,id){stop(s);s.timer=setTimeout(()=>void poll(s,card,id),2500);}
+// A status read may finish before the worker. Give the worker its own
+// lifetime, invalidated by cancellation, lost access or a terminal result.
+function startWorker(s,card,id){
+ if(!active(s)||s.cancelling||started.has(id)||running.has(id))return;
+ started.add(id);running.add(id);
+ const worker=s.worker={};
+ const current=()=>active(s)&&s.worker===worker&&!s.cancelling;
+ void api('tick',{generation_id:id},s).then(({generation})=>{
+  if(!current())return;
+  if(generation?.id!==id||typeof generation.status!=='string')throw new Error('Image status could not be verified.');
+  // A newer read owns progress. Never regress from generating to queued.
+  if(!Object.hasOwn(inProgress,generation.status)){
+   ++s.ticket;
+   renderJob(s,card,generation);
+  }else if(!s.generation||s.generation.status==='queued')renderJob(s,card,generation);
+ }).catch(e=>{
+  if(!current())return;
+  if([401,403,404,419].includes(e.status)){++s.ticket;failure(s,card,e);return;}
+  // A lost response isn't permission to start another paid operation.
+  s.workerUnconfirmed=true;
+  void poll(s,card,id);
+ }).finally(()=>{running.delete(id);if(s.worker===worker)s.worker=null;});
+}
 async function poll(s,card,id,manual=false){
  if(!active(s)||document.hidden||s.cancelling)return;
  stop(s);const ticket=++s.ticket;
@@ -313,15 +336,26 @@ async function poll(s,card,id,manual=false){
    if(generation?.lease_expired===true)throw new Error('The image worker stopped. Refresh its status to check the saved result.');
   }
   renderJob(s,card,generation);
-  if(manual&&generation.status==='queued'&&!generation.provider_started&&!running.has(id))started.delete(id);
-  if(generation.status==='queued'&&!started.has(id)&&!running.has(id)){
-   started.add(id);running.add(id);
-   // Separate request: the ordinary Chat composer remains available.
-   void api('tick',{generation_id:id},s).then(r=>{if(active(s)&&ticket===s.ticket)renderJob(s,card,r.generation);})
-    .catch(e=>{if(ticket===s.ticket)failure(s,card,e);}).finally(()=>running.delete(id));
+  s.readErrors=0;
+  if(generation.status==='queued'){
+   if(manual&&!generation.provider_started&&!running.has(id)){started.delete(id);s.workerUnconfirmed=false;}
+   if(s.workerUnconfirmed&&!generation.provider_started){
+    failure(s,card,new Error('The image is saved but the worker did not confirm startup. Refresh to check this request.'));
+    return;
+   }
+   startWorker(s,card,id);
   }
   if(Object.hasOwn(inProgress,generation.status))schedule(s,card,id);
- }catch(e){if(ticket===s.ticket)failure(s,card,e);}
+ }catch(e){
+  if(!active(s)||ticket!==s.ticket)return;
+  // Keep the last verified card and its cancel button during short outages.
+  if((!e.status||e.status===429||e.status>=500)&&(s.readErrors||0)<2){
+   s.readErrors=(s.readErrors||0)+1;
+   s.status.textContent='Checking image status again…';
+   if(s.generation)s.generation.signature='';
+   schedule(s,card,id);
+  }else failure(s,card,e);
+ }
 }
 function mount(host,ref){
  if(states.has(host)||!ref||!host.isConnected)return;
@@ -341,7 +375,15 @@ function mount(host,ref){
   s.caption=make('figcaption','Image Generator');s.caption.className='vp3-image-caption';
   s.status=make('small','Checking image status…');s.status.className='vp3-image-generation-status';s.status.setAttribute('role','status');
   s.details=make('div');
-  card.append(s.caption,s.details,s.status);host.appendChild(card);void poll(s,card,id);
+  card.append(s.caption,s.details,s.status);host.appendChild(card);
+  const receipt=host._vp3LiveReceipt;
+  delete host._vp3LiveReceipt;
+  if(receipt?.contract==='vp3.tool-receipt.v1'&&receipt.capability==='images.generate'
+    &&receipt.operation==='queue'&&receipt.status==='completed'&&Number.isSafeInteger(receipt.record_id)&&receipt.record_id>0){
+   s.status.textContent='Image request saved. Checking progress…';
+   startWorker(s,card,id);
+  }
+  void poll(s,card,id);
  }
 }
 function scan(){

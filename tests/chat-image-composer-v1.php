@@ -58,6 +58,28 @@ try{
         composer_reject(fn()=>vp3_image_text_plan_v1(['prompt'=>$query,'count'=>vp3_agent_chat_image_count_v1($query)]),
             'invalid explicit quantity cannot become a silently reduced paid batch: '.$query);
     }
+    foreach(['Generate a prompt for an image of a coffee shop','Create a logo prompt for a bakery',
+        'Create an image of a sailing ship, but do not generate it yet','Design a poster for the show tomorrow',
+        'Make this a task','Can you create images in this chat?','Can you make logos?', 'Can you generate images with references?',
+        'Generate an image of a bird and publish it','Design a website with a logo','Create an image generation tool for my app'] as $query){
+        composer_check(!vp3_agent_chat_image_direct_v1($query)&&!vp3_chat_image_reference_generation_requested_v1($query),
+            'no visual purchase for questions or non-image work, with or without a photo: '.$query);
+    }
+    $offer=['role'=>'assistant','user_id'=>null,'message'=>'Here is the picture I would draw: a golden owl. Should I generate it?',
+        'context_json'=>'{}'];
+    composer_check(!vp3_agent_chat_image_direct_v1('Generate that image')
+        &&vp3_agent_chat_reply_image_plan_v1('Generate that image',$offer)['prompt']==='a golden owl.',
+        'a saved offer stays bound to its own turn and does not need a new upload');
+    $staged=vp3_chat_image_reference_plan_v1('Using these two photos, create three landscape posters for Night Shift');
+    composer_check($staged['count']===3&&$staged['size']==='1536x1024','input photo count does not override output count or format');
+    $denial="I can't generate images in this chat from here, so I haven't created the image yet.\n\nTo get the design, use this prompt:";
+    $safe=vp3_agent_chat_verified_image_answer_v1($denial,true);
+    $stream=new Vp3ChatImageAnswerGuardV1(true);
+    composer_check(str_starts_with($safe,'No image job started.')&&!str_contains($safe,'use this prompt')
+        &&trim($stream->push("I can't gene").$stream->push(substr($denial,12),true))===$safe,
+        'text and split voice responses cannot misreport the Chat image capability');
+    $safety="I can't generate an image of that subject.";
+    composer_check(vp3_agent_chat_verified_image_answer_v1($safety,true)===$safety,'a subject-specific refusal stays intact');
     $single=vp3_agent_chat_reply_image_plan_v1('Generate an image of three red cats');
     composer_check($single!==null&&$single['prompt']==='three red cats'&&!isset($single['count']),
         'ordinary single-image plans preserve legacy count omission');

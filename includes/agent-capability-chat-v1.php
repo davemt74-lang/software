@@ -452,6 +452,11 @@ function vp3_capability_chat_v1(PDO $pdo,array $user,array $principal,string $qu
         if(empty($out['ok'])){$interpretFailure='provider_unavailable';break;}
         try{
             $candidate=vp3_capability_plan_v1(trim((string)($out['answer']??'')),$snapshot,$query);
+            // A model-selected image plan cannot override a prompt-only,
+            // deferred or negated instruction, or invent a missing attachment.
+            if($candidate['operation']==='image_generate'&&(!vp3_agent_chat_image_intent_allowed_v1($query)
+                ||(empty($context['image_reference_asset_id'])&&empty($context['image_reference_asset_ids'])
+                    &&vp3_agent_chat_image_uses_reference_v1($query))))return $empty;
             if($marketingCanvas&&$candidate['operation']==='image_generate'){
                 throw new InvalidArgumentException('Existing product photos require marketing Canvas review.');
             }

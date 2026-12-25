@@ -8,10 +8,71 @@ function vp3_agent_chat_reply_image_reference_v1(string $text): bool
     return preg_match('~\A\s*(?:please\s+)?(?:go ahead and\s+)?(?:generate|create|make|draw)\s+(?:it'.$details.'|(?:that|this|the) (?:image|picture|photo(?:graph)?)(?:'.$details.')?)(?:\s*,?\s+please)?[.!]?\s*\z~iu', $text) === 1;
 }
 
+const VP3_IMAGE_POLITE_V1='(?:(?:please|go ahead and)[\s,]+|(?:can|could|would|will) you\s+|I (?:want|need) you to\s+|let[’\x27]?s\s+)*';
+const VP3_IMAGE_VERB_V1='(?:generate|create|draw|make|render|design|produce)';
+const VP3_IMAGE_ART_V1='(?:logos?|graphics?|posters?|stickers?|thumbnails?|banners?|illustrations?|artworks?|portraits?|wallpapers?|(?:album|single|book|record|podcast|EP)[ -]covers?|(?:album|cover|concept|digital|single) art|t[ -]?shirt designs?)';
+
+/** A visual noun does not turn planning or deferred instructions into paid work. */
+function vp3_agent_chat_image_intent_allowed_v1(string $text): bool
+{
+    $edit='(?:generate|create|design|produce|render|draw|make|edit|modify|transform|restyle|remix|rework|change|turn|add|put|place|move|position|reposition|arrange|remove|erase|replace|recolor|blur|brighten|darken|resize|rotate|crop|flip|mirror|center|centre|align)';
+    if(preg_match('~\A\s*(?:can|could|would|will|do) you (?:actually |still |even |also )?(?:generate|create|edit|make|draw|render|design|produce) (?:an? )?(?:images?|photos?|pictures?|'.VP3_IMAGE_ART_V1.')(?: (?:here|in (?:this |the )?chat|from here|at all|with (?:a )?reference(?: (?:photos?|images?))?s?|without (?:a )?reference(?: (?:photos?|images?))?s?|yet|now))*\s*[?!.]*\z~iu',$text))return false;
+    return preg_match('~\b(?:images?|logos?|covers?|posters?|designs?|pictures?|photos?|graphics?|illustrations?)\s+(?:prompts?|descriptions?|ideas?|instructions?|guides?|tutorials?|generators?|tools?|apps?|editors?|templates?|requests?|files?|search|gallery|captions?|metadata|alt text|analysis|code|api|workflow|support|generation|editing)\b~iu',$text)===0
+        &&preg_match('~\A\s*'.VP3_IMAGE_POLITE_V1.VP3_IMAGE_VERB_V1.'\s+(?:(?!(?:of|showing|depicting|featuring|with)\b)[\p{L}\p{N}-]+\s+){0,6}(?:prompts?|instructions?|descriptions?|ideas?|tutorials?|plans?|steps?)\b~iu',$text)===0
+        &&preg_match('~\b(?:prompt only|only (?:a |the )?prompt|without (?:generating|creating|making)|don[’\x27]t actually|no need to (?:generate|create)|before (?:you|we)|if (?:I|we) (?:approve|agree|confirm))\b~iu',$text)===0
+        &&preg_match('~https?://|www\.|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]~iu',$text)===0
+        &&preg_match('~\b(?:(?:do not|don[’\x27]t|never)\s+'.$edit.'\b|(?:only|just)\s+(?:brainstorm|discuss|describe|plan|write|suggest)\b|(?:hypothetically|not yet|not now|maybe later)\b|'.$edit.'\b[^.!?\r\n]{0,160}\b(?:later|tomorrow|next week|when I|after I)\b)~iu',$text)===0
+        &&preg_match('~\bimage\s+(?:generation|editing)\s+(?:support|feature|tool|system|code|api|workflow)\b~iu',$text)===0
+        &&preg_match('~(?:\b(?:and(?:\s+then)?|then)\s+|[.,;]\s*)(?:send|publish|post|upload|approve|share)\b~iu',$text)===0;
+}
+
+function vp3_agent_chat_image_uses_reference_v1(string $text): bool
+{
+    return vp3_agent_chat_image_output_command_v1($text)!==$text
+        ||preg_match('~\b(?:(?:this|that|these|those|both|attached|uploaded|selected|previous|saved|reference|original|above|provided|base)\s+(?:(?:two|three|four|[1-4]|attached|reference|reviewed|uploaded)\s+){0,3}(?:images?|photos?|pictures?|screenshots?|files?)|(?:use|using|from|based on|with|of)\s+(?:(?:the|my|these|this|those|both|all)\s+)*(?:attached|uploaded|references?|attachments?)|(?:this|these|it) as (?:an? )?references?)\b~iu',$text)===1;
+}
+
+/** Extract the output command separately from the number of input photos. */
+function vp3_agent_chat_image_output_command_v1(string $text): string
+{
+    $source='(?:(?:this|that|these|those|the|my|both|all|two|three|four|[1-4]|attached|uploaded|selected|reference|base|provided)\s+){0,5}(?:images?|photos?|pictures?|references?|attachments?|it|this|these|the attached)';
+    $prefix='~\A\s*'.VP3_IMAGE_POLITE_V1.'(?:use|using|based on|with|from)\s+'.$source
+        .'(?:\s+as\s+(?:(?:an?|the)\s+)?(?:references?|inspiration|base))?[\s,.:;-]+(?:(?:and|to)\s+)?(?='.VP3_IMAGE_POLITE_V1.VP3_IMAGE_VERB_V1.'\s)~iu';
+    return preg_replace($prefix,'',$text,1)??$text;
+}
+
+/** Direct requests for finished visual work. Keep its type in the provider prompt. */
+function vp3_agent_chat_image_brief_v1(string $text,bool $attached=false): ?string
+{
+    $command='\A\s*'.VP3_IMAGE_POLITE_V1.VP3_IMAGE_VERB_V1.'\s+(?:me\s+)?';
+    $skip='(?:a|an|the|one|two|three|four|five|six|seven|eight|nine|ten|[0-9]+)';
+    $modifier='(?!(?:of|for|with|about|from|using|to|that|an?|and|or|if|how|prompt|ideas?|plan|list|website|app|code|guide|report|email|task|reminder|calendar|file|text|video|song|draft)\b)[\p{L}\p{N}’\x27-]+';
+    $noun='(?:'.VP3_IMAGE_ART_V1.'|images?|pictures?|photos?|photographs?|renders?)';
+    if(!preg_match('~'.$command.'(?:'.$skip.'\s+)?(?<modifiers>(?:'.$modifier.'\s+){0,7}?)(?<noun>'.$noun.')(?<tail>[^;]*)\z~iu',$text,$parts))return null;
+    $tail=trim($parts['tail']);
+    if($tail===''||preg_match('~\A[.!?]+\z~',$tail)){
+        if(trim($parts['modifiers'])===''&&!$attached)return null;
+        if(preg_match('~\A(?:can|could|would|will) you\b~iu',trim($text))&&trim($parts['modifiers'])==='')return null;
+    }elseif(!preg_match('~\A(?:(?:of|for|with|showing|depicting|featuring|using|from|based on|in|that (?:says|shows|depicts|features|looks like|reads|represents)|where|inspired by|like|titled|called|saying|reading)\s+|[,:.\-]\s*).{3,}\z~isu',$tail))return null;
+    return trim($text);
+}
+
+function vp3_agent_chat_image_missing_reference_v1(string $text): bool
+{
+    return !vp3_agent_chat_reply_image_reference_v1($text)&&vp3_agent_chat_image_uses_reference_v1($text)&&vp3_agent_chat_image_intent_allowed_v1($text)
+        &&vp3_agent_chat_image_brief_v1(vp3_agent_chat_image_output_command_v1($text),true)!==null;
+}
+
+function vp3_agent_chat_image_direct_v1(string $text): bool
+{
+    return vp3_agent_chat_reply_image_plan_v1($text)!==null||vp3_agent_chat_image_needs_scene_v1($text)
+        ||vp3_agent_chat_image_missing_reference_v1($text);
+}
+
 /** A direct request with its scene omitted can explicitly open an image brief. */
 function vp3_agent_chat_image_needs_scene_v1(string $text): bool
 {
-    return preg_match('~\A\s*(?:please[\s,]+)?(?:generate|create|draw|make|render)\s+(?:me\s+)?(?:(?:an?|one|two|three|four|[1-4])\s+)?(?:new\s+)?(?:image|picture|photo(?:graph)?|render|illustration)s?[.!]?\s*\z~iu',$text) === 1;
+    return vp3_agent_chat_image_intent_allowed_v1($text)&&preg_match('~\A\s*'.VP3_IMAGE_POLITE_V1.VP3_IMAGE_VERB_V1.'\s+(?:me\s+)?(?:(?:an?|one|two|three|four|[1-4])\s+)?(?:new\s+)?(?:image|picture|photo(?:graph)?|render|illustration)s?[.!]?\s*\z~iu',$text) === 1;
 }
 
 /** Read only an explicit quantity immediately after the image command. */
@@ -22,13 +83,13 @@ function vp3_agent_chat_image_count_v1(string $text): int
         'sixteen'=>16,'seventeen'=>17,'eighteen'=>18,'nineteen'=>19,'twenty'=>20,'thirty'=>30,
         'forty'=>40,'fifty'=>50,'sixty'=>60,'seventy'=>70,'eighty'=>80,'ninety'=>90,'hundred'=>100,
         'thousand'=>1000,'million'=>1000000,'dozen'=>12];
-    $command='\A\s*(?:please[\s,]+|(?:can|could|would|will) you\s+)*(?:generate|create|draw|make|render|design|produce)\s+(?:me\s+)?';
+    $command='\A\s*'.VP3_IMAGE_POLITE_V1.VP3_IMAGE_VERB_V1.'\s+(?:me\s+)?';
     $quantity='(?<count>[+-]?[0-9]+(?:\.[0-9]+)?|'.implode('|',array_keys($numbers)).')';
     // A quantity can describe the output noun ("three album cover images"), but
     // never a scene introduced by "of", "with", etc. ("an image of three cats").
     $boundary='(?:of|for|with|showing|depicting|in|on|at|from|to|using|based|and|or|but|if|when|before|after|a|an|the|my|this|that|these|those)';
     $descriptors='(?<descriptors>(?:(?!'.$boundary.'\b)[\p{L}][\p{L}\p{N}\x{2019}\x27-]*\s+){0,8})';
-    $noun='(?:images?|pictures?|photos?|photographs?|renders?|illustrations?|versions?|variations?)\b';
+    $noun='(?:images?|pictures?|photos?|photographs?|renders?|illustrations?|versions?|variations?|'.VP3_IMAGE_ART_V1.')\b';
     if(!preg_match('~'.$command.'(?:a\s+(?:set|batch|series|collection)\s+of\s+)?'.$quantity.'\s+'.$descriptors.$noun.'~iu',$text,$match))return 1;
     $value=strtolower($match['count']);
     if(str_contains($value,'.'))return 0; // Invalid explicit quantities fail normal plan validation.
@@ -39,7 +100,10 @@ function vp3_agent_chat_image_count_v1(string $text): int
 /** Accept the owner's literal new-image brief or an exact adjacent image proposal. */
 function vp3_agent_chat_reply_image_plan_v1(string $text, ?array $previousAssistant = null): ?array
 {
-    $command = '~\A\s*(?:please[\s,]+|(?:can|could|would) you\s+)*(?:generate|create|draw|make|render)\s+(?:me\s+)?';
+    if(!vp3_agent_chat_image_intent_allowed_v1($text))return null;
+    if(vp3_agent_chat_image_uses_reference_v1($text)
+        &&($previousAssistant===null||!vp3_agent_chat_reply_image_reference_v1($text)))return null;
+    $command = '~\A\s*'.VP3_IMAGE_POLITE_V1.VP3_IMAGE_VERB_V1.'\s+(?:me\s+)?';
     $formatPattern = '(?:(?<format>square|landscape|portrait)\s+)?';
     $image = '(?:image|picture|photo(?:graph)?|render|illustration)s?';
     $quantity='(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|[1-9][0-9]?)';
@@ -50,9 +114,12 @@ function vp3_agent_chat_reply_image_plan_v1(string $text, ?array $previousAssist
         $prompt = $match['prompt'];
         $format = strtolower($match['format']);
     } elseif (preg_match($subjectFirst, $text, $match) === 1) {
-        if (preg_match('~\b(?:to|that|which|will|can|could|should|from|using|based on)\b~iu', $match['subject']) === 1) return null;
+        if (preg_match('~\b(?:to|that|which|will|can|could|should|from|using|based on|tasks?|reminders?|email|calendar|website|prompts?|plans?|suggestions?)\b~iu', $match['subject']) === 1) return null;
         $prompt = $match['subject'].($match['details'] ?? '');
         $format = strtolower($match['format']);
+    } elseif (($brief=vp3_agent_chat_image_brief_v1($text))!==null) {
+        $prompt=$brief;
+        if(preg_match($command.'(?:'.$quantity.'\s+)?(landscape|portrait|square)\s+~iu',$text,$m))$format=strtolower($m[1]);
     } elseif (vp3_agent_chat_reply_image_reference_v1($text) && $previousAssistant !== null) {
         $prompt = vp3_agent_chat_reply_image_offer_v1($previousAssistant);
     } else {
@@ -62,16 +129,21 @@ function vp3_agent_chat_reply_image_plan_v1(string $text, ?array $previousAssist
     $prompt = trim($prompt);
     if (!vp3_agent_chat_reply_image_prompt_valid_v1($prompt)) return null;
 
-    $size = match ($format) {
-        'landscape' => '1536x1024',
-        'portrait' => '1024x1536',
-        default => '1024x1024',
-    };
+    $size=vp3_agent_chat_image_size_v1($format);
     $transparent = preg_match('~\btransparent background\b~iu', $prompt) === 1
         && preg_match('~\b(?:without|no|not)\s+(?:an?\s+)?transparent background\b~iu', $prompt) === 0;
     require_once __DIR__.'/agent-image-generation-v1.php';
     $count=vp3_agent_chat_image_count_v1($text);
     return vp3_image_text_plan_v1(['prompt'=>$prompt, 'size'=>$size, 'background'=>$transparent?'transparent':'opaque',...($count!==1?['count'=>$count]:[])]);
+}
+
+function vp3_agent_chat_image_size_v1(string $format): string
+{
+    return match (strtolower($format)) {
+        'landscape'=>'1536x1024',
+        'portrait'=>'1024x1536',
+        default=>'1024x1024',
+    };
 }
 
 function vp3_agent_chat_reply_image_prompt_valid_v1(string $prompt): bool
@@ -129,7 +201,7 @@ function vp3_agent_chat_image_detail_v1(string $text, string $brief = ''): ?stri
 function vp3_agent_chat_image_answer_scope_v1(string $text): bool
 {
     return preg_match('~\b(?:generate|create|draw|make|render|illustrate|design)\b~iu',$text) === 1
-        && preg_match('~\b(?:image|picture|photo(?:graph)?|render|illustration)\b~iu',$text) === 1;
+        && preg_match('~\b(?:images?|pictures?|photo(?:graph)?s?|renders?|'.VP3_IMAGE_ART_V1.')\b~iu',$text) === 1;
 }
 
 function vp3_agent_chat_image_prose_claim_v1(string $text,bool $imageContext): bool
@@ -168,6 +240,12 @@ final class Vp3ChatImageAnswerGuardV1
                 $this->pending='';
             }else break;
             $this->imageContext=$this->imageContext||vp3_agent_chat_image_answer_scope_v1($sentence);
+            // Only a tool receipt can speak for this Chat's image capability.
+            if($this->imageContext&&preg_match('~\A\s*(?:sorry[,\s]+)?I (?:can[’\x27]t|cannot|am unable to) (?:directly )?(?:generate|create|make|render) images? (?:in this chat|from here|here in (?:this )?chat)(?: from here)?(?:[,.!]|$)~iu',$sentence)){
+                $this->unverified=true;
+                $this->pending='';
+                return $out.' No image job started. Try “Generate an image of …” followed by the scene, or attach a photo and describe the edit.';
+            }
             if(vp3_agent_chat_image_prose_claim_v1($sentence,$this->imageContext)){
                 $this->unverified=true;
                 $this->pending='';
