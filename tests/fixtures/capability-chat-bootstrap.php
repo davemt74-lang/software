@@ -305,6 +305,11 @@ function image_capability_png_v1(bool $changed=false): string{
 }
 function image_capability_fixture_v1(PDO $pdo): void{
     workflow_agent_fixture_v1($pdo);
+    // Prompt-only turns can enter normal Chat with Personal Knowledge present.
+    // Supply the same owner profile columns as the working-context fixture.
+    foreach(['display_name','email','role','avatar_path'] as $column){
+        if(!column_exists('users',$column))$pdo->exec('ALTER TABLE users ADD COLUMN '.$column.' TEXT');
+    }
     foreach(['capability_key TEXT','action_key TEXT','action_type TEXT','label TEXT','summary TEXT','attempt_count INTEGER DEFAULT 0','result_summary TEXT','result_json TEXT','error_class TEXT','started_at TEXT','completed_at TEXT','updated_at TEXT'] as $c){$name=explode(' ',$c)[0];if(!column_exists('agent_workflow_actions',$name))$pdo->exec('ALTER TABLE agent_workflow_actions ADD COLUMN '.$c);}
     foreach(['run_id INTEGER','owner_user_id INTEGER','action_id INTEGER','depends_on_action_id INTEGER'] as $c){$name=explode(' ',$c)[0];if(!column_exists('agent_workflow_action_dependencies',$name))$pdo->exec('ALTER TABLE agent_workflow_action_dependencies ADD COLUMN '.$c);}
     foreach(['receipt_key TEXT','result_json TEXT'] as $c){$name=explode(' ',$c)[0];if(!column_exists('agent_workflow_receipts',$name))$pdo->exec('ALTER TABLE agent_workflow_receipts ADD COLUMN '.$c);}
