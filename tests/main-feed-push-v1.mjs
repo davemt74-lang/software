@@ -104,3 +104,21 @@ assert.equal(attempts.at(-1).action,'test_opened');
 assert.equal(views.length,4);
 assert.ok(![...records.keys()].some(key=>String(key).includes(testToken)));
 console.log('PASS Main Feed cold start, receipt-only retry, redaction, native taps, revocation and display rejection');
+
+// A burst of pushes must never use its neighbors as a reason to retry a
+// confirmation still in flight. A real reconnect can retry immediately.
+records.clear();attempts.length=views.length=0;offline=true;restart();
+const burst=Array.from({length:8},(_,i)=>({event:(100+i).toString(16).padStart(32,'0'),message:300+i}));
+await Promise.all(burst.map(deliver));
+assert.equal(views.length,8);
+assert.equal(attempts.length,8,'one initial receipt per event during a burst');
+await Promise.all(burst.map(deliver));
+assert.equal(views.length,8);
+offline=false;
+const wake=()=>emit('message',{data:{action:'flush_receipts',installation:payload.installation}});
+await Promise.all([wake(),wake()]);
+assert.equal(attempts.length,16);
+assert.equal(new Set(attempts.slice(8).map(r=>r.event)).size,8);
+restart();await Promise.all(burst.map(deliver));await wake();
+assert.equal(attempts.length,16);assert.equal(views.length,8);
+console.log('PASS eight receipts, one reconnect, no repeat on redelivery or restart');

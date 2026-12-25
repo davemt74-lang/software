@@ -164,13 +164,15 @@ async function phonePushOutcome(payload,result,kind='displayed'){
   if(done&&proof)await phoneForgetOutcome(proof);
 }
 let phoneReceiptFlush=null;
-function phoneFlushReceipts(){
+function phoneFlushReceipts(onPush=false){
   if(phoneReceiptFlush)return phoneReceiptFlush;
   phoneReceiptFlush=(async()=>{
     const muted=await caches.has(muteKey);
     const rows=await phoneReceiptStore((store,rows)=>{
       if(muted){store.clear();return [];}
-      return rows.filter(row=>!showing.has(row.event_ref)).slice(0,8);
+      // Immediate transport already retried these. Fresh pushes should not
+      // each replay them. App open and reconnect can retry immediately.
+      return rows.filter(row=>!showing.has(row.event_ref)&&(!onPush||Date.now()/1000-row.observed_epoch>=15)).slice(0,8);
     });
     for(const row of rows||[]){
       if(await caches.has(muteKey))break;
@@ -274,7 +276,7 @@ self.addEventListener('push',event=>{
   if(!payload)return;
   const ref=payload.event_ref;
   if(!showing.has(ref))showing.set(ref,phonePushShow(payload).finally(()=>showing.delete(ref)));
-  event.waitUntil(Promise.all([showing.get(ref),phoneFlushReceipts()]));
+  event.waitUntil(Promise.all([showing.get(ref),phoneFlushReceipts(true)]));
 });
 self.addEventListener('notificationclick',event=>{
   event.notification.close();const data=event.notification.data;

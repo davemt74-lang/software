@@ -47,7 +47,8 @@ function vp3_task_snapshot_schedule_v3(?array $r,DateTimeImmutable $now): ?array
     $zone=reminder_zone_v1($r['timezone']);$local=$now->setTimezone(new DateTimeZone($zone));
     $when=new DateTimeImmutable($r['next_at']??$r['start_local'],new DateTimeZone($zone));
     $days=max(0,(int)$local->setTime(0,0)->diff($when->setTimezone(new DateTimeZone($zone))->setTime(0,0))->format('%r%a'));
-    return ['enabled'=>$r['status']==='active','days'=>$days,'time'=>substr($r['start_local'],11,8),'timezone'=>$zone,'recurrence'=>$r['recurrence'],'delivery'=>$r['delivery']];
+    return ['enabled'=>$r['status']==='active','days'=>$days,'time'=>substr($r['start_local'],11,8),'timezone'=>$zone,'recurrence'=>$r['recurrence'],'delivery'=>$r['delivery']]
+        +(($monthDays=vp3_calendar_month_days_v1($r))?['month_days'=>$monthDays]:[]);
 }
 function vp3_task_snapshot_v3(PDO $pdo,array $u,array $p,int $listId,string $timezone,DateTimeImmutable $now): array
 {
@@ -87,6 +88,8 @@ function vp3_task_cycle_schedule_v3(array $s,DateTimeImmutable $now,bool $routin
     $tz=new DateTimeZone($s['timezone']);$date=$now->setTimezone($tz)->modify('+'.$s['days'].' days')->format('Y-m-d');
     $local=new DateTimeImmutable($date.'T'.$s['time'],$tz);
     if($local<=$now)$local=(new DateTimeImmutable($now->setTimezone($tz)->format('Y-m-d').'T'.$s['time'],$tz))->modify('+1 day');
+    if(!$routine&&!empty($s['month_days'])&&!in_array((int)$local->format('j'),$s['month_days'],true))
+        $local=vp3_calendar_next_month_date_v1($s['month_days'],$local,$local);
     if(!$routine&&$s['recurrence']==='weekdays'&&(int)$local->format('N')>5)$local=$local->modify('+'.(8-(int)$local->format('N')).' days');
     return vp3_task_controls_schedule_v1(['start_local'=>$local->format('Y-m-d\TH:i:s'),'timezone'=>$s['timezone'],'recurrence'=>$routine?'none':$s['recurrence'],'delivery'=>$s['delivery']],'Task reminder',$now);
 }

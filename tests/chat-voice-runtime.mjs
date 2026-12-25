@@ -46,7 +46,7 @@ elements.chatForm.requestSubmit=()=>{void window.fetch('/api/chat.php',{method:'
 
 vm.runInNewContext(source,sandbox,{filename:'chat-voice.js'});
 
-assert(chat.includes("$controlBuild = 'chat-voice-canonical-20260903'"),'Chat preserves the v142 direct-control architecture marker');
+assert(chat.includes("hash_file('sha256', __DIR__ . '/chat-voice.js')")&&chat.includes('$voiceCacheBuild'),'the direct voice owner is versioned by its actual contents');
 assert(chat.includes('chat-voice.js?v='),'Chat loads the single direct voice owner');
 assert(!chat.includes('chat-voice-v140.js?v='),'Chat no longer loads the v140 voice owner');
 assert(!chat.includes('chat-barge-v141.js?v='),'Chat no longer loads the v141 Web Audio barge helper');
@@ -56,12 +56,12 @@ assert(source.includes('new SpeechRecognitionCtor()')&&source.includes('BARGE_SR
 assert(source.includes("interruptResponse('button')"),'same AI button keeps the guaranteed manual interrupt path');
 assert(source.includes('TURN_END_PAUSE_MS=1800'),'v148 keeps a natural pause window before submitting normal speech');
 assert(source.includes('START_WATCHDOG_MS=2200')&&source.includes('recognitionStartTimeouts'),'canonical voice recovers if native recognition never reaches onstart');
-assert(source.includes('DUPLICATE_WINDOW_MS=2600')&&source.includes('isDuplicateTranscript'),'canonical voice rejects duplicate finals in the short recognition window');
+assert(source.includes('deliveredFinals.has(i)')&&source.includes('deliveredFinals.add(i)'),'duplicate detection is scoped to the recognition result index');
 assert(source.includes('function acceptTranscript')&&source.includes('lowConfidenceRejected'),'canonical voice integrates v122 confidence acceptance safeguards');
 assert(source.includes('function transcriptWords')&&source.includes('\\p{L}')&&source.includes('\\p{N}'),'canonical transcript safeguards preserve Unicode speech instead of rejecting non-English input');
-assert(source.includes("lowConfidenceRejected+=1;updateComposer(pendingFinalTranscript)")&&source.includes("duplicatesRejected+=1;updateComposer(pendingFinalTranscript)"),'rejected continuation audio preserves any already accepted pending phrase in the composer');
+assert(source.includes('function clearInterimComposer')&&source.includes('writeComposer(current.draft)'),'the recognizer can restore the original draft after a rejected interim');
 assert(source.includes('AgentContext?.conversationId?.()'),'canonical Chat restores the shared conversation identity when returning from an editor');
-assert(!/STONEFELLOW_CHAT_VOICE_V\d+|STONEFELLOW_CHAT_CONTINUITY_V\d+/.test(source),'canonical voice exports no versioned Agent Chat ownership aliases');
+assert(!/window\.STONEFELLOW_CHAT_(?:VOICE|CONTINUITY)_V\d+\s*=(?!=)/.test(source),'canonical voice exports no versioned Agent Chat ownership aliases');
 assert(bootstrap.includes("agent-brain-context-v142.php")&&!bootstrap.includes("agent-brain-context-v123.php"),'bootstrap loads the deployment-safe Agent Brain pathname');
 assert(brain.includes('crc32((string)$feature)')&&!brain.includes('crc32($feature)'),'Agent Brain hashing remains string-safe');
 assert(window.STONEFELLOW_CHAT_VOICE?.directOwner===true,'direct Agent Chat voice ownership remains');
@@ -75,15 +75,22 @@ assert(window.STONEFELLOW_CHAT_VOICE.starts===1,'normal recognizer onstart is ob
 assert(document.body.dataset.stonefellowAgentState==='listening','blue LISTEN follows real native onstart');
 const normal=recognizers[0];
 normal.onresult({resultIndex:0,results:[{0:{transcript:'all right are you listening'},isFinal:true}]});
+normal.onresult({resultIndex:0,results:[{0:{transcript:'all right are you listening'},isFinal:true}]});
+assert(elements.chatInput.value==='all right are you listening'&&window.STONEFELLOW_CHAT_VOICE.duplicatesRejected===1,
+  'replaying the same final preserves the single accepted phrase');
 await sleep(120);
 assert(nativeFetchCalls.length===0,'final speech does not submit during the natural pause window');
 assert(document.body.dataset.stonefellowAgentState==='listening','agent remains in LISTEN during the pause window');
+normal.onresult({resultIndex:1,results:[{}, {0:{transcript:'noise',confidence:.01},isFinal:true}]});
+assert(elements.chatInput.value==='all right are you listening'&&window.STONEFELLOW_CHAT_VOICE.lowConfidenceRejected===1,
+  'a rejected continuation leaves the previously accepted phrase intact');
 await sleep(1780);
 assert(nativeFetchCalls.length===1,'first spoken turn makes one Chat request after the pause window');
 assert(nativeFetchCalls[0].url==='/api/chat.php'&&nativeFetchCalls[0].payload.input_mode==='voice','spoken turn uses the normal Chat API as voice');
 assert(spoken[0]?.startsWith('I can hear you'),'successful Chat answer starts ElevenLabs output');
 assert(document.body.dataset.stonefellowAgentState==='speaking','response enters speaking state');
-assert(recognizers.length>=3,'pause continuation plus speaking response create native recognizers without losing barge-in');
+assert(recognizers.at(-1)!==normal&&nativeFetchCalls[0].payload.message==='all right are you listening',
+  'one exact accepted turn reaches Chat and the speaking response gets its own barge recognizer');
 assert(window.STONEFELLOW_CHAT_VOICE.bargeStarts===1,'barge recognizer reaches onstart');
 
 const barge=recognizers.at(-1);

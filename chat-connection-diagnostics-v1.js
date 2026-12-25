@@ -90,7 +90,8 @@
       changed();
     };
   }
-  const clear=()=>{pending.clear();recent.length=issues.length=0;total=peak=succeeded=failed=cancelled=evicted=0;findingRequest=null;workFailure=null;reports.clear();requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;firstChatReady=null;};
+  let lastTurn=null;
+  const clear=()=>{lastTurn=null;pending.clear();recent.length=issues.length=0;total=peak=succeeded=failed=cancelled=evicted=0;findingRequest=null;workFailure=null;reports.clear();requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;firstChatReady=null;};
   const current=()=>!disposed&&Number(window.STONEFELLOW_CHAT?.userId)===owner
     &&Number(window.STONEFELLOW_CHAT?.agentId||0)===agent&&String(window.STONEFELLOW_CHAT?.workingAttentionBinding||'')===binding
     &&!participant&&!window.VP3ParticipantContinuity?.selectedContext?.();
@@ -311,6 +312,30 @@
     }
     return lines;
   }
+  // Relative times only. No prompts, replies, source labels or IDs.
+  function startTurn(at,voice){
+    if(!current()||!Number.isFinite(at))return;
+    const entry=lastTurn={mode:voice?'Voice':'Text',state:'preparing',start:at};
+    const elapsed=()=>Math.max(0,Math.round(performance.now()-at));
+    return stage=>{
+      if(lastTurn!==entry||!current()||entry.total!==undefined)return;
+      if(!['request','response','decoded','reply','failed','cancelled'].includes(stage))return;
+      entry.state=stage;
+      if(['request','response','decoded'].includes(stage)){entry[stage]=elapsed();return;}
+      entry.total=elapsed();
+      if(stage==='reply'&&!document.hidden&&typeof requestAnimationFrame==='function'){
+        requestAnimationFrame(()=>{
+          if(lastTurn===entry&&current()&&!document.hidden){entry.frame=elapsed();changed();}
+        });
+      }
+    };
+  }
+  function turnTiming(){
+    if(!lastTurn)return null;
+    const {start,...timing}=lastTurn;
+    if(timing.total===undefined)timing.wait=Math.max(0,Math.round(performance.now()-start));
+    return timing;
+  }
   function snapshot({includeFeatures=false}={}){
     if(!current()){clear();return null;}
     const log=includeFeatures?processLog():null;
@@ -318,7 +343,7 @@
     const restoring=runtime?.isRestoring?.()===true,ready=runtime?.isReady?.()===true&&!restoring;
     const shell=window.VP3AgentPhoneShellV1;
     const phone=shell?.ownerId===owner?shell.activityStatus?.()||null:null;
-    return {build:'chat-connection-diagnostics-v1',state:!runtime?'runtime_missing':restoring?'loading':ready?'ready':'unavailable',
+    return {build:'chat-connection-diagnostics-v1',turn:turnTiming(),state:!runtime?'runtime_missing':restoring?'loading':ready?'ready':'unavailable',
       ...(includeFeatures?{processLines:processLines(log),navigation:navigationTiming(),features:featureObservations(),reports:[...reports.values()].filter(row=>row.cid===Number(runtime?.conversationId?.()||0)).map(row=>({...row}))}:{}),online:navigator.onLine!==false,ready,restoring,conversationId:ready?Number(runtime.conversationId?.()||0):0,
       workFailure:workFailure?{...workFailure}:null,startup:window.VP3ChatStartupRequestsV1?.snapshot?.()||null,
       findingRequest:findingRequest?copyRequest(findingRequest):null,
@@ -326,7 +351,7 @@
       requests:requests.slice(-25).map(copyRequest),assets:assets.map(row=>({...row}))};
   }
   window.addEventListener('stonefellow:chat-context-changing',()=>{
-    reports.clear();findingRequest=null;workFailure=null;
+    lastTurn=null;reports.clear();findingRequest=null;workFailure=null;
     if(history&&history.state!=='loading'){pending.clear();recent.length=issues.length=requests.length=0;total=peak=succeeded=failed=cancelled=evicted=0;}
     if(history?.state==='loading'){history={...history,state:'cancelled',reason:'aborted',at:new Date().toISOString()};changed();}
   });
@@ -338,5 +363,5 @@
   window.addEventListener('vp3:participant-selection-changed',()=>{clear();changed();});
   window.addEventListener('vp3:participant-task-context',event=>{participant=Math.max(0,Number(event.detail?.participant_id)||0);clear();changed();});
   for(const event of ['stonefellow:session-expired','stonefellow:logout','pagehide'])window.addEventListener(event,()=>{disposed=true;clear();changed();});
-  window.VP3ChatConnectionDiagnosticsV1=Object.freeze({snapshot,beginReport,historyLoad,historyProgress:()=>current()&&history?{...history}:null});
+  window.VP3ChatConnectionDiagnosticsV1=Object.freeze({snapshot,startTurn,beginReport,historyLoad,historyProgress:()=>current()&&history?{...history}:null});
 })();

@@ -61,7 +61,7 @@ try{
                 if(!is_bool($input['enabled']??null))throw new InvalidArgumentException();
                 vp3_image_auto_save($pdo,$user,$agent,$chat,$input['enabled']);
             }
-            $state=['enabled'=>!empty(vp3_image_auto_preference($user,$agent,$chat)['enabled'])];
+            $state=vp3_image_auto_state_v1($pdo,$user,$agent,$chat);
         }
     }elseif($action==='history'){
         $before=$input['before']??null;

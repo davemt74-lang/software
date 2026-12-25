@@ -156,6 +156,10 @@ function vp3_task_controls_record_v1(PDO $pdo,array $u,array $p,string $kind,int
     if($kind!=='reminder'){
         $q=$pdo->prepare('SELECT r.*,l.pause_reason FROM agent_task_reminder_links_v1 l JOIN agent_reminders_v1 r ON l.reminder_id=r.id AND l.owner_user_id=r.owner_user_id WHERE l.owner_user_id=? AND l.agent_scope_id=? AND l.kind=? AND l.record_id=?');$q->execute([$owner,$agent,$kind,$id]);$link=$q->fetch(PDO::FETCH_ASSOC)?:null;$r['reminder']=$link;
     }
+    if($r['reminder']&&($days=vp3_calendar_month_days_v1($r['reminder']))){
+        $r['reminder']['month_days']=$days;
+        $r['reminder']['repeat_label']=vp3_calendar_repeat_label_v1($r['reminder']);
+    }
     $r['followup_rule']=$r['reminder']?vp3_task_daily_rule_v2($pdo,$owner,(int)$r['reminder']['id']):null;
     $r['revision']=hash('sha256',json_encode([$row,$state,$r['lists']??[],$link,$r['followup_rule']],JSON_THROW_ON_ERROR));
     return $r;
@@ -204,7 +208,7 @@ function vp3_task_controls_schedule_v1(array $input,string $title,DateTimeImmuta
         $days=$input['days'];if(!is_int($days)||$days<1||$days>30)throw new InvalidArgumentException('Choose 1–30 days.');
         $start=$now->setTimezone(new DateTimeZone($zone))->modify('+'.$days.' days')->format('Y-m-d\TH:i:s');
     }else $start=$input['start_local']??'';
-    return reminder_schedule_v1(['title'=>$title,'timezone'=>$zone,'start_local'=>$start,'recurrence'=>$input['recurrence']??'none','delivery'=>$input['delivery']??'both'],$now);
+    return reminder_schedule_v1(['title'=>$title,'timezone'=>$zone,'start_local'=>$start,'recurrence'=>$input['recurrence']??'none','delivery'=>$input['delivery']??'both']+array_intersect_key($input,['month_days'=>true]),$now);
 }
 function vp3_task_controls_link_schedule_v1(PDO $pdo,array $u,array $p,array $record,array $schedule,int $cid,string $key,DateTimeImmutable $now): array
 {

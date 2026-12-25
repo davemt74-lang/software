@@ -106,4 +106,57 @@ ck($finished['record']['status']==='completed'&&$finished['record']['reminder'][
     &&$pdo->query("SELECT COUNT(*) FROM agent_reminder_occurrences_v1 WHERE reminder_id=$rid AND status='pending'")->fetchColumn()==0
     &&$pdo->query("SELECT COUNT(*) FROM agent_reminder_followup_state_v2 WHERE reminder_id=$rid")->fetchColumn()==0,
     'Task completion writes the canonical task and closes the linked reminder scope');
+// Repeat on the actual local calendar days, including the long gap over New Year.
+$schedule=['title'=>'$200 payment due on the 1st and 15th','timezone'=>'America/Phoenix',
+    'start_local'=>'2027-01-01T23:59:00','recurrence'=>'monthly','month_days'=>[15,1,15],'delivery'=>'both'];
+$now=new DateTimeImmutable('2026-12-31T16:00:00Z');
+rejects(fn()=>reminder_schedule_v1(array_replace($schedule,['start_local'=>'2027-01-02T23:59:00']),$now),
+    'the first installment must land on the 1st or 15th');
+$validated=reminder_schedule_v1($schedule,$now);
+ck(reminder_next_v1($validated,new DateTimeImmutable('2027-01-16T06:59:00Z'))==='2027-02-02T06:59:00Z'
+    &&reminder_next_v1($validated,new DateTimeImmutable('2028-02-16T06:59:00Z'))==='2028-03-02T06:59:00Z',
+    'the 1st and 15th follow the Phoenix calendar across long months and leap years');
+$custom=array_replace($schedule,['title'=>'Check orders','start_local'=>'2027-01-04T09:15:00','month_days'=>[28,4,19]]);
+$rule=reminder_schedule_v1($custom,$now);
+ck(vp3_calendar_public_rule_v1($rule)['month_days']===[4,19,28]&&strlen($rule['recurrence'])<=16
+    &&reminder_next_v1($rule,new DateTimeImmutable('2027-01-04T16:15:00Z'))==='2027-01-19T16:15:00Z',
+    'arbitrary monthly dates are sorted, stored and scheduled by the same calendar rule');
+foreach([[],[0],[4,32],[4,'12'],[4,3.5],null] as $bad)
+    rejects(fn()=>reminder_schedule_v1(array_replace($custom,['month_days'=>$bad]),$now),'invalid dates cannot create a monthly series');
+$monthEnd=reminder_schedule_v1(['title'=>'Review','timezone'=>'America/Phoenix','start_local'=>'2027-01-31T12:30','recurrence'=>'monthly'],$now);
+ck(reminder_next_v1($monthEnd,new DateTimeImmutable('2027-01-31T19:30:00Z'))==='2027-03-31T19:30:00Z',
+    'the 31st skips February without slipping into early March');
+$dst=reminder_schedule_v1(['title'=>'Inspect','timezone'=>'America/New_York','start_local'=>'2027-02-14T02:30','recurrence'=>'monthly'],$now);
+ck(reminder_next_v1($dst,new DateTimeImmutable($dst['next_at']))==='2027-04-14T06:30:00Z',
+    'a nonexistent local time is skipped and the original local hour resumes');
+$pdo->prepare("INSERT INTO agent_reminders_v1(id,owner_user_id,title,timezone,start_local,recurrence,delivery,next_at,conversation_id,created_at,updated_at)
+    VALUES(901,1,?,?,?,?,?,?,10,'','')")->execute(array_values($validated));
+require_once dirname(__DIR__).'/includes/user-calendar-reminders-v1.php';
+$agenda=static fn(array $user,int $agent)=>vp3_calendar_reminder_entries_v1(db(),$user,'2027-01-01 00:00:00','2027-02-01 00:00:00',$agent);
+ck(array_column($agenda($u,7),'start_at_utc')===['2027-01-02 06:59:00','2027-01-16 06:59:00']
+    &&!$agenda($u,8)&&!$agenda(['id'=>2,'is_active'=>1],7),'Calendar shows both dates only to the correct owner and Agent');
+$now=new DateTimeImmutable($validated['next_at']);
+reminder_tick_v1($pdo,null,$now);
+$installment=$pdo->query("SELECT * FROM agent_reminder_occurrences_v1 WHERE reminder_id=901")->fetch(PDO::FETCH_ASSOC);
+$mid=(int)$installment['message_id'];
+$card=runControl(['action'=>'post_read','message_id'=>$mid]);
+$done=['action'=>'post_execute','choice'=>'done_today','message_id'=>$mid,
+    'revision'=>$card['record']['revision'],'request_id'=>'done-first-installment'];
+$receipt=runControl($done);
+ck(array_column($agenda($u,7),'start_at_utc')===['2027-01-16 06:59:00'],
+    'the calendar hides the completed date and keeps the next one');
+foreach(['2027-01-02T06:59:00Z','2027-01-03T06:59:00Z','2027-01-16T06:58:59Z'] as $instant){
+    $now=new DateTimeImmutable($instant);
+    reminder_tick_v1($pdo,1,$now);reminder_tick_v1($pdo,null,$now);
+}
+$countInstallments=static fn()=>(int)db()->query("SELECT COUNT(*) FROM agent_reminder_delivery_events_v2 WHERE reminder_id=901")->fetchColumn();
+ck($countInstallments()===1&&runControl($done)===$receipt&&occurrence_v8((int)$installment['id'])['status']==='done',
+    'Done today survives repeated open and closed sweeps without another payment post before the 15th');
+$now=new DateTimeImmutable('2027-01-16T06:59:00Z');
+reminder_tick_v1($pdo,1,$now);reminder_tick_v1($pdo,null,$now);
+ck($countInstallments()===2&&$pdo->query('SELECT next_at FROM agent_reminders_v1 WHERE id=901')->fetchColumn()==='2027-02-02T06:59:00Z',
+    'the next installment is delivered once at 11:59 PM Phoenix on the 15th');
+$trace=vp3_specialist_reminder_debug_v1($pdo,$u,7,10);
+ck(in_array('Monthly on 1st, 15th',array_column($trace['items'],'repeat_label'),true)
+    &&!str_contains(json_encode($trace),'$200'),'the trace identifies the saved repeat rule without sharing the payment text');
 echo "SPECIALIST_OCCURRENCES_V8=PASS ($checks checks)\n";

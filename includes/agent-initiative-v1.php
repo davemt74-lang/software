@@ -2005,10 +2005,6 @@ function vp3_initiative_suggestion_delivery_ready_v1(PDO $pdo,array $user,array 
 {
     require_once __DIR__.'/agent-owner-decisions-v6.php';
     if(vp3_owner_work_hold_v6($pdo,$user,$goal,$run,time()))return false;
-    if(($goal['tool']??'')==='image.prepare'&&str_starts_with($goal['primary']??'','visual-idea:')){
-        require_once __DIR__.'/agent-initiative-visual-findings-v1.php';
-        return !vp3_visual_chat_waiting_for_owner_v1($pdo,$user,$goal['binding']);
-    }
     if(($goal['tool']??null)==='playlist.prepare'){
         require_once __DIR__.'/agent-media-entertainment-v1.php';
         return vp3_media_offer_gate_v1($pdo,$user,(int)$goal['binding']['conversation_id'])==='ready';
@@ -2022,9 +2018,12 @@ function vp3_initiative_suggestion_delivery_ready_v1(PDO $pdo,array $user,array 
         require_once __DIR__.'/agent-casual-checkin-v1.php';
         require_once __DIR__.'/agent-coordination-schedule-v1.php';
         $trigger=$goal['coordination_route']['trigger']??'';
-        $independentOfPrivateWork=in_array($trigger,VP3_CASUAL_MEDIA_KINDS_V1,true)||isset(VP3_SPECIALIST_STARTERS_V1[$trigger]);
-        return vp3_casual_checkin_delivery_ready_v1($pdo,$user,$goal['binding']['conversation_id'],$trigger)
-            &&!vp3_coordination_pending_v1($pdo,$user,$goal['binding'],savedOnly:true,chatOnly:$independentOfPrivateWork);
+        if(!vp3_casual_checkin_delivery_ready_v1($pdo,$user,$goal['binding']['conversation_id'],$trigger))return false;
+        // A live handoff takes priority over its own introduction. Other specialists
+        // retain independent turns even when the handoff worker is delayed.
+        $role=VP3_SPECIALIST_STARTERS_V1[$trigger]['specialist']??null;
+        return !vp3_coordination_pending_v1($pdo,$user,$goal['binding'],savedOnly:true,
+            chatOnly:$role!==null||in_array($trigger,VP3_CASUAL_MEDIA_KINDS_V1,true),specialistOnly:$role);
     }
     if($specialist==='curiosity'){
         require_once __DIR__.'/agent-coordination-sources-v1.php';

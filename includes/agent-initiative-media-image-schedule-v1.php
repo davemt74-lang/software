@@ -45,9 +45,8 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
         if(vp3_initiative_media_image_enabled_v1($pdo,$live,$agent)){
             require_once __DIR__.'/media-library-lyrics.php';
             $candidates+=vp3_lyrics_evidence($pdo,$live,$principal,null);
-            if(!vp3_visual_chat_waiting_for_owner_v1($pdo,$live,$binding)){
-                $candidates=vp3_visual_finding($pdo,$live,$binding,$now)+$candidates;
-            }
+            // A written brief has its own subject, source revision and reply target.
+            $candidates=vp3_visual_finding($pdo,$live,$binding,$now)+$candidates;
         }
         $result=!$candidates?(($coverage['media_images']??null)==='unavailable'?'failed':'no_opportunity'):
             vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$live,$binding,$candidates,$now,$owner,$agent,$cid):string{
@@ -86,8 +85,7 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
             if(($proof['media_images']??null)==='unavailable')return 'failed';
             return $handled?'already_handled':'no_opportunity';
         });
-        if(in_array($result,['no_opportunity','already_handled'],true)&&vp3_initiative_media_image_enabled_v1($pdo,$live,$agent)
-            &&!vp3_visual_chat_waiting_for_owner_v1($pdo,$live,$binding)){
+        if(in_array($result,['no_opportunity','already_handled'],true)&&vp3_initiative_media_image_enabled_v1($pdo,$live,$agent)){
             require_once __DIR__.'/agent-opportunity-board.php';
             foreach(vp3_opportunity_board($pdo,$live,$agent,$cid)['items'] as $card){
                 if(!$card['can_prepare']||$card['priority']==='low'||count($card['contributors'])<2)continue;

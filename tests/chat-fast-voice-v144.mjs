@@ -106,6 +106,29 @@ let lastResponse;
 elements.chatForm.requestSubmit=()=>{lastResponse=window.fetch('/api/chat.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'send',conversation_id:0,message:elements.chatInput.value,input_mode:'text',csrf_token:'csrf',music_request_id:'music-request-voice-fixture',agent_context:submittedTranscript})});};
 
 vm.runInNewContext(source,sandbox,{filename:'chat-voice.js'});
+{
+ const context=window.StonefellowAgentContext;
+ const saved={...context};
+ let refreshCount=0,release;
+ const pending=new Promise(resolve=>release=resolve);
+ context.refresh=()=>{refreshCount++;return pending;};
+ context.snapshot=()=>({surface:'chat',user_agent_id:0,conversation_id:341,task_title:'OTHER_CHAT',transcript_session_id:12});
+ const textSend=message=>window.fetch('/api/chat.php',{method:'POST',body:JSON.stringify({
+   action:'send',conversation_id:342,message,agent_context:{transcript_session_id:54,transcript_source_selected:true}})});
+ const before=fetchCalls.length;
+ const switched=textSend('check switched scope');
+ await new Promise(resolve=>setTimeout(resolve,40));
+ assert(fetchCalls.length===before+1,'switching Chats never waits for optional suggestions');
+ assert(!JSON.stringify(fetchCalls.at(-1).payload).includes('OTHER_CHAT')&&fetchCalls.at(-1).payload.agent_context.transcript_session_id===54,
+   'another Chat cannot supply turn context or overwrite the submitted source');
+ await switched;
+ context.snapshot=()=>({surface:'chat',user_agent_id:0,conversation_id:342,task_title:'SAME_CHAT'});
+ await textSend('check current scope');
+ assert(fetchCalls.at(-1).payload.agent_context.task_title==='SAME_CHAT'&&refreshCount===0,
+   'current selections reach the server without starting a competing suggestion read');
+ release({});Object.assign(context,saved);fetchCalls.length=before;
+}
+
 
 assert(source.includes("const BUILD='chat-voice-proactive-v244-20260922-speech-recovery-20261031-mic-startup-20261101-quiet-abort-20261102'"),'fast voice behavior remains active inside the v2.44 proactive lifecycle');
 assert(source.includes('TURN_END_PAUSE_MS=1800'),'fast voice path honors the v148 natural pause window');

@@ -29,7 +29,8 @@
         if(!current())return;
         if(typeof state.enabled!=='boolean')throw new Error('Reopen image settings to refresh.');
         toggle.checked=state.enabled;toggle.disabled=false;
-        feedback.textContent=state.enabled?'Auto-create is on.':'Auto-create is off.';
+        feedback.textContent=!state.enabled?'Auto-create is off.':
+          state.blocked?'Auto-create is on but paused. '+state.blocked:'Auto-create is on.';
       }catch(error){
         if(!current())return;
         feedback.textContent=error.message;

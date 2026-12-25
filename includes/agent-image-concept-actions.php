@@ -48,6 +48,35 @@ function vp3_image_concept_route_v1(PDO $db,array $user,int $agent,bool $automat
     throw new DomainException('image_concept_cloud_unavailable',503);
 }
 
+/** Report why an enabled preference cannot currently run without exposing credentials. */
+function vp3_image_auto_state_v1(PDO $db,array $user,int $agent,int $chat):array
+{
+    if(empty(vp3_image_auto_preference($user,$agent,$chat)['enabled']))return ['enabled'=>false];
+    $state=['enabled'=>true];
+    try{
+        if(!vp3_specialist_runtime_access_v1($db,$user,'image-generator',true)['allowed'])
+            return $state+['blocked'=>'Allow background work for Image Generator in Specialists.'];
+        vp3_image_concept_route_v1($db,$user,$agent,true);
+        vp3_image_queue_ready_v1($db,$user);
+    }catch(PDOException $e){throw $e;}
+    catch(DomainException $e){
+        if($e->getMessage()!=='image_concept_cloud_unavailable')throw $e;
+        return $state+['blocked'=>'Automatic images require an available VP3 Cloud route for this Chat. Check the Agent model setting.'];
+    }catch(RuntimeException $e){
+        if(!in_array($e->getCode(),[403,503],true))throw $e;
+        // Admission errors are already owner-facing. Never surface an arbitrary exception.
+        $reason=match($e->getPrevious()?->getMessage()){
+            'personal_image_key_unavailable'=>'Check your OpenAI key in AI Providers.',
+            'service_budget_exceeded'=>'Your image generation budget has been reached.',
+            'service_policy_denied'=>'Your current account policy does not allow image generation.',
+            'service_usage_unavailable'=>'Image usage tracking needs a database upgrade.',
+            default=>$e->getCode()===403?'Your account does not include image generation.':'Check Image Studio availability and the image provider in Admin.',
+        };
+        return $state+['blocked'=>$reason];
+    }
+    return $state;
+}
+
 /** Use only the reviewed objective. No file contents, other findings, or client-supplied prompts. */
 function vp3_image_opportunity_plan_v1(PDO $db,array $user,int $agent,int $chat,array $ref):array
 {
@@ -134,21 +163,33 @@ function vp3_image_concept_advance_v1(PDO $db,array $user,int $agent,int $chat,i
 function vp3_image_auto_scan(PDO $db,array $user,int $agent,int $chat,array $pref):bool
 {
     if(empty($pref['enabled']))return false;
-    $q=$db->prepare("SELECT id,context_json FROM chat_messages WHERE conversation_id=? AND id>? AND role='assistant'
-        AND JSON_EXTRACT(CASE WHEN JSON_VALID(context_json) THEN context_json ELSE '{}' END,'$.initiative_output.type')='initiative_image_concept'
-        ORDER BY id DESC LIMIT 24");
-    $q->execute([$chat,$pref['after']]);
+    // Bound the number of source validations, not the number of old, closed or
+    // already attempted suggestions. The queue rechecks the grant and exact source.
+    $json=static function(string $path)use($db):string{
+        $value="JSON_EXTRACT(CASE WHEN JSON_VALID(context_json) THEN context_json ELSE '{}' END,'$path')";
+        return $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?$value:"JSON_UNQUOTE($value)";
+    };
+    $params=[$chat,$pref['after']];
+    $unattempted='';
+    if(table_exists('agent_image_generations_v1')){
+        $unattempted=" AND id NOT IN (
+            SELECT COALESCE(CAST(JSON_EXTRACT(CASE WHEN JSON_VALID(config_json) THEN config_json ELSE '{}' END,
+                '$.concept.message') AS SIGNED),0) FROM agent_image_generations_v1
+            WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND user_message_id IS NULL)";
+        array_push($params,(int)$user['id'],$agent,$chat);
+    }
+    $q=$db->prepare("SELECT id,context_json FROM chat_messages WHERE conversation_id=? AND id>? AND role='assistant' AND user_id IS NULL
+        AND ".$json('$.source')."='agent_initiative'
+        AND ".$json('$.initiative_output.type')."='initiative_image_concept'
+        AND ".$json('$.initiative_work.followthrough.state')."='open'
+        AND LENGTH(".$json('$.initiative_work.followthrough.reply_ref').")=64
+        $unattempted ORDER BY id DESC LIMIT 24");
+    $q->execute($params);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $post){
         $id=(int)$post['id'];$context=json_decode($post['context_json'],true);
         $state=$context['initiative_work']['followthrough']??[];
-        if(($state['state']??null)!=='open')continue;
-        $key=vp3_image_workbench_key_v1((int)$user['id'],vp3_image_concept_key($agent,$chat,$id));
-        $uuid=substr($key,0,8).'-'.substr($key,8,4).'-'.substr($key,12,4).'-'.substr($key,16,4).'-'.substr($key,20,12);
-        if(table_exists('agent_image_generations_v1')){
-            $exists=$db->prepare('SELECT 1 FROM agent_image_generations_v1 WHERE owner_user_id=? AND generation_id=?');
-            $exists->execute([(int)$user['id'],$uuid]);
-            if($exists->fetchColumn())continue;
-        }
+        if(($state['state']??null)!=='open'||!is_int($state['revision']??null)||$state['revision']<1
+            ||!is_string($state['reply_ref']??null)||!preg_match('/^[a-f0-9]{64}$/D',$state['reply_ref']))continue;
         try{
             vp3_image_concept_queue($db,$user,$agent,$chat,['message'=>$id,'revision'=>$state['revision'],'reply_ref'=>$state['reply_ref'],'grant'=>$pref['grant']]);
             return true;

@@ -92,7 +92,7 @@
       }
       article.append(el('strong',item.title),el('small',(item.archived_at ? 'Archived · ' : '') + item.status.replaceAll('_',' ') + ' · Priority ' + item.priority_rating + (item.priority_rating === 10 ? ' — Urgent' : '')));
       if (item.due_at) article.append(el('small','Due: ' + item.due_at));
-      if (item.reminder) { const r = item.reminder; article.append(el('small','Reminder: ' + r.status + (r.next_at ? ' · ' + new Date(r.next_at).toLocaleString(undefined,{timeZone:r.timezone}) : '') + ' · ' + r.timezone + ' · ' + r.recurrence)); }
+      if (item.reminder) { const r = item.reminder; article.append(el('small','Reminder: ' + r.status + (r.next_at ? ' · ' + new Date(r.next_at).toLocaleString(undefined,{timeZone:r.timezone}) : '') + ' · ' + r.timezone + ' · ' + (r.repeat_label || r.recurrence))); }
       const act = payload => command(item,payload);
       if (item.kind==='task'&&!item.archived_at&&!['completed','cancelled'].includes(item.status)
           &&window.VP3PhoneDelegationV1&&!shoppingTraining&&!listAlertsOnly) {
@@ -246,13 +246,30 @@
       const local = field(form,'Reminder date and time','input','datetime-local'); local.step = '1'; local.value = saved?.start_local || '';
       const timezone = field(form,'Timezone'); timezone.value = saved?.timezone || zone();
       const recurrence = field(form,'Repeat','select');
-      for (const [key,label] of [['none','Once'],['daily','Daily'],['weekdays','Weekdays'],['weekly','Weekly']]) { const option = el('option',label); option.value = key; option.selected = key === (saved?.recurrence || 'none'); recurrence.append(option); }
+      for (const [key,label] of [['none','Once'],['daily','Daily'],['weekdays','Weekdays'],['weekly','Weekly'],['monthly','Monthly']]) { const option = el('option',label); option.value = key; option.selected = key === (saved?.recurrence || 'none'); recurrence.append(option); }
+      const dates=field(form,'Days of the month');
+      dates.placeholder='Use the start date or enter comma-separated dates';
+      dates.value=saved?.month_days?.join(', ') || '';
+      if (dates.value) recurrence.value='monthly';
       const delivery = field(form,'Deliver to','select');
       for (const [key,label] of [['both','Chat and notifications'],['chat','Chat'],['notification','Notifications']]) { const option = el('option',label); option.value = key; option.selected = key === (saved?.delivery || 'both'); delivery.append(option); }
       const preview = el('small'); form.append(preview);
-      const update = () => { preview.textContent = local.value ? recurrence.selectedOptions[0].textContent + ' · ' + local.value.replace('T',' ') + ' · ' + timezone.value : 'Choose a reminder date and time.'; };
-      for (const input of [local,timezone,recurrence]) input.addEventListener('input',update); update();
-      return () => ({start_local:local.value,timezone:timezone.value,recurrence:recurrence.value,delivery:delivery.value});
+      const days=()=>[...new Set(dates.value.trim().split(/[ ,]+/).map(Number))].sort((a,b)=>a-b);
+      const update = () => {
+        const monthly=recurrence.value==='monthly';
+        dates.parentElement.hidden=!monthly;
+        dates.disabled=!monthly;
+        const selected=monthly && dates.value.trim()?days():[];
+        const invalid=selected.some(n=>!Number.isInteger(n)||n<1||n>31);
+        const missing=selected.length && local.value && !selected.includes(Number(local.value.slice(8,10)));
+        dates.setCustomValidity(invalid?'Enter days from 1 through 31.':missing?'Include the start date in the selected days.':'');
+        const rule=monthly?'Monthly on '+(selected.join(', ')||Number(local.value.slice(8,10))):recurrence.selectedOptions[0].textContent;
+        preview.textContent=dates.validationMessage || (local.value?rule+' · '+local.value.replace('T',' ')+' · '+timezone.value:'Choose a reminder date and time.')
+          +(monthly?' Months without the selected date are skipped.':'');
+      };
+      for (const input of [local,timezone,recurrence,dates]) input.addEventListener('input',update); update();
+      return () => ({start_local:local.value,timezone:timezone.value,recurrence:recurrence.value,delivery:delivery.value,
+        ...(recurrence.value==='monthly'&&dates.value.trim()?{month_days:days()}:{})});
     }
     async function editor(item) {
       endVoice(); controller?.abort(); ++generation; view = 'editor'; record = item; toolbar(); body.replaceChildren();

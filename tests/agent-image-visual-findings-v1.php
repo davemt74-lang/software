@@ -30,6 +30,11 @@ canvas_pipeline_check(vp3_visual_subject_key_v5($task,7,11)!==vp3_visual_subject
 [$coverageD,$reviewD]=vp3_creative_visuals_v5($pdo,['user'=>$owner,'agent_id'=>7,'conversation_id'=>11,'principal'=>$principal],$policy,$now);
 canvas_pipeline_check(in_array($coverageD,['ready','limited'],true)&&in_array($task['subject'],array_column($reviewD,'subject'),true)
     &&!coordination_fixture_runs('image.prepare',$ref),'a private review discovers a grounded concept without scheduling a tool');
+$question=['source'=>'agent_initiative','initiative_output'=>['type'=>'initiative_coordination','state'=>'needs_owner',
+    'question'=>'Which route should I check for your trip?','situation_id'=>hash('sha256','trip decision')],
+    'initiative_work'=>['followthrough'=>['state'=>'open']]];
+$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(11,NULL,'assistant',?,?)")
+    ->execute([$question['initiative_output']['question'],json_encode($question,JSON_THROW_ON_ERROR)]);
 canvas_pipeline_check(vp3_initiative_schedule_media_images_v1($pdo,$owner,$policy,$now)==='queued',
     'the regular scheduler admits a concept without playback');
 $run=coordination_fixture_runs('image.prepare',$ref)[0]??null;
@@ -42,14 +47,9 @@ canvas_pipeline_check(empty(vp3_image_auto_preference($owner,7,11)['enabled']),'
 vp3_image_auto_save($pdo,$owner,7,11,true);
 $pref=vp3_image_auto_preference($owner,7,11);
 canvas_pipeline_check($pref['enabled']===true,'automatic concept generation is opt-in per private Chat');
-// A specialist can ask a question after discovery and before the concept worker finishes.
-$question=['source'=>'agent_initiative','initiative_output'=>['type'=>'initiative_coordination','state'=>'needs_owner',
-    'question'=>'Who can confirm the rehearsal?','situation_id'=>hash('sha256','rehearsal decision')],
-    'initiative_work'=>['followthrough'=>['state'=>'open']]];
-$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(11,NULL,'assistant',?,?)")
-    ->execute([$question['initiative_output']['question'],json_encode($question,JSON_THROW_ON_ERROR)]);
-canvas_pipeline_check(!vp3_initiative_suggestion_delivery_ready_v1($pdo,$owner,$run['goal']),
-    'an open specialist question takes precedence over a concept already in the queue');
+canvas_pipeline_check(vp3_visual_chat_waiting_for_owner_v1($pdo,$owner,$policy)
+    &&vp3_initiative_suggestion_delivery_ready_v1($pdo,$owner,$run['goal']),
+    'a separate unanswered question does not hold an independent written concept');
 $mockPrompt='Draw the rehearsal room as a stage plot with a dotted path from the delivery entrance to the waiting equipment cases.';
 $mockPurpose='Give the crew a visual handoff plan before rehearsal.';
 $model=static function(string $json,string $protocol)use($task,$mockPrompt,$mockPurpose):string{
@@ -59,14 +59,11 @@ $model=static function(string $json,string $protocol)use($task,$mockPrompt,$mock
         &&!str_contains($json,'a film set with a camera'),'The creative worker sees the permitted subject without private text or a preset scene');
     return json_encode(['purpose'=>$mockPurpose,'draft'=>$mockPrompt],JSON_THROW_ON_ERROR);
 };
-$executed=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($run['id']),$model);
+$executed=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($run['id']),$model,allowDelivery:false);
 canvas_pipeline_check(!empty($executed['ok']),'the production worker prepares a written concept from the exact Tasks report');
 $receipt=coordination_fixture_receipt($run['id']);$result=$receipt['initiative_tool_result'];
 canvas_pipeline_check($receipt['initiative_delivery']==='pending'&&empty($receipt['initiative_message_id']),
-    'the prepared concept stays private while the specialist is awaiting an answer');
-$pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(11,1,'user','I confirmed the rehearsal')");
-canvas_pipeline_check(vp3_initiative_suggestion_delivery_ready_v1($pdo,$owner,$run['goal']),
-    'the next owner turn releases the Chat for the sourced concept');
+    'the preparation-only worker leaves a durable pending announcement');
 canvas_pipeline_check($result['output']['origin']==='Tasks & Lists'&&str_starts_with($result['draft'],"Inspired by Tasks & Lists, I prepared this image concept for you.\n\n".$mockPrompt)
     &&str_contains($result['draft'],$mockPurpose)&&!str_contains($result['draft'],'COORDINATION_TASK_PRIVATE_BODY')&&vp3_initiative_image_tool_result_v1($result)===$result,
     'the reviewable concept names the specialist and the actual subject without copying the private task body');
@@ -83,7 +80,8 @@ coordination_fixture_presence('quiet');
 vp3_initiative_deliver_pending_v1($pdo,$owner,7);
 $delivered=coordination_fixture_receipt($run['id']);
 $message=(int)($delivered['initiative_message_id']??0);
-canvas_pipeline_check($message>0,'the current reviewed concept was posted in Chat');
+canvas_pipeline_check($message>0&&vp3_visual_chat_waiting_for_owner_v1($pdo,$owner,$policy),
+    'the independent concept reaches Chat while the trip question is still unanswered');
 $context=json_decode($pdo->query('SELECT context_json FROM chat_messages WHERE id='.$message)->fetchColumn(),true);
 $approval=['message'=>$message]+array_intersect_key($context['initiative_work']['followthrough'],array_flip(['revision','reply_ref']));
 if(defined('VP3_IMAGE_SUGGESTION_EXPORT'))return;

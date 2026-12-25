@@ -46,7 +46,10 @@ try{
      const body=route.request().postDataJSON();
      if(body.action==='history_findings')return route.fulfill({status:200,
        headers:{'Server-Timing':'card_top_of_mind;dur=5243.6, card_PRIVATE_CANARY;dur=3'},json:{ok:true,messages:[]}});
-     if(body.action==='send')sends.push(body);
+     if(body.action==='send'){
+      sends.push(body);
+      return route.fulfill({json:{ok:true,conversation_id:43,user_message_id:45,assistant_message_id:46,answer:'PRIVATE_ANSWER_CANARY'}});
+     }
      if(body.action==='load'){
       if(stage==='pending'){await new Promise(r=>release=r);return route.fulfill({json:{ok:true,messages:[]}}).catch(()=>{});}
       if(stage==='failed')return route.fulfill({status:503,headers:{'Server-Timing':'card_gmail_priority;dur=2.5, card_PRIVATE_CANARY;dur=9, card_top_of_mind;dur=2014.1'},json:{ok:false,error:'PRIVATE_RESPONSE_CANARY'}});
@@ -212,6 +215,18 @@ try{
     await panel.getByText(/Chat connection: Ready/).first().waitFor();
     assert.match(await connection.innerText(),/Chat connection: Ready/);
     assert.deepEqual(sends,[],'Diagnostics and retry must not create an AI turn');checks++;
+    await panel.getByRole('button',{name:'Close',exact:true}).click();
+    await page.locator('#chatInput').fill('PRIVATE_TEXT_CANARY');
+    await page.locator('#chatForm').evaluate(form=>form.requestSubmit());
+    await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().turn?.state==='reply',null,{timeout:4500,polling:30});
+    await page.clock.runFor(100);
+    const sampled=await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot().turn);
+    assert.equal(sends.length,1);
+    assert.ok(sampled.request<=sampled.response&&sampled.response<=sampled.decoded&&sampled.decoded<=sampled.total&&sampled.total<=sampled.frame);
+    await open();
+    assert.match(await connection.innerText(),/Reply added to Chat.*Request to response.*Send to next frame/);
+    assert.doesNotMatch(await connection.innerText(),/PRIVATE_TEXT_CANARY|PRIVATE_ANSWER_CANARY/);checks++;
+
    }
    await page.evaluate(()=>{window.STONEFELLOW_CHAT.userId=2;window.dispatchEvent(new Event('vp3:chat-connection-diagnostics-changed'));});
    assert.equal(await panel.count(),0);assert.equal(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot()),null);checks++;

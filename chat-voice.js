@@ -902,17 +902,14 @@
       window.VP3VoiceGuard?.takeContext(payload.message)||(!window.VP3VoiceGuard?.wasVoiceTurn?.(payload.message)?window.VP3ParticipantContinuity?.selectedContext():null);
     let context=payload.agent_context;
     const transcriptKeys=['transcript_session_id','transcript_selected_text','transcript_source_selected','transcript_source_cleared'];
-    const local=AgentContext?.snapshot?.();
-    const initialTranscript=transcriptKeys.some(key=>Object.hasOwn(context||{},key))?context:local;
-    if(AgentContext)try{
-      // Current selections are available synchronously. A pending read of
-      // optional suggestions must never hold a typed or spoken Chat turn.
-      if(local?.surface==='chat'&&Number(local.conversation_id)===Number(payload.conversation_id)
-          &&Number(local.user_agent_id)===Number(window.STONEFELLOW_CHAT?.agentId||0)){
-        context=local;
-        void Promise.resolve(AgentContext.refresh(false)).catch(()=>{});
-      }else context=await AgentContext.refresh(false);
-    }catch(error){context=AgentContext.snapshot?.()||{};}
+    // Optional suggestions refresh independently on visibility, startup and
+    // proactive updates. Never start a competing POST or wait for it on Send.
+    let local;
+    try{local=AgentContext?.snapshot?.();}catch{}
+    const sameChat=local?.surface==='chat'&&Number(local.conversation_id)===Number(payload.conversation_id)
+      &&Number(local.user_agent_id)===Number(window.STONEFELLOW_CHAT?.agentId||0);
+    const initialTranscript=transcriptKeys.some(key=>Object.hasOwn(context||{},key))?context:sameChat?local:null;
+    if(sameChat)context=local;
     // A background context refresh must not replace the source selected when this turn was sent.
     if(context){
       context={...context};

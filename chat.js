@@ -1070,7 +1070,7 @@
     }
   );
 
-  async function api(payload, signal) {
+  async function api(payload, signal, turn) {
     const headers = {'Content-Type':'application/json'};
     if (cfg.workingAttentionBinding) headers['X-VP3-Working-Attention'] = cfg.workingAttentionBinding;
     const options = {
@@ -1082,7 +1082,9 @@
       body: JSON.stringify({...payload, csrf_token: cfg.csrf})
     };
     const opening=payload.start_main_feed&&signal?window.VP3TakeOpeningFeed?.(cfg,options):null;
+    turn?.('request');
     const response=await (opening||fetch(cfg.endpoint,options));
+    turn?.('response');
     signal?.throwIfAborted();
     if(payload.action==='load'&&!payload.before_message_id&&!payload.after_message_id&&signal===conversationHistoryRead?.signal)window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'response',conversationId:Number(payload.conversation_id),status:response.status});
 
@@ -1107,6 +1109,7 @@
       data = await response.json().catch(() => ({ok:false, error:'Invalid server response.'}));
     }
     signal?.throwIfAborted();
+    turn?.('decoded');
 
     if (!response.ok || !data.ok) {
       const error = new Error(data.error || 'Request failed.');
@@ -6315,6 +6318,7 @@
 
   async function sendMessage(message, inputMode = 'text', openGmailDraft = false) {
     if (busy || emailInstructionTurn || !contextReady || initialRestorePending || restoringConversation || !message.trim()) return;
+    const submittedAt=window.performance?.now?.();
     let gmailCaptureRequest=null;
     try{gmailCaptureRequest=gmailCaptureRequestV1(message);}catch(error){showChatTurnNotice(error.message);return;}
     let sourceRequest=null;
@@ -6493,6 +6497,7 @@
       &&initiativeVisualRetry.message===message.trim()&&initiativeVisualRetry.association===visualAssociation?initiativeVisualRetry:
       {conversationId,message:message.trim(),association:visualAssociation,elements:[]};
     initiativeVisualRetry=null;
+    const turn=window.VP3ChatConnectionDiagnosticsV1?.startTurn?.(submittedAt,voiceSubmission);
     const request={controller:new AbortController(),revision:++chatRevision,conversationId,message:message.trim(),initiativeReply,visualTurn,
       composerDraftRevision,historyAuthority,voiceSubmission,gmailCaptureRequest,sourceRequest};
     // A voice failure or reload must never restore a submitted utterance to
@@ -6587,7 +6592,7 @@
       const data = await new Promise((resolve, reject) => {
         const abort = () => reject(new DOMException('Chat request stopped or timed out.', 'AbortError'));
         request.controller.signal.addEventListener('abort', abort, {once:true});
-        api(payload, request.controller.signal).then(resolve, reject)
+        api(payload, request.controller.signal,turn).then(resolve, reject)
           .finally(() => request.controller.signal.removeEventListener('abort', abort));
       });
       if(pendingSend!==request||request.revision!==chatRevision||request.controller.signal.aborted)return;
@@ -6704,6 +6709,7 @@
         data.music_chat_v1 || data.music_history_v1 || data.music_preferences_v1 || data.music_session_v1 || data.music_performance_v1 ? null : data.youtube_results || null
       );
       if(!existingReply)bindStoredMessagePa3(reply,data.assistant_message_id);
+      turn?.('reply');
       if(gmailCaptureRequest)bindGmailCaptureMessageV1(reply,{gmail_capture_ref_v1:data.gmail_capture_ref_v1});
       if(data.chat_sources_v1){reply._vp3ChatSources=data.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(reply,data.chat_sources_v1);}
       bindResearchCanvasV1(reply,data.research_canvas_v1,data.media_research_v1);
@@ -6824,6 +6830,7 @@
       window.dispatchEvent(new CustomEvent('stonefellow:chat-diagnostic',{detail:{state:'failed',
         code:followthroughReason?error.followthroughReason:String(error.status || error.name || 'transport')}}));
     } finally {
+      turn?.(request.controller.signal.aborted?'cancelled':'failed');
       clearTimeout(request.timer);
       if(pendingSend!==request)return;
       pendingSend=null;showStop();

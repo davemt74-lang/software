@@ -100,6 +100,7 @@ function vp3_specialist_reminder_debug_v1(PDO $db,array $user,int $agent,int $ch
             if(!reminder_initiative_agent_visible_v1($db,$row,$principal)
                 ||!vp3_participant_resource_v1($db,$user,$principal,'reminder',(int)$row['id']))continue;
             $item=['series'=>(int)$row['id'],'occurrence'=>(int)$row['occurrence'],'message'=>(int)$row['post_id'],
+                'repeat_label'=>vp3_calendar_repeat_label_v1($row),
                 'deliveries'=>isset($row['deliveries'])?(int)$row['deliveries']:null,
                 'state'=>in_array($row['occurrence_state'],['pending','done','dismissed'],true)?$row['occurrence_state']:'unknown'];
             foreach(['scheduled_at','wake_at','notified_at','presented_at','next_at'] as $key){

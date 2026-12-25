@@ -176,7 +176,8 @@ function vp3_initiative_office_reminder_state_v1(PDO $pdo,array $scope,int $id,b
     return ['owner_user_id'=>$owner,'id'=>$id,'title'=>vp3_initiative_office_text_v1($row['title'],1000),
         'timezone'=>vp3_initiative_office_text_v1($row['timezone'],100),
         'start_local'=>vp3_initiative_office_text_v1($row['start_local'],40),
-        'recurrence'=>vp3_initiative_office_text_v1($row['recurrence'],20),
+        'recurrence'=>str_starts_with($row['recurrence'],'monthly')?vp3_calendar_repeat_label_v1($row)
+            :vp3_initiative_office_text_v1($row['recurrence'],20),
         'delivery'=>vp3_initiative_office_text_v1($row['delivery'],20),'status'=>(string)$row['status'],
         'conversation_id'=>(int)$row['conversation_id'],'next_delivery_at'=>$next,
         'condition'=>$condition,'waiting_for_condition'=>$condition!==null,

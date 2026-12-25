@@ -731,7 +731,7 @@
     if(reminders?.failure)rows.push(['Reminder check',specialistFaultDetail(reminders.failure)]);
     if(Array.isArray(reminders?.items))for(const item of reminders.items.slice(0,12)){
       if(!Number.isSafeInteger(item.series)||!Number.isSafeInteger(item.occurrence))continue;
-      const fields=[item.state,item.message?'Chat #'+item.message:'No linked post',
+      const fields=[item.state,item.repeat_label,item.message?'Chat #'+item.message:'No linked post',
         Number.isSafeInteger(item.deliveries)?item.deliveries+' delivery events':''];
       for(const [field,label] of [['scheduled_at','Scheduled'],['wake_at','Wake'],['notified_at','Notified'],['presented_at','Presented'],['next_at','Next repeat']]){
         if(item[field])fields.push(label+' '+initiativeDebugTime(item[field]));
@@ -1179,6 +1179,18 @@
     const lines=['Chat connection: '+(labels[connection.state]||'Unavailable'),
       'Browser network: '+(connection.online?'Online':'Offline'),
       'Voice and Canvas: '+(connection.ready?'Chat ready':'Waiting for Chat')];
+    const turn=connection.turn;
+    if(turn){
+      const stages={preparing:'Preparing',request:'Waiting for response',response:'Reading response',
+        decoded:'Building reply',reply:'Reply added to Chat',failed:'No reply returned',cancelled:'Stopped or timed out'};
+      const parts=[turn.mode+' message',stages[turn.state],(turn.total??turn.wait)+' ms since Send'];
+      for(const [name,end,start] of [['Preparation',turn.request,0],['Request to response',turn.response,turn.request],
+          ['Read response',turn.decoded,turn.response],['Add reply',turn.state==='reply'?turn.total:null,turn.decoded],
+          ['Send to next frame with reply',turn.frame,0]]){
+        if(Number.isFinite(end)&&Number.isFinite(start))parts.push(name+' '+Math.max(0,end-start)+' ms');
+      }
+      lines.push(parts.join(' · '));
+    }
     const nav=connection.navigation;
     for (const [key,label] of [['requestDelay','Before document request'],['dns','DNS lookup'],['connect','Connection setup'],
       ['worker','Service worker start to request'],['downloadEnd','HTML received after navigation'],

@@ -100,6 +100,7 @@ function user_calendar_agent_label_v1300(array $event,string $timezone): string
 {
     try{
         $start=(new DateTimeImmutable((string)$event['start_at_utc'],new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($timezone));
+        if($event['kind']==='reminder')return $start->format('D, M j · g:i A T');
         $end=(new DateTimeImmutable((string)$event['end_at_utc'],new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($timezone));
         return $start->format('D, M j · g:i A').'–'.$end->format('g:i A T');
     }catch(Throwable $e){return (string)($event['start_at_utc']??'');}
@@ -242,13 +243,22 @@ function user_calendar_agent_query_v1300(string $query,array $user,int $conversa
         elseif(preg_match('/\bweek\b/i',$query))$days=7;
         $fromUtc=$start->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
         $toUtc=$start->modify('+'.$days.' days')->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        require_once __DIR__.'/user-calendar-reminders-v1.php';
         $events=user_calendar_events_v1300($pdo,$user,$fromUtc,$toUtc);
+        if($conversationId>0&&function_exists('agent_scheduling_tools_conversation_agent_id_v460')){
+            $agent=(int)agent_scheduling_tools_conversation_agent_id_v460($pdo,$user,$conversationId);
+            $events=vp3_calendar_agenda_v1($events,vp3_calendar_reminder_entries_v1($pdo,$user,$fromUtc,$toUtc,$agent));
+        }
         if(!$events){
             $result['answer']=$date?'Your calendar is open on '.$start->format('l, F j').'.':'You have no calendar events in the next seven days.';
         }else{
             $lines=[];
             foreach(array_slice($events,0,12) as $event){
                 $label=user_calendar_agent_label_v1300($event,$timezone);
+                if($event['kind']==='reminder'){
+                    $lines[]='• '.$label.' — '.$event['title'].' (Reminder #'.$event['id'].' · '.$event['description'].')';
+                    continue;
+                }
                 $kind=(string)$event['kind']==='booking'?'Booking':'Event';
                 $lines[]='• '.$label.' — '.(string)$event['title'].' ('.$kind.((string)$event['kind']==='event'?' #'.(int)$event['id']:'').(['daily'=>' · daily','weekly'=>' · weekly'][$event['recurrence']??'none']??'').(!empty($event['agent_notifications'])?' · agent priority':'').')';
             }

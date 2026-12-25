@@ -13,7 +13,7 @@ const route=data=>data?.v===1&&ref(data.event)&&ref(data.installation)&&Number.i
 const enabled=id=>caches.has('vp3-main-on:'+chat.pathname+':'+id);
 const receiptStore=id=>'vp3-main-receipts:'+chat.pathname+':'+id;
 const receiptKey=(event,action)=>endpoint.href+(action==='test_opened'?'?opened=':'?receipt=')+event;
-const showing=new Set();
+const showing=new Set(),drains=new Map(),sending=new Set();
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 
@@ -31,16 +31,32 @@ async function report(record){
 async function confirm(id,store,record){
   if(!await enabled(id))return;
   const key=receiptKey(record.event,record.action);
-  if(store)try{await store.put(key,Response.json(record));}catch{}
-  if(await report(record)){
-    // Keep only a short-lived, content-free duplicate marker after success.
-    if(store)try{await store.put(key,Response.json({at:record.at}));}catch{}
-  }else if(store){
-    try{await self.registration.sync?.register('main-receipts-'+id);}catch{}
-  }
+  if(sending.has(key))return;
+  sending.add(key);
+  try{
+    if(store)try{await store.put(key,Response.json(record));}catch{}
+    if(await report(record)){
+      // Keep only a short-lived, content-free duplicate marker after success.
+      if(store)try{await store.put(key,Response.json({at:record.at}));}catch{}
+    }else if(store){
+      try{await self.registration.sync?.register('main-receipts-'+id);}catch{}
+    }
+  }finally{sending.delete(key);}
 }
 
-async function flush(id,exclude){
+// One drain per installation. If a reconnect arrives during an opportunistic
+// pass, let it include fresh receipts as soon as that pass has finished.
+function flush(id,exclude){
+  const active=drains.get(id);
+  if(active&&(exclude||!active.automatic))return active.promise;
+  const next={automatic:!!exclude};
+  next.promise=Promise.resolve(active?.promise).catch(()=>{}).then(()=>drain(id,exclude)).finally(()=>{
+    if(drains.get(id)===next)drains.delete(id);
+  });
+  drains.set(id,next);
+  return next.promise;
+}
+async function drain(id,exclude){
   if(!ref(id)||!await enabled(id)||!caches.open)return;
   const store=await caches.open(receiptStore(id)),keys=await store.keys();
   let retries=0;
@@ -49,8 +65,11 @@ async function flush(id,exclude){
     if(!record||!Number.isFinite(record.at)||record.at<Date.now()-86400000||keys.length-i>128){
       await store.delete(key);continue;
     }
+    // Neighboring pushes in a burst must not retry a just-attempted
+    // confirmation. Reconnection, taps and background sync bypass the delay.
+    if(exclude&&Date.now()-record.at<15000)continue;
     if(!ref(record.event)||record.event===exclude||key.url!==receiptKey(record.event,record.action)||!validProof(record.proof)
-        ||!['displayed','not_displayed','test_opened'].includes(record.action)||retries>=4)continue;
+        ||!['displayed','not_displayed','test_opened'].includes(record.action)||retries>=(exclude?4:8))continue;
     retries++;
     await confirm(id,store,record);
   }

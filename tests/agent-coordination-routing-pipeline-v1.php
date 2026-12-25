@@ -746,6 +746,18 @@ canvas_pipeline_check(($secondTick['coordination']??null)==='queued_chat_handoff
     && canvas_pipeline_count('chat_messages','conversation_id=21')===2,
     'Planning posts its verified conflict while the independent Gmail question still awaits a reply');
 
+// Replay the verified Planning claim while its handoff is still in flight.
+$pdo->beginTransaction();
+$pdo->prepare("UPDATE agent_workflow_runs SET status='executing',lease_expires_at=? WHERE id=?")
+    ->execute([gmdate('Y-m-d H:i:s',time()+60),$secondRun['id']]);
+$starterReady=static fn(string $name)=>vp3_initiative_suggestion_delivery_ready_v1($pdo,$owner,[
+    'tool'=>'coordination.review','binding'=>$twoOpenPolicy,'primary'=>'casual:'.$name,
+    'coordination_route'=>['specialist'=>'casual','trigger'=>$name]]);
+canvas_pipeline_check(vp3_coordination_pending_v1($pdo,$owner,$twoOpenPolicy,true,true,'planning')
+    &&$starterReady('starter-tasks')&&!$starterReady('starter-planning'),
+    'a Planning handoff holds only its own introduction while Tasks can still contribute');
+$pdo->rollBack();
+
 $pdo->prepare("UPDATE chat_messages SET created_at='2000-01-01 00:00:00' WHERE id=?")->execute([$mailPostId]);
 vp3_initiative_pump_v1($pdo,$owner,$agentId,$twoOpenChat,$twoOpenPolicy['revision'],$model);
 $secondReceipt = coordination_fixture_receipt((int)$secondRun['id']);
