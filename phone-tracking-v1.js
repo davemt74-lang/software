@@ -837,7 +837,7 @@
     if(profileTab==='information'&&exchange&&host.contains(exchange.root)&&host.dataset.exchangeDevice===d.id)return;
     const p=d.communication;
     const extra=profileTab==='activity'?[connection(d),d.last_seen_at,effectiveState(d),d.history_state,d.history_retention_days,Boolean(camera.liveCamera(d)),Boolean(d.agent_chat?.conversation_id)]:profileTab==='permissions'?[d.allow_location,d.holder_can_save_places,Boolean(camera.liveCamera(d)),writing]:[d.agent_chat,connectedCallReady(d)];
-    const sig=JSON.stringify([d.id,d.generation,p,profileTab,extra,d.push,d.agent_access,d.editor_access,editorProjects]);
+    const sig=JSON.stringify([d.id,d.generation,p,profileTab,extra,d.push,d.agent_access,d.owner_pwa,d.editor_access,editorProjects]);
     if(sig===profileSignature)return;
     // Do not overwrite an in-progress permission form on an unrelated GPS poll.
     const focused=host.contains(document.activeElement)&&document.activeElement.closest('form');
@@ -881,12 +881,14 @@
         pairing_changed:'The earlier approval belongs to a different pairing. Check this phone’s number before approving.',
         owner_session_only:'Inbox access currently requires a signed-in owner. Approve this phone for use without sign-in.',
         agent_unavailable:'The saved Agent is unavailable. Choose an active Agent.',
-        no_private_chat:'Inbox is approved. This Agent has no private Chat. Choose the Agent where you create drafts and images, or use + in Chats to start a conversation with this Agent.'
+        no_private_chat:d.owner_pwa?'This Inbox has no linked private Chat. Owner notifications work independently.':'Inbox is approved. This Agent has no private Chat. Choose the Agent where you create drafts and images, or use + in Chats to start a conversation with this Agent.'
       }[access?.approval_reason];
       const grant=element('button','Save Inbox access','phone-primary');grant.type='submit';grant.disabled=writing||access?.ready!==true;
       agentForm.append(element('h4','Inbox access'),element('p',d.name+' (#'+d.id.slice(0,8)+') · '+(access?.enabled?'Approved':'Not approved'),'phone-detail-meta'),allowLabel,element('p','Share private email review and confirmed sends, canvases, images and results from the selected Agent. For requests, also select Allow information requests below and save permissions.'),agentChoice,grant);
       if(warning)agentForm.insertBefore(element('p',warning,'phone-detail-meta'),allowLabel);
-      if(mainAgent){
+      if(d.owner_pwa){
+        agentForm.insertBefore(element('p','Manage owner alerts in Agent Chat → Notifications. This setting only changes the phone’s Inbox.','phone-detail-meta'),allowLabel);
+      }else if(mainAgent){
         const advice=element('p',undefined,'phone-detail-meta'),useFeed=element('button','Use Main Feed');
         useFeed.type='button';useFeed.disabled=writing||access?.ready!==true;
         const explain=()=>{

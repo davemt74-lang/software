@@ -175,6 +175,7 @@ function request_performance_snapshot_v1(): bool
         'api/phone-test-mode-v1.php'=>['tab'],
         'api/agent-reminders-v1.php'=>['claim','ack'],
         'api/main-feed-push-v1.php'=>['status','test','enable','disable','restore','preview',
+            'phone_enable','phone_disable','phone_test',
             'displayed','not_displayed','test_opened','opened','confirm_installation'],
         'api/agent-development-chat-v1.php','api/gmail-inbox-initial-v1.php'=>['status'],
         'api/coding-canvas-v1.php'=>['list','resume'],

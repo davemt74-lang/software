@@ -6,7 +6,8 @@ const probe=async mode=>{
   if(!process.argv.includes('--with-mysql'))return;
   assert.ok(process.env.VP3_TEST_MYSQL_DSN);
   const {stdout}=await run('php',['tests/phone-agent-workspace-sources-v1.php',mode],{timeout:140000});
-  assert.ok(stdout.includes(mode.startsWith('original-')?'PASS '+mode+' with provider transport simulated':
+  assert.ok(stdout.includes(mode.startsWith('owner-pwa-')?'PASS '+mode+' · signed owner controls':
+    mode.startsWith('original-')?'PASS '+mode+' with provider transport simulated':
     mode==='main-test-contention'?'PASS A busy installation rolls back promptly':'PASS '+mode+' · 45 Main Feed + 45 Phone'));
   console.log(stdout.trim().split('\n').at(-1));
 };
@@ -65,6 +66,7 @@ const server=http.createServer(async(req,res)=>{
     const phone=await context.newPage();await phone.goto(origin+'/phone-location.php');
     await probe('alerts-open');
     await probe('original-open');
+    await probe('owner-pwa-open');
     await probe('main-test-contention');
     const first={'chat.php':{v:1,agent:7,conversation:12,message:99,title:'Longfellow',body:'Your next learning activity is ready.',event:'8'.repeat(32),installation,proof:'C'.repeat(43)},'phone-location.php':{v:1,event_ref:'9'.repeat(32),receipt_token:'A'.repeat(43),display:{title:'Longfellow',body:'3 new emails in Gmail.'}}};
     for(const k of ids)await session.send('ServiceWorker.deliverPushMessage',{origin,registrationId:regs[k].registrationId,data:JSON.stringify(first[k])});
@@ -110,4 +112,5 @@ const server=http.createServer(async(req,res)=>{
   console.log('Browser has exited. Only server processes will run during this check.');
   await probe('alerts-closed');
   await probe('original-closed');
+  await probe('owner-pwa-closed');
 })().catch(e=>{console.error(e,e.stdout?.slice(-1400));process.exitCode=1}).finally(()=>{server.closeAllConnections();server.close()});

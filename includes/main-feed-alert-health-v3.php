@@ -45,6 +45,9 @@ function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $passwor
         if($missed)$state['unrouted'][$channel]=$missed;
     }
     $state['available']=true;
+    require_once __DIR__.'/owner-phone-alerts-v1.php';
+    $personal=array_flip(array_column(vp3_owner_pwa_devices_v1($db,$owner,$now),'id'));
+    $state['owner_phones']=count($personal);
     foreach(['vp3_phone_devices_v1','vp3_phone_agent_enrollments_v1','vp3_phone_push_subscriptions_v1','vp3_phone_notification_preferences_v1'] as $table)
         if(!schema_metadata_table_exists($db,$table))return $state;
     $routes=schema_metadata_table_exists($db,'vp3_phone_alert_routes_v1');
@@ -61,6 +64,9 @@ function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $passwor
     $q->execute([$owner,$now]);
     $state['available']=true;
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $d){
+        // Owner PWA delivery has its own controls and receipts. Its companion
+        // Inbox selection cannot be used to diagnose Main Feed eligibility.
+        if(isset($personal[$d['id']]))continue;
         ++$state['phones'];
         $registered=$d['state']==='registered'&&$key!==''&&$d['key_id']===$key&&($d['expires_epoch']===null||(int)$d['expires_epoch']>$now);
         if($registered)++$state['registered'];
@@ -99,5 +105,6 @@ function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $passwor
         if($d['route']!=='now'){++$state['deferred'];continue;}
         if($reason==='ready')++$state['authorized'];
     }
+    if($personal&&!$state['phones'])unset($state['unrouted']['phone']);
     return $state;
 }

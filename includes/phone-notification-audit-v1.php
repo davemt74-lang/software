@@ -244,6 +244,11 @@ function vp3_phone_owner_notice_current_v1(PDO $pdo,array $device,array $source,
         vp3_phone_agent_workspace_chat_v1($pdo,$owner,(int)$e['selected_agent_id'],(int)$e['conversation_id']);
         $n=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_owner_notices_v1 WHERE owner_user_id=? AND notice_ref=?',[$owner,$source['id']])->fetch(PDO::FETCH_ASSOC);
         if(!$n||(int)$n['created_epoch']<(int)$e['notifications_since_epoch'])return false;
+        require_once __DIR__.'/owner-phone-alerts-v1.php';
+        if(in_array($n['kind'],['opportunity','listening','youtube_play','playlist_play'],true)){
+            $ref=explode(':',$n['source_ref'],2)[1]??'';
+            if(vp3_owner_pwa_handles_v1($pdo,$device,$n['kind'],$ref))return false;
+        }elseif(vp3_owner_pwa_handles_v1($pdo,$device,'phone_'.$n['kind'],(string)$n['id']))return false;
         if(in_array($n['kind'],['location','stream'],true)){
             require_once __DIR__.'/phone-alert-routing-v1.php';
             if((vp3_phone_alert_routes_v1($pdo,$device)['activity']??'now')!=='now')return false;

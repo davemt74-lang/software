@@ -445,7 +445,7 @@ try{
         require __DIR__.'/fixtures/main-feed-control-contention-v1.php';
         return;
     }
-    if(in_array($argv[1]??'',['original-open','original-closed'],true)){
+    if(in_array($argv[1]??'',['original-open','original-closed','owner-pwa-open','owner-pwa-closed'],true)){
         require __DIR__.'/fixtures/main-feed-original-inbox-v1.php';
         return;
     }

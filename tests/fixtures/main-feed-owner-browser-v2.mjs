@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 
 // Browser permissions and push service are fakes. Exercise actual trusted taps,
@@ -12,6 +13,8 @@ export async function testMainPanel(browser,scenario="normal"){
   const dropped=new Set();
   const unsaved=scenario==='unsaved';
   const delayed=scenario==='delayed';
+  const personal=scenario==='owner-pwa';
+  const phone={ref:'1'.repeat(32),version:'2'.repeat(32),agent:'Longfellow',label:'Dave',enabled:false,reason:'off'};
   const commitWithoutReply=scenario==='disconnect';
   const congested=scenario==='congestion';
   const id='1'.repeat(32);
@@ -30,6 +33,23 @@ export async function testMainPanel(browser,scenario="normal"){
     actions.push(input.action);
     if(failures>0&&input.action==='status'){failures--;return route.fulfill({status:503,body:'Unavailable'});}
     assert.equal(input.owner,7);assert.equal(input.csrf,'fixture');
+    if(personal){
+      if(input.action.startsWith('phone_')){
+        assert.equal(input.phone,phone.ref);assert.equal(input.version,phone.version);
+        if(input.action==='phone_test'){
+          assert.equal(phone.enabled,true);
+          phone.test={age:0,stage:'accepted',trace:createHash('sha256').update(input.request_id).digest('hex').slice(0,12)};
+          return route.abort('connectionreset');
+        }
+        phone.enabled=input.action==='phone_enable';
+        phone.version='3'.repeat(32);
+        phone.reason=phone.enabled?'ready':'off';
+        if(!phone.enabled)delete phone.test;
+        return route.fulfill({json:{ok:true,owner_phones:[phone]}});
+      }
+      assert.equal(input.action,'status');
+      state.owner_phones=[phone];
+    }
     if(input.action==='enable'||input.action==='restore')Object.assign(state,{subscribed:true,installation:id,restore:null});
     if((unsaved||delayed)&&input.action==='test')return route.abort('connectionreset');
     if(input.action==='test'){assert.equal(input.installation,id);state.result='queued';state.test_at=Math.floor(Date.now()/1000);}
@@ -92,6 +112,21 @@ export async function testMainPanel(browser,scenario="normal"){
     assert.equal(await page.evaluate(()=>window.asks),0);
     const open=()=>page.evaluate(()=>{const a=document.querySelector('aside');a.hidden=false;window.VP3MainPushOpenV1(a);});
     await open();
+    if(personal){
+      const pwa=page.getByRole('region',{name:'Dave · Owner phone'});
+      await pwa.getByRole('button',{name:'Turn on',exact:true}).click();
+      await pwa.getByText('Longfellow · On').waitFor();
+      await pwa.getByRole('button',{name:'Send test'}).click();
+      await pwa.getByText(/Last phone test · Push service accepted · device unconfirmed/).waitFor();
+      assert.equal(actions.filter(v=>v==='phone_test').length,1);
+      assert.equal(await page.evaluate(()=>window.asks+window.registrations),0);
+      assert.ok(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
+      await pwa.getByRole('button',{name:'Turn off'}).click();
+      await pwa.getByText('Longfellow · Off').waitFor();
+      assert.deepEqual(actions.filter(v=>v!=='status'),['phone_enable','phone_test','phone_disable']);
+      console.log('PASS Owner phone controls survive a lost test response without a browser subscription or Inbox mutation');
+      return;
+    }
     await page.getByText('Turn on',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.registrations),0,'loading Chat and checking status cannot install a worker');
     await page.getByText('Turn on',{exact:true}).click();

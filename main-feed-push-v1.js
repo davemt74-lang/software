@@ -25,7 +25,7 @@
     failed:'The last alert failed. Check Admin → Phone.',retry:'Waiting to retry delivery.',expired:'Subscription expired. Reconnect to resume.',
     unavailable:'The last delivery check failed. The worker will check again.'};
   let testUntil=0,reg,sub,data,endpointHash='',busy=false,host,timer,report,button,test,preview;
-  let routes,problem='',limitation='',pendingTest=null;
+  let routes,ownerPanel,problem='',limitation='',pendingTest=null,pendingPhone=null,phoneError='';
   const permitted=()=>window.Notification?.permission==='granted';
   const eventKinds={chat:'Chat',gmail:'Gmail',image_ready:'Image Generator',phone_stream:'Live stream',
     phone_location:'Location sharing',youtube:'YouTube',music:'Music',youtube_play:'YouTube playback',
@@ -108,7 +108,9 @@
     if(!r)return;
     const name=data.routes.agent||'Your agent';
     const line=t=>{const p=document.createElement('p');p.textContent=t;routes.append(p);return p;};
-    line(name+(data.routes.feed_scope==='original'?' · Original Chat':'')+' · '+r.browsers+' Main Feed subscription'+(r.browsers===1?'':'s')+' · '+r.authorized+' of '+r.phones+' paired phones set up for agent alerts.');
+    if(data.routes.owner_phones){
+      if(r.phones)line(r.authorized+' of '+r.phones+' other phones set up for Inbox alerts.');
+    }else line(name+(data.routes.feed_scope==='original'?' · Original Chat':'')+' · '+r.browsers+' Main Feed subscription'+(r.browsers===1?'':'s')+' · '+r.authorized+' of '+r.phones+' paired phones set up for agent alerts.');
     if(r.last)line('Last activity alert here · '+r.last);
     for(const [i,d] of (data.routes.devices||[]).entries()){
       const block=document.createElement('details'),summary=document.createElement('summary');
@@ -122,7 +124,7 @@
     }
     for(const channel of ['main','phone']){
       const missed=r[channel+'Skipped'];
-      if(missed?.length)line((channel==='main'?'Main Feed':'Phone')+' · '+missed[0]);
+      if(missed?.length)line((channel==='main'?'Browser':'Connected Inbox')+' · '+missed[0]);
     }
     if(r.phones>r.authorized){
       const why=r.renew?'Renew Inbox access after an account or pairing change.':
@@ -150,6 +152,9 @@
   }
   // No installation identifier, endpoint, message or proof enters DDD.
   window.VP3MainPushHealthV1=()=>({subscribed:!!data?.subscribed&&permitted(),
+    ...(ownerPhones().length?{ownerPhones:ownerPhones().map(p=>({
+      enabled:p.enabled===true,reason:cleanCode(p.reason),test:cleanCode(p.test?.stage),activity:cleanCode(p.activity?.stage)
+    }))}:{}),
     checked:!!data,...(routeInfo()?{routes:routeInfo()}:{}),...(problem?{problem}:{}),stage:latestTest()?.stage||'',seconds:latestTest()?.age??null,
     ...(data&&(!data.subscribed||!permitted())?{reason:window.Notification?.permission==='denied'?'blocked':
       !permitted()?'permission':data?.result==='expired'||sub?'reconnect':'off'}:{})});
@@ -183,6 +188,86 @@
       pendingTest=null;
     }else if(Number.isSafeInteger(saved.test_at)&&saved.test_at>prior){
       pendingTest=null;testUntil=Date.now()+90000;verified();
+    }
+  }
+  // A signed-in owner can manage an existing Phone app subscription from
+  // any browser. These actions never request permission on this browser.
+  const ownerPhones=()=>Array.isArray(data?.owner_phones)?data.owner_phones:[];
+  const phoneWatching=()=>!!pendingPhone||ownerPhones().some(p=>p.enabled&&p.test?.age<90&&
+    ['queued','accepted','retry','uncertain'].includes(p.test.stage));
+  function reconcilePhone(){
+    if(!pendingPhone)return;
+    const {ref,version,action,trace,until}=pendingPhone;
+    const current=ownerPhones().find(p=>p.ref===ref);
+    if(current&&(action==='test'?current.version===version&&current.test?.trace===trace:
+      current.version!==version&&current.enabled===(action==='enable'))){
+      pendingPhone=null;phoneError='';
+    }else if(!current||current.version!==version||Date.now()>=until){
+      pendingPhone=null;phoneError='Could not confirm the phone update. Check the latest phone status before trying again.';
+    }
+  }
+  async function changePhone(p,action){
+    const body={phone:p.ref,version:p.version};
+    if(action==='test')body.request_id=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+    phoneError='';
+    try{
+      const saved=await send('phone_'+action,body);
+      data={...data,owner_phones:saved.owner_phones};
+    }catch(error){
+      if(problem==='session'||problem==='redirect')throw error;
+      if(problem==='response')phoneError=explain(error);
+      else pendingPhone={ref:p.ref,version:p.version,action,until:Date.now()+60000,
+        trace:body.request_id?(await hash(body.request_id)).slice(0,12):''};
+      // Lost responses can precede a commit. Only repeat reads, never a write.
+      data=await send('status');
+    }
+  }
+  function renderPhones(){
+    if(!ownerPanel)return;
+    reconcilePhone();
+    ownerPanel.replaceChildren();
+    const list=ownerPhones();
+    ownerPanel.hidden=!list.length&&!data?.owner_phones_error&&!phoneError;
+    const heading=host.querySelector('strong[data-browser]');
+    heading.textContent=ownerPanel.hidden?'Main Feed notifications':'This browser';
+    if(ownerPanel.hidden)return;
+    const line=(parent,text,tag='p')=>{
+      const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;
+    };
+    line(ownerPanel,'Main Feed notifications','strong');
+    if(data?.owner_phones_error)line(ownerPanel,'Could not load owner phones. Reopen the Activity Center to check them.');
+    if(phoneError)line(ownerPanel,phoneError);
+    for(const p of list){
+      const section=document.createElement('section'),title=p.label+' · Owner phone';
+      section.setAttribute('aria-label',title);ownerPanel.append(section);
+      const row=document.createElement('div');section.append(row);
+      line(row,title,'strong');
+      const status={ready:'On',off:'Off',renew:'Confirm this phone again',phone_off:'Turn on Notifications in the Phone app first.',
+        no_subscription:'Open the Phone app and allow notifications first.',expired:'Reconnect notifications in the Phone app.',
+        key_changed:'Reconnect notifications in the Phone app.'}[p.reason]||'Unavailable';
+      const action=(label,name,disabled=false)=>{
+        const b=line(row,label,'button');b.type='button';b.disabled=busy||!!pendingPhone||disabled;
+        b.addEventListener('click',event=>{if(event.isTrusted&&!busy&&!pendingPhone)void run(()=>changePhone(p,name));});
+      };
+      const delivery=data.phone_delivery_state||data.state;
+      if(p.enabled){
+        action('Turn off','disable');
+        action('Send test','test',delivery!=='ready'||p.test?.stage==='queued'||p.test?.age<30);
+      }else if(['off','renew'].includes(p.reason))action('Turn on','enable');
+      const message=line(section,p.agent+' · '+status);
+      message.setAttribute('role','status');
+      if(pendingPhone?.ref===p.ref)message.textContent+=' · Checking the phone update…';
+      else if(p.enabled&&delivery!=='ready')line(section,stateLabels[delivery]||'Check the notification worker.');
+      else if(!p.enabled&&['off','renew'].includes(p.reason))line(section,'Send agent activity to this phone using its lock screen settings.');
+      for(const e of [p.test,p.activity]){
+        if(!e)continue;
+        const ago=e.age<60?e.age+'s':Math.floor(e.age/60)+' min';
+        const reason=cleanCode(e.code);
+        const stage=e.stage==='shown'?'Phone app accepted for display':stages[e.stage];
+        const explanation=reason==='grant_changed'?'Phone approval changed.':reasons[reason]||reason.replaceAll('_',' ');
+        line(section,[(e===p.test?'Last phone test':eventKinds[e.kind]||'Agent activity'),stage||'Unknown',ago+' ago',
+          ['failed','cancelled','not_displayed','retry','skipped'].includes(e.stage)&&reason&&explanation].filter(Boolean).join(' · '));
+      }
     }
   }
   async function send(action,extra={},retry=action==='status'){
@@ -223,6 +308,7 @@
       }
       problem='';record('confirmed');
       if(read)reconcileTest(value);
+      if(!read&&!action.startsWith('phone_')&&data?.owner_phones)value.owner_phones=data.owner_phones;
       return value;
     }catch(error){
       if(error?.name==='Error'){if(problem==='session')pendingTest=null;throw error;}
@@ -258,6 +344,7 @@
     }
   }
   function render(){
+    renderPhones();
     if(limitation){
       hint(limitation);
       if(host){button.hidden=test.hidden=preview.parentElement.hidden=true;say(limitation);renderRoutes();}
@@ -268,8 +355,8 @@
     const issue=Notification.permission==='denied'?'Allow notifications for VP3 in device settings.'
       :stateLabels[data.state]||(data.expanded===false||data.audit_ready===false?'Run Database Upgrade for all owner alerts.'
       :data.result==='expired'?'Reconnect notifications on this device.'
-      :!on?'Main Feed alerts are off here. Connected Phone has separate settings.':'');
-    hint(issue);
+      :!on?ownerPhones().length?'Browser alerts are off.':'Main Feed alerts are off here. Connected Phone has separate settings.':'');
+    hint(ownerPhones().some(p=>p.enabled)&&!on?'':issue);
     if(!host)return;
     renderRoutes();
     preview.parentElement.hidden=hidden;
@@ -277,8 +364,10 @@
     preview.disabled=busy||hidden;
     button.hidden=false;
     button.textContent=on?'Turn off':data.result==='expired'||(sub&&Notification.permission==='granted')?'Reconnect':'Turn on';
+    if(ownerPhones().length)button.textContent+=' browser';
     button.disabled=busy||(!on&&(!data.application_server_key||data.state==='off'||Notification.permission==='denied'));
     test.title='Send a test to this browser only';
+    test.textContent=ownerPhones().length?'Test browser':'Send test';
     test.hidden=!on;
     test.disabled=busy||data.state!=='ready'||data.result==='queued';
     if(on&&pendingTest){
@@ -350,14 +439,28 @@
     // A fresh browser has no local endpoint until the owner chooses Turn on.
     reg=null;sub=null;endpointHash='';
     if(Notification.permission==='granted'){
-      const existing=await bounded(navigator.serviceWorker.getRegistration?.(app.href),'Could not check the Main Feed worker.');
-      if(existing?.scope===app.href&&existing.active?.scriptURL===worker.href&&existing.pushManager){
-        reg=existing;
-        sub=await bounded(reg.pushManager.getSubscription(),'Could not check this browser subscription.');
-        endpointHash=sub?await hash(sub.endpoint):'';
+      try{
+        const existing=await bounded(navigator.serviceWorker.getRegistration?.(app.href),'Could not check the Main Feed worker.');
+        if(existing?.scope===app.href&&existing.active?.scriptURL===worker.href&&existing.pushManager){
+          reg=existing;
+          sub=await bounded(reg.pushManager.getSubscription(),'Could not check this browser subscription.');
+          endpointHash=sub?await hash(sub.endpoint):'';
+        }
+      }catch(error){
+        if(!host)throw error;
+        data=await send('status');
+        if(!ownerPhones().length)throw error;
+        limitation=explain(error);return;
       }
     }
     data=await send('status');
+    try{await syncBrowser();}
+    catch(error){
+      if(!ownerPhones().length||problem==='session'||problem==='redirect')throw error;
+      limitation=explain(error);
+    }
+  }
+  async function syncBrowser(){
     await restore();
     if(data.subscribed&&Notification.permission==='granted'){
       if(await caches.has(off(data.installation))){
@@ -374,6 +477,7 @@
   async function run(fn){
     if(busy)return;
     busy=true;clearTimeout(timer);button.disabled=test.disabled=true;
+    ownerPanel?.querySelectorAll('button').forEach(b=>b.disabled=true);
     preview.disabled=true;
     let ok=false;
     try{await fn();ok=true;}
@@ -382,6 +486,7 @@
       busy=false;
       if(ok&&data)render();
       if(!ok){
+        if(ownerPanel)ownerPanel.hidden=true;
         button.hidden=false;button.textContent='Check again';button.disabled=false;
         preview.parentElement.hidden=routes.hidden=test.hidden=true;data=null;problem||='browser';
       }
@@ -395,7 +500,7 @@
         const latest=latestTest();
         const watching=latest?latest.age<90&&['queued','accepted','shown','retry','unconfirmed'].includes(latest.stage):
           Date.now()<testUntil&&['queued','accepted','uncertain','retry','shown'].includes(data.result);
-        timer=setTimeout(()=>{if(!document.hidden&&!host.closest('[hidden]'))void run(check);},watching?3000:60000);
+        timer=setTimeout(()=>{if(!document.hidden&&!host.closest('[hidden]'))void run(check);},watching||phoneWatching()?3000:60000);
       }
     }
   }
@@ -440,6 +545,8 @@
       host=document.createElement('section');host.className='main-push-panel';
       host.innerHTML='<div><strong>Main Feed notifications</strong><button type="button" hidden></button><button type="button" hidden>Send test</button></div><p role="status">Checking this installation…</p>';
       [button,test]=host.querySelectorAll('button');report=host.querySelector('p');
+      host.querySelector('strong').dataset.browser='1';
+      ownerPanel=document.createElement('section');ownerPanel.className='main-push-phones';ownerPanel.hidden=true;host.prepend(ownerPanel);
       const label=document.createElement('label');label.hidden=true;
       preview=document.createElement('input');preview.type='checkbox';
       label.append(preview,' Show names, Chat previews and media titles on this device');
@@ -480,6 +587,7 @@
       data=null;problem||='browser';
       hint('Open to check Main Feed alerts.');
       if(host){
+        if(ownerPanel)ownerPanel.hidden=true;
         data=null;button.hidden=false;button.textContent='Check again';button.disabled=false;test.hidden=true;
         preview.parentElement.hidden=routes.hidden=true;say(explain(error));
       }

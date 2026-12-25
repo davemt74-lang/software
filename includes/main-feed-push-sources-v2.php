@@ -55,6 +55,12 @@ function vp3_main_queue_v2(PDO $pdo,int $owner,string $kind,string $ref,int $now
     $q=$pdo->prepare($sql);
     $q->execute([$kind,$ref,$now,$owner]);
     if($q->rowCount())vp3_cloud_alert_wake_v1($pdo);
+    // A subscribed owner phone does not require a desktop browser installation.
+    try{
+        require_once __DIR__.'/alert-targets-v4.php';
+        require_once __DIR__.'/owner-phone-alerts-v1.php';
+        vp3_owner_pwa_capture_v1($pdo,$owner,$kind,$ref,$now);
+    }catch(Throwable $error){error_log('VP3 owner phone alert unavailable ('.get_class($error).').');}
 }
 
 /** Resolve from authoritative state at selection and again inside the claim.

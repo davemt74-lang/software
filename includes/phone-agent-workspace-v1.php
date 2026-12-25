@@ -626,6 +626,10 @@ function vp3_phone_agent_workspace_push_current_v1(PDO $pdo,array $device,array 
         $row=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=? AND item_ref=?',[$owner,$agent['id'],$source['id']])->fetch(PDO::FETCH_ASSOC);
         if (!$row||(int)$row['revision']!==$source['revision']) return false;
         $category=$row['source_kind']==='gmail_draft'?'draft':'activity';
+        if(!$opening&&empty($source['wake_revision'])&&in_array($row['source_kind'],['gmail_arrival','agent_result','image'],true)){
+            require_once __DIR__.'/owner-phone-alerts-v1.php';
+            if(vp3_owner_pwa_handles_v1($pdo,$live,$row['source_kind']==='image'?'image_ready':'agent_post',$row['source_id']))return false;
+        }
         if(!$opening && (vp3_phone_alert_routes_v1($pdo,$live)[$category]??'now')!=='now')return false;
         require_once __DIR__.'/call-images-v1.php';
         if(!vp3_call_image_phone_allowed_v1($pdo,$user,$row['source_kind'],$row['source_id'],$live,$e,$now))return false;

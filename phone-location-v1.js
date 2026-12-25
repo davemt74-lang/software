@@ -350,6 +350,9 @@
   })),onUnavailable:()=>shell?.openNotifications?.()??chat?.openConnection(),onResolved:async notification=>{
     if(dead||pending||notification.device_id!==device?.id)return;
     const target=notification.target;
+    // The phone only gets a fixed, sign-in-protected destination. The PWA
+    // pairing is never an owner session and never supplies a redirect URL.
+    if(target.tab==='main_feed'){location.assign(new URL('./chat.php',location.href).href);return;}
     if(target.tab==='owner'){await openOwnerResponse(notification);return;}
     if(target.tab==='reminder'){const targetUrl=new URL('task-reminder-open-v2.php',location.href);targetUrl.searchParams.set('event',target.reminder_ref);location.assign(targetUrl.href);return;}
     if(target.tab==='info'){

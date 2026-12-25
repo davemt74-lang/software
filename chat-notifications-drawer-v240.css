@@ -107,6 +107,12 @@ body.chat-notification-drawer-open{overflow:hidden}
 .main-push-panel strong{flex:1 1 135px;font-size:.85rem}
 .main-push-panel button{min-height:36px;padding:6px 10px;font:inherit;font-size:.8rem;border-radius:9px;border:1px solid #c4d0df;color:#153762;background:white;cursor:pointer}
 .main-push-panel button[hidden]{display:none}
+.main-push-phones{margin-bottom:10px;overflow-wrap:anywhere}
+.main-push-phones>section{padding:10px 0;border-bottom:1px solid #dbe3ed}
+.main-push-phones>section>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.main-push-phones>section>div>strong{min-width:0}
+.main-push-phones button:last-child{background:#08695c;color:#fff;border-color:#08695c}
+.main-push-phones button:last-child:disabled{background:#e6eeed;color:#415b58;border-color:#c8d9d6;opacity:1}
 .main-push-panel button:disabled{opacity:.6;cursor:default}
 .main-push-panel details{min-width:0;margin-block:6px;border-top:1px solid #dbe3ed;padding-block:4px;overflow-wrap:anywhere}
 .main-push-panel summary{cursor:pointer;font-size:.82rem;line-height:1.45;font-weight:600;padding-block:5px}

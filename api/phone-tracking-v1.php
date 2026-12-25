@@ -117,10 +117,13 @@ try {
         if(schema_metadata_table_exists($pdo,'user_agents'))foreach(vp3_phone_sql_v1($pdo,'SELECT id,display_name FROM user_agents WHERE owner_user_id=? AND is_active=1 ORDER BY display_name,id LIMIT 100',[$owner])->fetchAll(PDO::FETCH_ASSOC) as $candidate)$result['agent_choices'][]=['id'=>(int)$candidate['id'],'name'=>$candidate['display_name']];
         $result['devices']=vp3_paired_phone_owner_links_v1($pdo,$owner,$result['devices']);
         if (vp3_participant_scope_v1()===null) {
+            require_once dirname(__DIR__).'/includes/owner-phone-alerts-v1.php';
+            $personal=array_flip(array_column(vp3_owner_pwa_devices_v1($pdo,$owner,time()),'id'));
             $result['devices']=vp3_phone_camera_map_devices_v1($pdo,$owner,$result['devices']);
             $result['devices']=vp3_phone_communication_map_v1($pdo,$owner,$result['devices'],time());
             if(vp3_phone_handoff_ready_v1($pdo)||vp3_phone_push_ready_v1($pdo)||vp3_phone_agent_workspace_ready_v1($pdo)||vp3_phone_editor_ready_v1($pdo)){
                 foreach($result['devices'] as &$public){
+                    if(isset($personal[$public['id']]))$public['owner_pwa']=true;
                     $q=$pdo->prepare('SELECT * FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND id=?');$q->execute([$owner,$public['id']]);$d=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
                     if($d){$public['handoff']=vp3_phone_handoff_view_v1($pdo,$d,time(),true);$public['push']=vp3_phone_push_view_v1($pdo,$d,time(),false);$public['agent_access']=vp3_phone_agent_device_owner_view_v1($pdo,$d);$public['editor_access']=vp3_phone_editor_view_v1($pdo,$d);}
                 }unset($public);

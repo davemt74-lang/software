@@ -32,6 +32,10 @@ $post=static function(int $chat,int $when)use($pdo):string{
     $pdo->commit();
     return $id;
 };
+if(str_starts_with($argv[1],'owner-pwa-')){
+    require __DIR__.'/owner-pwa-v1.php';
+    return;
+}
 $at=time();
 $prior=$post(14,$at);
 $reason=static fn($id)=>vp3_phone_sql_v1($pdo,"SELECT reason FROM vp3_alert_targets_v4 WHERE channel='phone' AND kind='agent_post' AND source_ref=?",[$id])->fetchColumn();

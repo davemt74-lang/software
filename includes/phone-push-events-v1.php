@@ -10,6 +10,11 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now
         ||!is_int($source['expires_epoch']??null)||($source['expires_epoch']<=$now && !($opening&&in_array($source['type']??null,['agent_item','draft_bundle','owner_notice'],true))))return null;
     $type=$source['type']??null;$id=$source['id']??null;$revision=$source['revision']??null;
+    if($type==='owner_feed'||($type==='test'&&isset($source['grant_id']))){
+        require_once __DIR__.'/owner-phone-alerts-v1.php';
+        if($revision!==1||!vp3_owner_pwa_caption_v1($pdo,$d,$source,$now,false))return null;
+        return ['tab'=>$type==='test'?'info':'main_feed'];
+    }
     if($type==='shared_list'){
         require_once __DIR__.'/agent-task-controls-v1.php';
         $target=vp3_task_ft_push_target_v4($pdo,$d,$source,$now);
@@ -18,6 +23,8 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
         return vp3_trip_list_push_target_v1($pdo,$d,$source,$now);
     }
     if($type==='task_reminder'){
+        require_once __DIR__.'/owner-phone-alerts-v1.php';
+        if(!$opening&&vp3_owner_pwa_handles_v1($pdo,$d,'reminder',(string)$id))return null;
         require_once __DIR__.'/task-reminder-followthrough-v2.php';
         return vp3_task_daily_push_target_v2($pdo,$d,$source,$now);
     }
@@ -275,6 +282,12 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
         if ($mode==='private') return $empty+['preview_result'=>'private'];
         if ($actionOnly) $mode='action';
         $owner=(int)$current['owner_user_id'];
+        if($type==='owner_feed'||($type==='test'&&isset($source['grant_id']))){
+            require_once __DIR__.'/owner-phone-alerts-v1.php';
+            $caption=vp3_owner_pwa_caption_v1($pdo,$current,$source,$now,$mode==='preview');
+            if(!$caption)return $empty+['preview_result'=>'unavailable'];
+            return ['activity_preview'=>$caption,'already_seen'=>!empty($empty['already_seen'])];
+        }
         $sender=vp3_phone_lock_screen_agent_v1($pdo,$owner);
         $empty['sender_name']=$sender;
         if($type==='owner_trip_delay'){

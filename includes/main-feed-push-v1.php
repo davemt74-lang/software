@@ -5,6 +5,7 @@ require_once __DIR__.'/main-feed-v1.php';
 require_once __DIR__.'/phone-agent-workspace-v1.php';
 require_once __DIR__.'/phone-push-worker-v1.php';
 require_once __DIR__.'/request-performance.php';
+require_once __DIR__.'/owner-phone-alerts-v1.php';
 
 function vp3_main_push_session_v1():string
 {
@@ -27,6 +28,10 @@ function vp3_main_push_feed_v1(PDO $pdo,array $user):array
 function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,bool $includeRoutes=true):array
 {
     $action=$input['action']??'';
+    if(in_array($action,['phone_enable','phone_disable','phone_test'],true)){
+        vp3_phone_push_need_v1(vp3_main_push_ready_v1($pdo)&&schema_metadata_table_exists($pdo,'vp3_alert_targets_v4'),503);
+        return vp3_owner_pwa_control_v1($pdo,$user,$input,$now);
+    }
     $hash=$input['endpoint_hash']??'';
     vp3_phone_push_need_v1(in_array($action,['status','enable','disable','test','preview','restore'],true)
         &&is_string($hash)&&($hash===''||preg_match('/^[a-f0-9]{64}$/D',$hash))
@@ -150,8 +155,9 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
                 default=>'unconfirmed'
             }];
         }
-        $report=[$owner,$feed,$password,$keyId,$active?$row['installation']:null,$now];
+        $report=[$owner,$feed,$password,$keyId,$active?$row['installation']:null,$now,$user];
         return ['state'=>$delivery['state']==='ready'&&!$canEnroll&&!$active?'enrollment_off':$delivery['state'],
+            'phone_delivery_state'=>$delivery['state'],
             'test_at'=>$active?(int)$row['test_at']:0,'last_test'=>$test,'restore'=>$recoverable['installation']??null,
             'subscribed'=>(bool)$active,'installation'=>$row['installation']??null,
             'audit_ready'=>schema_metadata_table_exists($pdo,'vp3_alert_targets_v4'),
@@ -163,7 +169,15 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
             'observed'=>(int)($row['observed_at']??0),'worker_at'=>(int)$delivery['worker']['last_observed_epoch']];
     };
     $result=request_performance_poll_transaction_v1($pdo,static fn()=>vp3_phone_transaction_v1($pdo,$control));
-    if($includeRoutes&&$report){
+    if($report&&($includeRoutes||$action==='status')){
+        $live=array_pop($report);
+        try{
+            $result['owner_phones']=vp3_owner_pwa_cards_v1($pdo,$live,$report[1],$report[3],$now);
+        }catch(Throwable $error){
+            $result['owner_phones_error']=true;
+            error_log('VP3 owner phone status unavailable ('.get_class($error).').');
+        }
+        if(!$includeRoutes)return $result;
         try{
             require_once __DIR__.'/main-feed-alert-health-v3.php';
             $result['routes']=vp3_main_alert_health_v3($pdo,...$report);

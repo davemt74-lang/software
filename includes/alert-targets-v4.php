@@ -23,23 +23,8 @@ function vp3_alert_capture_v4(PDO $db,int $owner,string $kind,string $ref,int $n
     if(!$q->fetchColumn())vp3_alert_target_v4($db,$owner,'main','','',$kind,$ref,$now,'no_browser',$now);
     if(!schema_metadata_table_exists($db,'vp3_phone_agent_enrollments_v1')||
         !schema_metadata_table_exists($db,'vp3_phone_push_subscriptions_v1'))return;
-    // Select the agent from the actual source, including a second private conversation.
-    if($kind==='agent_post'){
-        $q=$db->prepare("SELECT COALESCE(c.user_agent_id,0) FROM chat_messages m
-            JOIN chat_conversations c ON c.id=m.conversation_id
-            WHERE c.user_id=? AND m.id=? AND m.role='assistant' AND (m.user_id IS NULL OR m.user_id=?)");
-        $q->execute([$owner,$ref,$owner]);
-    }elseif($kind==='image_ready'){
-        $q=$db->prepare('SELECT agent_id FROM agent_image_generations_v1 WHERE owner_user_id=? AND generation_id=?');
-        $q->execute([$owner,$ref]);
-    }else{
-        if(!schema_metadata_table_exists($db,'agent_main_feeds_v1'))return;
-        require_once __DIR__.'/main-feed-v1.php';
-        $feed=vp3_saved_main_feed_v1($db,$owner);
-        if(!$feed)return;
-        $agent=$feed['agent_id'];
-    }
-    if(!isset($agent)&&($agent=$q->fetchColumn())===false)return;
+    $agent=vp3_alert_source_agent_v4($db,$owner,$kind,$ref);
+    if($agent===null)return;
     $q=$db->prepare("SELECT e.device_id,e.grant_id FROM vp3_phone_agent_enrollments_v1 e
         JOIN vp3_phone_devices_v1 d ON d.owner_user_id=e.owner_user_id AND d.id=e.device_id AND d.token_hash=e.credential_hash
         JOIN vp3_phone_push_subscriptions_v1 s ON s.device_id=d.id AND s.owner_user_id=d.owner_user_id AND s.credential_hash=d.token_hash
@@ -53,6 +38,26 @@ function vp3_alert_capture_v4(PDO $db,int $owner,string $kind,string $ref,int $n
     foreach($targets as $t)
         vp3_alert_target_v4($db,$owner,'phone',$t['device_id'],$t['grant_id'],$kind,$ref,$now,'waiting',$now);
     if($targets)vp3_cloud_alert_wake_v1($db);
+}
+
+/** Select the agent from the actual source, including a second private conversation. */
+function vp3_alert_source_agent_v4(PDO $db,int $owner,string $kind,string $ref):?int
+{
+    if($kind==='agent_post'){
+        $q=$db->prepare("SELECT COALESCE(c.user_agent_id,0) FROM chat_messages m
+            JOIN chat_conversations c ON c.id=m.conversation_id
+            WHERE c.user_id=? AND m.id=? AND m.role='assistant' AND (m.user_id IS NULL OR m.user_id=?)");
+        $q->execute([$owner,$ref,$owner]);
+    }elseif($kind==='image_ready'){
+        $q=$db->prepare('SELECT agent_id FROM agent_image_generations_v1 WHERE owner_user_id=? AND generation_id=?');
+        $q->execute([$owner,$ref]);
+    }else{
+        if(!schema_metadata_table_exists($db,'agent_main_feeds_v1'))return null;
+        require_once __DIR__.'/main-feed-v1.php';
+        return vp3_saved_main_feed_v1($db,$owner)['agent_id']??null;
+    }
+    $agent=$q->fetchColumn();
+    return $agent===false||$agent===null?null:(int)$agent;
 }
 
 /** The normal workspace inbox and these targeted wakes use exactly the same
@@ -104,23 +109,24 @@ function vp3_alert_resolve_v4(PDO $db,array $row,int $now):string
 function vp3_alert_resume_v4(PDO $db,int $now,int $limit=12):void
 {
     if(!schema_metadata_table_exists($db,'vp3_alert_targets_v4'))return;
-    $q=$db->prepare("SELECT * FROM vp3_alert_targets_v4 WHERE next_epoch>0 AND next_epoch<=? AND channel='phone'
+    $q=$db->prepare("SELECT * FROM vp3_alert_targets_v4 WHERE next_epoch>0 AND next_epoch<=? AND channel IN ('phone','owner')
         ORDER BY next_epoch,created_epoch,owner_user_id,destination,kind,LENGTH(source_ref),source_ref LIMIT ".min(50,max(1,$limit)));
     $q->execute([$now]);
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);
     if(!$rows)return;
     require_once __DIR__.'/phone-agent-workspace-worker-v1.php';
     require_once __DIR__.'/owner-alert-events-v3.php';
+    require_once __DIR__.'/owner-phone-alerts-v1.php';
     $save=$db->prepare("UPDATE vp3_alert_targets_v4 SET checked_epoch=?,next_epoch=?,reason=?
-        WHERE owner_user_id=? AND channel='phone' AND destination=? AND grant_ref=? AND kind=? AND source_ref=? AND next_epoch=?");
+        WHERE owner_user_id=? AND channel=? AND destination=? AND grant_ref=? AND kind=? AND source_ref=? AND next_epoch=?");
     foreach($rows as $row){
-        try{$reason=vp3_alert_resolve_v4($db,$row,$now);}
+        try{$reason=$row['channel']==='owner'?vp3_owner_pwa_resolve_v1($db,$row,$now):vp3_alert_resolve_v4($db,$row,$now);}
         catch(Throwable $error){
             $reason=$error instanceof PDOException?'storage_retry':match((int)$error->getCode()){
                 401,403,409=>'grant_changed',404,410,422=>'source_unavailable',default=>'worker_retry'};
         }
         $retry=in_array($reason,['storage_retry','worker_retry','queue_capacity'],true);
-        $save->execute([$now,$retry?$now+30:0,$reason,$row['owner_user_id'],$row['destination'],$row['grant_ref'],
+        $save->execute([$now,$retry?$now+30:0,$reason,$row['owner_user_id'],$row['channel'],$row['destination'],$row['grant_ref'],
             $row['kind'],$row['source_ref'],$row['next_epoch']]);
     }
 }
