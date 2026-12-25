@@ -174,7 +174,9 @@ function request_performance_snapshot_v1(): bool
         // CSRF, page ownership and grants. Never include arm, cancel or settings.
         'api/phone-test-mode-v1.php'=>['tab'],
         'api/agent-reminders-v1.php'=>['claim','ack'],
-        'api/main-feed-push-v1.php','api/agent-development-chat-v1.php','api/gmail-inbox-initial-v1.php'=>['status'],
+        'api/main-feed-push-v1.php'=>['status','test','enable','disable','restore','preview',
+            'displayed','not_displayed','test_opened','opened','confirm_installation'],
+        'api/agent-development-chat-v1.php','api/gmail-inbox-initial-v1.php'=>['status'],
         'api/coding-canvas-v1.php'=>['list','resume'],
         'api/agent-task-controls-v1.php'=>['replacement_pending'],
         'api/chat-email-v1.php'=>['specialist_status'],

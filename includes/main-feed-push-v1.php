@@ -4,6 +4,7 @@ require_once __DIR__.'/cloud-alert-wake-v1.php';
 require_once __DIR__.'/main-feed-v1.php';
 require_once __DIR__.'/phone-agent-workspace-v1.php';
 require_once __DIR__.'/phone-push-worker-v1.php';
+require_once __DIR__.'/request-performance.php';
 
 function vp3_main_push_session_v1():string
 {
@@ -32,8 +33,12 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
         &&!array_diff(array_keys($input),['action','endpoint_hash','subscription','key_id','installation','preview']));
     if(!vp3_main_push_ready_v1($pdo))return ['state'=>'upgrade_required','subscribed'=>false];
     $report=null;
-    $result=vp3_phone_transaction_v1($pdo,static function()use($pdo,$user,$input,$now,$hash,$action,&$report):array{
-        $user=vp3_phone_agent_workspace_owner_v1($pdo,$user,$action!=='status');
+    $control=static function()use($pdo,$user,$input,$now,$hash,$action,&$report):array{
+        // Test only queues work on an existing installation. Serialize that row,
+        // without locking every alert or account task. The worker revalidates
+        // the live owner, feed, installation and delivery keys before dispatch.
+        $lockApproval=!in_array($action,['status','test'],true);
+        $user=vp3_phone_agent_workspace_owner_v1($pdo,$user,$lockApproval);
         $owner=(int)$user['id'];
         $session=vp3_main_push_session_v1();
         $password=hash('sha256',$owner.':'.$user['password_hash']);
@@ -50,7 +55,7 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
             return ['state'=>'off','subscribed'=>false];
         }
         $feed=vp3_main_push_feed_v1($pdo,$user);
-        $push=vp3_phone_push_config_v1($pdo,$action!=='status');
+        $push=vp3_phone_push_config_v1($pdo,$lockApproval);
         $delivery=vp3_phone_push_delivery_status_v1($pdo,$now);
         $master=vp3_phone_push_master_v1();
         $valid=vp3_phone_push_config_valid_v1($push,$master);
@@ -156,7 +161,8 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
             'application_server_key'=>$canEnroll?$push['public_key']:null,'key_id'=>$keyId,
             'result'=>!$row?null:(!empty($row['test_pending'])?'queued':$row['last_result']),
             'observed'=>(int)($row['observed_at']??0),'worker_at'=>(int)$delivery['worker']['last_observed_epoch']];
-    });
+    };
+    $result=request_performance_poll_transaction_v1($pdo,static fn()=>vp3_phone_transaction_v1($pdo,$control));
     if($includeRoutes&&$report){
         try{
             require_once __DIR__.'/main-feed-alert-health-v3.php';

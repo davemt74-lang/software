@@ -11,6 +11,7 @@ export async function testMainPanel(browser,scenario="normal"){
   let failures=0;
   const dropped=new Set();
   const unsaved=scenario==='unsaved';
+  const delayed=scenario==='delayed';
   const commitWithoutReply=scenario==='disconnect';
   const congested=scenario==='congestion';
   const id='1'.repeat(32);
@@ -30,7 +31,7 @@ export async function testMainPanel(browser,scenario="normal"){
     if(failures>0&&input.action==='status'){failures--;return route.fulfill({status:503,body:'Unavailable'});}
     assert.equal(input.owner,7);assert.equal(input.csrf,'fixture');
     if(input.action==='enable'||input.action==='restore')Object.assign(state,{subscribed:true,installation:id,restore:null});
-    if(unsaved&&input.action==='test')return route.abort('connectionreset');
+    if((unsaved||delayed)&&input.action==='test')return route.abort('connectionreset');
     if(input.action==='test'){assert.equal(input.installation,id);state.result='queued';state.test_at=Math.floor(Date.now()/1000);}
     if(input.action==='preview'){assert.equal(input.installation,id);state.preview=input.preview;}
     if(input.action==='disable')Object.assign(state,{subscribed:false,installation:null,result:null});
@@ -103,12 +104,25 @@ export async function testMainPanel(browser,scenario="normal"){
     await page.waitForFunction(()=>!document.querySelector('input').disabled);
     assert.equal(state.preview,true);
     assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
+    if(delayed){
+      Object.assign(state,{test_at:1700000000,result:'shown',last_test:{stage:'shown',age:300}});
+      await open();await page.getByText(/Last test · 5 min ago/).waitFor();
+    }
     await page.getByText('Send test',{exact:true}).click();
-    if(unsaved){
+    if(unsaved||delayed){
       await page.getByText(/Check the last test before sending again/).waitFor();
       assert.equal(actions.filter(x=>x==='test').length,1);
       assert.equal(actions.at(-1),'status');
       assert.equal(await page.evaluate(()=>window.VP3MainPushTransportV1().some(item=>item.state==='verified')),false);
+      assert.equal(await page.getByText('Send test',{exact:true}).isDisabled(),true);
+      if(delayed){
+        assert.equal(await page.evaluate(()=>window.VP3MainPushHealthV1().stage),'');
+        Object.assign(state,{test_at:1700000300,result:'shown',last_test:{stage:'shown',age:33}});
+        await page.getByText(/Last test · 33s ago/).waitFor();
+        assert.ok(await page.evaluate(()=>window.VP3MainPushTransportV1().some(item=>item.action==='test'&&item.state==='verified')));
+        assert.deepEqual(actions.slice(actions.indexOf('test')),['test','status','status']);
+        console.log('PASS A late commit after the first status check replaces an older receipt without a second Send test');
+      }
       console.log('PASS A missing test acknowledgement does not claim success or send twice');
       return;
     }
@@ -155,6 +169,12 @@ export async function testMainPanel(browser,scenario="normal"){
     assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
     const debug=JSON.stringify(await page.evaluate(()=>window.VP3MainPushHealthV1()));
     assert.match(debug,/af09000123/);assert.doesNotMatch(debug,/Longfellow|Private handset|push.invalid/);
+    Object.assign(state.routes,{feed_scope:'original',wrong_agent:1});
+    Object.assign(state.routes.devices[0],{agent_scope:'named',reason:'wrong_agent'});
+    await open();
+    await page.locator('summary').filter({hasText:/Main Feed uses the original Chat/}).waitFor();
+    assert.equal(await page.getByRole('link',{name:'Phone Tracking → Permissions'}).getAttribute('href'),'https://vp3.test/phone-tracking.php?section=access');
+    assert.doesNotMatch(await page.locator('aside').innerText(),/different agent is selected/i);
     await page.evaluate(()=>window.dropEndpoint());
     Object.assign(state,{subscribed:false,restore:id});
     await open();await page.getByText('Turn off',{exact:true}).waitFor();

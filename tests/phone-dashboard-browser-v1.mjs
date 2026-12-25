@@ -187,9 +187,12 @@ try{
   assert.equal(receipts,1);assert.equal((await get(b)).policy.role,'employee');assert.equal((await get(b)).events.filter(e=>e.event_kind==='access').length,1);
   await go(b,'activity');await page.getByText(/access · employee/i).waitFor();
   console.log('PASS double click with lost response produces one dated owner event and recovery via Activity');
+  let guestExpires;
   for(const role of ['owner','family','employee','custom','guest']){
-    const now=Math.floor(Date.now()/1000);
-    const args=await body(a,{role,request_id:randomUUID(),expires:role==='guest'?now+4:null});
+    // Allow the negative checks, replay and readback to run before expiry
+    // even when the local PHP server is serializing dashboard requests.
+    if(role==='guest')guestExpires=Math.floor(Date.now()/1000)+18;
+    const args=await body(a,{role,request_id:randomUUID(),expires:role==='guest'?guestExpires:null});
     assert.equal((await execute('dashboard_access',{...args,confirmed:false}))[0],422);
     if(role==='guest')assert.equal((await execute('dashboard_access',{...args,expires:null}))[0],422);
     const resp=await execute('dashboard_access',args);assert.equal(resp[0],200,JSON.stringify(resp));
@@ -201,7 +204,7 @@ try{
   console.log('PASS all five roles, confirmation, revision conflicts, time-bound guest and one receipt per operation');
   const before=await get(b);await page.goto('/phone-tracking.php?layout=classic');await page.locator('#phone-devices button').first().waitFor();
   const after=await get(b);assert.deepEqual(before,after);
-  await delay(4900);assert.equal((await get(a)),undefined);assert.ok((await dev(handset,a))[0]>=400);assert.equal((await dev(second,b))[0],200);
+  await delay(Math.max(0,guestExpires*1000+900-Date.now()));assert.equal((await get(a)),undefined);assert.ok((await dev(handset,a))[0]>=400);assert.equal((await dev(second,b))[0],200);
   await page.goto('/phone-tracking.php?device_id='+a+'&section=access');
   await page.locator('[data-focus="'+b+'"]').waitFor();
   assert.equal(await page.locator('#phone-detail').isVisible(),false);
@@ -209,6 +212,38 @@ try{
   await page.locator('#phone-detail[data-device-id="'+b+'"]').waitFor();
   assert.equal(await page.locator('[data-focus="'+a+'"]').count(),0);assert.ok((await selector.innerText()).includes('Second phone'));
   console.log('PASS Classic preserves settings, expiry closes holder access, stale deep link cannot restore that phone');
+  // Original Main Feed and named Inbox can have the same display name.
+  execFileSync(php,['-r',`
+    require $argv[1].'/includes/phone-agent-workspace-schema-v1.php';
+    require $argv[1].'/includes/main-feed-v1.php';
+    $db=new PDO('sqlite:'.dirname($argv[1]).'/data.sqlite');
+    vp3_phone_agent_workspace_install_v1($db);
+    vp3_main_feed_install_v1($db);
+    $db->exec("CREATE TABLE user_agents(id INTEGER PRIMARY KEY,owner_user_id INTEGER,display_name TEXT,
+       is_active INTEGER,is_default INTEGER,agent_role TEXT);
+       INSERT INTO user_agents VALUES (7,1,'Longfellow',1,1,'personal');
+       INSERT INTO chat_conversations(id,user_id,user_agent_id,title) VALUES(98,1,7,'Personal Chat');
+       INSERT INTO agent_main_feeds_v1 VALUES(1,8)");
+  `,site]);
+  const phone=async()=> (await ownerAPI('state')).devices.find(d=>d.id===b);
+  const d=await phone();
+  await ownerAPI('agent_access',{device_id:b,generation:d.generation,expected_revision:d.agent_access.revision,
+    confirmed:true,enabled:true,agent_id:7,notifications_enabled:true});
+  await page.goto('/phone-tracking.php?section=access');
+  const choice=page.getByRole('combobox',{name:'Agent for this phone'});
+  await choice.waitFor();
+  assert.equal(await choice.inputValue(),'7');
+  await page.getByRole('button',{name:'Use Main Feed',exact:true}).click();
+  assert.equal(await choice.inputValue(),'0');
+  assert.equal(await choice.locator('option:checked').textContent(),'Main Feed · Longfellow · Original Chat');
+  assert.equal((await phone()).agent_access.agent_id,7,'Reviewing the change must not write a grant');
+  const saved=page.waitForResponse(r=>r.url().endsWith('/api/phone-tracking-v1.php')&&r.request().method()==='POST'
+    &&r.request().postDataJSON().action==='agent_access');
+  await page.getByRole('button',{name:'Save Inbox access',exact:true}).click();
+  assert.equal((await saved).status(),200);
+  const access=(await phone()).agent_access;
+  assert.equal(access.agent_id,0);assert.equal(access.enabled,true);assert.equal(access.notifications_enabled,true);
+  console.log('PASS Original Inbox selected by the owner and persisted only on Save, with the existing phone still paired');
   assert.deepEqual(errors,[]);
 }finally{
   await browser?.close();server?.kill();rmSync(temp,{recursive:true,force:true});

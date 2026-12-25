@@ -25,7 +25,7 @@
     failed:'The last alert failed. Check Admin → Phone.',retry:'Waiting to retry delivery.',expired:'Subscription expired. Reconnect to resume.',
     unavailable:'The last delivery check failed. The worker will check again.'};
   let testUntil=0,reg,sub,data,endpointHash='',busy=false,host,timer,report,button,test,preview;
-  let routes,problem='',limitation='';
+  let routes,problem='',limitation='',pendingTest=null;
   const permitted=()=>window.Notification?.permission==='granted';
   const eventKinds={chat:'Chat',gmail:'Gmail',image_ready:'Image Generator',phone_stream:'Live stream',
     phone_location:'Location sharing',youtube:'YouTube',music:'Music',youtube_play:'YouTube playback',
@@ -33,7 +33,7 @@
     stream:'Live stream',location:'Location sharing',test:'Test',opportunity:'Opportunity'};
   const routingReasons={
     ready:'Set up for immediate alerts',chat_only:'Chat only. Approve Inbox access for private agent alerts.',
-    wrong_agent:'A different agent is selected. Check the agent in Permissions.',renew_approval:'Renew approval after the account change.',
+    wrong_agent:'This phone’s Inbox does not include Main Feed.',renew_approval:'Renew approval after the account change.',
     pairing_changed:'The pairing changed. Renew Inbox access.',phone_off:'Notifications are off on this phone.',
     inbox_off:'Inbox alerts are off. Check Permissions.',no_subscription:'Open the installed Phone app to reconnect notifications.',
     deferred:'Activity goes to the briefing or Chat.',key_changed:'The server key changed. Reconnect notifications.',
@@ -62,8 +62,16 @@
     return [title+trace,stages[stage]||stage,!['waiting','provider_accepted'].includes(reason)&&(reasons[reason]||reason.replaceAll('_',' ')),
       times.join(' → ')].filter(Boolean).join(' · ');
   }
+  function routeLabel(d){
+    if(d.reason==='wrong_agent'){
+      if(d.channel==='main')return 'This browser is linked to a previous feed. Reconnect notifications.';
+      if(data.routes.feed_scope==='original')return 'Main Feed uses the original Chat. This phone has the named Inbox only.';
+      if(d.agent_scope==='original')return 'This phone has the original Chat Inbox. Main Feed uses the named Inbox.';
+    }
+    return routingReasons[cleanCode(d.reason)]||'Check setup';
+  }
   function deviceLines(d){
-    const result=[routingReasons[cleanCode(d.reason)]||'Check setup',d.registered?'Subscription saved':'No current subscription'];
+    const result=[routeLabel(d),d.registered?'Subscription saved':'No current subscription'];
     if(d.channel==='phone'){
       result.push('Notifications '+(d.notifications?'on':'off'),'Inbox alerts '+(d.inbox?'on':'off'),
         d.approval==='device'?'Device approval':d.approval==='owner_session'?'Owner session approval':'Inbox access missing',
@@ -100,11 +108,11 @@
     if(!r)return;
     const name=data.routes.agent||'Your agent';
     const line=t=>{const p=document.createElement('p');p.textContent=t;routes.append(p);return p;};
-    line(name+' · '+r.browsers+' Main Feed subscription'+(r.browsers===1?'':'s')+' · '+r.authorized+' of '+r.phones+' paired phones set up for agent alerts.');
+    line(name+(data.routes.feed_scope==='original'?' · Original Chat':'')+' · '+r.browsers+' Main Feed subscription'+(r.browsers===1?'':'s')+' · '+r.authorized+' of '+r.phones+' paired phones set up for agent alerts.');
     if(r.last)line('Last activity alert here · '+r.last);
     for(const [i,d] of (data.routes.devices||[]).entries()){
       const block=document.createElement('details'),summary=document.createElement('summary');
-      summary.textContent=[d.label,d.agent,routingReasons[d.reason]||'Check setup'].filter(Boolean).join(' · ');
+      summary.textContent=[d.label,d.agent,routeLabel(d)].filter(Boolean).join(' · ');
       block.append(summary);
       for(const text of deviceLines(d)){
         const p=document.createElement('p');p.textContent=text;block.append(p);
@@ -118,13 +126,13 @@
     }
     if(r.phones>r.authorized){
       const why=r.renew?'Renew Inbox access after an account or pairing change.':
-        r.wrong_agent?'Check the selected agent for this phone.':
+        r.wrong_agent?'To switch the phone’s Inbox, choose Use Main Feed and save Inbox access.':
         r.deferred?'This phone routes activity to a briefing or Chat. Choose immediate activity alerts on the phone.':
         r.off?'Check Notifications on the phone and in Inbox access.':
         !r.registered?'Open the phone app and turn on Notifications.':
         'Phone Chat works separately. To receive private updates, approve Inbox access for '+name+' on your own phone.';
       const p=line(why+' '),link=document.createElement('a');
-      link.href=new URL('./phone-tracking.php',app).href;
+      link.href=new URL(r.wrong_agent?'./phone-tracking.php?section=access':'./phone-tracking.php',app).href;
       link.textContent='Phone Tracking → Permissions';
       p.append(link);
     }
@@ -135,6 +143,7 @@
     not_displayed:'Browser reported a display failure. Check notification permissions.',
     failed:'Delivery failed.',expired:'Reconnect notifications.',retry:'Delivery retry pending.',unconfirmed:'No opening confirmed.'};
   function latestTest(){
+    if(pendingTest)return null;
     const t=data?.last_test;
     return data?.subscribed&&Notification.permission==='granted'&&Number.isSafeInteger(t?.age)&&t.age>=0
       &&t.age<=86400&&Object.hasOwn(testStages,t.stage)?t:null;
@@ -167,6 +176,15 @@
   window.VP3MainPushTransportV1=()=>trail.map(row=>({...row}));
   let passiveStatus=null;
   const foreground=()=>!!host&&!host.closest('[hidden]');
+  function reconcileTest(saved){
+    if(!pendingTest)return;
+    const {installation,hash,prior,verified}=pendingTest;
+    if(!saved.subscribed||installation!==saved.installation||hash!==endpointHash||!permitted()){
+      pendingTest=null;
+    }else if(Number.isSafeInteger(saved.test_at)&&saved.test_at>prior){
+      pendingTest=null;testUntil=Date.now()+90000;verified();
+    }
+  }
   async function send(action,extra={},retry=action==='status'){
     const read=action==='status';
     const urgent=!read||!retry||foreground();
@@ -199,13 +217,15 @@
       if(!response.ok||!value?.ok){
         problem='response';record(problem);
         throw Error(value?.code==='main_feed_required'?'Create your first private Chat with + to activate Main Feed.'
+          :value?.code==='alert_busy'?'Another notification update is in progress. Check again in a moment.'
           :status===429?'Wait one minute before sending another test.':status===409?'Subscription changed. Reopen Activity Center.'
           :'Alert service returned HTTP '+status+'. Check your sign-in.');
       }
       problem='';record('confirmed');
+      if(read)reconcileTest(value);
       return value;
     }catch(error){
-      if(error?.name==='Error')throw error;
+      if(error?.name==='Error'){if(problem==='session')pendingTest=null;throw error;}
       const issue=status>=500?'server':navigator.onLine===false?'offline':
         error?.vp3QueueDeferred||controller.signal.reason==='panel'?'queue':controller.signal.aborted?'timeout':
         error?.name==='AbortError'?'cancelled':status||error?.name==='SyntaxError'?'response':'network';
@@ -215,13 +235,14 @@
         // A transport error cannot establish whether a write committed. Never
         // replay a write. Match the same browser and a strictly newer test.
         if(['enable','restore','test'].includes(action)&&endpointHash){
-          const prior=data?.test_at;
+          if(action==='test'&&Number.isSafeInteger(data?.test_at)&&extra.installation){
+            pendingTest={installation:extra.installation,hash:endpointHash,prior:data.test_at,
+              until:Date.now()+60000,verified:()=>record('verified')};
+          }
           const saved=await send('status',{},false);
           const same=saved.subscribed&&saved.installation&&(!extra.installation||extra.installation===saved.installation);
-          const confirmed=action==='test'
-            ?Number.isSafeInteger(prior)&&Number.isSafeInteger(saved.test_at)&&saved.test_at>prior
-            :saved.key_id===extra.key_id;
-          if(same&&confirmed){record('verified');return saved;}
+          if(action==='test'&&same&&Number.isSafeInteger(data?.test_at))return saved;
+          if(action!=='test'&&same&&saved.key_id===extra.key_id){record('verified');return saved;}
         }
       }
       problem=issue;
@@ -260,6 +281,12 @@
     test.title='Send a test to this browser only';
     test.hidden=!on;
     test.disabled=busy||data.state!=='ready'||data.result==='queued';
+    if(on&&pendingTest){
+      test.disabled=busy||Date.now()<pendingTest.until;
+      say(test.disabled?'Checking whether the test was saved. Check the last test before sending again.':
+        'No newer test was confirmed on this browser. You can send a new test.');
+      return;
+    }
     const seconds=Number.isSafeInteger(data.display_seconds)&&data.result==='shown'?' Browser receipt +'+data.display_seconds+'s.':'';
     const recent=latestTest();
     const resultLabel=data.result==='opened'&&!recent&&testUntil>Date.now()?testStages.opened:outcomes[data.result];
@@ -358,7 +385,13 @@
         button.hidden=false;button.textContent='Check again';button.disabled=false;
         preview.parentElement.hidden=routes.hidden=test.hidden=true;data=null;problem||='browser';
       }
-      if(ok&&data&&!host.closest('[hidden]')){
+      if(pendingTest&&Date.now()<pendingTest.until&&!host.closest('[hidden]')){
+        // The first status read may have raced the write. Poll only the same
+        // subscription. Never send another test, restore or approval here.
+        timer=setTimeout(()=>{if(!document.hidden&&!host.closest('[hidden]'))void run(async()=>{
+          data=await send('status',{},false);
+        });},3000);
+      }else if(ok&&data&&!host.closest('[hidden]')){
         const latest=latestTest();
         const watching=latest?latest.age<90&&['queued','accepted','shown','retry','unconfirmed'].includes(latest.stage):
           Date.now()<testUntil&&['queued','accepted','uncertain','retry','shown'].includes(data.result);
@@ -370,6 +403,7 @@
     if(!data)return check();
     if(data.subscribed&&Notification.permission==='granted'){
       const id=data.installation;
+      pendingTest=null;
       await caches.open(off(id));
       await caches.delete(consent(id));
       await caches.delete(marker(id));
@@ -425,6 +459,7 @@
       drawer.classList.add('with-main-push');drawer.append(wrap);
       button.addEventListener('click',event=>{if(event.isTrusted)void run(toggle);});
       test.addEventListener('click',event=>{if(event.isTrusted&&data?.subscribed)void run(async()=>{
+        pendingTest=null;
         data=await send('test',{installation:data.installation});testUntil=Date.now()+90000;
       });});
       document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!drawer.hidden)void run(check);});

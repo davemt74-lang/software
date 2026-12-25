@@ -6,7 +6,8 @@ const probe=async mode=>{
   if(!process.argv.includes('--with-mysql'))return;
   assert.ok(process.env.VP3_TEST_MYSQL_DSN);
   const {stdout}=await run('php',['tests/phone-agent-workspace-sources-v1.php',mode],{timeout:140000});
-  assert.ok(stdout.includes('PASS '+mode+' · 45 Main Feed + 45 Phone'));
+  assert.ok(stdout.includes(mode.startsWith('original-')?'PASS '+mode+' with provider transport simulated':
+    mode==='main-test-contention'?'PASS A busy installation rolls back promptly':'PASS '+mode+' · 45 Main Feed + 45 Phone'));
   console.log(stdout.trim().split('\n').at(-1));
 };
 const marker='--vp3-local-test='+process.pid;
@@ -63,6 +64,8 @@ const server=http.createServer(async(req,res)=>{
     if(process.platform==='linux')assert.equal(ourBrowserIsRunning(),true);
     const phone=await context.newPage();await phone.goto(origin+'/phone-location.php');
     await probe('alerts-open');
+    await probe('original-open');
+    await probe('main-test-contention');
     const first={'chat.php':{v:1,agent:7,conversation:12,message:99,title:'Longfellow',body:'Your next learning activity is ready.',event:'8'.repeat(32),installation,proof:'C'.repeat(43)},'phone-location.php':{v:1,event_ref:'9'.repeat(32),receipt_token:'A'.repeat(43),display:{title:'Longfellow',body:'3 new emails in Gmail.'}}};
     for(const k of ids)await session.send('ServiceWorker.deliverPushMessage',{origin,registrationId:regs[k].registrationId,data:JSON.stringify(first[k])});
     const displays=()=>received.filter(x=>x.kind==='displayed').length;
@@ -76,7 +79,7 @@ const server=http.createServer(async(req,res)=>{
     await wait(350);
     assert.ok(Object.values(versions).every(v=>v.runningStatus==='stopped'));
     console.log('states',Object.values(versions).map(v=>v.runningStatus));console.log('open pages',context.pages().map(p=>p.url()));
-    const data={'chat.php':{v:1,agent:7,conversation:11,message:29,title:'Longfellow',body:'3 new emails in Gmail.',event:'a'.repeat(32),installation,proof:'c'.repeat(43)},'phone-location.php':{v:1,event_ref:'d'.repeat(32),receipt_token:'A'.repeat(43),display:{title:'Longfellow',body:'3 new emails in Gmail.'}}};
+    const data={'chat.php':{v:1,agent:0,conversation:14,message:29,title:'Longfellow',body:'3 new emails in Gmail.',event:'a'.repeat(32),installation,proof:'c'.repeat(43)},'phone-location.php':{v:1,event_ref:'d'.repeat(32),receipt_token:'A'.repeat(43),display:{title:'Longfellow',body:'3 new emails in Gmail.'}}};
     const send=async k=>session.send('ServiceWorker.deliverPushMessage',{origin,registrationId:regs[k].registrationId,data:JSON.stringify(data[k])});
     for(const k of ids)await send(k);
     for(let i=0;i<55&&received.filter(x=>['displayed','not_displayed'].includes(x.kind)).length<2;i++)await wait(100);
@@ -106,4 +109,5 @@ const server=http.createServer(async(req,res)=>{
   assert.equal(ourBrowserIsRunning(),false);
   console.log('Browser has exited. Only server processes will run during this check.');
   await probe('alerts-closed');
+  await probe('original-closed');
 })().catch(e=>{console.error(e,e.stdout?.slice(-1400));process.exitCode=1}).finally(()=>{server.closeAllConnections();server.close()});

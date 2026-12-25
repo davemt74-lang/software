@@ -441,6 +441,14 @@ try{
         'device_id'=>$deviceId,'subscription_revision'=>1,'confirmed'=>true,'key_id'=>hash('sha256',$pushConfig['public_key']),
         'subscription'=>$mainSub],$clock+31)),'owner subscription cannot be reused by a paired phone');
 
+    if(($argv[1]??'')==='main-test-contention'){
+        require __DIR__.'/fixtures/main-feed-control-contention-v1.php';
+        return;
+    }
+    if(in_array($argv[1]??'',['original-open','original-closed'],true)){
+        require __DIR__.'/fixtures/main-feed-original-inbox-v1.php';
+        return;
+    }
     if(in_array($argv[1]??'',['alerts-open','alerts-closed'],true)){
         require __DIR__.'/fixtures/notification-recovery-v4.php';
         return;

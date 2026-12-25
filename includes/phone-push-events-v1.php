@@ -203,7 +203,7 @@ function vp3_phone_push_inbox_sender_v1(PDO $pdo,array $device,string $fallback)
     $owner=(int)$device['owner_user_id'];
     $grant=vp3_phone_agent_workspace_enrollment_v1($pdo,$owner,$device['id']);
     if(!is_array($grant)||!isset($grant['selected_agent_id']))return $fallback;
-    // System agent 0 has its own name. A user's default can be an unrelated agent.
+    // Resolve the approved Inbox, including an original Main Feed, by ID.
     $id=(int)$grant['selected_agent_id'];
     $agent=vp3_phone_agent_workspace_agent_v1($pdo,$owner,$id);
     return vp3_phone_push_caption_v1($agent['name'],40) ?: 'Your agent';

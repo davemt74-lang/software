@@ -619,7 +619,10 @@
         enrollmentContent.append(button('Remove Agent access',()=>changeEnrollment('revoke',{}),'text-button'));return;
       }
       const select=make('select');select.setAttribute('aria-label','Main Agent for this phone');
-      for(const candidate of owner.agents){const option=make('option',candidate.name);option.value=String(candidate.id);select.append(option);}
+      for(const candidate of owner.agents){
+        const option=make('option',candidate.name+(candidate.id===0?' · Original Chat':''));
+        option.value=String(candidate.id);select.append(option);
+      }
       select.value=String(owner.agent?.id??0);const field=make('label','','phone-agent-setting');field.append(make('span','Main Agent'),select);enrollmentContent.append(field);
       if(owner.state==='ready'){
         enrollmentContent.append(make('p','Your private Agent results and email decisions are available in Inbox.'));

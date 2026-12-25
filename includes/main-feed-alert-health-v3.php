@@ -14,6 +14,7 @@ function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $passwor
     $state['browsers']=(int)$q->fetchColumn();
     $agent=vp3_phone_agent_workspace_agent_v1($db,$owner,$feed['agent_id']);
     $state['agent']=vp3_phone_push_caption_v1($agent['name'],40)?:'Your agent';
+    $state['feed_scope']=$feed['agent_id']===0?'original':'named';
     if($installation&&schema_metadata_table_exists($db,'vp3_main_receipts_v2')){
         $q=$db->prepare("SELECT category,outcome,attempt_epoch FROM vp3_main_receipts_v2
             WHERE installation=? AND category<>'test' AND attempt_epoch>=? ORDER BY attempt_epoch DESC,event_ref DESC LIMIT 1");
@@ -87,6 +88,7 @@ function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $passwor
         $routes=vp3_phone_alert_routes_v1($db,$d);
         $state['devices'][]=['channel'=>'phone','label'=>vp3_phone_push_caption_v1($d['device_name'],48)?:'Connected phone',
             'registered'=>$registered,'approval'=>$approval,'agent'=>$name,'reason'=>$reason,
+            'agent_scope'=>$selected===null?null:($selected===0?'original':'named'),
             'notifications'=>(bool)$d['permitted'],'inbox'=>!empty($d['notifications_enabled'])&&!!$d['notifications_since_epoch'],
             'activity_route'=>$d['route'],'draft_route'=>$routes['draft']??'now']
             +vp3_alert_history_v4($db,$owner,'phone',$d['id'],$now);

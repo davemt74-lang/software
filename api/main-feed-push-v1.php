@@ -37,5 +37,7 @@ try{
 }catch(Throwable $error){
     if($error->getMessage()==='main_feed_required'){
         http_response_code(409);echo '{"ok":false,"code":"main_feed_required"}';
+    }elseif(request_performance_poll_busy_v1($error)){
+        http_response_code(409);echo '{"ok":false,"code":"alert_busy"}';
     }else vp3_phone_http_error_v1($error);
 }

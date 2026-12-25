@@ -52,7 +52,14 @@ function vp3_phone_agent_workspace_device_v1(PDO $pdo,int $owner,string $token,s
 function vp3_phone_agent_workspace_agent_v1(PDO $pdo,int $owner,int $agent): array
 {
     vp3_phone_agent_workspace_need_v1($agent>=0);
-    if ($agent===0) return ['id'=>0,'name'=>function_exists('system_agent_name')?system_agent_name():'Main Agent'];
+    if ($agent===0) {
+        // An original Main Feed borrows only the same display label as Chat.
+        // Do not relabel a separate system Inbox when Main Feed is named.
+        $feed=schema_metadata_table_exists($pdo,'agent_main_feeds_v1')?vp3_saved_main_feed_v1($pdo,$owner):null;
+        $name=($feed['agent_id']??null)===0?vp3_owner_chat_name_v1($pdo,$owner,null)
+            :(function_exists('system_agent_name')?system_agent_name():'Main Agent');
+        return ['id'=>0,'name'=>mb_substr($name,0,190)];
+    }
     $row=vp3_phone_sql_v1($pdo,'SELECT display_name FROM user_agents WHERE id=? AND owner_user_id=? AND is_active=1',[$agent,$owner])->fetch(PDO::FETCH_ASSOC);
     vp3_phone_agent_workspace_need_v1($row!==false,403);
     return ['id'=>$agent,'name'=>mb_substr((string)$row['display_name'],0,190)];
