@@ -50,7 +50,7 @@ try{
         // Preflight failure leaves jobs and their attempt counters untouched.
         fwrite(STDERR,"Phone notification transport is unavailable: ".$transport['code'].".\n");
     }else{
-        // Three requests per tick, at most eight seconds each after DNS. A
+        // Three requests per pass, at most eight seconds each after DNS. A
         // second cron cannot overlap this process; durable leases also protect
         // multiple hosts and recover a crash without repeating an unknown send.
         // Pick up newly posted Agent items even when the general Cloud runner is delayed.
@@ -61,7 +61,7 @@ try{
             $ingestion=['state'=>'unavailable'];
         }
         require_once __DIR__.'/includes/phone-push-cloud-v1.php';
-        $result=vp3_cloud_push_dispatch_v1($pdo,time());
+        $result=vp3_cloud_push_catch_up_v4($pdo,time());
         $result['agent_items']=$ingestion;
         $result['reconciled']=$reconciled;
         $result['pruned']=vp3_phone_push_delivery_prune_v1($pdo,time(),100);

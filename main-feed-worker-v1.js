@@ -10,9 +10,11 @@ const route=data=>data?.v===1&&ref(data.event)&&ref(data.installation)&&Number.i
   &&(data.phone===undefined||ref(data.phone))&&(data.reminder===undefined||ref(data.reminder))
   &&(data.notice===undefined||(Number.isSafeInteger(data.notice)&&data.notice>0))
   &&[data.phone,data.reminder,data.notice,data.message].filter(Boolean).length<=1;
-const enabled=id=>caches.has('vp3-main-on:'+chat.pathname+':'+id);
+const marker=id=>'vp3-main-on:'+chat.pathname+':'+id;
+const muted=id=>caches.has('vp3-main-off:'+chat.pathname+':'+id);
+const enabled=async id=>await caches.has(marker(id))&&!await muted(id);
 const receiptStore=id=>'vp3-main-receipts:'+chat.pathname+':'+id;
-const receiptKey=(event,action)=>endpoint.href+(action==='test_opened'?'?opened=':'?receipt=')+event;
+const receiptKey=(event,action)=>endpoint.href+(['test_opened','opened'].includes(action)?'?opened=':'?receipt=')+event;
 const showing=new Set(),drains=new Map(),sending=new Set();
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
@@ -22,7 +24,8 @@ async function report(record){
   try{
     const response=await fetch(endpoint.href,{method:'POST',mode:'same-origin',credentials:'omit',cache:'no-store',redirect:'error',
       referrerPolicy:'strict-origin',signal:controller.signal,headers:{'Content-Type':'application/json','X-VP3-Main':'1'},
-      body:JSON.stringify({action:record.action,event:record.event,proof:record.proof})});
+      body:JSON.stringify({action:record.action,event:record.event,proof:record.proof,
+        ...(record.reason?{reason:record.reason}:{})})});
     return response.ok;
   }catch{return false;}
   finally{clearTimeout(timer);}
@@ -69,7 +72,7 @@ async function drain(id,exclude){
     // confirmation. Reconnection, taps and background sync bypass the delay.
     if(exclude&&Date.now()-record.at<15000)continue;
     if(!ref(record.event)||record.event===exclude||key.url!==receiptKey(record.event,record.action)||!validProof(record.proof)
-        ||!['displayed','not_displayed','test_opened'].includes(record.action)||retries>=(exclude?4:8))continue;
+        ||!['displayed','not_displayed','test_opened','opened'].includes(record.action)||retries>=(exclude?4:8))continue;
     retries++;
     await confirm(id,store,record);
   }
@@ -81,9 +84,32 @@ self.addEventListener('message',event=>{
   if(event.data?.action==='flush_receipts'&&ref(event.data.installation))event.waitUntil(flush(event.data.installation).catch(()=>{}));
 });
 
+// An explicit Off always wins. Losing a cache marker is recoverable only
+// with a second local consent record and an independent server-side check.
+async function recover({installation:id,event,proof}){
+  if(!self.registration.pushManager||await muted(id))return false;
+  const fail=async reason=>{await report({action:'not_displayed',event,proof,reason});return false;};
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4000);
+  try{
+    if(self.Notification?.permission!=='granted')return fail('permission_blocked');
+    const sub=await self.registration.pushManager.getSubscription();
+    if(!sub)return fail('endpoint_changed');
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint));
+    const hash=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');
+    if(!await caches.has('vp3-main-consent:'+chat.pathname+':'+id+':'+hash))return fail('missing_consent');
+    const response=await fetch(endpoint.href,{method:'POST',mode:'same-origin',credentials:'omit',cache:'no-store',redirect:'error',
+      signal:controller.signal,headers:{'Content-Type':'application/json','X-VP3-Main':'1'},
+      body:JSON.stringify({action:'confirm_installation',event,proof,installation:id,endpoint_hash:hash})});
+    if(!response.ok||(await response.json()).confirmed!==true||await muted(id))return fail('verification_failed');
+    await caches.open(marker(id));
+    return enabled(id);
+  }catch{return fail('verification_failed');}
+  finally{clearTimeout(timer);}
+}
 async function display(value){
   const {installation,event,agent,conversation,message,title,body,proof}=value;
-  if(!await enabled(installation))return;
+  try{if(!await enabled(installation)&&!await recover(value))return;}
+  catch{await report({action:'not_displayed',event,proof,reason:'storage_unavailable'});return;}
   let store;
   try{
     store=await caches.open(receiptStore(installation));
@@ -93,6 +119,7 @@ async function display(value){
   const data={v:1,installation,event,agent,conversation,message};
   for(const key of ['phone','reminder','notice'])if(value[key])data[key]=value[key];
   if(validProof(value.tap)&&!message&&!data.phone&&!data.reminder&&!data.notice)data.tap=value.tap;
+  if(validProof(value.open))data.open=value.open;
   let action='displayed';
   if(!await enabled(installation))return;
   try{
@@ -132,12 +159,13 @@ self.addEventListener('notificationclick',event=>{
   event.waitUntil(enabled(data.installation).then(async on=>{
     if(!on)return;
     const opened=self.clients.openWindow(dest.href);
-    if(validProof(data.tap)&&!data.message&&!data.phone&&!data.reminder&&!data.notice){
+    const activity=validProof(data.open);
+    if(activity||(validProof(data.tap)&&!data.message&&!data.phone&&!data.reminder&&!data.notice)){
       // The tap never enters a URL, the Chat history or a page message.
       const ack=async()=>{
         let store=null;
         try{store=await caches.open(receiptStore(data.installation));}catch{}
-        await confirm(data.installation,store,{action:'test_opened',event:data.event,proof:data.tap,at:Date.now()});
+        await confirm(data.installation,store,{action:activity?'opened':'test_opened',event:data.event,proof:activity?data.open:data.tap,at:Date.now()});
       };
       await Promise.all([opened,ack().catch(()=>{})]);
     }else await Promise.all([opened,flush(data.installation).catch(()=>{})]);

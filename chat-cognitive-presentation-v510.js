@@ -1435,6 +1435,9 @@
       if(r){
         lines.push('Owner alert routes · '+r.browsers+' browser subscriptions · '+r.authorized+' of '+r.phones+' paired phones authorized · '+r.registered+' phone subscriptions · '+r.wrong_agent+' other agent · '+r.renew+' approval expired · '+r.off+' off · '+r.deferred+' routed to briefing or Chat');
         if(r.last)lines.push('Last non-test push on this browser · '+r.last);
+        for(const device of r.devices||[])lines.push('Alert route · '+device);
+        for(const event of r.mainSkipped||[])lines.push('Main Feed · '+event);
+        for(const event of r.phoneSkipped||[])lines.push('Connected Phone · '+event);
       }
       const states={queued:'Queued',accepted:'Accepted by push service',shown:'Browser accepted, opening unconfirmed',
         opened:'Opened on this device',not_displayed:'Display failed',failed:'Delivery failed',expired:'Expired',

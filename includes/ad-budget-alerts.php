@@ -87,6 +87,8 @@ function ad_budget_announce(PDO $db,array $user,int $agent,int $cid,int $now,arr
                 [$cid,$message,json_encode($context,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s',$now)]);
             $messageIds[]=$mid=(int)$db->lastInsertId();
             require_once __DIR__.'/cloud-alert-wake-v1.php';
+            require_once __DIR__.'/owner-alert-events-v3.php';
+            vp3_owner_alert_event_v3($db,(int)$user['id'],'agent_post',(string)$mid);
             vp3_cloud_alert_wake_v1($db);
             if($only===null&&schema_metadata_table_exists($db,'vp3_specialist_events_v1')){
                 require_once __DIR__.'/specialist-events-v1.php';

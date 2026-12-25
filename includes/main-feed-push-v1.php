@@ -27,7 +27,7 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
 {
     $action=$input['action']??'';
     $hash=$input['endpoint_hash']??'';
-    vp3_phone_push_need_v1(in_array($action,['status','enable','disable','test','preview'],true)
+    vp3_phone_push_need_v1(in_array($action,['status','enable','disable','test','preview','restore'],true)
         &&is_string($hash)&&($hash===''||preg_match('/^[a-f0-9]{64}$/D',$hash))
         &&!array_diff(array_keys($input),['action','endpoint_hash','subscription','key_id','installation','preview']));
     if(!vp3_main_push_ready_v1($pdo))return ['state'=>'upgrade_required','subscribed'=>false];
@@ -56,7 +56,16 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
         $valid=vp3_phone_push_config_valid_v1($push,$master);
         $keyId=$valid?hash('sha256',$push['public_key']):'';
         $canEnroll=$valid&&!empty($push['enrollment_enabled']);
-        if($action==='enable'){
+        // Only a still-approved installation of this authenticated session may
+        // replace a lost endpoint. Keep the cursor, preview choice and pending work.
+        $recoverable=null;
+        if(in_array($action,['status','restore'],true)&&$canEnroll&&$delivery['enabled']&&($hash===''||!$row||$row['last_result']==='expired')){
+            $recoverable=vp3_phone_sql_v1($pdo,'SELECT installation,endpoint_hash FROM vp3_main_push_v1
+                WHERE owner_user_id=? AND session_hash=? AND owner_hash=? AND agent_id=? AND conversation_id=? AND key_id=?'
+                .($action==='restore'?vp3_phone_lock_v1($pdo):''),[$owner,$session,$password,$feed['agent_id'],$feed['conversation_id'],$keyId])
+                ->fetch(PDO::FETCH_ASSOC)?:null;
+        }
+        if($action==='enable'||$action==='restore'){
             vp3_phone_push_need_v1($canEnroll&&$delivery['enabled']&&($input['key_id']??null)===$keyId,409);
             $sub=vp3_phone_push_parse_v1($input['subscription']??null,$now);
             vp3_phone_push_need_v1(hash_equals(hash('sha256',$sub['endpoint']),$hash));
@@ -64,22 +73,35 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
             vp3_phone_push_need_v1(!vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_push_subscriptions_v1 WHERE endpoint_hash=?',[$hash])->fetchColumn(),409);
             $old=vp3_phone_sql_v1($pdo,'SELECT owner_user_id FROM vp3_main_push_v1 WHERE endpoint_hash=?',[$hash])->fetchColumn();
             vp3_phone_push_need_v1(!$old||(int)$old===$owner,409);
-            $same=$row&&$row['owner_hash']===$password&&$row['key_id']===$keyId&&$row['last_result']!=='expired'
-                &&(int)$row['conversation_id']===$feed['conversation_id']&&(int)$row['agent_id']===$feed['agent_id'];
-            $id=$same?$row['installation']:bin2hex(random_bytes(16));
-            $cipher=ai_encrypt_secret_with_key(json_encode(['owner'=>$owner,'installation'=>$id,'subscription'=>$sub],JSON_THROW_ON_ERROR),$master);
-            vp3_phone_sql_v1($pdo,'DELETE FROM vp3_main_push_v1 WHERE owner_user_id=? AND session_hash=? AND endpoint_hash<>?',[$owner,$session,$hash]);
-            if($same){
-                vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET session_hash=?,subscription_cipher=? WHERE installation=?',[$session,$cipher,$id]);
+            if($action==='restore'){
+                vp3_phone_push_need_v1($recoverable&&$recoverable['installation']===($input['installation']??null)
+                    &&$recoverable['endpoint_hash']!==$hash&&!$old,409);
+                $id=$recoverable['installation'];
+                $cipher=ai_encrypt_secret_with_key(json_encode(['owner'=>$owner,'installation'=>$id,'subscription'=>$sub],JSON_THROW_ON_ERROR),$master);
+                vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET endpoint_hash=?,subscription_cipher=?,last_result='subscribed',
+                    attempts=0,next_at=0,updated_at=?,last_event=NULL,proof_hash=NULL,observed_at=0 WHERE installation=?",
+                    [$hash,$cipher,$now,$id]);
+                $row=$lookup();
+                $recoverable=null;
+                vp3_cloud_alert_wake_v1($pdo);
             }else{
-                if($row)vp3_phone_sql_v1($pdo,'DELETE FROM vp3_main_push_v1 WHERE installation=?',[$row['installation']]);
-                vp3_phone_push_need_v1((int)vp3_phone_sql_v1($pdo,'SELECT COUNT(*) FROM vp3_main_push_v1 WHERE owner_user_id=?',[$owner])->fetchColumn()<10,429);
-                $cursor=(int)vp3_phone_sql_v1($pdo,'SELECT MAX(id) FROM chat_messages WHERE conversation_id=?',[$feed['conversation_id']])->fetchColumn();
-                vp3_phone_sql_v1($pdo,'INSERT INTO vp3_main_push_v1(installation,owner_user_id,session_hash,owner_hash,endpoint_hash,key_id,
-                    subscription_cipher,agent_id,conversation_id,cursor_id,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                    [$id,$owner,$session,$password,$hash,$keyId,$cipher,$feed['agent_id'],$feed['conversation_id'],$cursor,$now]);
+                $same=$row&&$row['owner_hash']===$password&&$row['key_id']===$keyId&&$row['last_result']!=='expired'
+                    &&(int)$row['conversation_id']===$feed['conversation_id']&&(int)$row['agent_id']===$feed['agent_id'];
+                $id=$same?$row['installation']:bin2hex(random_bytes(16));
+                $cipher=ai_encrypt_secret_with_key(json_encode(['owner'=>$owner,'installation'=>$id,'subscription'=>$sub],JSON_THROW_ON_ERROR),$master);
+                vp3_phone_sql_v1($pdo,'DELETE FROM vp3_main_push_v1 WHERE owner_user_id=? AND session_hash=? AND endpoint_hash<>?',[$owner,$session,$hash]);
+                if($same){
+                    vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET session_hash=?,subscription_cipher=? WHERE installation=?',[$session,$cipher,$id]);
+                }else{
+                    if($row)vp3_phone_sql_v1($pdo,'DELETE FROM vp3_main_push_v1 WHERE installation=?',[$row['installation']]);
+                    vp3_phone_push_need_v1((int)vp3_phone_sql_v1($pdo,'SELECT COUNT(*) FROM vp3_main_push_v1 WHERE owner_user_id=?',[$owner])->fetchColumn()<10,429);
+                    $cursor=(int)vp3_phone_sql_v1($pdo,'SELECT MAX(id) FROM chat_messages WHERE conversation_id=?',[$feed['conversation_id']])->fetchColumn();
+                    vp3_phone_sql_v1($pdo,'INSERT INTO vp3_main_push_v1(installation,owner_user_id,session_hash,owner_hash,endpoint_hash,key_id,
+                        subscription_cipher,agent_id,conversation_id,cursor_id,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                        [$id,$owner,$session,$password,$hash,$keyId,$cipher,$feed['agent_id'],$feed['conversation_id'],$cursor,$now]);
+                }
+                $row=$lookup();
             }
-            $row=$lookup();
         }
         $active=$row&&$hash!==''&&$row['key_id']===$keyId&&$row['owner_hash']===$password&&$row['last_result']!=='expired'
             &&(int)$row['conversation_id']===$feed['conversation_id']&&(int)$row['agent_id']===$feed['agent_id'];
@@ -125,8 +147,9 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
         }
         $report=[$owner,$feed,$password,$keyId,$active?$row['installation']:null,$now];
         return ['state'=>$delivery['state']==='ready'&&!$canEnroll&&!$active?'enrollment_off':$delivery['state'],
-            'last_test'=>$test,
+            'last_test'=>$test,'restore'=>$recoverable['installation']??null,
             'subscribed'=>(bool)$active,'installation'=>$row['installation']??null,
+            'audit_ready'=>schema_metadata_table_exists($pdo,'vp3_alert_targets_v4'),
             'expanded'=>$expanded,'preview'=>$active&&!empty($row['allow_preview']),
             'display_seconds'=>$row&&!empty($row['post_epoch'])&&(int)$row['observed_at']>=(int)$row['post_epoch']
                 ?(int)$row['observed_at']-(int)$row['post_epoch']:null,
@@ -152,19 +175,23 @@ function vp3_main_push_observed_v1(PDO $pdo,array $in,int $now):void
 {
     vp3_phone_push_need_v1(is_string($in['event']??null)&&preg_match('/^[a-f0-9]{32}$/D',$in['event'])
         &&vp3_phone_push_decode_v1($in['proof']??null,32)!==null);
-    $ok=($in['action']??'displayed')==='displayed';
+    $action=$in['action']??'displayed';
+    vp3_phone_push_need_v1(in_array($action,['displayed','not_displayed','test_opened','opened'],true));
+    $ok=$action==='displayed';
     $hash=hash('sha256',$in['proof']);
-    if(($in['action']??null)==='test_opened'){
+    if($action==='test_opened'||$action==='opened'){
         if(!schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')
             || !schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','opened_epoch'))return;
-        vp3_phone_transaction_v1($pdo,static function()use($pdo,$in,$hash,$now):array{
+        vp3_phone_transaction_v1($pdo,static function()use($pdo,$in,$hash,$now,$action):array{
+            $test=$action==='test_opened';
+            $filter=$test?"category='test'":"category<>'test'";
             // Match the sender's lock order. Delayed taps can only confirm
-            // their own test, never change the result for a newer event.
+            // their own notification, never change the result for a newer event.
             $current=vp3_phone_sql_v1($pdo,'SELECT installation FROM vp3_main_push_v1 WHERE last_event=?'.vp3_phone_lock_v1($pdo),
                 [$in['event']])->fetchColumn();
             $saved=vp3_phone_sql_v1($pdo,"UPDATE vp3_main_receipts_v2 SET opened_epoch=?,open_hash=NULL,outcome='opened'
-                WHERE category='test' AND event_ref=? AND open_hash=? AND opened_epoch=0 AND attempt_epoch BETWEEN ? AND ?",
-                [$now,$in['event'],$hash,$now-600,$now]);
+                WHERE $filter AND event_ref=? AND open_hash=? AND opened_epoch=0 AND attempt_epoch BETWEEN ? AND ?",
+                [$now,$in['event'],$hash,$now-($test?600:86400),$now]);
             if($saved->rowCount()===1&&$current){
                 vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET last_result='opened',proof_hash=NULL,next_at=0,attempts=0
                     WHERE installation=? AND last_event=? AND test_pending=0",[$current,$in['event']]);
@@ -181,10 +208,40 @@ function vp3_main_push_observed_v1(PDO $pdo,array $in,int $now):void
             WHERE last_event=? AND proof_hash=? AND observed_at=0 AND updated_at>=?",
             [$ok?$now:0,$result,$in['event'],$hash,$now-86400]);
         if(schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')){
-            vp3_phone_sql_v1($pdo,"UPDATE vp3_main_receipts_v2 SET observed_epoch=?,outcome=CASE WHEN outcome='opened' THEN outcome ELSE ? END,proof_hash=NULL
+            $observed=vp3_phone_sql_v1($pdo,"UPDATE vp3_main_receipts_v2 SET observed_epoch=?,outcome=CASE WHEN outcome='opened' THEN outcome ELSE ? END,proof_hash=NULL
                 WHERE event_ref=? AND proof_hash=? AND observed_epoch=0 AND attempt_epoch>=?",
                 [$now,$result,$in['event'],$hash,$now-86400]);
+            if(!$ok&&$observed->rowCount()===1&&schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','delivery_code')){
+                $reason=in_array($in['reason']??null,['missing_consent','permission_blocked','storage_unavailable','endpoint_changed','verification_failed'],true)
+                    ?$in['reason']:'display_failed';
+                vp3_phone_sql_v1($pdo,"UPDATE vp3_main_receipts_v2 SET delivery_code=? WHERE event_ref=? AND observed_epoch=?
+                    AND outcome='not_displayed' AND proof_hash IS NULL",[$reason,$in['event'],$now]);
+            }
         }
         return [];
     });
+}
+
+/** No cookies or registration authority. Only a recent, unused receipt on the
+ * same subscribed endpoint can confirm a backup local consent marker. */
+function vp3_main_push_confirm_v4(PDO $db,array $in,int $now):bool
+{
+    foreach(['event'=>32,'installation'=>32,'endpoint_hash'=>64] as $key=>$length){
+        if(!is_string($in[$key]??null)||strlen($in[$key])!==$length||!ctype_xdigit($in[$key]))return false;
+    }
+    if(vp3_phone_push_decode_v1($in['proof']??null,32)===null)return false;
+    $row=vp3_phone_sql_v1($db,"SELECT s.owner_user_id,s.agent_id,s.conversation_id,s.owner_hash,s.key_id
+        FROM vp3_main_push_v1 s JOIN vp3_main_receipts_v2 r ON r.installation=s.installation
+        WHERE s.installation=? AND s.endpoint_hash=? AND s.last_result<>'expired' AND r.event_ref=?
+        AND r.proof_hash=? AND r.opened_epoch=0 AND r.attempt_epoch BETWEEN ? AND ?",
+        [$in['installation'],$in['endpoint_hash'],$in['event'],hash('sha256',$in['proof']),$now-600,$now])->fetch(PDO::FETCH_ASSOC);
+    if(!$row)return false;
+    $owner=(int)$row['owner_user_id'];
+    $user=vp3_phone_agent_workspace_user_v1($db,$owner);
+    $feed=vp3_saved_main_feed_v1($db,$owner);
+    $push=vp3_phone_push_config_v1($db);
+    return $feed&&$push&&!empty(vp3_phone_push_delivery_config_v1($db)['enabled'])
+        &&$feed['conversation_id']===(int)$row['conversation_id']&&$feed['agent_id']===(int)$row['agent_id']
+        &&hash_equals($row['key_id'],hash('sha256',$push['public_key']))
+        &&hash_equals($row['owner_hash'],hash('sha256',$owner.':'.$user['password_hash']));
 }

@@ -99,12 +99,18 @@ body.chat-notification-drawer-open{overflow:hidden}
 .chat-youtube-history ul{margin:8px 0;padding-inline-start:20px}
 .chat-youtube-history footer{display:flex;align-items:center;gap:12px;margin-top:5px;color:#6b7280}
 
+.chat-notification-drawer.with-main-push{grid-template-rows:auto minmax(0,1fr)}
+.main-push-content{min-width:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.main-push-content .chat-notification-drawer-body{overflow:visible;scrollbar-gutter:auto}
 .main-push-panel{padding:10px 18px;border-bottom:1px solid #e5e7eb;color:#172033;background:#f8fafc}
 .main-push-panel>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .main-push-panel strong{flex:1 1 135px;font-size:.85rem}
 .main-push-panel button{min-height:36px;padding:6px 10px;font:inherit;font-size:.8rem;border-radius:9px;border:1px solid #c4d0df;color:#153762;background:white;cursor:pointer}
 .main-push-panel button[hidden]{display:none}
 .main-push-panel button:disabled{opacity:.6;cursor:default}
+.main-push-panel details{min-width:0;margin-block:6px;border-top:1px solid #dbe3ed;padding-block:4px;overflow-wrap:anywhere}
+.main-push-panel summary{cursor:pointer;font-size:.82rem;line-height:1.45;font-weight:600;padding-block:5px}
+.main-push-panel details p{margin-block:6px}
 .main-push-panel p{margin:4px 0 0;line-height:1.4;font-size:.8rem;color:#475569}
 .main-push-panel label:not([hidden]){display:flex;align-items:center;gap:7px;font-size:.79rem;margin-top:6px;cursor:pointer;min-height:30px}
 .main-push-panel input[type=checkbox]{width:17px;height:17px;flex:none;accent-color:#125c68}

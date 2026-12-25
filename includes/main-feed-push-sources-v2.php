@@ -138,6 +138,14 @@ function vp3_main_next_native_v2(PDO $pdo,array $row,int $now):?array
             $data=null;
         }
         if($data)return [$item,$data];
+        require_once __DIR__.'/alert-targets-v4.php';
+        $reason=(int)$item['created_epoch']<=$now-3600?'expired':'source_unavailable';
+        if($reason!=='expired'&&$item['kind']==='agent_post'&&ctype_digit($item['source_ref'])){
+            $post=vp3_owner_post_v3($pdo,(int)$row['owner_user_id'],(int)$row['agent_id'],(int)$item['source_ref']);
+            $reason=$post?'not_eligible':'outside_scope';
+        }
+        vp3_alert_target_v4($pdo,(int)$row['owner_user_id'],'main',$row['installation'],'',$item['kind'],$item['source_ref'],
+            (int)$item['created_epoch'],$reason,$now);
         vp3_main_pending_remove_v2($pdo,$item);
     }
     return null;

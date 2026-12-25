@@ -90,7 +90,8 @@ function vp3_owner_companion_v8(PDO $db,array $scope,int $now):array
         }elseif(!in_array($kind,['gmail_draft','draft_bundle','canvas','image','shopping_watch','gmail_attention'],true))continue;
         if($mid>0)$posts[$mid]=true;
         $events[]=['message'=>$mid,'kind'=>$kind,'revision'=>(int)$row['source_revision'],
-            'state'=>vp3_owner_push_state_v6($row['state'],$row['provider_accepted_epoch'],$row['client_observed_epoch'],$row['opened_epoch']),
+            'state'=>vp3_owner_push_state_v6(empty($row['client_observed_epoch'])&&in_array($row['preview_result'],['preview_failed','display_failed'],true)
+                ?'not_displayed':$row['state'],$row['provider_accepted_epoch'],$row['client_observed_epoch'],$row['opened_epoch']),
             'attempts'=>(int)$row['attempts'],'queued'=>(int)$row['created_epoch'],'expires'=>(int)$row['expires_epoch'],
             'dispatch_started'=>(int)$row['send_started_epoch']>0,'provider_replied'=>(int)$row['provider_http_status']>0,
             'display'=>(int)$row['client_observed_epoch']>0?'displayed':

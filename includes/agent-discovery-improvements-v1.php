@@ -387,6 +387,8 @@ function vp3_improve_pending_v1(PDO $pdo,array $user,array $policy):bool
                 VALUES (?,NULL,'assistant',?,?,CURRENT_TIMESTAMP)")->execute([$cid,$text,$context]);
             $b['post']=(int)$pdo->lastInsertId();$b['last']=time();
             require_once __DIR__.'/cloud-alert-wake-v1.php';
+            require_once __DIR__.'/owner-alert-events-v3.php';
+            vp3_owner_alert_event_v3($pdo,$uid,'agent_post',(string)$b['post']);
             vp3_cloud_alert_wake_v1($pdo);
             $b['seen']=array_slice([...$b['seen'],$fingerprint],-32);
             $pdo->prepare('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?')->execute([$cid,$uid]);

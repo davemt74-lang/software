@@ -35,6 +35,11 @@ function vp3_cloud_alert_due_v1(PDO $pdo,int $now): bool
         $q->execute([$now,$now,$now]);
         if ($q->fetchColumn()) return true;
     }
+    if(schema_metadata_table_exists($pdo,'vp3_alert_targets_v4')){
+        $q=$pdo->prepare('SELECT 1 FROM vp3_alert_targets_v4 WHERE next_epoch>0 AND next_epoch<=? LIMIT 1');
+        $q->execute([$now]);
+        if($q->fetchColumn())return true;
+    }
     if (!schema_metadata_table_exists($pdo,'vp3_main_push_v1')) return false;
     $q=$pdo->prepare('SELECT 1 FROM vp3_main_push_v1 s WHERE '.vp3_main_due_sql_v2($pdo).' LIMIT 1');
     $q->execute([$now]);

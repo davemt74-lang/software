@@ -82,6 +82,8 @@ function vp3_learning_post_v1(PDO $pdo,array $user,array $policy,array &$trial):
         VALUES (?,NULL,'assistant',?,?,CURRENT_TIMESTAMP)")->execute([$cid,$intro,json_encode($context,JSON_THROW_ON_ERROR)]);
     $trial['message_id']=(int)$pdo->lastInsertId();
     require_once __DIR__.'/cloud-alert-wake-v1.php';
+    require_once __DIR__.'/owner-alert-events-v3.php';
+    vp3_owner_alert_event_v3($pdo,$uid,'agent_post',(string)$trial['message_id']);
     vp3_cloud_alert_wake_v1($pdo);
     $trial['presentation']=$mode;
     $pdo->prepare('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?')->execute([$cid,$uid]);

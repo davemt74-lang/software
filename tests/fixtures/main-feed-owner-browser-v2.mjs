@@ -25,7 +25,7 @@ export async function testMainPanel(browser){
     actions.push(input.action);
     if(failures>0&&input.action==='status'){failures--;return route.fulfill({status:503,body:'Unavailable'});}
     assert.equal(input.owner,7);assert.equal(input.csrf,'fixture');
-    if(input.action==='enable')Object.assign(state,{subscribed:true,installation:id});
+    if(input.action==='enable'||input.action==='restore')Object.assign(state,{subscribed:true,installation:id,restore:null});
     if(input.action==='test'){assert.equal(input.installation,id);state.result='queued';}
     if(input.action==='preview'){assert.equal(input.installation,id);state.preview=input.preview;}
     if(input.action==='disable')Object.assign(state,{subscribed:false,installation:null,result:null});
@@ -37,6 +37,7 @@ export async function testMainPanel(browser){
       window.STONEFELLOW_NOTIFICATION_DRAWER={mainPush:true,userId:7,csrf:'fixture'};
       let sub=null;
       window.asks=0;window.registrations=0;
+      window.dropEndpoint=()=>{sub=null;};
       window.Notification={permission:'default',async requestPermission(){window.asks++;return this.permission='granted';}};
       window.PushManager=class{};
       const worker={scope:location.href,active:{scriptURL:new URL('./main-feed-worker-v1.js',location.href).href},
@@ -96,6 +97,23 @@ export async function testMainPanel(browser){
     assert.equal(health.routes.authorized,0);assert.match(health.routes.last,/Image Generator/);
     assert.ok(!JSON.stringify(health).includes('Longfellow'));
     assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
+    state.routes.devices=[{channel:'phone',label:'Private handset',agent:'Longfellow',approval:'device',
+      registered:true,notifications:true,inbox:true,reason:'deferred',activity_route:'brief',draft_route:'now',
+      activity:[{kind:'gmail_arrival',stage:'accepted',trace:'af09000123',created:1700000000,accepted:1700000001}],
+      test:{kind:'test',stage:'shown'}}];
+    await open();
+    await page.locator('summary').filter({hasText:'Private handset'}).click();
+    await page.getByText(/Gmail #af09000123/).waitFor();
+    await page.getByText(/Activity briefing/).waitFor();
+    assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
+    const debug=JSON.stringify(await page.evaluate(()=>window.VP3MainPushHealthV1()));
+    assert.match(debug,/af09000123/);assert.doesNotMatch(debug,/Longfellow|Private handset|push.invalid/);
+    await page.evaluate(()=>window.dropEndpoint());
+    Object.assign(state,{subscribed:false,restore:id});
+    await open();await page.getByText('Turn off',{exact:true}).waitFor();
+    await page.waitForFunction(()=>!document.querySelector('input').disabled);
+    assert.equal(actions.filter(x=>x==='restore').length,1,'recovery reuses existing consent');
+    assert.equal(await page.evaluate(()=>window.asks),1);
     failures=2;await open();
     await page.getByText(/HTTP 503/).waitFor();
     state.routes.authorized=1;

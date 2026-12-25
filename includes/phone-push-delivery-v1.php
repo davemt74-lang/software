@@ -686,6 +686,12 @@ function vp3_phone_push_delivery_resolve_v1(PDO $pdo,array $d,string $eventRef,i
 function vp3_phone_push_delivery_prune_v1(PDO $pdo,int $now,int $limit=100):int
 {
     vp3_phone_push_delivery_need_v1($limit>=1&&$limit<=500);
+    if(schema_metadata_table_exists($pdo,'vp3_alert_targets_v4')){
+        $old=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_alert_targets_v4 WHERE created_epoch<? ORDER BY created_epoch LIMIT '.$limit,
+            [$now-86400])->fetchAll(PDO::FETCH_ASSOC);
+        foreach($old as $r)vp3_phone_sql_v1($pdo,'DELETE FROM vp3_alert_targets_v4 WHERE owner_user_id=? AND channel=? AND destination=? AND grant_ref=? AND kind=? AND source_ref=?',
+            [$r['owner_user_id'],$r['channel'],$r['destination'],$r['grant_ref'],$r['kind'],$r['source_ref']]);
+    }
     if(schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')){
         $old=vp3_phone_sql_v1($pdo,'SELECT event_ref FROM vp3_main_receipts_v2 WHERE attempt_epoch<? ORDER BY attempt_epoch LIMIT '.$limit,
             [$now-86400])->fetchAll(PDO::FETCH_COLUMN);

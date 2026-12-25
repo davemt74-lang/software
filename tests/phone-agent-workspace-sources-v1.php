@@ -441,6 +441,11 @@ try{
         'device_id'=>$deviceId,'subscription_revision'=>1,'confirmed'=>true,'key_id'=>hash('sha256',$pushConfig['public_key']),
         'subscription'=>$mainSub],$clock+31)),'owner subscription cannot be reused by a paired phone');
 
+    if(in_array($argv[1]??'',['alerts-open','alerts-closed'],true)){
+        require __DIR__.'/fixtures/notification-recovery-v4.php';
+        return;
+    }
+
     $arrival = ['message_id'=>'phone_arrival','from'=>'delivery@example.test','subject'=>'Delivery confirmed',
         'category'=>'new','important'=>false,'reply'=>false];
     agent_commerce_atomic_pa2($pdo,static function() use ($pdo,$policy,$mailbox,$arrival,$clock):void {

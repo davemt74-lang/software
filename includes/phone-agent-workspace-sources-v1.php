@@ -256,7 +256,7 @@ function vp3_phone_agent_source_result_v1(PDO $pdo,array $scope,string $id,int $
     $origin=$ctx['source']??'';
     if($origin!=='agent_initiative'){
         if(!in_array($origin,['specialist_event_v1','agent_initiative_morning_brief','agent_curiosity_activity','specialist_review_v1',
-            'personal_trial_v1','agent_initiative_reminder','private_phone_tracking','improvement_review_v1','music_folder_review_v1'],true)
+            'personal_trial_v1','agent_initiative_reminder','private_phone_tracking','improvement_review_v1','music_folder_review_v1','advertising_budget_notice','operator_callback_reminder','phone_feed_reference'],true)
             &&empty($ctx['youtube_search_results_v1'])&&empty($ctx['music_chat_v1']))return null;
         $scope=vp3_phone_agent_source_scope_v1($pdo,$scope['user'],$scope['agent_id'],(int)$message['conversation_id']);
         require_once __DIR__.'/main-feed-push-worker-v1.php';
@@ -421,7 +421,7 @@ function vp3_phone_agent_source_resolve_v1(PDO $pdo,array $user,int $agent,strin
 /** Each family has a bounded native index query, and every row is reauthorized before ingestion.
  * Coverage describes these saved sources, never all mailbox mail or all historical Agent output.
  */
-function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int $now,int $limit=40,bool $canvasOnly=false): array
+function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int $now,int $limit=40,bool $canvasOnly=false,?array $scan=null): array
 {
     if($limit<1||$limit>100||$now<1)throw new InvalidArgumentException('Choose a bounded Agent inbox page.',422);
     $scope=vp3_phone_agent_source_scope_v1($pdo,$user,$agent);$owner=(int)$scope['user']['id'];
@@ -456,7 +456,7 @@ function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int
                 AND ($origin
                     IN ('agent_initiative','specialist_event_v1','agent_initiative_morning_brief','agent_curiosity_activity',
                         'specialist_review_v1','personal_trial_v1','agent_initiative_reminder','private_phone_tracking',
-                        'improvement_review_v1','music_folder_review_v1')
+                        'improvement_review_v1','music_folder_review_v1','advertising_budget_notice','operator_callback_reminder','phone_feed_reference')
                     OR JSON_EXTRACT(CASE WHEN JSON_VALID(m.context_json) THEN m.context_json ELSE '{}' END,'$.youtube_search_results_v1') IS NOT NULL
                     OR JSON_EXTRACT(CASE WHEN JSON_VALID(m.context_json) THEN m.context_json ELSE '{}' END,'$.music_chat_v1') IS NOT NULL)
             ORDER BY m.id DESC LIMIT $count",
@@ -467,22 +467,27 @@ function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int
             WHERE shopper=? AND agent_id=? AND active=1 AND alert_epoch>0 ORDER BY alert_epoch DESC,watch_ref LIMIT $count";
     }
     if($canvasOnly)$queries=['canvas'=>$queries['canvas']];
-    $items=[];$coverage=[];$more=false;
+    $items=[];$coverage=[];$more=false;$next=[];
     foreach($queries as $kind=>$sql){
         try{
+            // Only the scheduler pages. Keep each family separate so that a busy
+            // mailbox cannot displace images, call updates or agent activity.
+            $offset=max(0,(int)($scan[$kind]??0));
+            $page=$offset?' OFFSET '.$offset:'';
             if($kind==='gmail_attention'){
                 $context=vp3_phone_agent_source_attention_context_v1($pdo,$scope);
                 if($context===null){$coverage[$kind]='disabled';continue;}
                 $query=$pdo->prepare("SELECT triage_id FROM agent_email_triage_v1
                     WHERE owner_user_id=? AND connection_id=? AND grant_key=? AND attention_key='act_soon' AND group_key='active'
-                    ORDER BY received_ms DESC,triage_id DESC LIMIT $count");
+                    ORDER BY received_ms DESC,triage_id DESC LIMIT $count$page");
                 $query->execute($context['bound']);
             }else{
-                $query=$pdo->prepare($sql);$query->bindValue(1,$owner,PDO::PARAM_INT);$query->bindValue(2,$agent,PDO::PARAM_INT);
+                $query=$pdo->prepare($sql.$page);$query->bindValue(1,$owner,PDO::PARAM_INT);$query->bindValue(2,$agent,PDO::PARAM_INT);
                 $query->execute();
             }
             $ids=$query->fetchAll(PDO::FETCH_COLUMN);
             $limited=count($ids)>$cap;$more=$more||$limited;
+            if($limited)$next[$kind]=$offset+$cap;
             foreach(array_slice($ids,0,$cap) as $id){
                 try{$item=vp3_phone_agent_source_resolve_v1($pdo,$scope['user'],$agent,$kind,(string)$id,$now);}
                 catch(RuntimeException|DomainException $error){
@@ -493,6 +498,7 @@ function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int
             }
             $coverage[$kind]=$limited?'limited':'ready';
         }catch(PDOException|RuntimeException|DomainException|JsonException $error){
+            $next[$kind]=$offset;
             $coverage[$kind]=$error->getCode()===403?'forbidden':'unavailable';
             // A failed family cannot leave a partially read private projection in this result.
             foreach($items as $key=>$item)if($item['source_kind']===$kind)unset($items[$key]);
@@ -502,6 +508,7 @@ function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int
     $items=array_values($items);
     usort($items,static fn(array $a,array $b):int=>$b['updated_epoch']<=>$a['updated_epoch']
         ?:strcmp($a['source_kind'].':'.$a['source_id'],$b['source_kind'].':'.$b['source_id']));
+    if($scan!==null)return ['items'=>$items,'coverage'=>$coverage,'has_more'=>$more,'next'=>$next];
     $more=$more||count($items)>$limit;
     return ['items'=>array_slice($items,0,$limit),'coverage'=>$coverage,'has_more'=>$more];
 }

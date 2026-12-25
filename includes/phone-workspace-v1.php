@@ -517,6 +517,8 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
             $feedId=$feed['conversation_id'];
             $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES (?,NULL,'assistant',?,?,?)")
                 ->execute([$feedId,$kind==='voicemail'?'Voicemail update.':'Call update.',json_encode($link,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
+            require_once __DIR__.'/owner-alert-events-v3.php';
+            vp3_owner_alert_event_v3($pdo,$owner,'agent_post',(string)$pdo->lastInsertId());
             $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([gmdate('Y-m-d H:i:s'),$feedId,$owner]);
         }
         vp3_cloud_alert_wake_v1($pdo);

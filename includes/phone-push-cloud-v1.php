@@ -7,6 +7,8 @@ require_once __DIR__.'/main-feed-push-worker-v1.php';
 function vp3_cloud_push_dispatch_v1(PDO $pdo,int $now,?callable $exchange=null):array
 {
     if(PHP_SAPI!=='cli'||vp3_phone_transaction_active_v1($pdo))throw new LogicException('CLI delivery requires a released transaction.');
+    try{vp3_alert_resume_v4($pdo,$now);}
+    catch(Throwable $error){error_log('VP3 target recovery deferred ('.get_class($error).').');}
     $main='idle';
     try{$main=vp3_main_push_tick_v1($pdo,$now,$exchange);}
     catch(Throwable $error){$main='unavailable';error_log('VP3 Main Feed notification check failed ('.get_class($error).').');}
@@ -21,6 +23,26 @@ function vp3_cloud_push_dispatch_v1(PDO $pdo,int $now,?callable $exchange=null):
         }
     }
     return $result+['main_feed'=>$main];
+}
+
+// A short scheduled pass should use its remaining time when the provider is fast.
+// Each dispatch still enforces the ordinary lease and three-attempt limit.
+// Stop on backoff, no progress or the deadline. Due rows survive the next cron.
+function vp3_cloud_push_catch_up_v4(PDO $db,int $now,?callable $exchange=null):array
+{
+    $deadline=hrtime(true)+3500000000;
+    $result=vp3_cloud_push_dispatch_v1($db,$now,$exchange);
+    $result['passes']=1;
+    while($result['passes']<32&&hrtime(true)<$deadline&&vp3_cloud_alert_due_v1($db,time())){
+        $next=vp3_cloud_push_dispatch_v1($db,time(),$exchange);
+        $result['passes']++;
+        foreach(['processed','attempted'] as $key)$result[$key]+=$next[$key];
+        foreach($next['states'] as $state=>$count)$result['states'][$state]=($result['states'][$state]??0)+$count;
+        if($next['main_feed']!=='idle')$result['main_feed']=$next['main_feed'];
+        if(!$next['processed']&&$next['main_feed']!=='accepted')break;
+    }
+    $result['more_due']=vp3_cloud_alert_due_v1($db,time());
+    return $result;
 }
 
 /** The general Cloud cron can carry an enabled queue when the dedicated cron is absent.
@@ -67,7 +89,7 @@ function vp3_cloud_alert_run_v1(PDO $pdo,int $now,?callable $exchange=null,strin
             require_once __DIR__.'/phone-agent-workspace-worker-v1.php';
             vp3_phone_agent_workspace_sweep_v1($pdo,$now,3);
         }catch(Throwable $error){error_log('VP3 Phone inbox check unavailable ('.get_class($error).').');}
-        vp3_cloud_push_dispatch_v1($pdo,$now,$exchange);
+        vp3_cloud_push_catch_up_v4($pdo,$now,$exchange);
         vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>true,'code'=>$mode]);
         if($mode!=='minute')vp3_phone_push_delivery_prune_v1($pdo,time(),100);
         return 'checked';

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/main-feed-push-sources-v2.php';
+require_once __DIR__.'/alert-targets-v4.php';
 
 /** The producer calls this only on the first successful write. Store opaque IDs
  * in the same transaction. A missing optional delivery table cannot abort Chat. */
@@ -10,6 +11,8 @@ function vp3_owner_alert_event_v3(PDO $db,int $owner,string $kind,string $ref,?i
     try{
         $now=$created??time();
         vp3_main_queue_v2($db,$owner,$kind,$ref,$now);
+        try{vp3_alert_capture_v4($db,$owner,$kind,$ref,$now);}
+        catch(Throwable $error){error_log('VP3 notification reference unavailable ('.get_class($error).').');}
         if(PHP_SAPI!=='cli'&&in_array($kind,['agent_post','image_ready'],true)){
             vp3_owner_alert_hints_v3($db,$owner,$kind,$ref);
             vp3_cloud_alert_wake_v1($db);
@@ -154,7 +157,7 @@ function vp3_owner_listening_alert_v3(PDO $db,array $user,int $agent,string $kin
 
 /** These owner events have no new Inbox card. Bind the existing owner notice
  * to the receiving phone's private grant. Other paired phones get nothing. */
-function vp3_owner_activity_phone_v3(PDO $db,int $owner,string $kind,string $ref,int $now):void
+function vp3_owner_activity_phone_v3(PDO $db,int $owner,string $kind,string $ref,int $now,?string $onlyDevice=null,?string $onlyGrant=null):void
 {
     if(!schema_metadata_table_exists($db,'vp3_phone_agent_enrollments_v1')||
         !schema_metadata_table_exists($db,'vp3_phone_owner_notices_v1')||
@@ -168,9 +171,10 @@ function vp3_owner_activity_phone_v3(PDO $db,int $owner,string $kind,string $ref
         JOIN vp3_phone_push_subscriptions_v1 s ON s.device_id=d.id AND s.owner_user_id=d.owner_user_id AND s.credential_hash=d.token_hash
         WHERE e.owner_user_id=? AND e.selected_agent_id=? AND e.enabled=1 AND e.notifications_enabled=1
         AND d.device_status='approved' AND d.expires_at>? AND s.state='registered'
-        AND e.notifications_since_epoch>0 AND e.notifications_since_epoch<=? ORDER BY e.device_id LIMIT 10",
+        AND e.notifications_since_epoch>0 AND e.notifications_since_epoch<=? ORDER BY e.device_id",
         [$owner,$agent,$now,$now])->fetchAll(PDO::FETCH_ASSOC);
     foreach($grants as $grant){
+        if($onlyDevice!==null&&($onlyDevice!==$grant['device_id']||$onlyGrant!==$grant['grant_id']))continue;
         try{
             vp3_phone_transaction_v1($db,static function()use($db,$grant,$kind,$ref,$owner,$now,$agent):array{
                 $d=vp3_phone_row_v1($db,$owner,$grant['device_id']);

@@ -371,9 +371,17 @@ function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paire
         }
     }
     $mainReason='not_configured';
+    $destination=$scope[2];
     if(schema_metadata_table_exists($db,'vp3_main_push_v1')){
+        // The scoped messages above may belong to another private Chat of the
+        // same agent. The browser registration always belongs to Main Feed.
+        if($bound&&schema_metadata_table_exists($db,'agent_main_feeds_v1')){
+            require_once __DIR__.'/main-feed-v1.php';
+            $feed=vp3_saved_main_feed_v1($db,(int)$scope[0]);
+            if($feed&&$feed['agent_id']===(int)$scope[1])$destination=$feed['conversation_id'];
+        }
         $q=$db->prepare('SELECT 1 FROM vp3_main_push_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? LIMIT 1');
-        $q->execute([$scope[0],$scope[1],$scope[2]]);
+        $q->execute([$scope[0],$scope[1],$destination]);
         $mainReason=$q->fetchColumn()?'unavailable':'no_subscription';
     }
     if($mainReason==='unavailable'&&schema_metadata_table_exists($db,'vp3_main_receipts_v2')
@@ -385,7 +393,7 @@ function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paire
             FROM vp3_main_receipts_v2 r JOIN vp3_main_push_v1 s ON s.installation=r.installation
             WHERE s.owner_user_id=? AND s.agent_id=? AND s.conversation_id=? AND r.message_id IN ($params)
             ORDER BY r.attempt_epoch DESC,r.event_ref DESC");
-        $q->execute([$scope[0],$scope[1],$scope[2],...$ids]);$seen=[];
+        $q->execute([$scope[0],$scope[1],$destination,...$ids]);$seen=[];
         foreach($q as $r){
             $mid=(int)$r['message_id'];
             if(!isset($out[$mid])||isset($seen[$mid][$r['installation']]))continue;
@@ -416,6 +424,7 @@ function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paire
 function vp3_owner_push_state_v6(string $state,int|string $accepted,int|string $observed,int|string $opened):string
 {
     if((int)$opened>0)return 'opened';
+    if($state==='not_displayed')return 'not_displayed';
     if((int)$observed>0)return 'observed';
     if((int)$accepted>0)return 'accepted';
     return in_array($state,['failed','retry','pending','queued','claimed','cancelled','expired','disabled','invalid','sending','uncertain'],true)

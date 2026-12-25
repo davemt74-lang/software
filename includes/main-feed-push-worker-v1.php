@@ -166,14 +166,14 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
         'vp3_phone_push_transport_vapid_header_v1');
     $vapid['authorization']=$authorization['authorization'];
     $proof=vp3_phone_push_b64_v1(random_bytes(32));
-    // An independent, one-use receipt for tapping a test. A browser
+    // An independent, one-use receipt for tapping this event. A browser
     // acceptance on its own never satisfies this receipt.
     $tap=null;
-    if($test && schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')
+    if(schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')
         && schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','open_hash')
         && schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','opened_epoch')){
         $tap=vp3_phone_push_b64_v1(random_bytes(32));
-        $route['tap']=$tap;
+        $route[$test?'tap':'open']=$tap;
     }
     $payload=json_encode(['v'=>1,'installation'=>$id,'event'=>$event,'proof'=>$proof,'title'=>$title,'body'=>$body,
         'agent'=>$feed['agent_id'],'conversation'=>$destination,'message'=>$message]+$route,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
@@ -228,7 +228,8 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
     $retry=$state==='retry';
     $delay=$retry?max(30*(2**($attempts-1)),(int)$result['retry_after']):0;
     $finished=max(time(),$now);
-    vp3_phone_transaction_v1($pdo,static function()use($pdo,$state,$id,$event,$finished,$delay,$timed,$retry,$row,$cursor,$test,$attempts,$native):array{
+    $code=preg_match('/^[a-z0-9_]{1,64}$/D',(string)($result['code']??''))?$result['code']:'transport_unknown';
+    vp3_phone_transaction_v1($pdo,static function()use($pdo,$state,$id,$event,$finished,$delay,$timed,$retry,$row,$cursor,$test,$attempts,$native,$code):array{
         // A very fast receipt may have already confirmed display. Always release the
         // reservation for this event. Never overwrite that receipt or retry it.
         $live=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_main_push_v1 WHERE installation=? AND last_event=?'.vp3_phone_lock_v1($pdo),[$id,$event])->fetch(PDO::FETCH_ASSOC);
@@ -238,6 +239,8 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
             vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET accepted_epoch=?,
                 outcome=CASE WHEN observed_epoch=0 AND outcome<>\'opened\' THEN ? ELSE outcome END WHERE event_ref=?',[$accepted,$state,$event]);
         }
+        if(schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','delivery_code'))
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET delivery_code=? WHERE event_ref=? AND delivery_code IS NULL',[$code,$event]);
         if($timed&&$accepted)vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET accepted_epoch=? WHERE installation=? AND last_event=?',[$accepted,$id,$event]);
         if($live['proof_hash']===null){
             vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET next_at=0,attempts=0 WHERE installation=? AND last_event=?',[$id,$event]);
@@ -267,12 +270,21 @@ function vp3_main_push_tick_v1(PDO $pdo,int $now,?callable $exchange=null):strin
         try{
             $state=vp3_main_push_send_v1($pdo,$row,$now,$exchange);
             if($state!=='idle')return $state;
+            // A cursor page with no eligible post is still progress. Finish
+            // bounded pages without waiting an entire cron interval per 40 replies.
+            for($page=1;$page<5;$page++){
+                $next=vp3_phone_sql_v1($pdo,'SELECT s.* FROM vp3_main_push_v1 s WHERE s.installation=? AND '.vp3_main_due_sql_v2($pdo),
+                    [$row['installation'],$now])->fetch(PDO::FETCH_ASSOC);
+                if(!$next)break;
+                $state=vp3_main_push_send_v1($pdo,$next,$now,$exchange);
+                if($state!=='idle')return $state;
+            }
         }catch(Throwable $error){
             vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET next_at=?,last_result='unavailable' WHERE installation=? AND next_at=?",
                 [$now+60,$row['installation'],$row['next_at']]);
             error_log('VP3 Main Feed push temporarily unavailable ('.get_class($error).', '.basename($error->getFile()).' line '.$error->getLine().').');
-            return 'unavailable';
+            $failed=true;
         }
     }
-    return 'idle';
+    return !empty($failed)?'unavailable':'idle';
 }

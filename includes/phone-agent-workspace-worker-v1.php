@@ -36,7 +36,14 @@ function vp3_phone_agent_workspace_worker_enrollment_v1(PDO $pdo,array $expected
 {
     $context=vp3_phone_agent_workspace_worker_scope_v1($pdo,$expected,$now);
     $owner=(int)$context['user']['id'];$agent=(int)$context['enrollment']['selected_agent_id'];
-    $discovery=vp3_phone_agent_sources_discover_v1($pdo,$context['user'],$agent,$now,40);
+    $positions=null;
+    if(schema_metadata_column_exists($pdo,'vp3_phone_agent_ingestion_v1','scan_positions')){
+        $value=vp3_phone_sql_v1($pdo,'SELECT scan_positions FROM vp3_phone_agent_ingestion_v1 WHERE owner_user_id=? AND device_id=?',
+            [$owner,$expected['device_id']])->fetchColumn();
+        $scan=json_decode((string)$value,true);
+        $positions=($scan['grant']??null)===$expected['grant_id']?(array)$scan['next']:[];
+    }
+    $discovery=vp3_phone_agent_sources_discover_v1($pdo,$context['user'],$agent,$now,40,false,$positions);
     // Explicit wakes must not disappear behind the newest-source discovery cap.
     // Rotate bounded pending receipts using internal metadata, without marking
     // anything read/seen or altering the receipt's public concurrency revision.
@@ -57,8 +64,31 @@ function vp3_phone_agent_workspace_worker_enrollment_v1(PDO $pdo,array $expected
         catch(RuntimeException|DomainException|JsonException $error){if($error instanceof PDOException)throw $error;continue;}
         if($candidate!==null&&hash_equals($hint['source_revision'],$candidate['source_revision']))$discovery['items'][]=$candidate;
     }
-    return vp3_phone_agent_worker_queue_v1($pdo,$expected,$now,$discovery['items'])
-        +['coverage'=>$discovery['coverage'],'has_more'=>$discovery['has_more']];
+    $summary=['indexed'=>0,'eligible_events'=>0,'coverage'=>$discovery['coverage'],'has_more'=>$discovery['has_more']];
+    $full=false;
+    $families=[];
+    foreach($discovery['items'] as $item){
+        // An item with a future provider timestamp is not eligible yet. Let the
+        // following scan recheck it without blocking unrelated source families.
+        if($item['occurred_epoch']>$now||$item['updated_epoch']>$now)continue;
+        $families[$item['source_kind']][]=$item;
+    }
+    foreach($families as $kind=>$items){
+        try{
+            $batch=vp3_phone_agent_worker_queue_v1($pdo,$expected,$now,$items);
+            foreach(['indexed','eligible_events'] as $key)$summary[$key]+=$batch[$key];
+            if($batch['capacity']){$full=true;break;}
+        }catch(RuntimeException|DomainException|JsonException $error){
+            if($error instanceof PDOException||in_array((int)$error->getCode(),[401,403,409],true))throw $error;
+            $summary['coverage'][$kind]='unavailable';
+            $discovery['next'][$kind]=$positions[$kind]??0;
+        }
+    }
+    // Commit progress only after all item rechecks and outbox writes succeed.
+    // A full queue replays this page safely using the persistent revision guard.
+    if($positions!==null&&!$full)$summary['positions']=json_encode(
+        ['grant'=>$expected['grant_id'],'next'=>$discovery['next']],JSON_THROW_ON_ERROR);
+    return $summary;
 }
 
 /** The ordinary sweep and the post-commit path share the same grants,
@@ -72,7 +102,7 @@ function vp3_phone_agent_worker_queue_v1(PDO $pdo,array $expected,int $now,array
     foreach($items as $candidate)$candidates[$candidate['source_kind'].':'.$candidate['source_id']]=$candidate;
     $queue=vp3_phone_transaction_v1($pdo,static function()use($pdo,$expected,$now,$owner,$agent,$stored,$candidates):array{
         $current=vp3_phone_agent_workspace_worker_scope_v1($pdo,$expected,$now,true);
-        $since=(int)$current['enrollment']['notifications_since_epoch'];$queued=0;$drafts=[];
+        $since=(int)$current['enrollment']['notifications_since_epoch'];$queued=0;$drafts=[];$decision='not_eligible';$capacity=false;
         foreach($stored as $reference){
             $row=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=? AND item_ref=?',
                 [$owner,$agent,$reference['item_ref']])->fetch(PDO::FETCH_ASSOC);
@@ -91,14 +121,16 @@ function vp3_phone_agent_worker_queue_v1(PDO $pdo,array $expected,int $now,array
             $event=vp3_phone_push_event_enqueue_v1($pdo,$current['device'],['type'=>'agent_item','id'=>$row['item_ref'],
                 'revision'=>(int)$row['revision'],'expires_epoch'=>min($now+3600,(int)$current['device']['expires_at'])]
                 +($wake>0?['wake_revision'=>$wake]:[]),$now);
+            $decision=($event['code']??null)==='queue_capacity'?'queue_capacity':($event?'outbox':'route_or_read');
+            if($decision==='queue_capacity')$capacity=true;
             if($row['source_kind']==='gmail_draft' && !$wake && ($event['state']??null)==='queued' && !empty($event['event_ref']))
                 $drafts[]=['event_ref'=>$event['event_ref'],'item_ref'=>$row['item_ref'],'revision'=>(int)$row['revision']];
             if(is_array($event)&&in_array($event['state']??null,['queued','retry','sending','accepted'],true))$queued++;
         }
         $queued-=vp3_phone_draft_bundle_queue_v1($pdo,$current['device'],$current['enrollment'],$drafts,$now);
-        return ['eligible_events'=>$queued];
+        return ['eligible_events'=>$queued,'decision'=>$decision,'capacity'=>$capacity];
     });
-    return ['indexed'=>count($stored),'eligible_events'=>$queue['eligible_events']];
+    return ['indexed'=>count($stored)]+$queue;
 }
 
 /** Only the saved post IDs from this scan. No mailbox reads or provider sends. */
@@ -148,19 +180,25 @@ function vp3_phone_agent_workspace_sweep_v1(PDO $pdo,int $now,int $limit=10): ar
         ORDER BY COALESCE(s.checked_epoch,0),e.owner_user_id,e.device_id LIMIT ".$limit);
     $query->execute([$now]);
     foreach($query->fetchAll(PDO::FETCH_ASSOC) as $enrollment){
-        $out['scopes_checked']++;
+        $out['scopes_checked']++;$result=[];
         try{
             $result=vp3_phone_agent_workspace_worker_enrollment_v1($pdo,$enrollment,$now);
+            foreach($result['coverage'] as $family=>$coverage){
+                if($coverage==='unavailable')$out['source_errors'][$family]=($out['source_errors'][$family]??0)+1;
+            }
             $out['indexed']+=$result['indexed'];$out['eligible_events']+=$result['eligible_events'];
         }catch(RuntimeException|DomainException|JsonException $error){
             $out['unavailable']++;
         }
         // Recording only rotation time cannot renew a grant, change a preference, or acknowledge an item.
-        vp3_phone_transaction_v1($pdo,static function()use($pdo,$enrollment,$now):array{
+        vp3_phone_transaction_v1($pdo,static function()use($pdo,$enrollment,$now,$result):array{
             $params=[(int)$enrollment['owner_user_id'],$enrollment['device_id']];
             $insert=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?'INSERT IGNORE':'INSERT OR IGNORE';
             vp3_phone_sql_v1($pdo,$insert.' INTO vp3_phone_agent_ingestion_v1(owner_user_id,device_id,checked_epoch) VALUES(?,?,0)',$params);
             vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_agent_ingestion_v1 SET checked_epoch=? WHERE owner_user_id=? AND device_id=?',[$now,...$params]);
+            if(isset($result['positions']))vp3_phone_sql_v1($pdo,
+                'UPDATE vp3_phone_agent_ingestion_v1 SET scan_positions=? WHERE owner_user_id=? AND device_id=?',
+                [$result['positions'],...$params]);
             return ['updated'=>true];
         });
     }

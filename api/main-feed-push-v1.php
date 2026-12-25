@@ -16,7 +16,10 @@ try{
     $input=vp3_phone_http_json_v1();
     $pdo=db();
     vp3_phone_push_need_v1($pdo instanceof PDO,503);
-    if(in_array($input['action']??null,['displayed','not_displayed','test_opened'],true)){
+    if(($input['action']??null)==='confirm_installation'){
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        vp3_phone_http_send_v1(['confirmed'=>vp3_main_push_confirm_v4($pdo,$input,time())]);
+    }elseif(in_array($input['action']??null,['displayed','not_displayed','test_opened','opened'],true)){
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         vp3_main_push_observed_v1($pdo,$input,time());
         vp3_phone_http_send_v1([]);

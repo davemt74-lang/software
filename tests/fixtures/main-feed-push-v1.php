@@ -61,6 +61,24 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         $current=$control('status',$identity);
         ppd_check($current['result']==='accepted'&&$current['observed']===0&&count($writes)===1&&!str_contains($writes[0]['body'],'voicemail'),'one encrypted alert with no display claim');
         ppd_check(vp3_cloud_push_backup_v1($db,$now,$send)==='covered'&&vp3_cloud_push_dispatch_v1($db,$now,$send)['main_feed']==='idle'&&count($writes)===1,'a second scheduler cannot repeat the alert');
+        $first=$db->query('SELECT * FROM vp3_main_receipts_v2')->fetch(PDO::FETCH_ASSOC);
+        ppd_check($first['category']!=='test'&&strlen($first['open_hash'])===64,'ordinary Main Feed pushes also have an independent tap proof');
+        $opening=vp3_phone_push_b64_v1(random_bytes(32));
+        $display=vp3_phone_push_b64_v1(random_bytes(32));
+        $match=['event'=>$first['event_ref'],'proof'=>$display]+$identity;
+        vp3_phone_sql_v1($db,'UPDATE vp3_main_receipts_v2 SET proof_hash=?,open_hash=? WHERE event_ref=?',
+            [hash('sha256',$display),hash('sha256',$opening),$first['event_ref']]);
+        ppd_check(vp3_main_push_confirm_v4($db,$match,$now)
+            &&!vp3_main_push_confirm_v4($db,['endpoint_hash'=>str_repeat('0',64)]+$match,$now)
+            &&!vp3_main_push_confirm_v4($db,$match,$now+601),'closed marker check is bound to the consented endpoint and short receipt window');
+        $stamp=['event'=>$first['event_ref'],'proof'=>$opening];
+        vp3_main_push_observed_v1($db,['action'=>'test_opened']+$stamp,$now);
+        ppd_check(!(int)$db->query('SELECT opened_epoch FROM vp3_main_receipts_v2')->fetchColumn(),'an activity tap cannot confirm a test');
+        vp3_main_push_observed_v1($db,['action'=>'displayed']+$match,$now);
+        vp3_main_push_observed_v1($db,['action'=>'opened']+$stamp,$now+1);
+        vp3_main_push_observed_v1($db,['action'=>'opened']+$stamp,$now+2);
+        ppd_check((int)$db->query('SELECT opened_epoch FROM vp3_main_receipts_v2')->fetchColumn()===$now+1
+            &&!vp3_main_push_confirm_v4($db,$match,$now),'activity display and opening are independently single-use');
         ppd_check($control('test',$identity)['result']==='queued'&&$control('test',$identity)['result']==='queued','double taps queue a single owner test');
         ppd_check(vp3_main_push_tick_v1($db,$now,$send)==='accepted'&&count($writes)===2,'owner test uses the same encrypted transport');
         ppd_check($control('status',$identity)['last_test']['stage']==='accepted','provider receipt alone cannot confirm opening');
@@ -255,7 +273,16 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         vp3_cloud_alert_drain_v2($db,$fast);
         ppd_check($eventWrites===$begin+4,'a late producer cannot resend a post already sent by the Main Feed cursor');
         $post(11);
-        $control('disable',$identity);
+        $replacement=$sub;$replacement['endpoint'].='_renewed';
+        $recovery=['endpoint_hash'=>hash('sha256',$replacement['endpoint']),'installation'=>$identity['installation'],
+            'subscription'=>$replacement,'key_id'=>$status['key_id']];
+        $oldCursor=$db->query('SELECT cursor_id FROM vp3_main_push_v1')->fetchColumn();
+        ppd_check($control('status')['restore']===$identity['installation']&&$control('restore',$recovery)['subscribed']
+            &&$oldCursor===$db->query('SELECT cursor_id FROM vp3_main_push_v1')->fetchColumn(),'renew a previously approved browser without replaying the feed');
+        $control('disable',['endpoint_hash'=>$recovery['endpoint_hash']]+$identity);
+        $rejected=false;
+        try{$control('restore',$recovery);}catch(RuntimeException $e){$rejected=$e->getCode()===409;}
+        ppd_check($rejected,'Off cannot be reversed by a late recovery request');
         ppd_check(vp3_main_push_tick_v1($db,$now,$send)==='idle'&&count($writes)===3,'Off cancels pending Main Feed notifications');
         $control('enable',$request);$post(11);
         $db->exec('UPDATE chat_conversations SET is_shared=1 WHERE id=11');
