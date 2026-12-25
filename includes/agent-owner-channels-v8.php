@@ -90,7 +90,8 @@ function vp3_owner_companion_v8(PDO $db,array $scope,int $now):array
         }elseif(!in_array($kind,['gmail_draft','draft_bundle','canvas','image','shopping_watch','gmail_attention'],true))continue;
         if($mid>0)$posts[$mid]=true;
         $events[]=['message'=>$mid,'kind'=>$kind,'revision'=>(int)$row['source_revision'],
-            'state'=>vp3_owner_push_state_v6(empty($row['client_observed_epoch'])&&in_array($row['preview_result'],['preview_failed','display_failed'],true)
+            'state'=>vp3_owner_push_state_v6(in_array($row['state'],['accepted','uncertain'],true)&&empty($row['client_observed_epoch'])
+                &&in_array($row['preview_result'],['preview_failed','display_failed'],true)
                 ?'not_displayed':$row['state'],$row['provider_accepted_epoch'],$row['client_observed_epoch'],$row['opened_epoch']),
             'attempts'=>(int)$row['attempts'],'queued'=>(int)$row['created_epoch'],'expires'=>(int)$row['expires_epoch'],
             'dispatch_started'=>(int)$row['send_started_epoch']>0,'provider_replied'=>(int)$row['provider_http_status']>0,
@@ -123,10 +124,16 @@ function vp3_owner_browser_posts_v8(PDO $db,array $scope):array
     if(!schema_metadata_table_exists($db,'vp3_main_push_v1')
         ||!schema_metadata_table_exists($db,'vp3_main_receipts_v2')
         ||!schema_metadata_column_exists($db,'vp3_main_receipts_v2','message_id'))return [];
-    $q=$db->prepare('SELECT r.message_id FROM vp3_main_receipts_v2 r
+    // Match the source Chat, including a second private Chat on the
+    // same agent. No receipt may be attributed to a different message.
+    $bound=schema_metadata_column_exists($db,'chat_conversations','user_agent_id');
+    $guard=$bound?' AND COALESCE(c.user_agent_id,0)=s.agent_id':'';
+    $q=$db->prepare("SELECT r.message_id FROM vp3_main_receipts_v2 r
         JOIN vp3_main_push_v1 s ON s.installation=r.installation
-        WHERE s.owner_user_id=? AND s.agent_id=? AND s.conversation_id=? AND r.message_id>0
-        ORDER BY r.attempt_epoch DESC,r.event_ref DESC LIMIT 24');
+        JOIN chat_messages m ON m.id=r.message_id
+        JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=s.owner_user_id
+        WHERE s.owner_user_id=? AND s.agent_id=? AND m.conversation_id=? AND r.message_id>0 $guard
+        ORDER BY r.attempt_epoch DESC,r.event_ref DESC LIMIT 24");
     $q->execute([$scope[0],$scope[1],$scope[2]]);
     return array_slice(array_unique(array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN))),0,8);
 }

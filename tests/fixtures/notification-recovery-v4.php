@@ -97,6 +97,9 @@ $r=$health();$report=json_encode($r);
 pas_check(count($r['devices'])>=2&&$r['devices'][0]['activity'][0]['accepted']>0&&!isset($r['devices'][0]['activity'][0]['shown'])
     &&!str_contains($report,$deviceId)&&!str_contains($report,$inst['installation'])&&!str_contains($report,'https://')
     &&!str_contains($report,'learning activity'),'redacted route summaries separate acceptance from display');
+$browserHistory=vp3_owner_browser_posts_v8($pdo,[1,7,12]);
+pas_check($browserHistory&&!array_diff($browserHistory,$ids)&&!in_array($ids[11],$browserHistory,true),
+    'secondary Chat lists only its own browser receipts');
 $secondary=vp3_owner_channels_v6($pdo,[1,7,12,str_repeat('b',32)],[$ids[12]]);
 pas_check(($secondary[$ids[12]]['main_push']??[])===['accepted'],'DDD finds a second private Chat receipt on the Main Feed installation');
 pas_check(vp3_owner_push_state_v6('not_displayed',$at,$at,0)==='not_displayed','display failures never count as a display');

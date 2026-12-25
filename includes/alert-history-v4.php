@@ -50,7 +50,7 @@ function vp3_alert_history_v4(PDO $db,int $owner,string $channel,string $id,int 
             foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
                 if($r['opened'])$r['stage']='opened';
                 elseif($r['shown'])$r['stage']='shown';
-                elseif(in_array($r['preview']??null,['display_failed','preview_failed'],true)){
+                elseif(in_array($r['stage'],['accepted','uncertain'],true)&&in_array($r['preview']??null,['display_failed','preview_failed'],true)){
                     $r['stage']='not_displayed';$r['reason']=$r['preview'];
                 }
                 if($channel==='main'&&$r['stage']==='retry'&&$next>$now)$r['retry']=$next;

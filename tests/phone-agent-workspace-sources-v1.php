@@ -537,7 +537,8 @@ try{
             $pdo->prepare("UPDATE vp3_phone_push_outbox_v1 SET preview_result='display_failed' WHERE event_ref=?")
                 ->execute([$arrivals[0]['event_ref']]);
             $event8=array_values(array_filter($attempts8()['events'],static fn($e)=>$e['message']===$postId))[0];
-            pas_check($event8['accepted']&&!$event8['observed']&&!$event8['opened']&&$event8['display']==='display_failed',
+            pas_check($channel8()['phone_push']===['not_displayed']&&$event8['accepted']&&!$event8['observed']
+                &&!$event8['opened']&&$event8['display']==='display_failed',
                 'Provider acceptance preserves a later display failure without inventing an observation');
             $pdo->prepare("UPDATE vp3_phone_push_outbox_v1 SET state='failed',provider_accepted_epoch=0 WHERE event_ref=?")
                 ->execute([$arrivals[0]['event_ref']]);
