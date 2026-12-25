@@ -9,6 +9,7 @@ require_once dirname(__DIR__).'/includes/agent-initiative-specialist-evidence-v1
 require_once dirname(__DIR__).'/includes/agent-specialist-work-cycle-v1.php';
 require_once dirname(__DIR__).'/includes/main-feed-push-worker-v1.php';
 
+require __DIR__.'/fixtures/agent-notification-text-v1.php';
 $binding=vp3_initiative_policy_v1($one,17);
 $feed=['agent_id'=>17,'conversation_id'=>170];
 $caption=static function(array $context,array $target=[],int $mid=4501)use($feed,$one,$pdo){
@@ -186,8 +187,10 @@ try{
 $draft=$post['message'];
 $body=$caption($ctx,[],$mid);
 $expected=vp3_specialist_catalog_v1()[vp3_initiative_goal_specialist_v1($goal)]['label']??null;
-scope_check($expected!==null&&$body===$expected.' has an update for you.'&&!str_contains(json_encode($body),$draft),
+scope_check($expected!==null&&$body===$expected.' · A question about a finding needs your input.'&&!str_contains(json_encode($body),$draft),
     'A verified open receipt enables a privacy-safe push using its actual role label.');
+scope_check(vp3_main_push_caption_v1($pdo,$one,$feed,$post,time(),true)===$expected.' · '.$draft,
+    'Previews give the exact saved question without boilerplate, evidence IDs or repeated headings.');
 
 scope_check(!$caption($ctx,['agent_id'=>18],$mid)&&!$caption($ctx,['conversation_id'=>180],$mid)
     &&!$caption($ctx,[],$mid+1)&&!$caption($ctx+['unexpected'=>true],[],$mid)

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/main-feed-push-v1.php';
 require_once __DIR__.'/owner-alert-events-v3.php';
+require_once __DIR__.'/agent-notification-text-v1.php';
 
 /** Read private text only from the verified inbound turn with explicit device opt-in. */
 function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,int $now,bool $preview=false):?string
@@ -42,8 +43,9 @@ function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,i
     if($post['user_id']!==null)return null;
     if(($context['source']??'')==='agent_connection_gmail_inbox_update'){
         require_once __DIR__.'/phone-agent-workspace-sources-v1.php';
-        $mail=vp3_phone_agent_source_resolve_v1($pdo,$user,$feed['agent_id'],'gmail_arrival',(string)$post['id'],$now);
+        $mail=vp3_phone_agent_source_resolve_v1($pdo,$user,$feed['agent_id'],'gmail_arrival',(string)$post['id'],$now,$preview);
         if(!$mail||$mail['conversation_id']!==$feed['conversation_id']||empty($mail['notification_eligible']))return null;
+        if($preview&&!empty($mail['alert_preview']))return $mail['alert_preview'];
         if(!empty($mail['arrival_ref']))return $mail['arrival_count'].' new email'.($mail['arrival_count']===1?'':'s').' in Gmail.';
         if($mail['priority']==='important')return 'A priority email arrived in Gmail.';
         if(($mail['arrival_count']??0)>1)return $mail['arrival_count'].' new Gmail messages.';
@@ -55,32 +57,22 @@ function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,i
         'scheduled_outcome'=>'A scheduled call has finished.',
         default=>null,
     };
-    $caption=vp3_main_specialist_caption_v2($pdo,$user,$feed,$post,$context,$now);
+    $caption=vp3_main_specialist_caption_v2($pdo,$user,$feed,$post,$context,$now,$preview);
     if(!$caption)return null;
     $source=$context['source']??'';
-    if($source==='agent_initiative'){
-        if(!empty($context['youtube_search_results_v1'])){
-            $media=vp3_owner_media_caption_v3($pdo,$user,$feed,(int)$post['id'],$preview);
-            if($media!==null)return $media;
-        }
-        $caption=match($context['initiative_output']['type']??''){
-            'initiative_image_concept'=>'Image Generator has a new concept for review.',
-            'initiative_chat_check_in'=>'A new check-in is waiting in Agent Chat.',
-            'initiative_youtube_offer'=>'A YouTube recommendation is ready.',
-            'initiative_starter_playlist'=>'A listening playlist is ready.',
-            'initiative_brainstorm_report','initiative_brainstorm'=>'Brainstorming has new ideas for review.',
-            'initiative_curiosity_analysis'=>'Curiosity has a new finding for you.',
-            'initiative_canvas'=>'A new Canvas draft is ready for review.',
-            default=>$caption,
-        };
+    if($source==='agent_initiative'&&!empty($context['youtube_search_results_v1'])){
+        return vp3_owner_media_caption_v3($pdo,$user,$feed,(int)$post['id'],$preview)??$caption;
     }
-    if($preview&&in_array($source,['agent_initiative','specialist_event_v1','agent_curiosity_activity','agent_initiative_morning_brief',
-        'agent_initiative_reminder','personal_trial_v1','specialist_review_v1'],true)){
+    if($preview&&in_array($source,['agent_curiosity_activity','agent_initiative_morning_brief','personal_trial_v1','specialist_review_v1',
+        'improvement_review_v1','agent_coding_canvas','music_folder_review_v1'],true)){
         $text=vp3_phone_sql_v1($pdo,"SELECT message FROM chat_messages WHERE id=? AND conversation_id=? AND role='assistant' AND user_id IS NULL",
             [$post['id'],$feed['conversation_id']])->fetchColumn();
-        $line=preg_replace('~https?://\S+~iu','',trim((string)$text));
-        $line=preg_replace('/[\w.+-]+@[\w.-]+/u','',str_replace(['**','##'],'',(string)$line));
-        return vp3_owner_detail_v3($caption,$line,true);
+        $line=vp3_alert_plain_v1($text);
+        if($line!==''&&in_array($source,['personal_trial_v1','specialist_review_v1'],true)){
+            $label=vp3_specialist_catalog_v1()[$context['specialist']]['label'];
+            return vp3_alert_lines_v1($label,[$line]);
+        }
+        return vp3_alert_lines_v1($caption,[$line]);
     }
     return $caption;
 }

@@ -131,12 +131,16 @@ canvas_pipeline_check($stats['posted']===1&&array_sum(vp3_specialist_events_drai
     'fresh native proofs post once to the verified Main Feed after recovery');
 $post=coordination_fixture_message((int)$events()[0]['message_id']);
 $ownerPostedV6($post);
+$alert=static fn()=>vp3_ob1_advice_current_v4($pdo,$events()[0],$owner,true);
+canvas_pipeline_check(str_contains($alert(),'MST')&&str_contains($alert(),$saved()[0]['late_minutes'].' min late')
+    &&mb_strlen('OB1 · '.$alert())<=160,'The short alert fits the current local appointment and predicted setup delay.');
 $view=static fn()=>vp3_specialist_event_history_v1($pdo,$owner,7,11,$post,json_decode($post['context_json'],true));
 canvas_pipeline_check(str_contains($view(),'MST')&&str_contains($view(),'Tasks & Lists, Planning & Scheduling, Gmail')&&!str_contains(json_encode($saved()),'vendor'),
     'the protected suggestion cites all three specialists without retaining the underlying correspondence');
 coordination_fixture_gmail_observe($pdo,$owner,2,'Correction. The launch rehearsal is at its original venue.');
 $evaluate($now+5);
 $ownerWithdrawnV6();
+canvas_pipeline_check($alert()===null,'A superseded decision cannot produce a detailed alert.');
 canvas_pipeline_check($saved()[0]['disposition']==='withdrawn'&&str_contains($view(),'no longer current')
     &&count($events())===1,'the correction withdraws the conclusion in the original Chat without another announcement');
 coordination_fixture_gmail_observe($pdo,$owner,3,'The launch rehearsal moved to a new venue.');

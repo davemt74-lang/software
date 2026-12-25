@@ -13,6 +13,11 @@ declare(strict_types=1);
         JOIN vp3_phone_agent_items_v1 i ON i.item_ref=o.source_id WHERE i.source_kind='gmail_arrival'")->fetchAll();
     $before=count($outbox());
     foreach([1,2] as $scan){
+        if($scan===2){
+            $pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET rules_json='{\"triage_enabled\":true,\"content_analysis\":true,\"senders\":[\"vip@example.test\"]}' WHERE owner_user_id=1");
+            $mailbox=agent_connection_gmail_inbox_bound_scope_v1($pdo,$owner);
+            $policy=$mailbox['policy'];
+        }
         $at=$clock+34+$scan;
         $start=(int)$pdo->query('SELECT MAX(id) FROM chat_messages')->fetchColumn();
         $messages=[];
@@ -24,6 +29,7 @@ declare(strict_types=1);
         }
         $report=['at'=>gmdate('Y-m-d H:i:s',$at),'total'=>3,'priority_count'=>1,'arrival_list'=>true,
             'items'=>array_map('agent_connection_gmail_inbox_saved_item_v1',$messages)];
+        $report['items'][0]['preview_enc']=ai_encrypt_secret('The studio is booked for Friday.');
         $digest=null;
         vp3_gmail_scan_bind_v8($policy,$report,$digest);
         $retry=$report;
@@ -43,6 +49,13 @@ declare(strict_types=1);
             $meta=$context['gmail_scan_v8'];
             pas_check($meta['id']===$report['scan_v8']['id']&&$meta['count']===3,'Each card carries the same authorized scan and count');
             $body=vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$at+1);
+            $detail=vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$at+1,true);
+            pas_check($body===null?$detail===null:(str_contains($detail,'3 new emails')&&str_contains($detail,'Private arrival')
+                &&str_contains($detail,'@example.test')&&mb_strlen($detail)<=160),
+                'Detail changes the same authorized scan alert without promoting a second Gmail card');
+            if($body!==null)pas_check(str_contains($detail,'vip@example.test')&&str_contains($detail,'+2 more')
+                &&str_contains($detail,'The studio is booked for Friday.')===($scan===2),
+                'Only the current content analysis setting authorizes a saved priority excerpt');
             if($body!==null)$captions[$post['id']]=$body;
         }
         pas_check(count($ids)===2&&array_values($captions)===['3 new emails in Gmail.'],'One Main Feed alert covers three messages in two separate cards');

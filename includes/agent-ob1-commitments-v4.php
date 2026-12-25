@@ -355,15 +355,28 @@ function vp3_ob1_deliver_v4(PDO $db,array $event,array $scope):array
 /** Read-only presentation. Never perform a mailbox scan or a calendar sweep on Chat load. */
 function vp3_ob1_history_v4(PDO $db,array $event,array $user):string
 {
+    return vp3_ob1_advice_current_v4($db,$event,$user,false)??'The earlier schedule suggestion is no longer current.';
+}
+
+function vp3_ob1_advice_current_v4(PDO $db,array $event,array $user,bool $compact):?string
+{
     $scope=[(int)$user['id'],(int)$event['agent_id'],(int)$event['chat_id'],$event['policy_revision']];
     $row=vp3_ob1_decision_v4($db,$scope,$event['source_key']);
     if(!$row||$row['disposition']!=='posted'||$row['reason']!=='setup_at_risk'||(int)$row['expiry_epoch']<=time()
-        ||!vp3_ob1_target_v4($db,$event))return 'The earlier schedule suggestion is no longer current.';
+        ||!vp3_ob1_target_v4($db,$event))return null;
     require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
     $access=vp3_specialist_cycle_access_v1($db,$user);
     $roles=['tasks','planning','gmail'];
     if($row['callback_state']!=='none')$roles[]='operator';
-    foreach($roles as $id)if(empty($access[$id]['allowed']))return 'The earlier schedule suggestion is no longer current.';
+    foreach($roles as $id)if(empty($access[$id]['allowed']))return null;
     $when=(new DateTimeImmutable('@'.$row['expiry_epoch']))->setTimezone(new DateTimeZone($row['event_timezone']))->format('D M j, g:i A T');
+    if($compact){
+        $action=match($row['callback_state']){
+            'choose_time'=>'A callback overlaps. Can you reschedule it?',
+            'unconfirmed'=>'Check the callback status before calling again.',
+            default=>'Can someone start setup while you travel?',
+        };
+        return 'Check the venue change for '.$when.'. Setup could finish '.(int)$row['late_minutes'].' min late. '.$action;
+    }
     return vp3_ob1_advice_v4((int)$row['late_minutes'],$row['callback_state'],$when);
 }

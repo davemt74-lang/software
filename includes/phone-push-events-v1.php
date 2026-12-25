@@ -260,9 +260,19 @@ function vp3_phone_push_background_action_v1(PDO $pdo,array $input,int $now):arr
         $key=vp3_phone_push_decode_v1($sub['keys']['auth'],16);
         vp3_phone_push_delivery_need_v1(hash_equals($event['payload_hash'],hash('sha256',json_encode($sub,JSON_THROW_ON_ERROR)))
             &&$key!==null&&hash_equals(hash_hmac('sha256','vp3-phone-action-preview-v1:'.$ref,$key,true),$proof),404);
-        // Only the current event's action caption may leave this route. The regular holder path supplies excerpts.
-        return vp3_phone_push_activity_preview_v1($pdo,$ctx['device'],['event_ref'=>$ref],$now,'',true);
+        return vp3_phone_push_bound_caption_v1($pdo,$ctx['device'],$event,$now);
     });
+}
+
+/** Only agent activities with a dedicated owner grant can carry detail without
+ * the holder cookie. Revalidate the grant, device mode and source inside the same lock.
+ * Paired Inbox, direct messages and other events still require the holder for excerpts. */
+function vp3_phone_push_bound_caption_v1(PDO $pdo,array $device,array $event,int $now):array
+{
+    $ownerActivity=$event['source_type']==='owner_feed'&&!empty($event['source_grant_id'])
+        &&in_array(explode(':',$event['source_id'],2)[0],
+            ['agent_post','image_ready','opportunity','listening','youtube_play','playlist_play'],true);
+    return vp3_phone_push_activity_preview_v1($pdo,$device,['event_ref'=>$event['event_ref']],$now,'',!$ownerActivity);
 }
 
 /** Verify the current recipient and source again before showing details on a locked phone. */
@@ -456,10 +466,9 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                 WHERE owner_user_id=? AND item_ref=? AND source_kind='agent_result'",[$owner,$id])->fetch(PDO::FETCH_ASSOC);
             if(!$saved)return $empty;
             $item=vp3_phone_agent_workspace_source_v1($pdo,vp3_phone_agent_workspace_user_v1($pdo,$owner),
-                (int)$saved['agent_id'],'agent_result',$saved['source_id'],$now);
+                (int)$saved['agent_id'],'agent_result',$saved['source_id'],$now,isset($caption[1]));
             if(!$item||empty($item['notification_eligible']))return $empty;
-            $caption[0]=rtrim($item['title'],'.');
-            if(isset($caption[1]))$caption[1]=$item['summary'];
+            $body=$item['alert_caption']??$item['title'];
         }
         if($type==='agent_item'&&($kind??null)==='gmail_arrival'){
             // The action-only mode must also use the selected agent and scan count.
@@ -468,15 +477,20 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             if(!$saved)return $empty;
             $agentId=(int)$saved['agent_id'];
             $mail=vp3_phone_agent_workspace_source_v1($pdo,vp3_phone_agent_workspace_user_v1($pdo,$owner),
-                $agentId,'gmail_arrival',$saved['source_id'],$now);
+                $agentId,'gmail_arrival',$saved['source_id'],$now,isset($caption[1]));
             if(!$mail||empty($mail['notification_eligible']))return $empty;
-            // The exact inbox card owns sender and subject details. A push only needs the count.
+            // Only successful holder and Inbox verification above can select a preview.
+            $body=$mail['alert_preview']??null;
             unset($caption[1]);
             if(!empty($mail['arrival_ref'])){
                 $agent=vp3_phone_agent_workspace_agent_v1($pdo,$owner,$agentId);
                 $sender=vp3_phone_push_caption_v1($agent['name'],40)?:$sender;
                 $caption[0]=$mail['arrival_count'].' new email'.($mail['arrival_count']===1?'':'s').' in Gmail';
             }
+        }
+        if($type==='agent_item'&&!empty($body)){
+            $line=(!empty($source['wake_revision'])?'Reminder · ':'').$body;
+            return $empty+['activity_preview'=>['title'=>$sender,'body'=>vp3_phone_push_caption_v1($line,160)]];
         }
         if(!$caption)return $empty+['preview_result'=>'no_template'];
         if($type==='agent_item'&&!empty($source['wake_revision']))$caption[0]='Reminder · '.$caption[0];

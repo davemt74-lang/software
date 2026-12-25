@@ -699,7 +699,7 @@
       ownerPanel=document.createElement('section');ownerPanel.className='main-push-phones';ownerPanel.hidden=true;host.prepend(ownerPanel);
       const label=document.createElement('label');label.hidden=true;
       preview=document.createElement('input');preview.type='checkbox';
-      label.append(preview,' Show names, Chat previews and media titles on this device');
+      label.append(preview,' Show names, Chat and email previews, and media titles on this device');
       routes=document.createElement('section');routes.hidden=true;
       host.append(routes,label);
       preview.addEventListener('change',event=>{

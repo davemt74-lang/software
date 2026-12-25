@@ -108,6 +108,24 @@ pas_check(vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_push_activity_preview_v1
     ['event_ref'=>$event['event_ref']],time(),'',true))['activity_preview']===$caption,
     'Background PWA caption matches the validated action without a signed-in Chat session.');
 pas_check($caption['title']==='Longfellow'&&str_contains($caption['body'],'Gmail'),'Configured name and Gmail action on the lock screen.');
+$proof=vp3_phone_push_b64_v1(hash_hmac('sha256','vp3-phone-action-preview-v1:'.$event['event_ref'],
+    vp3_phone_push_decode_v1($subscription['keys']['auth'],16),true));
+$wake=static fn()=>vp3_phone_push_background_action_v1($pdo,['event_ref'=>$event['event_ref'],'proof'=>$proof],time());
+$detail=$wake()['activity_preview'];
+pas_check($detail===vp3_owner_pwa_caption_v1($pdo,$device,$source,time(),true)&&$detail['title']==='Longfellow'
+    &&str_contains($detail['body'],'inbox@example.test — Receipt confirmed')&&!str_contains($caption['body'],'inbox@example.test'),
+    'An owner grant with previews can recover the live Gmail details using only its bound subscription.');
+$changeMode=$pdo->prepare('UPDATE vp3_phone_devices_v1 SET lock_screen_mode=?,lock_screen_binding=token_hash WHERE id=?');
+try{
+    $changeMode->execute(['action',$device['id']]);
+    pas_check($wake()['activity_preview']===$caption,'Switching to action only removes the excerpt from a pending wake.');
+    $changeMode->execute(['private',$device['id']]);
+    $hidden=$wake();
+    pas_check(!isset($hidden['activity_preview'])&&$hidden['preview_result']==='private','Private mode withholds the entire caption.');
+}finally{
+    $pdo->prepare('UPDATE vp3_phone_devices_v1 SET lock_screen_mode=?,lock_screen_binding=? WHERE id=?')
+        ->execute([$device['lock_screen_mode'],$device['lock_screen_binding'],$device['id']]);
+}
 pas_check(vp3_phone_push_source_target_v1($pdo,$device,$source,time(),true)===['tab'=>'main_feed'],'Tap opens authenticated Chat without conferring an owner session.');
 $_SESSION=$sessionBefore;
 $history=$status()['owner_phones'][0]['history'];

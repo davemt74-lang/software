@@ -500,8 +500,9 @@ try{
     $feed=vp3_saved_main_feed_v1($pdo,1);
     pas_check(vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$clock+33)==='New email in Gmail.',
         'Main Feed identifies routine Gmail without exposing its subject or sender');
-    pas_check(vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$clock+33,true)==='New email in Gmail.',
-        'enabling Chat previews does not expose email contents on the lock screen');
+    $mailDetail=vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$clock+33,true);
+    pas_check(str_contains($mailDetail,'delivery@example.test')&&str_contains($mailDetail,'Delivery confirmed'),
+        'opted-in previews use the sender and subject from the current mailbox card');
     if(PHP_VERSION_ID>=80200){
         $wires=[];
         $exchange=static function(array $wire)use(&$wires):array{
@@ -528,6 +529,10 @@ try{
         $rename8->execute(['After acceptance']);
         $view8=agent_commerce_atomic_pa2($pdo,static fn()=>vp3_phone_push_activity_preview_v1(
             $pdo,$device8,['event_ref'=>$arrivals[0]['event_ref']],$clock+35,$token,true));
+        $detail8=agent_commerce_atomic_pa2($pdo,static fn()=>vp3_phone_push_activity_preview_v1(
+            $pdo,$device8,['event_ref'=>$arrivals[0]['event_ref']],$clock+35,$token));
+        pas_check(($detail8['activity_preview']['body']??null)===$mailDetail,
+            'The current Inbox holder sees the same verified details as an opted-in owner browser');
         $tap8=static fn()=>vp3_phone_push_source_target_v1($pdo,$device8,$source8,$clock+35,true);
         pas_check(($view8['activity_preview']['title']??null)==='After acceptance'
             &&!str_contains(json_encode($view8),'Delivery confirmed')&&($tap8()['item_ref']??null)===$arrivals[0]['source_id']

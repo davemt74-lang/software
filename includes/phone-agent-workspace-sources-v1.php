@@ -241,7 +241,7 @@ function vp3_phone_agent_source_result_load_v1(PDO $pdo,array $scope,string $id)
     return ['scope'=>$scope,'loaded'=>$loaded];
 }
 
-function vp3_phone_agent_source_result_v1(PDO $pdo,array $scope,string $id,int $now): ?array
+function vp3_phone_agent_source_result_v1(PDO $pdo,array $scope,string $id,int $now,?bool $alertPreview=null): ?array
 {
     // Published specialist notices, playlists and searches do not all have
     // an initiative run. Reuse the owner's verified caption, never infer
@@ -271,7 +271,8 @@ function vp3_phone_agent_source_result_v1(PDO $pdo,array $scope,string $id,int $
         return vp3_phone_agent_source_item_v1($scope,'agent_result',$id,
             [$origin,$when,hash('sha256',$message['context_json']),$caption,$detail],
             $caption,$detail!==$caption?($detail??$caption):'Open the original post in Agent Chat.','ready',false,'normal',$when,$when,
-            ['kind'=>'chat_message','message_id'=>(int)$id])+['notice_only'=>true,'notification_eligible'=>true];
+            ['kind'=>'chat_message','message_id'=>(int)$id])+['notice_only'=>true,'notification_eligible'=>true]
+            +($alertPreview===null?[]:['alert_caption'=>$alertPreview?($detail??$caption):$caption]);
     }
     $read=vp3_phone_agent_source_result_load_v1($pdo,$scope,$id);
     if($read===null)return null;
@@ -284,9 +285,14 @@ function vp3_phone_agent_source_result_v1(PDO $pdo,array $scope,string $id,int $
     require_once __DIR__.'/agent-owner-decisions-v6.php';
     $role=vp3_initiative_goal_specialist_v1($loaded['goal'])??'ob1';
     $eligible=!$closed&&vp3_owner_alert_current_v8($pdo,$loaded,$role,(int)$id,$now);
+    $extra=[];
     if($eligible){
         require_once __DIR__.'/agent-review-access-v8.php';
         vp3_review_alert_route_v8($pdo,$loaded);
+        if($alertPreview!==null){
+            require_once __DIR__.'/agent-notification-text-v1.php';
+            $extra['alert_caption']=vp3_alert_initiative_v1($loaded,$role,$alertPreview);
+        }
     }
     $label=vp3_specialist_catalog_v1()[$role]['label']??null;
     $title=match($loaded['context']['initiative_output']['type']??''){
@@ -299,10 +305,10 @@ function vp3_phone_agent_source_result_v1(PDO $pdo,array $scope,string $id,int $
     return vp3_phone_agent_source_item_v1($scope,'agent_result',$id,
         [$state['reply_ref'],$state['revision'],$state['state'],hash('sha256',$message['message'])],
         $title,$message['message'],$closed?'completed':'ready',false,'normal',$when,$when,
-        ['kind'=>'chat_message','message_id'=>(int)$id])+['notification_eligible'=>$eligible];
+        ['kind'=>'chat_message','message_id'=>(int)$id])+['notification_eligible'=>$eligible]+$extra;
 }
 
-function vp3_phone_gmail_arrival_v1(PDO $pdo,array $scope,string $id,int $now): ?array
+function vp3_phone_gmail_arrival_v1(PDO $pdo,array $scope,string $id,int $now,bool $alertPreview=false): ?array
 {
     require_once __DIR__.'/agent-connection-gmail-inbox-initial-v1.php';
     $q=$pdo->prepare("SELECT m.context_json,m.created_at,m.conversation_id FROM chat_messages m
@@ -339,10 +345,16 @@ function vp3_phone_gmail_arrival_v1(PDO $pdo,array $scope,string $id,int $now): 
     $lines=[];
     foreach ($items as $item) $lines[]=$item['from'].' · '.($item['subject']?:'(No subject)');
     $summary=count($items)===1 ? 'From '.$items[0]['from'] : implode("\n",$lines);
+    // The projection is transient. Never add preview text to the source revision, queue or history.
+    $extra=[];
+    if($alertPreview&&($scan['notify']??true)){
+        require_once __DIR__.'/agent-notification-text-v1.php';
+        $extra['alert_preview']=vp3_alert_mail_preview_v1($items,$scan['count']??count($items),$priority);
+    }
     return vp3_phone_agent_source_item_v1($scope,'gmail_arrival',$id,[$mailbox['generation'],$view['report_ref'],$lines],
         $title,$summary,'ready',false,$priority?'important':'normal',$when,$when,['kind'=>'chat_message','message_id'=>(int)$id])
         +['arrival_count'=>$scan['count']??count($items),'notification_eligible'=>$scan['notify']??true,
-            'arrival_ref'=>$scan['id']??null];
+            'arrival_ref'=>$scan['id']??null]+$extra;
 }
 
 function vp3_phone_ad_card_v1(PDO $pdo,array $user,int $agent,string $id,int $now):?array
@@ -390,7 +402,7 @@ function vp3_phone_ad_card_v1(PDO $pdo,array $user,int $agent,string $id,int $no
 }
 
 /** Missing/reassigned sources have no card. Authority/storage failures are not successful empty reads. */
-function vp3_phone_agent_source_resolve_v1(PDO $pdo,array $user,int $agent,string $kind,string $id,int $now): ?array
+function vp3_phone_agent_source_resolve_v1(PDO $pdo,array $user,int $agent,string $kind,string $id,int $now,?bool $alertPreview=null): ?array
 {
     if($now<1||!vp3_phone_agent_source_id_v1($kind,$id))throw new InvalidArgumentException('Choose a valid Agent item.',422);
     $scope=vp3_phone_agent_source_scope_v1($pdo,$user,$agent);
@@ -406,8 +418,8 @@ function vp3_phone_agent_source_resolve_v1(PDO $pdo,array $user,int $agent,strin
             'image'=>vp3_phone_agent_source_image_v1($pdo,$scope,$id,$now),
             'canvas'=>vp3_phone_agent_source_canvas_v1($pdo,$scope,$id,$now),
             'sponsored_ad'=>vp3_phone_ad_card_v1($pdo,$user,$agent,$id,$now)['item']??null,
-            'gmail_arrival'=>vp3_phone_gmail_arrival_v1($pdo,$scope,$id,$now),
-            'agent_result'=>vp3_phone_agent_source_result_v1($pdo,$scope,$id,$now),
+            'gmail_arrival'=>vp3_phone_gmail_arrival_v1($pdo,$scope,$id,$now,$alertPreview===true),
+            'agent_result'=>vp3_phone_agent_source_result_v1($pdo,$scope,$id,$now,$alertPreview),
         };
         if($item!==null)vp3_phone_agent_source_scope_v1($pdo,$scope['user'],$agent,$item['conversation_id']);
         return $item;

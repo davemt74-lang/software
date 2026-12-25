@@ -83,9 +83,19 @@ function vp3_main_native_v2(PDO $pdo,array $row,array $pending,int $now):?array
     $label=vp3_main_notice_labels_v2()[$kind]??null;
     if(!$label||!ctype_digit($ref)||(int)$ref<1)return null;
     if(!in_array($kind,['phone_response','phone_stream','phone_location','phone_editor'],true)){
-        $notice=vp3_phone_sql_v1($pdo,'SELECT 1 FROM notifications WHERE user_id=? AND id=? AND type=? AND is_read=0',
-            [$owner,$ref,$kind])->fetchColumn();
-        return $notice?['body'=>$label,'notice'=>(int)$ref]:null;
+        $github=$kind==='github_update'&&schema_metadata_column_exists($pdo,'notifications','source_type')
+            &&schema_metadata_column_exists($pdo,'notifications','body');
+        $columns=$github?'source_type,body':'1 AS present';
+        $notice=vp3_phone_sql_v1($pdo,"SELECT $columns FROM notifications WHERE user_id=? AND id=? AND type=? AND is_read=0",
+            [$owner,$ref,$kind])->fetch(PDO::FETCH_ASSOC);
+        if(!$notice)return null;
+        if($github&&$notice['source_type']==='github_tracking_v1'){
+            // Only the public milestone may appear outside the private repository workspace.
+            $state=explode('.',(string)$notice['body'],2)[0];
+            if(in_array($state,['Checks passed','Checks need attention','Merged','Merge conflict','Review changes requested'],true))
+                $label='GitHub · '.$state.'.';
+        }
+        return ['body'=>$label,'notice'=>(int)$ref];
     }
     require_once __DIR__.'/phone-notification-audit-v1.php';
     $n=vp3_phone_sql_v1($pdo,'SELECT n.*,d.device_name FROM vp3_phone_owner_notices_v1 n
@@ -158,16 +168,21 @@ function vp3_main_next_native_v2(PDO $pdo,array $row,int $now):?array
 }
 
 /** Only saved assistant posts in the subscribed private Main Feed reach here.
- * Body text, email content, links and caller details stay out of these captions. */
-function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $post,array $context,int $now):?string
+ * Resolve private detail only after the appropriate source and recipient checks. */
+function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $post,array $context,int $now,bool $preview=false):?string
 {
+    require_once __DIR__.'/agent-notification-text-v1.php';
     $source=$context['source']??'';
     $owner=(int)$user['id'];$cid=$feed['conversation_id'];$agent=$feed['agent_id'];
     if($source==='operator_callback_reminder'){
         require_once __DIR__.'/operator-callback-reminders-v1.php';
         $history=vp3_callback_reminder_history_v1($pdo,$user,$agent,$cid,$post,$context,$now,false);
         $card=json_decode($history['context_json'],true);
-        return ($card['operator_brief']['reminder']??'')==='due'?'It’s time to return a call.':null;
+        if(($card['operator_brief']['reminder']??'')!=='due')return null;
+        if(!$preview)return 'It’s time to return a call.';
+        $group=$card['operator_brief']['items'][0];
+        $attempts=(int)$group['attempts'];
+        return vp3_alert_lines_v1('Operator',['Call back '.$group['caller'], $attempts.' missed call'.($attempts===1?'':'s')]);
     }
     if($source==='specialist_event_v1'){
         if(!schema_metadata_table_exists($pdo,'vp3_specialist_events_v1')||!is_int($context['specialist_event_id']??null))return null;
@@ -184,7 +199,16 @@ function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $
             if($e instanceof PDOException||!in_array($e->getCode(),[401,403,404,410],true))throw $e;
             return null;
         }
-        $label=vp3_specialist_catalog_v1()[$event['specialist']]['label']??'Specialist';
+        $label=vp3_specialist_catalog_v1()[$event['specialist']]['label']??'OB1';
+        if($preview&&$event['state']==='posted'&&vp3_owner_interruption_v6($event)){
+            $line=match($event['kind']){
+                'ob1_adjustment'=>vp3_ob1_advice_current_v4($pdo,$event,$user,true),
+                'report_decision'=>vp3_attention_text_v8($pdo,$event,$user,$now),
+                'opportunity'=>vp3_alert_opportunity_v1($pdo,$event,$user),
+            };
+            if(!$line)return null;
+            return vp3_alert_lines_v1($label,[$line]);
+        }
         return match($event['kind']){
             'report_decision'=>$label.' has a time-sensitive decision for you.',
             'ob1_adjustment'=>'A time-sensitive schedule adjustment needs review.',
@@ -208,14 +232,15 @@ function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $
             $prior=vp3_phone_sql_v1($pdo,'SELECT id,role,user_id,context_json FROM chat_messages WHERE conversation_id=? AND id=?',
                 [$cid,$origin])->fetch(PDO::FETCH_ASSOC);
             $meta=json_decode((string)($prior['context_json']??''),true);
-            if(($meta['source']??'')!=='agent_initiative'||!vp3_main_specialist_caption_v2($pdo,$user,$feed,$prior,$meta,$now))return null;
-            return $label.' has a follow-up question for you.';
+            if(($meta['source']??'')!=='agent_initiative')return null;
+            $previous=vp3_main_specialist_caption_v2($pdo,$user,$feed,$prior,$meta,$now,$preview);
+            return $previous?vp3_alert_lines_v1('Follow-up',[$previous]):null;
         }
         return $label.($source==='personal_trial_v1'?' has a trial update for you.':' has a suggested change for review.');
     }
     if($source==='agent_initiative'){
         require_once __DIR__.'/agent-review-access-v8.php';
-        return vp3_review_push_v8($pdo,$user,$feed,$post,$context);
+        return vp3_review_push_v8($pdo,$user,$feed,$post,$context,$preview);
     }
     return match($source){
         'phone_feed_reference'=>'A call update is ready.',

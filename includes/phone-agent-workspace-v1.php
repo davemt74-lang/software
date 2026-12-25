@@ -156,11 +156,11 @@ function vp3_phone_agent_workspace_adapter_v1(): void
     if (!function_exists('vp3_phone_agent_source_resolve_v1')) require_once __DIR__.'/phone-agent-workspace-sources-v1.php';
 }
 
-function vp3_phone_agent_workspace_source_v1(PDO $pdo,array $user,int $agent,string $kind,string $id,int $now): ?array
+function vp3_phone_agent_workspace_source_v1(PDO $pdo,array $user,int $agent,string $kind,string $id,int $now,?bool $alertPreview=null): ?array
 {
     vp3_phone_agent_workspace_need_v1(in_array($kind,VP3_PHONE_AGENT_KINDS_V1,true)&&$id!==''&&strlen($id)<=190,422);
     vp3_phone_agent_workspace_adapter_v1();
-    $source=vp3_phone_agent_source_resolve_v1($pdo,$user,$agent,$kind,$id,$now);
+    $source=vp3_phone_agent_source_resolve_v1($pdo,$user,$agent,$kind,$id,$now,$alertPreview);
     if ($source===null) return null;
     vp3_phone_agent_workspace_need_v1(($source['source_kind']??null)===$kind&&($source['source_id']??null)===$id
         &&is_string($source['source_revision']??null)&&preg_match('/^[a-f0-9]{64}$/D',$source['source_revision'])===1

@@ -221,7 +221,7 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         ppd_check($outcome($first)==='shown'&&$outcome($second)==='not_displayed','reverse-order receipts retain both outcomes without replay');
         ppd_check($control('status',$identity)['result']==='not_displayed'&&!$control('status',$identity)['observed'],
             'failed display never creates a successful display time');
-        $db->exec("CREATE TABLE notifications(id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,source_type TEXT,source_id INTEGER,is_read INTEGER DEFAULT 0)");
+        $db->exec("CREATE TABLE notifications(id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,source_type TEXT,source_id INTEGER,is_read INTEGER DEFAULT 0,body TEXT)");
         $notice=static function(int $n,int $account=1)use($db,$stamp){
             vp3_phone_sql_v1($db,"INSERT INTO notifications(id,user_id,type) VALUES(?,?,'github_update')",[$n,$account]);
             vp3_main_queue_v2($db,$account,'github_update',(string)$n,$stamp);
@@ -233,6 +233,12 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         $db->exec('UPDATE notifications SET is_read=1 WHERE id=102');
         ppd_check(vp3_main_push_tick_v1($db,$stamp,$fast)==='idle','already-read activity stays quiet');
         $notice(103);vp3_main_queue_v2($db,1,'github_update','103',$stamp);
+        $readMilestone=static fn()=>vp3_main_native_v2($db,['owner_user_id'=>1],
+            ['kind'=>'github_update','source_ref'=>'103','created_epoch'=>$stamp],$stamp)['body'];
+        $db->exec("UPDATE notifications SET source_type='github_tracking_v1',body='Private repository title' WHERE id=103");
+        ppd_check($readMilestone()==='A GitHub update is ready for review.','Unknown milestone text stays inside the workspace');
+        $db->exec("UPDATE notifications SET body='Checks passed. Open your private GitHub workspace for details.' WHERE id=103");
+        ppd_check($readMilestone()==='GitHub · Checks passed.','The lock screen reports the actual milestone without a private repo or URL');
         ppd_check(vp3_main_push_tick_v1($db,$stamp,$busy)==='retry'
             &&!vp3_cloud_alert_due_v1($db,$stamp+28)&&vp3_main_push_tick_v1($db,$stamp+30,$fast)==='accepted'
             &&!vp3_cloud_alert_due_v1($db,$stamp+30),'native alerts honor retry backoff and do not repeat');

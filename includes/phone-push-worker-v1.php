@@ -44,9 +44,7 @@ function vp3_phone_push_worker_fence_v1(PDO $pdo,array $subscription,array $vapi
         // Even the first alert on an existing subscription needs a useful
         // caption when the installed app wakes without its foreground cookie.
         if (vp3_phone_lock_screen_mode_v1($ctx['device'])!=='private') {
-            // Resolve action-only text under the final recipient and source checks.
-            // Detailed excerpts still require a live preview at display time.
-            $preview=vp3_phone_push_activity_preview_v1($pdo,$ctx['device'],['event_ref'=>$event['event_ref']],$now,'',true);
+            $preview=vp3_phone_push_bound_caption_v1($pdo,$ctx['device'],$event,$now);
             $wire['display']=$preview['activity_preview']??null;
             if (empty($wire['display']['title']) || empty($wire['display']['body'])) {
                 // Keep an incomplete caption out of transport. Recheck this source on retry.

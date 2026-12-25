@@ -64,7 +64,7 @@ function vp3_review_alert_route_v8(PDO $db,array $loaded):void
 }
 
 /** Historical records stay private. Only a current, independently verified message may cause a new alert. */
-function vp3_review_push_v8(PDO $db,array $user,array $feed,array $post,array $context):?string
+function vp3_review_push_v8(PDO $db,array $user,array $feed,array $post,array $context,bool $preview=false):?string
 {
     $work=$context['initiative_work']??null;
     $agent=(int)$feed['agent_id'];$chat=(int)$feed['conversation_id'];
@@ -82,8 +82,8 @@ function vp3_review_push_v8(PDO $db,array $user,array $feed,array $post,array $c
         $now=time();
         if(!vp3_owner_alert_current_v8($db,$loaded,$role,(int)$post['id'],$now))return null;
         vp3_review_alert_route_v8($db,$loaded);
-        $label=vp3_specialist_catalog_v1()[$role]['label']??null;
-        return $label!==null?$label.' has an update for you.':'A new agent result is ready in Main Feed.';
+        require_once __DIR__.'/agent-notification-text-v1.php';
+        return vp3_alert_initiative_v1($loaded,$role,$preview);
     }catch(PDOException $e){throw $e;}
     catch(JsonException|InvalidArgumentException $e){return null;}
     catch(RuntimeException $e){
