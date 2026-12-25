@@ -10,6 +10,7 @@ const html = base.replace('agentId:0,initialConversationId:35','agentId:70,mainF
   .replace('</body>',`<script>window.VP3_GMAIL_INBOX_INITIAL_V1={endpoint:'/api/gmail-inbox-initial-v1.php',
     connectionsUrl:'/connections.php',csrf:'fixture',ownerKey:'1',agentId:70};</script>
     <script src="/gmail-inbox-initial-v1.js" defer></script></body>`);
+const gap=process.argv.includes('--gap');
 const push = process.argv.includes('--push');
 const subject = push ? 'New delivery' : 'Scheduled arrival for the open Chat';
 // No browser exists when the scheduler and reminder worker commit these rows.
@@ -65,7 +66,7 @@ try {
     if (name==='api/gmail-inbox-initial-v1.php') {
       assert.equal(input.action,'status');
       statusReads++;
-      if (result && !timedOut) {
+      if (!gap && result && !timedOut) {
         // Leave a status read unanswered until the production eight-second deadline.
         timedOut=true;
         return;
@@ -77,7 +78,7 @@ try {
     const messages=[];
     if (input.action==='load') {
       assert.equal(Number(input.conversation_id),56);
-      messages.push({id:1,role:'assistant',message:'Already open'});
+      messages.push({id:gap?4451:1,role:'assistant',message:'Already open'});
     }
     if (input.action==='messages_after' && result) {
       assert.equal(Number(input.conversation_id),56);
@@ -104,8 +105,15 @@ try {
   assert.equal(documentLoads,1);
   const monitor=await page.evaluate(()=>[window.VP3GmailInboxInitialV1.scanDiagnostics(56),window.VP3GmailInboxInitialV1.scanDiagnostics(57)]);
   assert.equal(monitor[0]?.last_checked_at,'2026-12-11T13:00:00Z');
+  assert.equal(monitor[0]?.chatId,56);
+  assert.equal(monitor[0]?.messageId,Number(result.message.id));
+  assert.equal(monitor[0]?.rendered,true);
   assert.equal(monitor[1],null);
-  assert.ok(timedOut && statusReads>=3 && postReads>=1);
+  if(gap){
+    assert.ok(postReads>=1 && Number(result.message.id)<4451);
+    const ids=await page.locator('[data-chat-message-id]').evaluateAll(nodes=>nodes.map(el=>Number(el.dataset.chatMessageId)));
+    assert.ok(ids.indexOf(Number(result.message.id))<ids.indexOf(4451),'repair keeps older mail before newer posts');
+  }else assert.ok(timedOut && statusReads>=3 && postReads>=1);
   console.log('PASS '+(push?'Google push':'scheduled scan')+' and replay while Chat 56 stays open: one durable post, one visible card, Open and Reply, no clicks or refresh');
   }
 } finally { await browser.close(); }

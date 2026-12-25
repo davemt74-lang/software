@@ -44,14 +44,20 @@ function agent_connection_gmail_inbox_compare_cursor_v1(string $left, string $ri
     return (strlen($left) <=> strlen($right)) ?: strcmp($left,$right);
 }
 
-function agent_connection_gmail_inbox_history_v1(string $access, string $cursor, string $page, ?callable $http): array
+function agent_connection_gmail_inbox_history_v1(string $access, string $cursor, string $page, ?callable $http, bool $inboxTransitions=false): array
 {
     $parameters = [
         'startHistoryId'=>$cursor, 'historyTypes'=>'messageAdded', 'labelId'=>'INBOX', 'maxResults'=>5,
         'fields'=>'history(id,messagesAdded(message(id))),nextPageToken,historyId',
     ];
     if ($page !== '') $parameters['pageToken'] = $page;
-    $data = agent_connection_gmail_api_v1($access,'/history?'.http_build_query($parameters,'','&',PHP_QUERY_RFC3986),null,$http);
+    // Gmail can label a message INBOX in a later record. The historyTypes
+    // parameter is repeated, never comma-joined. Other consumers (GitHub) keep their old feed.
+    if ($inboxTransitions) {
+        $parameters['fields']='history(id,messagesAdded(message(id)),labelsAdded(message(id),labelIds)),nextPageToken,historyId';
+    }
+    $query=($inboxTransitions?'historyTypes=labelAdded&':'').http_build_query($parameters,'','&',PHP_QUERY_RFC3986);
+    $data = agent_connection_gmail_api_v1($access,'/history?'.$query,null,$http);
     $latest = agent_connection_gmail_inbox_history_id_v1($data['historyId']??null);
     $next = $data['nextPageToken']??'';
     $records = $data['history']??[];
@@ -73,7 +79,21 @@ function agent_connection_gmail_inbox_history_v1(string $access, string $cursor,
             if ($id === '') throw new AgentConnectionGmailExceptionV1('Gmail returned an invalid inbox message reference.');
             $ids[] = $id;
         }
-        $events[] = ['id'=>$event,'messages'=>$ids];
+        $inbox=[];
+        if ($inboxTransitions) {
+            $labels=$record['labelsAdded']??[];
+            if (!is_array($labels)||!array_is_list($labels)) throw new AgentConnectionGmailExceptionV1('Invalid Gmail label history.');
+            foreach ($labels as $change) {
+                if (!is_array($change['labelIds']??null)||!array_is_list($change['labelIds']))
+                    throw new AgentConnectionGmailExceptionV1('Invalid Gmail label record.');
+                if (!in_array('INBOX',$change['labelIds'],true)) continue;
+                $id=agent_connection_gmail_id_v1($change['message']['id']??null);
+                if ($id==='') throw new AgentConnectionGmailExceptionV1('Invalid Gmail label message.');
+                $inbox[$id]=true;
+                if (!in_array($id,$ids,true)) $ids[]=$id;
+            }
+        }
+        $events[] = ['id'=>$event,'messages'=>$ids,'inbox'=>$inbox];
         $cursor = $event;
     }
     return ['events'=>$events,'latest'=>$latest,'next'=>$next];
@@ -215,10 +235,12 @@ function agent_connection_gmail_inbox_scan_v1(
     PDO $pdo,array $policy,string $claim,string $access,?callable $http,string $mailbox='',?array &$catchupRetry=null
 ): array
 {
-    $seen = $pdo->prepare('SELECT 1 FROM agent_connection_gmail_inbox_receipts_v1 WHERE owner_user_id=? AND message_key=?');
+    $seen = $pdo->prepare('SELECT 1 FROM agent_connection_gmail_inbox_receipts_v1 WHERE owner_user_id=? AND message_key IN (?,?)');
     $claimCurrent = static fn(): bool => agent_connection_gmail_inbox_claim_current_v1($pdo,$policy,$claim);
-    $alreadySeen = static function(string $key) use ($seen,$policy): bool {
-        $seen->execute([$policy['owner_user_id'],$key]);
+    $alreadySeen = static function(string $key,bool $label=false) use ($seen,$policy): bool {
+        // A null metadata read proves only that the message was ineligible at
+        // that instant. Keep replay protection without claiming it was posted.
+        $seen->execute([$policy['owner_user_id'],$key,$label?$key:agent_connection_gmail_inbox_key_v1($policy,'unavailable:'.$key)]);
         return $seen->fetchColumn() !== false;
     };
     $sync = agent_connection_gmail_inbox_sync_row_v1($pdo,$policy);
@@ -284,7 +306,7 @@ function agent_connection_gmail_inbox_scan_v1(
     }
     $preview = agent_email_running_report_enabled_v1($policy);
     $result = agent_connection_gmail_inbox_scan_checkpoint_v1($policy,$access,$http,$claimCurrent,$alreadySeen,
-        static fn(string $id): ?array => agent_connection_gmail_inbox_message_v1($access,$id,(int)$policy['enabled_at_ms'],$http,$preview),10);
+        static fn(string $id): ?array => agent_connection_gmail_inbox_message_v1($access,$id,(int)$policy['enabled_at_ms'],$http,$preview),10,true);
     if ($liveDueDuringCatchup && empty($policy['_check_arrivals_now']) && $result['status']==='checked' && (empty($sync['retry_at']) || $sync['retry_at']<=agent_commerce_time_pa2())
         && $catchupRetry===null) $result['resume_catchup']=true;
     if ($result['status'] === 'restart_required' && $pendingCatchup) {
@@ -308,7 +330,7 @@ function agent_connection_gmail_inbox_scan_v1(
 }
 
 function agent_connection_gmail_inbox_scan_checkpoint_v1(
-    array $policy, string $access, ?callable $http, callable $claimCurrent, callable $alreadySeen, callable $read, int $budget
+    array $policy, string $access, ?callable $http, callable $claimCurrent, callable $alreadySeen, callable $read, int $budget, bool $inboxTransitions=false
 ): array
 {
     $cursor = (string)$policy['history_id'];
@@ -320,7 +342,7 @@ function agent_connection_gmail_inbox_scan_checkpoint_v1(
     if ($cursor === '') return $out + ['status'=>'restart_required'];
     if (!$claimCurrent()) return $out + ['status'=>'retrying'];
     try {
-        $history = agent_connection_gmail_inbox_history_v1($access,$cursor,$page,$http);
+        $history = agent_connection_gmail_inbox_history_v1($access,$cursor,$page,$http,$inboxTransitions);
     } catch (AgentConnectionGmailExceptionV1 $error) {
         if ($error->getCode() === 404) return $out + ['status'=>'restart_required'];
         if ($error->getCode() === 400 && $page !== '') {
@@ -349,7 +371,9 @@ function agent_connection_gmail_inbox_scan_checkpoint_v1(
         for (; $position<count($ids) && $remaining>0; $position++, $remaining--) {
             $id = $ids[$position];
             $key = agent_connection_gmail_inbox_key_v1($policy,'message:'.$id);
-            if (array_key_exists($key,$out['messages']) || $alreadySeen($key)) continue;
+            $label=isset($event['inbox'][$id]);
+            if (isset($out['messages'][$key]) || (!$label && array_key_exists($key,$out['messages']))
+                || ($inboxTransitions ? $alreadySeen($key,$label) : $alreadySeen($key))) continue;
             if (!$claimCurrent()) return ['status'=>'retrying'];
             $out['messages'][$key] = $read($id);
         }
@@ -423,6 +447,7 @@ function agent_connection_gmail_inbox_review_v1(PDO $pdo,array $policy,array $me
             && !agent_connection_gmail_inbox_priority_matches_v1($message,$policy['rules'])) {
             $key=agent_connection_gmail_inbox_key_v1($policy,'catchup:'.$key);
         }
+        if (!$historical && $message===null) $key=agent_connection_gmail_inbox_key_v1($policy,'unavailable:'.$key);
         $insert->execute([$owner,$key]);
         $fresh = $insert->rowCount() === 1;
         if ($message === null || (!$historical && !$fresh)) continue;

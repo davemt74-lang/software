@@ -341,6 +341,7 @@ function agent_connection_gmail_inbox_priority_history_v1(PDO $pdo,array $scope,
 function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $agentId,int $conversationId,?array &$delivered=null,?array &$postedIds=null): int
 {
     if (!agent_connection_gmail_inbox_chat_target_v1($pdo,$scope,$agentId,$conversationId,true)) return 0;
+    require_once __DIR__.'/agent-work-protocol-v1.php';
     $posted = 0;
     $now = agent_commerce_time_pa2();
     $insert = $pdo->prepare("INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json,created_at)
@@ -383,6 +384,7 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
             $insert->execute([$conversationId,'A high-priority Gmail message needs your attention.',json_encode($context,JSON_THROW_ON_ERROR),$now]);
             $messageId = (int)$pdo->lastInsertId();
             if ($messageId<1) throw new RuntimeException('Priority Gmail Chat post could not be verified.',503);
+            vp3_agent_protocol_post_v1($pdo,(int)$scope['owner'],$agentId,$conversationId,$messageId,$context);
             $priorityPosts[$index] = $messageId;
             if ($postedIds!==null) $postedIds[]=$messageId;
             if(!empty($context['phone_arrival_v1'])&&($context['gmail_scan_v8']['notify']??true)){
@@ -443,6 +445,7 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
         $insert->execute([$conversationId,$intro,json_encode($context,JSON_THROW_ON_ERROR),$now]);
         $message = (int)$pdo->lastInsertId();
         if ($message < 1) throw new RuntimeException('Gmail update post could not be verified.',503);
+        vp3_agent_protocol_post_v1($pdo,(int)$scope['owner'],$agentId,$conversationId,$message,$context);
         if ($postedIds!==null) $postedIds[]=$message;
         if(!empty($context['phone_arrival_v1'])&&($context['gmail_scan_v8']['notify']??true)){
             require_once __DIR__.'/owner-alert-events-v3.php';

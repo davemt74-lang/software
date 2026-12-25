@@ -831,7 +831,11 @@
         && Number.isSafeInteger(latest.message_id) && latest.message_id > 0 && itemRef(latest.report_ref)) {
       const row = thread.querySelector(`[data-chat-conversation-id="${target}"][data-chat-message-id="${latest.message_id}"]`);
       try {
-        if (!row) await continuity()?.syncConversation?.(target);
+        if (!row) {
+          const chat=continuity();
+          if(chat?.recoverSavedPost)await chat.recoverSavedPost(target,latest.message_id);
+          else await chat?.syncConversation?.(target);
+        }
         else if (row.dataset.gmailRoutinePost !== 'true' && !row._vp3GmailInboxReviewV1) {
           await continuity()?.refreshGmailUpdate?.(target,latest.message_id);
         }
@@ -1452,7 +1456,13 @@
       scanDiagnostics:conversationId => {
         const m = review?.inbox_background;
         if (!m || !inScope() || chatTarget() !== conversationId || !itemRef(updateAccess?.scope_ref)) return null;
+        const latest=review.inbox_updates?.latest;
+        const saved=latest?.agent_id===agent&&Number.isSafeInteger(latest.message_id)&&latest.message_id>0
+          &&Number.isSafeInteger(latest.conversation_id)&&itemRef(latest.report_ref);
         return {state:m.state,push_state:m.push_state,last_trigger:m.last_trigger,last_attempt_at:m.last_attempt_at,
+          lastArrivalCount:m.latest_arrivals?.total,lastArrivalAt:m.latest_arrivals?.at,pending:review.inbox_updates?.pending===true,
+          ...(saved?{chatId:latest.conversation_id,messageId:latest.message_id,
+            rendered:latest.conversation_id===conversationId&&!!thread.querySelector('[data-chat-conversation-id="'+conversationId+'"][data-chat-message-id="'+latest.message_id+'"] [data-gmail-inbox-update]')}:{}),
           last_push_at:m.last_push_at,last_checked_at:m.last_checked_at,next_check_at:m.next_check_at,
           scheduled_scan:m.scheduled_scan,scan_result:m.scan_result,scan_failure:m.scan_failure,observed_at:monitorReadAt};
       },

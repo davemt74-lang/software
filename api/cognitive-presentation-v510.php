@@ -102,6 +102,11 @@ try{
                         $timeline=vp3_response_checkpoint_v1($pdo,(int)$live['id'],$agentId,$policy,time());
                     }
                 }catch(Throwable){ /* Preserve OB1 when job receipts are unavailable. */ }
+                $protocol=[];
+                try{
+                    require_once dirname(__DIR__).'/includes/agent-work-protocol-v1.php';
+                    $protocol=vp3_agent_protocol_checkpoint_v1($pdo,$live,$policy,$timeline,time());
+                }catch(Throwable){ /* A missing review store never blocks the OB1 receipt. */ }
                 // Tiny local receipts only. A queued wake, worker check-in or
                 // successful scan is never evidence of a completed assessment.
                 $worker=agent_worker_health_read_v1();
@@ -113,6 +118,7 @@ try{
                     'verified_run_id'=>$assessment['last_assessment']['run_id']??null,'revision'=>$policy['revision']]
                     +($diagnostic!==null?['assessment_diagnostic'=>$diagnostic]:[])
                     +($timeline?['execution_timeline'=>$timeline]:[])
+                    +($protocol?['work_protocol'=>$protocol]:[])
                     +(in_array($minute['expected_seconds']??0,[300,900],true)?['schedule_seconds'=>$minute['expected_seconds']]:[]);
             });
             if(method_exists('Vp3CloudProcessV1','report')&&($processes=Vp3CloudProcessV1::report())!==null)

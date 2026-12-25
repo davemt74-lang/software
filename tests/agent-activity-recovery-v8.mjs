@@ -5,7 +5,8 @@ import {readFileSync} from 'node:fs';
 import {setImmediate as settle} from 'node:timers/promises';
 const source=readFileSync(new URL('../agent-activity-v94.js',import.meta.url),'utf8');
 
-async function exercise(sequence,duration){
+async function exercise(sequence,duration,typing=false){
+  const handlers={};
   let clock=0,id=0;
   const events=new Map(),calls=[];
   const schedule=(fn,ms,period=0)=>{
@@ -17,7 +18,7 @@ async function exercise(sequence,duration){
     Date:{now:()=>1700000000000+clock},performance:{now:()=>clock},
     STONEFELLOW_ACTIVITY:{csrf:'fixture',endpoint:'/heartbeat',surface:'chat',conversationId:10},
     document:{hidden:false,hasFocus:()=>true,querySelector:()=>null,getElementById:()=>null,
-      addEventListener(){},documentElement:{dataset:{}}},
+      addEventListener(key,fn){handlers[key]=fn;},documentElement:{dataset:{}}},
     addEventListener(){},setTimeout:schedule,clearTimeout:key=>events.delete(key),
     setInterval:(fn,ms)=>schedule(fn,ms,ms),queueMicrotask,
     async fetch(url,options){
@@ -27,6 +28,9 @@ async function exercise(sequence,duration){
     }};
   ctx.window=ctx;
   runInNewContext(source,ctx);
+  if(typing)for(let n=300;n<2000;n+=100){
+    schedule(()=>handlers.keydown({key:'x',target:{},isTrusted:false}),n);
+  }
   for(;;){
     const [key,event]=Array.from(events).sort((a,b)=>a[1].at-b[1].at)[0];
     if(event.at>duration)break;
@@ -39,6 +43,9 @@ async function exercise(sequence,duration){
   }
   return calls;
 }
+const typing=await exercise([[409,'activity_busy',2]],2500,true);
+assert.deepEqual(typing.map(call=>call.status),[409,200]);
+assert.ok(typing[1].at-typing[0].at>=2000,'typing respects the same account backoff');
 const mixed=await exercise([[409,'activity_busy',2],[503,'activity_unavailable',6]],18000);
 assert.deepEqual(mixed.map(x=>x.status),[409,503,200]);
 assert.ok(mixed[1].at-mixed[0].at>=2000&&mixed[2].at-mixed[1].at>=6000);

@@ -10,6 +10,29 @@ const script = fs.readFileSync(path.join(__dirname, '..', 'chat-cognitive-presen
 const renderer = script.match(/^  function reviewDecisionLines\(reviews,id\) \{.*?^  \}/ms);
 assert.ok(renderer && script.includes('parts.push(...reviewDecisionLines(current.snapshot?.engagement?.role_reviews,id))'));
 const render = vm.runInNewContext('('+renderer[0]+')');
+const recovery = script.match(/^  function workCheckpoint\(current,id\) \{.*?^  \}/ms);
+assert.ok(recovery);
+const retired = new Set();
+const checkWork = vm.runInNewContext('('+recovery[0]+')', {
+  performance:{now:()=>50000},initiativeSupersededRevisions:retired,debugSnapshotMaxAge:45000,
+  initiativeDebugTime:at=>at,debugDashboardId:Number.isSafeInteger,specialistFaultDetail:fault=>fault.code,
+});
+const shortRead={checkpoint:{revision:'current',started:45000,at:'2026-12-25T15:05:00Z',roles:{
+  gmail:{phase:'retry_scheduled',run_id:77,reader_fault:{code:'throttled'},checked_epoch:1798210800,coverage:'limited',
+    private:'Do not show',findings:0},ob1:{phase:'reviewed'},video:{phase:'on_request'}
+}}};
+const proof=checkWork(shortRead,'gmail');
+assert.equal(proof.label,'Retry scheduled');
+assert.match(JSON.stringify(proof.pairs),/throttled/);
+assert.match(JSON.stringify(proof.pairs),/Last verified review/);
+assert.doesNotMatch(JSON.stringify(proof.pairs),/Do not show/);
+assert.equal(checkWork(shortRead,'ob1').label,'Assessment verified');
+assert.equal(checkWork(shortRead,'video').label,'On request');
+assert.equal(checkWork(shortRead,'music'),null);
+assert.equal(checkWork({checkpoint:{...shortRead.checkpoint,started:1}},'gmail'),null);
+retired.add('current');
+assert.equal(checkWork(shortRead,'gmail'),null);
+
 const reviews = {
   authority: {
     tasks: { review: 'eligible', routes: { overdue: 'ask', completed: 'report', due_soon: 'prepare' } },

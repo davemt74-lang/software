@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-initiative-v1.php';
+require_once __DIR__.'/agent-work-protocol-v1.php';
 require_once __DIR__.'/agent-worker-cloud-v1910.php';
 require_once __DIR__.'/agent-worker-health-v1.php';
 
@@ -55,16 +56,13 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
     // 25 due rows. All owner, binding, due and lease predicates still apply.
     if($exactRun>0)$states.=' AND r.id=?';
     $oldest=vp3_initiative_db_wall_epoch_sql_v1($pdo,'r.created_at');
-    $agedCutoff=time()-120;
-    $longWaitCutoff=time()-3600;
+    $agedCutoff=time()-VP3_AGENT_PICKUP_SECONDS_V1;
     $briefCutoff=time()-60;
     $priority=$pending?"CASE
         WHEN ".$value('$.followthrough')." IS NOT NULL THEN 0
-        WHEN $lane='brainstorm' THEN CASE WHEN ($oldest+0)<=$agedCutoff THEN 1
-            WHEN ($oldest+0)<=$briefCutoff THEN 7 ELSE 9 END
-        WHEN $lane='curiosity_analysis' AND ($oldest+0)<=$longWaitCutoff THEN 1
-        WHEN $lane='curiosity_analysis' THEN CASE WHEN ($oldest+0)<=$agedCutoff THEN 8 ELSE 10 END
         WHEN ($oldest+0)<=$agedCutoff THEN 1
+        WHEN $lane='brainstorm' THEN CASE WHEN ($oldest+0)<=$briefCutoff THEN 7 ELSE 9 END
+        WHEN $lane='curiosity_analysis' THEN 10
         WHEN r.source_key LIKE 'coordination:%' AND ".$value('$.coordination_route.specialist')."='casual' THEN 9
         WHEN r.source_key LIKE 'connected-sites-scan:%' THEN 9
         WHEN r.source_key LIKE 'coordination:%' AND ".$value('$.coordination_route.specialist')."='media' THEN 4

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/agent-work-protocol-v1.php';
 
 /**
  * Pick only committed, due work from the same priority order as the existing
@@ -183,8 +184,9 @@ function vp3_response_waiting_candidate_v1(PDO $pdo):?array
     if(PHP_SAPI!=='cli'||!defined('VP3_SCHEDULE_SECONDS_V1')||$pdo->inTransaction()
         ||!agent_job_engine_schema_ready_v1900($pdo))return null;
     require_once __DIR__.'/agent-coordination-schedule-v1.php';
+    $age=VP3_AGENT_PICKUP_SECONDS_V1;
     $cutoff=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
-        ?"datetime(CURRENT_TIMESTAMP,'-120 seconds')":"DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 120 SECOND)";
+        ?"datetime(CURRENT_TIMESTAMP,'-$age seconds')":"DATE_SUB(CURRENT_TIMESTAMP, INTERVAL $age SECOND)";
     $due=vp3_initiative_job_due_sql_v1($pdo);
     $filter="r.source_kind='agent_initiative' AND r.workflow_type='initiative' AND r.execution_target='cloud'
         AND r.capability_key IN ('initiative.plan','initiative.prepare') AND r.status='approved'
@@ -196,7 +198,7 @@ function vp3_response_waiting_candidate_v1(PDO $pdo):?array
     $id=(int)($owners[0]['owner_user_id']??0);
     if($id<1||!($user=agent_cognitive_loop_v310_user($id))||!has_permission('chat.access',$user))return null;
     $q=$pdo->prepare("SELECT r.id,r.agent_id,r.status,r.goal FROM agent_workflow_runs r
-        WHERE r.owner_user_id=? AND $filter ORDER BY r.created_at,r.id LIMIT 8");
+        WHERE r.owner_user_id=? AND $filter ORDER BY r.created_at,r.id LIMIT 32");
     $q->execute([$id]);
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);
     if(function_exists('vp3_cognitive_budget_filter_claim_candidates_v2560')){
@@ -283,9 +285,9 @@ function vp3_response_minute_v1(PDO $pdo,?array $user=null,?array $binding=null,
 
 /** A bounded projection for the current authenticated DDD view. The caller
  * supplies the same exact policy-filtered rows as the work display. */
-function vp3_response_timeline_v1(PDO $pdo,int $owner,int $agent,int $cid,array $runs,int $now):array
+function vp3_response_timeline_v1(PDO $pdo,int $owner,int $agent,int $cid,array $runs,int $now,int $limit=8):array
 {
-    $rows=array_slice(array_column($runs,null,'id'),0,8,true);
+    $rows=array_slice(array_column($runs,null,'id'),0,min(count(vp3_agent_protocol_roles_v1()),max(1,$limit)),true);
     if(!$rows)return [];
     $marks=implode(',',array_fill(0,count($rows),'?'));
     $q=$pdo->prepare("SELECT a.run_id,a.status,a.capability_key,a.attempt_count,a.completed_at,a.error_class,
@@ -337,6 +339,7 @@ function vp3_response_timeline_v1(PDO $pdo,int $owner,int $agent,int $cid,array 
             if($state==='completed'&&$entry['kind']==='preparation'){
                 $delivery=$data['initiative_delivery']??null;
                 $entry['delivery']=in_array($delivery,['pending','private','withheld'],true)?$delivery:'unverified';
+                if(is_array($data)&&($reason=vp3_agent_protocol_reason_v1($data)))$entry['delivery_reason']=$reason;
                 $msg=$data['initiative_message_id']??null;
                 if($delivery==='delivered'&&(is_int($msg)||is_string($msg))&&(int)$msg>0&&(string)(int)$msg===(string)$msg)
                     $posts[(int)$msg]=$id;
@@ -348,8 +351,9 @@ function vp3_response_timeline_v1(PDO $pdo,int $owner,int $agent,int $cid,array 
     }
     if($posts){
         $marks=implode(',',array_fill(0,count($posts),'?'));
-        $sent=vp3_initiative_db_wall_epoch_sql_v1($pdo,'m.created_at');
-        $q=$pdo->prepare("SELECT m.id,m.context_json,$sent AS posted_epoch FROM chat_messages m
+        // The initiative writer uses gmdate(). A database session in MST
+        // otherwise turns a real Chat post into a future, unverifiable one.
+        $q=$pdo->prepare("SELECT m.id,m.context_json,m.created_at FROM chat_messages m
             JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=?
             WHERE m.conversation_id=? AND m.role='assistant' AND m.user_id IS NULL AND m.id IN ($marks)");
         $q->execute([$owner,$cid,...array_keys($posts)]);
@@ -357,7 +361,7 @@ function vp3_response_timeline_v1(PDO $pdo,int $owner,int $agent,int $cid,array 
             $id=$posts[(int)$post['id']];
             $info=json_decode((string)$post['context_json'],true);
             $work=$info['initiative_work']??null;
-            $at=(int)$post['posted_epoch'];
+            $at=agent_job_utc_timestamp_v1900($post['created_at']);
             if(($info['source']??null)!=='agent_initiative'||($info['initiative_run_id']??null)!==$id
                 ||($work['run_id']??null)!==$id||($work['owner_user_id']??null)!==$owner
                 ||($work['agent_id']??null)!==$agent||($work['conversation_id']??null)!==$cid
@@ -382,12 +386,11 @@ function vp3_response_checkpoint_v1(PDO $pdo,int $owner,int $agent,array $policy
     $latest=[];
     foreach($recent as $run){
         $key=vp3_initiative_runtime_job_specialist_v1($run);
-        if($key!==null&&$key!=='ob1')$latest[$key]??=$run;
-        if(count($latest)>=7)break;
+        if($key!==null)$latest[$key]??=$run;
     }
     if(!isset($latest['brainstorm'])){
         $brief=vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$policy,opportunityLane:'brainstorm');
         if($brief)$latest['brainstorm']=$brief[0];
     }
-    return vp3_response_timeline_v1($pdo,$owner,$agent,$cid,array_values($latest),$now);
+    return vp3_response_timeline_v1($pdo,$owner,$agent,$cid,array_values($latest),$now,count($latest));
 }

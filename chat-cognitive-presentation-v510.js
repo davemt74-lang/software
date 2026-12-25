@@ -1737,7 +1737,7 @@
     if (!Array.isArray(health.execution_timeline)) return [];
     const names = new Map(debugSpecialists), rows = [];
     const seconds = n => Number.isSafeInteger(n) && n >= 0;
-    for (const run of health.execution_timeline.slice(0,8)) {
+    for (const run of health.execution_timeline.slice(0,debugSpecialists.length)) {
       if (!debugDashboardId(run?.run_id) || !['approved','executing','completed','failed','paused',
           'cancelled','approval_pending','queued'].includes(run.state)) continue;
       const parts = [names.get(run.specialist) || (run.kind === 'assessment' ? 'Assessment' : 'Preparation'),
@@ -1764,6 +1764,11 @@
           if (run.delivery === 'posted' && debugDashboardId(run.message_id) && initiativeDebugTime(run.posted_at) !== '—')
             when('Chat message '+run.message_id+' posted',run.posted_at);
           else parts.push(['private','pending','withheld'].includes(run.delivery)?'delivery '+run.delivery:'delivery unverified');
+          const why={native_presentation:'delivered by the source app if eligible',duplicate:'already covered',
+            specialist_report:'sent to OB1 for review',question_spacing:'question spacing',transcript_history:'historical transcript',
+            transcript_pacing:'transcript schedule',source_changed:'source changed',meeting_changed:'meeting changed',
+            delivery_held:'waiting for delivery check',result_unavailable:'result unavailable',policy_changed:'permissions changed'};
+          if(Object.hasOwn(why,run.delivery_reason))parts.push(why[run.delivery_reason]);
         }
       } else if (['completed','failed'].includes(run.state)) parts.push('receipt unverified');
       rows.push(['Run '+run.run_id,parts.join(' · ')]);
@@ -2144,6 +2149,32 @@
     }
   }
 
+  // The short check is independent of the full dashboard. Do not borrow its
+  // observation time for an older snapshot or show a previous policy's data.
+  function workCheckpoint(current,id) {
+    const check=current.checkpoint;
+    if(!check||initiativeSupersededRevisions.has(check.revision)||performance.now()-check.started>=debugSnapshotMaxAge
+      ||!Object.hasOwn(check.roles||{},id))return null;
+    const item=check.roles[id];
+    const names={inspecting:'Inspecting sources',retry_scheduled:'Retry scheduled',inspection_interrupted:'Review interrupted',
+      due:'Review due',first_review:'First review scheduled',awaiting_ob1:'Awaiting OB1 review',scheduled:'Review scheduled',
+      on_request:'On request',paused:'Paused',invalid:'Review unavailable',off:'Off',unobserved:'No verified review yet',
+      coordinating:'Coordinating',reviewed:'Assessment verified',queued:'Queued',failed:'Assessment failed',unverified:'Receipt missing'};
+    if(!Object.hasOwn(names,item?.phase))return null;
+    const pairs=[['Worker check',initiativeDebugTime(check.at)]];
+    if(['ready','limited','unavailable','unconfigured','queue_only','unobserved'].includes(item.coverage))
+      pairs.push(['Source coverage',item.coverage.replaceAll('_',' ')]);
+    if(Number.isSafeInteger(item.findings)&&item.findings>=0)pairs.push(['Findings',String(item.findings)]);
+    for(const [key,label] of [['attempt_epoch','Last attempt'],['checked_epoch','Last verified review'],['eligible_epoch','Next eligible review']])
+      if(Number.isSafeInteger(item[key])&&item[key]>0&&item[key]<1e11)pairs.push([label,initiativeDebugTime(new Date(item[key]*1000).toISOString())]);
+    if(debugDashboardId(item.run_id))pairs.push(['Run',String(item.run_id)]);
+    if(Number.isSafeInteger(item.waiting_seconds)&&item.waiting_seconds>0)pairs.push(['Waiting for pickup',item.waiting_seconds+'s']);
+    if(item.retry_at&&initiativeDebugTime(item.retry_at)!=='—')pairs.push(['Retry',initiativeDebugTime(item.retry_at)]);
+    for(const fault of [item.reader_fault,item.queue_fault,item.coordination_fault])
+      if(fault)pairs.push(['Blocker',specialistFaultDetail(fault)]);
+    return {label:names[item.phase],pairs};
+  }
+
   function debugSpecialistActivity(current,id,clock) {
     const view = (state,label,expires = null,intensity = 0) => ({state,label,expires,intensity});
     if(id==='operator'){
@@ -2153,6 +2184,10 @@
     }
     const {snapshot} = current;
     if (current.conversationId === 0) return view('inactive',current.connectionState&&current.connectionState!=='ready'?'Waiting for Chat':'Save this Chat');
+    if(!snapshot||!clock||current.readFailed){
+      const proof=workCheckpoint(current,id);
+      if(proof)return view('waiting',proof.label);
+    }
     if (!snapshot || !clock) return current.readFailed ? view('stale','Latest read unavailable') : view('inactive','Waiting for a snapshot');
     if (current.readFailed || clock.age >= debugSnapshotMaxAge) {
       const scan = snapshot.engagement?.specialist_scan;
@@ -2464,9 +2499,17 @@
     const {snapshot,conversationId} = current;
     if (conversationId === 0) return {status:current.connectionState&&current.connectionState!=='ready'?'Waiting for Chat':'Save this Chat',tone:'muted',summary:''};
     if(id==='operator')return {status:signal?.label||'Phone status unavailable',tone:debugJobTone[signal?.state]||'muted',summary:'Incoming routing and voicemail',pairs:signal?.details||[],groups:[]};
-    const mailboxPairs = [];
+    const mailboxPairs = workCheckpoint(current,id)?.pairs||[];
     if (id === 'gmail') {
-      const m = snapshot?.gmail?.monitor || window.VP3GmailInboxInitialV1?.scanDiagnostics?.(conversationId);
+      const local=window.VP3GmailInboxInitialV1?.scanDiagnostics?.(conversationId);
+      const m = snapshot?.gmail?.monitor || local;
+      if(Number.isSafeInteger(local?.lastArrivalCount)&&local.lastArrivalCount>0)
+        mailboxPairs.push(['Last nonempty inbox review',initiativeDebugTime(local.lastArrivalAt)+' · '+local.lastArrivalCount+' messages']);
+      if(local?.pending===true)mailboxPairs.push(['Gmail delivery','Waiting for a private Chat post']);
+      if(debugDashboardId(local?.messageId)&&debugDashboardId(local?.chatId)){
+        const place=local.chatId!==conversationId?'in another private Chat':local.rendered?'card loaded in this Chat':'missing from this view';
+        mailboxPairs.push(['Last saved Gmail post','Chat '+local.chatId+' · Message '+local.messageId+' · '+place]);
+      }
       if (m) {
         for (const [label,result] of [['Scheduled Gmail worker',m.scheduled_scan],['Latest Gmail scan',m.scan_result]]) {
           if (result?.summary) mailboxPairs.push([label,initiativeDebugTime(result.at)+' · '+result.summary]);
@@ -2808,6 +2851,7 @@
     if (window.VP3PageLeavingV1?.()||!canRefreshInitiativeDebug(current)||current.request!==full) return;
     const controller=new AbortController();
     current.checkpointRequest=controller;
+    const started=performance.now();
     const timeout=window.setTimeout(()=>controller.abort(),4000);
     try{
       const url=endpoint('initiative_diagnostics');
@@ -2840,7 +2884,8 @@
       const jobs=executionTimelineRows(check);
       const details=jobs.length?'\nRecent specialist runs at '+initiativeDebugTime(check.observed_at)+'\n'
         +jobs.map(([key,value])=>key+' · '+value).join('\n'):'';
-      current.checkpoint={text:facts.join(' · ')+'.'+details,revision:check.revision,processes:check.processes};
+      current.checkpoint={text:facts.join(' · ')+'.'+details,revision:check.revision,processes:check.processes,
+        roles:check.work_protocol,at:check.observed_at,started};
       updateInitiativeDebug();
     }catch{/* Keep the last good snapshot and its actual observation time. */}
     finally{
@@ -2859,7 +2904,8 @@
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(),8000);
     current.request = controller;
-    current.checkpoint = null;
+    if(current.checkpoint&&(initiativeSupersededRevisions.has(current.checkpoint.revision)
+      ||performance.now()-current.checkpoint.started>=debugSnapshotMaxAge))current.checkpoint=null;
     current.refresh.disabled = true;
     // Give a slow first snapshot a short head start. One independent scoped
     // read can report OB1 while the expensive specialist panels are pending.
@@ -2948,7 +2994,7 @@
           if(checkpoint)await checkpoint;
           // A timeout of the overview does not invalidate a separately scoped
           // checkpoint. Give it one chance after congestion clears.
-          if(!current.checkpoint&&canRefreshInitiativeDebug(current))await readAssessmentCheckpoint(current,controller);
+          if((!current.checkpoint||current.checkpoint.started<requestedAt)&&canRefreshInitiativeDebug(current))await readAssessmentCheckpoint(current,controller);
         }
       }
       if (initiativeDebug === current) {

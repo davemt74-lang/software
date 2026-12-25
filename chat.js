@@ -1247,7 +1247,27 @@
     const activeConversationId = contextReady && !initialRestorePending && !restoringConversation
       && conversationFeedActiveV1() ? conversationId : 0;
     const activityChatRevision=chatRevision;
+    const page=historyPaging, authority=historyAuthority;
+    if(activeConversationId>0&&page?.retryTailAt>0&&page.retryTailAt<=Date.now()&&!busy&&!earlierHistoryRead
+      &&!historyParticipant&&!document.hidden&&!window.VP3ParticipantContinuity?.selectedContext?.()){
+      page.retryTailAt=0;
+      void loadMainFeedTail(page,()=>activityChatRevision===chatRevision&&authority===historyAuthority
+        &&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.(),2);
+    }
     let activityRead=false;
+    // A delayed optional poll must not park every specialist's saved posts
+    // behind phone, reminder, playback or follow-through work.
+    const readSavedPosts=()=>{
+      if(!activityRead&&!window.VP3PageLeavingV1?.()&&navigator.onLine!==false
+        &&activeConversationId>0&&activeConversationId===conversationId&&activityChatRevision===chatRevision
+        &&initiativeIdentityMatchesV1()&&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.()
+        &&!busy&&!document.hidden&&conversationFeedActiveV1()
+        &&(!canvasFallback||canvasFallback.revision!==chatRevision||Date.now()-canvasFallback.at>=6000)){
+        canvasFallback={revision:chatRevision,at:Date.now()};
+        void syncConversationMessagesV101(activeConversationId)?.catch(()=>{});
+      }
+    };
+    const historyFallback=window.setTimeout(readSavedPosts,1600);
 
     try {
       const coordinationRefresh=[];
@@ -1342,18 +1362,10 @@
       );
 
     } catch (error) {
-      // A failure in the optional activity projection must not suppress the
-      // independent, scoped read of already saved Chat messages.
-      if(!activityRead&&(!controller.signal.aborted||error?.name==='TimeoutError')&&navigator.onLine!==false
-        &&activeConversationId>0&&activeConversationId===conversationId&&activityChatRevision===chatRevision
-        &&initiativeIdentityMatchesV1()&&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.()
-        &&!busy&&!document.hidden&&conversationFeedActiveV1()
-        &&(!canvasFallback||canvasFallback.revision!==chatRevision||Date.now()-canvasFallback.at>=6000)){
-        canvasFallback={revision:chatRevision,at:Date.now()};
-        void syncConversationMessagesV101(activeConversationId)?.catch(()=>{});
-      }
+      if(!controller.signal.aborted||error?.name==='TimeoutError')readSavedPosts();
     } finally {
       window.clearTimeout(timeout);
+      window.clearTimeout(historyFallback);
       activityRequest = null;
       if (activityWakePending) {
         activityWakePending = false;
@@ -5675,7 +5687,7 @@
   // mark. Keep LOAD MORE at the gap. The live cursor may already have advanced.
   async function loadMainFeedTail(page,stillCurrent,attempt=0) {
     const cid=conversationId,through=page.latest_message_id,cursor=page.after_message_id;
-    if(historyPaging!==page||!stillCurrent()||!contextReady||earlierHistoryRead||!page.has_newer
+    if(historyPaging!==page||page.tailReading||page.tailLoaded||!stillCurrent()||!contextReady||earlierHistoryRead||!page.has_newer
       ||!Number.isSafeInteger(through)||through>=Number.MAX_SAFE_INTEGER
       ||!Number.isSafeInteger(cursor)||cursor<1||through<=cursor||!initiativeIdentityMatchesV1())return;
     const control=new AbortController();
@@ -5683,6 +5695,16 @@
     const timeout=setTimeout(()=>control.abort(),9000);
     const current=()=>!control.signal.aborted&&stillCurrent()&&contextReady&&cid===conversationId
       &&initiativeIdentityMatchesV1()&&historyPaging===page&&!earlierHistoryRead;
+    page.tailReading=true;
+    const retry=()=>{
+      if(historyPaging!==page||!stillCurrent()||!contextReady||!initiativeIdentityMatchesV1())return;
+      if(attempt<2){
+        setTimeout(()=>{
+          if(historyPaging===page&&stillCurrent()&&!window.VP3PageLeavingV1?.())
+            void loadMainFeedTail(page,stillCurrent,attempt+1);
+        },attempt===0?1000:4000);
+      }else page.retryTailAt=Date.now()+30000;
+    };
     try{
       const data=await readChat({action:'load',conversation_id:cid,before_message_id:through+1,
         through_message_id:through},control.signal);
@@ -5702,7 +5724,7 @@
         if(element)insertHistoryMessage(element,row.id);
       }
       const end=latest.before_message_id-1;
-      historyPaging={...page,has_newer:end>cursor,gapUntil:end,tailLoaded:true};
+      historyPaging={...page,has_newer:end>cursor,gapUntil:end,tailLoaded:true,tailReading:false,retryTailAt:0};
       renderHistoryPager();
       thread.scrollTop=top;
       markChatCanvasSync(cid,chatRevision,'complete');
@@ -5712,13 +5734,9 @@
       if(!historySourceReads.has(control)||historyPaging!==page||!stillCurrent()||cid!==conversationId
           ||!contextReady||earlierHistoryRead||!initiativeIdentityMatchesV1())return;
       markChatCanvasSync(cid,chatRevision,'failed',control.signal.aborted?'timeout':error?.status?'server':'network');
-      if(attempt<2&&(!error?.status||error.status===408||error.status>=500)){
-        setTimeout(()=>{
-          if(historyPaging===page&&stillCurrent()&&!window.VP3PageLeavingV1?.())
-            void loadMainFeedTail(page,stillCurrent,attempt+1);
-        },attempt===0?1000:4000);
-      }
-    }finally{clearTimeout(timeout);historySourceReads.delete(control);}
+      if(!error?.status||[408,429].includes(error.status)||error.status>=500)retry();
+      else page.retryTailAt=0;
+    }finally{page.tailReading=false;clearTimeout(timeout);historySourceReads.delete(control);}
   }
   async function loadNewerHistory() {
     if(earlierHistoryRead||!historyPaging?.has_newer||!contextReady)return;
@@ -6114,6 +6132,11 @@
       if(message.role==='assistant')bindMeetingActionV1(renderedMessage,context.meeting_action);
       if(message.role==='assistant')bindProductLaunchV1(renderedMessage,context.product_launch);
       const messageId=Number(message.id);
+      if(!stored&&Number.isSafeInteger(messageId)&&messageId<=afterId&&gmailRefresh.includes(messageId)){
+        // Restoring an older post must not reorder the conversation, replay
+        // speech or mark intervening posts as read.
+        insertHistoryMessage(renderedMessage,messageId);
+      }
       if(!stored&&message.role==='assistant'&&Number.isSafeInteger(messageId)&&messageId>afterId){
         queueProactiveVoice(messageId,context,renderedMessage,revision);
         const draft = context.actions?.find(action => action.type === 'email_review' && action.sent !== true
@@ -7836,6 +7859,16 @@
       if (target !== Number(conversationId || 0)) await loadConversation(target);
       else await syncConversationMessagesV101(target);
       return true;
+    },
+    // A saved source receipt can point behind the incremental cursor. Fetch
+    // that exact ID through the existing private projection, preserving gaps.
+    recoverSavedPost:async (id,messageId)=>{
+      if(!Number.isSafeInteger(id)||id!==conversationId||!Number.isSafeInteger(messageId)||messageId<1
+        ||!initiativeIdentityMatchesV1()||historyParticipant||window.VP3ParticipantContinuity?.selectedContext?.())return false;
+      const request=syncConversationMessagesV101(id,undefined,[],messageId<=lastLoadedMessageId?[messageId]:[]);
+      if(!request)return false;
+      await request;
+      return id===conversationId&&!!thread.querySelector('[data-chat-conversation-id="'+id+'"][data-chat-message-id="'+messageId+'"]');
     },
     refreshGmailUpdate:(id,messageId)=>refreshGmailUpdatesV1(id,[messageId]),
     refreshGmailUpdates:refreshGmailUpdatesV1,

@@ -121,6 +121,7 @@ $read=static fn()=>array_column(vp3_initiative_worker_health_v1($pdo,$one,17,170
 $sent=$read()[$pass['child']];
 scope_check($sent['delivery']==='posted'&&$sent['message_id']>0&&isset($sent['posted_at'])&&count(scope_messages())===1,
     'DDD confirms delivery only from a matching receipt and persisted Chat message');
+require __DIR__.'/fixtures/agent-protocol-clock-v1.php';
 $pdo->exec("UPDATE chat_messages SET conversation_id=171 WHERE id=".$sent['message_id']);
 scope_check($read()[$pass['child']]['delivery']==='unverified','a post in another Chat cannot certify delivery');
 $pdo->exec("UPDATE agent_workflow_receipts SET result_json='{}' WHERE run_id=".$pass['child']);
@@ -178,6 +179,11 @@ try{
     scope_check($ordered()[0]===$staleRun,'an older brief joins regular work at the next minute');
     $pdo->exec("UPDATE agent_workflow_runs SET next_attempt_at=datetime('now','+5 minutes') WHERE id=$staleRun");
     scope_check(!vp3_response_due_v1($pdo,1,17,$binding,$staleRun),'an aged exact handoff still observes backoff');
+    $pdo->exec("UPDATE agent_workflow_runs SET goal=json_set(goal,'$.opportunity_lane','curiosity_analysis'),
+        created_at=datetime('now','-125 seconds') WHERE id=$last");
+    scope_check($ordered()[0]===$last,'An overdue Curiosity review gets the same pickup as every specialist despite 27 new jobs.');
+    $pdo->exec("UPDATE agent_workflow_runs SET next_attempt_at=datetime('now','+5 minutes') WHERE id=$last");
+    scope_check(!in_array($last,$ordered(),true),'Common pickup priority does not bypass retry limits.');
 }finally{
     $pdo->exec("DELETE FROM agent_workflow_actions WHERE run_id>=$firstSynthetic;
         DELETE FROM agent_workflow_runs WHERE id>=$firstSynthetic;

@@ -1667,6 +1667,8 @@ function vp3_initiative_report_v1(PDO $pdo,array $user,int $cid,string $draft,ar
     $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at)
         VALUES (?,NULL,'assistant',?,?,?)")->execute([$cid,$draft,json_encode($context,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
     $messageId=(int)$pdo->lastInsertId();
+    require_once __DIR__.'/agent-work-protocol-v1.php';
+    vp3_agent_protocol_post_v1($pdo,(int)$user['id'],$agentId,$cid,$messageId,$context);
     if(isset($context['owner_decision_id']))vp3_owner_message_v6($pdo,$scope,$context['owner_decision_id'],$messageId);
     vp3_review_answer_v8($pdo,$user,$reportGoal,$runId,$messageId);
     if($playlist!==null){

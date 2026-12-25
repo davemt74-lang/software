@@ -30,7 +30,9 @@
   const linkedConversation=()=>Number(canonicalChat()?.conversationId?.()??cfg.conversationId??new URLSearchParams(location.search).get('conversation_id')??0);
   const contextKey=value=>JSON.stringify({...value,live_context:value.live_context
     ?window.VP3LiveContext?.semantic?.(value.live_context)||null:null});
-  const availabilityKey=value=>JSON.stringify({...value,live_context:null});
+  // Activity timestamps change on every keystroke. The actual observation
+  // still sends the newest timestamp, but it must not reset Retry-After.
+  const availabilityKey=value=>JSON.stringify({...value,live_context:null,owner_interaction_at_ms:null});
   function scheduleLive(){
     if(closed||!currentBinding())return;
     clearTimeout(liveTimer);
@@ -110,7 +112,7 @@
     // Coalesce noisy frame/typing changes while the account is busy.
     // Never defer a different conversation or a focus/privacy transition.
     if(performance.now()<busyUntil&&availabilityKey(context())===busyAvailability&&
-      ['timer','live_context_changed','busy_retry','interaction'].includes(reason))return;
+      reason!=='retry')return;
     clearTimeout(retryObservation);
     sending=true;const sentContext=context(),sentKey=contextKey(sentContext),sentAvailability=availabilityKey(sentContext);lastSentContext=sentKey;lastSentAvailability=sentAvailability;
     const controller=new AbortController();heartbeatController=controller;

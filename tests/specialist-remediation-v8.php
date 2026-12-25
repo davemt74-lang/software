@@ -156,6 +156,33 @@ $post=$pdo->query("SELECT * FROM chat_messages WHERE role='assistant' AND conver
 $ctx=json_decode($post['context_json']??'{}',true,32,JSON_THROW_ON_ERROR);
 scope_check($prepare['ok']&&($ctx['initiative_run_id']??0)===$jobId,'The approved job posted to its own private conversation.');
 $mid=(int)$post['id'];
+require_once dirname(__DIR__).'/includes/agent-initiative-response-v1.php';
+$protocol=vp3_initiative_in_scope_v1($one,17,static function()use($pdo,$one,$binding){
+    $timeline=vp3_response_checkpoint_v1($pdo,1,17,$binding,time());
+    return vp3_agent_protocol_checkpoint_v1($pdo,$one,$binding,$timeline,time());
+});
+scope_check(count($protocol)===29&&!array_diff([...$ids,'ob1'],array_keys($protocol))
+    &&($protocol['ob1']['phase']??'')==='reviewed','All specialist checkpoints and the verified OB1 assessment survive a missing full snapshot.');
+foreach($seen as $role=>$coverage){
+    scope_check(($protocol[$role]['coverage']??null)===$coverage&&!empty($protocol[$role]['attempt_epoch']),
+        $role.' keeps its own inspection coverage, retry and timing evidence.');
+}
+scope_check(!str_contains(json_encode($protocol),$draft)&&!str_contains(json_encode($protocol),'authority'),
+    'The fast path exports no private draft or authority.');
+foreach([[1,17,171],[1,18,170],[2,17,170]] as [$wrongOwner,$wrongAgent,$wrongChat]){
+    $blocked=false;
+    try{vp3_agent_protocol_post_v1($pdo,$wrongOwner,$wrongAgent,$wrongChat,$mid,$ctx);}
+    catch(RuntimeException $error){$blocked=$error->getCode()===503;}
+    scope_check($blocked,'Foreign owner, agent or Chat cannot acknowledge a post.');
+}
+$pdo->beginTransaction();
+try{
+    $pdo->exec("UPDATE chat_messages SET context_json='{}' WHERE id=$mid");
+    $rejected=false;
+    try{vp3_agent_protocol_post_v1($pdo,1,17,170,$mid,$ctx);}
+    catch(RuntimeException $error){$rejected=$error->getCode()===503;}
+    scope_check($rejected,'An insert ID without its saved context cannot confirm a post.');
+}finally{$pdo->rollBack();}
 $draft=$post['message'];
 $body=$caption($ctx,[],$mid);
 $expected=vp3_specialist_catalog_v1()[vp3_initiative_goal_specialist_v1($goal)]['label']??null;
