@@ -1,0 +1,70 @@
+name: VP3 Cloud ZIP for 80868858fd20
+on:
+  push:
+    branches: [vp3-cloud-deploy-80868858fd20]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'davemt74-lang/software' && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      TZ: UTC
+      PACKAGE: VP3-80868858fd20.zip
+      EXPECTED: 39d138c8faab6231646589c3fb186f67101862feafe1770dd0daf7f309d4618a
+      TAG: vp3-cloud-notifications-80868858fd20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rebuild only the verified Cloud files and compare the ZIP byte for byte
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import subprocess
+
+          manifest = pathlib.Path("VP3_RELEASE_MANIFEST.json")
+          assert hashlib.sha256(manifest.read_bytes()).hexdigest() == "3583449edbac0f8848528579183693046a47a555caa516798f05fa51c17e2159"
+          catalog = json.loads(manifest.read_bytes())
+          assert catalog["commit"] == "80868858fd208a36f7322fc6945e737d1d83935c"
+          names = {manifest.name}
+          for item in catalog["files"]:
+              path = pathlib.Path(item["path"])
+              assert not path.is_absolute() and ".." not in path.parts and not path.is_symlink()
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == item["sha256"], path
+              names.add(item["path"])
+          assert len(names) == 4269
+          # Fix timestamps and permissions for a byte-reproducible development ZIP.
+          start = datetime.datetime(2026, 12, 25, 20, 30, 00, tzinfo=datetime.timezone.utc).timestamp()
+          for name in names:
+              mtime = start
+              os.utime(name,(mtime,mtime))
+              os.chmod(name,0o644)
+          archive = pathlib.Path("VP3-80868858fd20.zip")
+          assert not archive.exists()
+          subprocess.run(["zip","-q","-X","-9",archive.name,"-@"],input="".join(k+"\n" for k in sorted(names)),text=True,check=True)
+          print("Verified all",len(names),"files")
+          PY
+          echo "$EXPECTED  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish the single development package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY" \
+            --target 80868858fd208a36f7322fc6945e737d1d83935c --prerelease --latest=false \
+            --title 'VP3 Cloud · DDD notification history and settings · 80868858fd20' \
+            --notes "Full Cloud deploy ZIP for development build 80868858fd20. Extract $PACKAGE directly into the existing VP3 Cloud directory. SHA-256 $EXPECTED"
+      - name: Verify a public download of the published file
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/verified.zip" 'https://github.com/davemt74-lang/software/releases/download/vp3-cloud-notifications-80868858fd20/VP3-80868858fd20.zip'
+          cmp "$PACKAGE" "$RUNNER_TEMP/verified.zip"
+          sha256sum "$RUNNER_TEMP/verified.zip"
