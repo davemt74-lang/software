@@ -731,7 +731,8 @@
     if(reminders?.failure)rows.push(['Reminder check',specialistFaultDetail(reminders.failure)]);
     if(Array.isArray(reminders?.items))for(const item of reminders.items.slice(0,12)){
       if(!Number.isSafeInteger(item.series)||!Number.isSafeInteger(item.occurrence))continue;
-      const fields=[item.state,item.repeat_label,item.message?'Chat #'+item.message:'No linked post',
+      const schedule=[item.repeat_label,item.schedule_zone].filter(Boolean).join(' · ');
+      const fields=[item.state,schedule?'Schedule '+schedule:'',item.message?'Chat #'+item.message:'No linked post',
         Number.isSafeInteger(item.deliveries)?item.deliveries+' delivery events':''];
       for(const [field,label] of [['scheduled_at','Scheduled'],['wake_at','Wake'],['notified_at','Notified'],['presented_at','Presented'],['next_at','Next repeat']]){
         if(item[field])fields.push(label+' '+initiativeDebugTime(item[field]));

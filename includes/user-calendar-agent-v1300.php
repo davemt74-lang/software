@@ -100,7 +100,7 @@ function user_calendar_agent_label_v1300(array $event,string $timezone): string
 {
     try{
         $start=(new DateTimeImmutable((string)$event['start_at_utc'],new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($timezone));
-        if($event['kind']==='reminder')return $start->format('D, M j · g:i A T');
+        if(($event['kind']??'event')==='reminder')return $start->format('D, M j · g:i A T');
         $end=(new DateTimeImmutable((string)$event['end_at_utc'],new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($timezone));
         return $start->format('D, M j · g:i A').'–'.$end->format('g:i A T');
     }catch(Throwable $e){return (string)($event['start_at_utc']??'');}

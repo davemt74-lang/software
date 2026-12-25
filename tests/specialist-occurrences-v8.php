@@ -157,6 +157,7 @@ reminder_tick_v1($pdo,1,$now);reminder_tick_v1($pdo,null,$now);
 ck($countInstallments()===2&&$pdo->query('SELECT next_at FROM agent_reminders_v1 WHERE id=901')->fetchColumn()==='2027-02-02T06:59:00Z',
     'the next installment is delivered once at 11:59 PM Phoenix on the 15th');
 $trace=vp3_specialist_reminder_debug_v1($pdo,$u,7,10);
-ck(in_array('Monthly on 1st, 15th',array_column($trace['items'],'repeat_label'),true)
-    &&!str_contains(json_encode($trace),'$200'),'the trace identifies the saved repeat rule without sharing the payment text');
+$observed=array_column($trace['items'],null,'series')[901]??[];
+ck(($observed['repeat_label']??null)==='Monthly on 1st, 15th'&&($observed['schedule_zone']??null)==='America/Phoenix'
+    &&!str_contains(json_encode($trace),'$200'),'the trace identifies the local calendar rule and timezone without sharing the payment text');
 echo "SPECIALIST_OCCURRENCES_V8=PASS ($checks checks)\n";

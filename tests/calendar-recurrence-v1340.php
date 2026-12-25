@@ -172,4 +172,29 @@ $dailyCancel=user_calendar_agent_query_v1300('cancel calendar event #'.(int)$dai
 check(str_contains($dailyCancel['answer'],'entire daily series'),'Daily cancellation clearly identifies that it affects the whole series');
 user_calendar_agent_query_v1300('yes',$user,11);
 check(user_calendar_event_v1300($pdo,1,(int)$dailyChat['id'])['status']==='cancelled','Confirmed daily cancellation retires the series');
+// A monthly reminder is a private agenda item. It must never reserve time,
+// become a second calendar event, or schedule a second notification.
+require_once dirname(__DIR__).'/includes/agent-reminders-v1.php';
+function has_permission(string $name,array $user):bool{return (int)$user['id']===1;}
+$pdo->exec('CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER,updated_at TEXT);
+    INSERT INTO chat_conversations VALUES(11,1,NULL,NULL);
+    CREATE TABLE chat_messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,user_id INTEGER,role TEXT,message TEXT,context_json TEXT)');
+reminder_schema_v1($pdo);
+$zone=user_calendar_default_timezone_v1300($pdo,$user);
+$date=(new DateTimeImmutable('first day of next month',new DateTimeZone($zone)))->modify('+3 days')->setTime(11,30);
+$reviewAt=$date->modify('+15 days');
+$eventCount=(int)$pdo->query('SELECT COUNT(*) FROM user_calendar_events')->fetchColumn();
+$plan=['operation'=>'create','schedule'=>['title'=>'Restock the studio','start_local'=>$date->format('Y-m-d\TH:i:s'),
+    'timezone'=>$zone,'recurrence'=>'monthly','month_days'=>[4,19,30],'delivery'=>'both']];
+$saved=reminder_chat_v1($pdo,$user,'Remind me to restock the studio on the 4th, 19th and 30th of each month at 11:30 AM',
+    'cloud:11','monthly-calendar-test',11,$zone,static fn()=>['ok'=>true,'answer'=>json_encode($plan)]);
+check(str_contains($saved['answer'],'Monthly on 4th, 19th, 30th'),'Chat confirms exactly the selected monthly dates');
+$agenda=user_calendar_agent_query_v1300('Show my calendar for '.$reviewAt->format('Y-m-d'),$user,11);
+check(substr_count($agenda['answer'],'Restock the studio')===1&&str_contains($agenda['answer'],'Reminder #'),
+    'the Agent can see the later date from the same monthly series in the private calendar');
+$other=user_calendar_agent_query_v1300('Show my calendar for '.$reviewAt->modify('+1 day')->format('Y-m-d'),$user,11);
+check(!str_contains($other['answer'],'Restock the studio'),'a neighboring date has no reminder');
+check($eventCount===(int)$pdo->query('SELECT COUNT(*) FROM user_calendar_events')->fetchColumn()
+    &&(int)$pdo->query('SELECT COUNT(*) FROM agent_reminder_occurrences_v1')->fetchColumn()===0,
+    'reading a reminder from the calendar creates neither a calendar booking nor a delivery');
 echo 'CALENDAR_RECURRENCE_V1340=PASS ('.$checks.' assertions; real SQLite and production services)'.PHP_EOL;
