@@ -112,6 +112,9 @@ try{
     $health=$ownerControl($browserId+['action'=>'status'])['routes'];
     ppd_check($health['authorized']===1&&$health['renew']===1&&!str_contains(json_encode($health),$grant),
         'route health separates a valid owner grant from a stale phone without exporting identifiers');
+    ppd_check($health['owner_phones']===2&&$health['companions']['phones']===2&&$health['companions']['renew']===0
+        &&$health['companions']['registered']===0&&$health['companions']['authorized']===0,
+        'owner Inbox audit counts do not send the owner to paired phone permissions');
     $marker=$pdo->query('SELECT * FROM chat_messages WHERE conversation_id=8 ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
     $caption=static fn(array $m)=>vp3_main_push_caption_v1($pdo,['id'=>1],['agent_id'=>0,'conversation_id'=>8],$m,$now);
     ppd_check($caption($marker)==='Your paired phone sent a message.'&&$caption(array_replace($marker,['id'=>998877]))===null,

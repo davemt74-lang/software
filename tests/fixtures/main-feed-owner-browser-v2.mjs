@@ -49,6 +49,9 @@ export async function testMainPanel(browser,scenario="normal"){
       }
       assert.equal(input.action,'status');
       state.owner_phones=[phone];
+      state.routes={available:true,owner_phones:1,browsers:0,phones:1,registered:1,
+        authorized:0,off:0,renew:1,wrong_agent:0,companions:{
+          phones:0,registered:0,authorized:0,off:0,renew:0,wrong_agent:0}};
     }
     if(input.action==='enable'||input.action==='restore')Object.assign(state,{subscribed:true,installation:id,restore:null});
     if((unsaved||delayed)&&input.action==='test')return route.abort('connectionreset');
@@ -120,6 +123,8 @@ export async function testMainPanel(browser,scenario="normal"){
       await pwa.getByText(/Last phone test · Push service accepted · device unconfirmed/).waitFor();
       assert.equal(actions.filter(v=>v==='phone_test').length,1);
       assert.equal(await page.evaluate(()=>window.asks+window.registrations),0);
+      assert.equal(await page.getByText(/Phone Tracking|Renew Inbox/).count(),0);
+      assert.equal(await page.evaluate(()=>window.VP3MainPushHealthV1().ownerPhones[0].test),'accepted');
       assert.ok(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
       await pwa.getByRole('button',{name:'Turn off'}).click();
       await pwa.getByText('Longfellow · Off').waitFor();

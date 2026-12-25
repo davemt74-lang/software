@@ -23,7 +23,8 @@ $off=$status()['owner_phones'][0];
 pas_check($off['reason']==='off'&&!$off['enabled'],'The role alone grants no delivery.');
 pas_reject(403,fn()=>$control('enable',array_replace($off,['ref'=>str_repeat('0',32)])),'Reject a foreign or replaced destination.');
 $on=$control('enable',$off)['owner_phones'][0];
-pas_check(!$status()['routes']['wrong_agent']&&$status()['routes']['owner_phones']===1,
+$routes=$status()['routes'];
+pas_check(!$routes['wrong_agent']&&$routes['owner_phones']===1&&$routes['registered']===1&&$routes['companions']['phones']===0,
     'The owner card never reports an unrelated Inbox mismatch.');
 pas_reject(409,fn()=>$control('enable',$off),'Reject stale control revision.');
 pas_check($on['enabled']&&$on['agent']==='Longfellow'&&$before===vp3_phone_agent_device_owner_view_v1($pdo,$device),
@@ -80,11 +81,23 @@ pas_check($caption['title']==='Longfellow'&&str_contains($caption['body'],'Gmail
 pas_check(vp3_phone_push_source_target_v1($pdo,$device,$source,time(),true)===['tab'=>'main_feed'],'Tap opens authenticated Chat without conferring an owner session.');
 $_SESSION=$sessionBefore;
 $grant(0,$named['revision']);
+// Test actual overlap after the Inbox consent boundary, not a same-second skip.
+$since=(int)$pdo->query('SELECT notifications_since_epoch FROM vp3_phone_agent_enrollments_v1 WHERE owner_user_id=1')->fetchColumn();
+pas_check($since<=time(),'The new Inbox approval is effective.');
+while(time()<=$since)usleep(20000);
 $sent=[];
 $matching=$post(14,time());
 vp3_phone_agent_workspace_sweep_v1($pdo,time(),3);
 $drain();
 pas_check($sent===['phone'],'Matching Inbox and owner routes share one physical phone dispatch.');
+// A batch larger than the 12-target page must progress without starving later work.
+$sent=[];
+for($i=0;$i<18;$i++)$post(14,time());
+vp3_phone_agent_workspace_sweep_v1($pdo,time(),3);
+for($i=0;$i<4;$i++)$drain();
+pas_check(count($sent)===18&&array_unique($sent)===['phone']&&
+    !$pdo->query("SELECT 1 FROM vp3_alert_targets_v4 WHERE channel='owner' AND next_epoch>0 LIMIT 1")->fetchColumn(),
+    'All 18 additional posts dispatched once across multiple pages and Inbox sweeps.');
 $sent=[];$post(14,time());
 vp3_alert_resume_v4($pdo,time());
 $disabled=$control('disable',$on)['owner_phones'][0];

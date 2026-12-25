@@ -7,6 +7,8 @@ require_once __DIR__.'/phone-alert-routing-v1.php';
 function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $password,string $key,?string $installation,int $now):array
 {
     $state=['phones'=>0,'registered'=>0,'authorized'=>0,'wrong_agent'=>0,'off'=>0,'renew'=>0,'deferred'=>0,'available'=>false];
+    $companions=$state;
+    unset($companions['available']);
     $args=[$owner,$feed['agent_id'],$feed['conversation_id'],$password,$key];
     $q=$db->prepare("SELECT COUNT(*) FROM vp3_main_push_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
         AND owner_hash=? AND key_id=? AND last_result<>'expired'");
@@ -64,12 +66,8 @@ function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $passwor
     $q->execute([$owner,$now]);
     $state['available']=true;
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $d){
-        // Owner PWA delivery has its own controls and receipts. Its companion
-        // Inbox selection cannot be used to diagnose Main Feed eligibility.
-        if(isset($personal[$d['id']]))continue;
-        ++$state['phones'];
+        $isOwner=isset($personal[$d['id']]);
         $registered=$d['state']==='registered'&&$key!==''&&$d['key_id']===$key&&($d['expires_epoch']===null||(int)$d['expires_epoch']>$now);
-        if($registered)++$state['registered'];
         $selected=null;$name='';
         if($d['enabled']){
             $selected=(int)$d['selected_agent_id'];
@@ -89,6 +87,23 @@ function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $passwor
             !$registered=>'no_subscription',
             $d['route']!=='now'=>'deferred',
             default=>'ready'};
+        // Preserve the all-phone Inbox audit (including valid and stale Inbox
+        // grants on owner devices). Only companion counts drive Inbox guidance.
+        $counter=match(true){
+            !$d['enabled']=>null,
+            in_array($reason,['renew_approval','pairing_changed'],true)=>'renew',
+            $selected!==$feed['agent_id']=>$isOwner?null:'wrong_agent',
+            !$d['permitted']||!$d['notifications_enabled']||!(int)$d['notifications_since_epoch']=>'off',
+            $d['route']!=='now'=>'deferred',
+            $reason==='ready'=>'authorized',
+            default=>null};
+        ++$state['phones'];
+        if($registered)++$state['registered'];
+        if($counter!==null)++$state[$counter];
+        if($isOwner)continue;
+        ++$companions['phones'];
+        if($registered)++$companions['registered'];
+        if($counter!==null)++$companions[$counter];
         $d['device_id']=$d['id'];
         $approval=!$d['enabled']?'none':(vp3_phone_agent_device_marker_v1($db,$d)?'device':'owner_session');
         $routes=vp3_phone_alert_routes_v1($db,$d);
@@ -98,13 +113,8 @@ function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $passwor
             'notifications'=>(bool)$d['permitted'],'inbox'=>!empty($d['notifications_enabled'])&&!!$d['notifications_since_epoch'],
             'activity_route'=>$d['route'],'draft_route'=>$routes['draft']??'now']
             +vp3_alert_history_v4($db,$owner,'phone',$d['id'],$now);
-        if(!$d['enabled'])continue;
-        if(!hash_equals($password,(string)$d['owner_fingerprint'])||$d['credential_hash']!==$d['token_hash']){++$state['renew'];continue;}
-        if((int)$d['selected_agent_id']!==$feed['agent_id']){++$state['wrong_agent'];continue;}
-        if(!$d['permitted']||!$d['notifications_enabled']||!(int)$d['notifications_since_epoch']){++$state['off'];continue;}
-        if($d['route']!=='now'){++$state['deferred'];continue;}
-        if($reason==='ready')++$state['authorized'];
     }
-    if($personal&&!$state['phones'])unset($state['unrouted']['phone']);
+    if($personal)$state['companions']=$companions;
+    if($personal&&!$companions['phones'])unset($state['unrouted']['phone']);
     return $state;
 }

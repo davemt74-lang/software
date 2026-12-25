@@ -81,8 +81,8 @@
       ...(d.test?['Last test · '+eventLine(d.test)]:[])];
   }
   function routeInfo(){
-    const r=data?.routes;
-    if(!r?.available)return null;
+    if(!data?.routes?.available)return null;
+    const r={...data.routes,...data.routes.companions};
     const summary={};
     for(const k of ['browsers','phones','authorized','off','renew','wrong_agent','registered']){
       if(!Number.isSafeInteger(r[k])||r[k]<0)return null;
