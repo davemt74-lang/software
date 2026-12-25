@@ -261,14 +261,16 @@ function vp3_phone_push_delivery_event_source_v1(array $e):array
 /** Acquires the established account→device→subscription→configuration lock order.
  * A caller must already own a transaction. Returning a reason fails closed.
  */
-function vp3_phone_push_delivery_context_v1(PDO $pdo,int $owner,string $device,int $now,?string $testKey=null):array
+/** Admission can queue an owner test while other account work runs. Claim,
+ * preparation and dispatch always revalidate live account and key revisions. */
+function vp3_phone_push_delivery_context_v1(PDO $pdo,int $owner,string $device,int $now,?string $testKey=null,bool $queueOwnerTest=false):array
 {
     if(!vp3_phone_transaction_active_v1($pdo))throw new LogicException('Notification authority requires a transaction.');
-    $account=vp3_phone_authorized_owner_v1($pdo,$owner,true);
+    $account=vp3_phone_authorized_owner_v1($pdo,$owner,!$queueOwnerTest);
     $q=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND id=?'.vp3_phone_lock_v1($pdo),[$owner,$device]);
     $d=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
     $s=$d?vp3_phone_push_row_v1($pdo,$d,true):null;
-    $push=vp3_phone_push_config_v1($pdo,true);$c=vp3_phone_push_delivery_config_v1($pdo,true);
+    $push=vp3_phone_push_config_v1($pdo,!$queueOwnerTest);$c=vp3_phone_push_delivery_config_v1($pdo,!$queueOwnerTest);
     $key=vp3_phone_push_master_v1($testKey);
     $reason=$account===null?'account_unavailable':(!$d||$d['device_status']!=='approved'||(int)$d['expires_at']<=$now?'device_unavailable':
         (!$s||$s['state']!=='registered'||!is_string($s['credential_hash'])||!hash_equals($d['token_hash'],$s['credential_hash'])
@@ -305,7 +307,8 @@ function vp3_phone_push_delivery_enqueue_v1(PDO $pdo,array $d,array $source,int 
     vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_ready_v1($pdo),503);
     $source=vp3_phone_push_delivery_source_v1($source,$now);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$d,$source,$now,$sourceCurrent,$testKey):array{
-        $ctx=vp3_phone_push_delivery_context_v1($pdo,(int)$d['owner_user_id'],$d['id'],$now,$testKey);
+        $queueOwnerTest=$source['type']==='test'&&isset($source['grant_id']);
+        $ctx=vp3_phone_push_delivery_context_v1($pdo,(int)$d['owner_user_id'],$d['id'],$now,$testKey,$queueOwnerTest);
         vp3_phone_push_delivery_need_v1($ctx['reason']==='',503);
         vp3_phone_push_delivery_need_v1(isset($d['token_hash'])&&hash_equals($ctx['device']['token_hash'],$d['token_hash']),403);
         $identity=[$source['type'],$source['id'],$source['revision']];

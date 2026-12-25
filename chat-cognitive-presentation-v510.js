@@ -1401,6 +1401,50 @@
     return lines;
   }
 
+  function notificationDebugLines(){
+    const lines=['Notifications · Main Feed and connected phones'];
+    const view=window.VP3MainPushDiagnosticsV1?.();
+    if(!view)lines.push('Notification diagnostics unavailable for this session.');
+    else{
+      if(view.warning)lines.push(view.warning);
+      lines.push(...view.summary,...view.routes);
+      lines.push('Notification history · Recent activity and tests, newest first');
+      for(const e of view.entries)lines.push([e.label,e.title,e.state,e.detail].filter(Boolean).join(' · '));
+      if(!view.entries.length)lines.push('No delivery history returned for the current destinations.');
+      lines.push('Notification requests · This session');
+    }
+    const push=window.VP3MainPushHealthV1?.();
+    if(['network','session','response','server','browser','timeout','offline','cancelled','queue','redirect'].includes(push?.problem))
+      lines.push('Main Feed route check failed · '+push.problem);
+    for(const row of window.VP3MainPushTransportV1?.()||[]){
+      if(!['status','test','enable','restore','disable','preview','phone_enable','phone_disable','phone_test'].includes(row?.action)
+        ||!['network','session','response','server','timeout','offline','cancelled','queue','redirect','confirmed','verified'].includes(row.state)
+        ||!Number.isSafeInteger(row.ms)||!Number.isSafeInteger(row.status))continue;
+      lines.push('Main Feed request · '+initiativeDebugTime(row.at)+' · '+row.action+' · '+
+        (row.state==='verified'?'confirmed by status check':row.state+(row.status?' · HTTP '+row.status:' · no HTTP response'))+' · '+row.ms+' ms'+
+        (['lock_timeout','deadlock','row_busy','busy','rate_limited','version_changed','main_feed_required'].includes(row.reason)?' · '+row.reason:''));
+    }
+    if(push?.checked){
+      const r=push.routes;
+      if(r){
+        lines.push('Main Feed browsers · '+r.browsers+' subscriptions');
+        lines.push('Connected Inbox routes · '+r.authorized+' of '+r.phones+' authorized · '+r.registered+' subscriptions · '+r.wrong_agent+' other agent · '+r.renew+' approval expired · '+r.off+' off · '+r.deferred+' routed to briefing or Chat');
+        if(r.last)lines.push('Last non-test push on this browser · '+r.last);
+      }
+      const states={queued:'Queued',accepted:'Accepted by push service',shown:'Browser accepted, opening unconfirmed',
+        opened:'Opened on this device',not_displayed:'Display failed',failed:'Delivery failed',expired:'Expired',
+        retry:'Retry pending',unconfirmed:'Opening unconfirmed'};
+      lines.push('Main Feed push on this browser · '+(push.subscribed?'Subscribed':'Not subscribed'));
+      const steps={blocked:'Allow VP3 notifications in this browser, then open Activity Center.',
+        permission:'In Activity Center, turn on Main Feed notifications and allow browser permission.',
+        reconnect:'Reconnect Main Feed notifications in Activity Center.',off:'Turn on Main Feed notifications in Activity Center.'};
+      if(!push.subscribed&&Object.hasOwn(steps,push.reason))lines.push('Gmail device alerts · '+steps[push.reason]);
+      if(push.subscribed&&Object.hasOwn(states,push.stage)&&Number.isSafeInteger(push.seconds)&&push.seconds>=0&&push.seconds<=86400)
+        lines.push('Main Feed test · '+states[push.stage]+' · '+push.seconds+' seconds since test');
+    }
+    return lines;
+  }
+
   function eyesDebugLines(capture, status, voice) {
     if (!capture && !status) return [];
     const captureLabels = {
@@ -1426,36 +1470,6 @@
     const h=capture?.history;
     if(h&&[h.waiting,h.busy,h.delayed,h.recovered,h.discarded].every(n=>Number.isSafeInteger(n)&&n>=0&&n<10000000)){
       lines.push('Camera event history: '+h.waiting+' waiting · '+h.busy+' lock conflicts · '+h.delayed+' retries scheduled · '+h.recovered+' recovered · '+h.discarded+' discarded');
-    }
-    const push=window.VP3MainPushHealthV1?.();
-    if(['network','session','response','server','browser','timeout','offline','cancelled','queue','redirect'].includes(push?.problem))
-      lines.push('Main Feed route check failed · '+push.problem);
-    for(const row of window.VP3MainPushTransportV1?.()||[]){
-      if(!['status','test','enable','restore','disable','preview'].includes(row?.action)
-        ||!['network','session','response','server','timeout','offline','cancelled','queue','redirect','confirmed','verified'].includes(row.state)
-        ||!Number.isSafeInteger(row.ms)||!Number.isSafeInteger(row.status))continue;
-      lines.push('Main Feed request · '+initiativeDebugTime(row.at)+' · '+row.action+' · '+
-        (row.state==='verified'?'confirmed by status check':row.state+(row.status?' · HTTP '+row.status:' · no HTTP response'))+' · '+row.ms+' ms');
-    }
-    if(push?.checked){
-      const r=push.routes;
-      if(r){
-        lines.push('Owner alert routes · '+r.browsers+' browser subscriptions · '+r.authorized+' of '+r.phones+' paired phones authorized · '+r.registered+' phone subscriptions · '+r.wrong_agent+' other agent · '+r.renew+' approval expired · '+r.off+' off · '+r.deferred+' routed to briefing or Chat');
-        if(r.last)lines.push('Last non-test push on this browser · '+r.last);
-        for(const device of r.devices||[])lines.push('Alert route · '+device);
-        for(const event of r.mainSkipped||[])lines.push('Main Feed · '+event);
-        for(const event of r.phoneSkipped||[])lines.push('Connected Phone · '+event);
-      }
-      const states={queued:'Queued',accepted:'Accepted by push service',shown:'Browser accepted, opening unconfirmed',
-        opened:'Opened on this device',not_displayed:'Display failed',failed:'Delivery failed',expired:'Expired',
-        retry:'Retry pending',unconfirmed:'Opening unconfirmed'};
-      lines.push('Main Feed push on this browser · '+(push.subscribed?'Subscribed':'Not subscribed'));
-      const steps={blocked:'Allow VP3 notifications in this browser, then open Activity Center.',
-        permission:'In Activity Center, turn on Main Feed notifications and allow browser permission.',
-        reconnect:'Reconnect Main Feed notifications in Activity Center.',off:'Turn on Main Feed notifications in Activity Center.'};
-      if(!push.subscribed&&Object.hasOwn(steps,push.reason))lines.push('Gmail device alerts · '+steps[push.reason]);
-      if(push.subscribed&&Object.hasOwn(states,push.stage)&&Number.isSafeInteger(push.seconds)&&push.seconds>=0&&push.seconds<=86400)
-        lines.push('Main Feed test · '+states[push.stage]+' · '+push.seconds+' seconds since test');
     }
     const controls=initiativeDebug?.panel.querySelector('.ddd-motion[data-pose-stage]');
     const poseBar=controls?.dataset;
@@ -2672,6 +2686,7 @@
     window.clearTimeout(current?.activityTimer);
     window.clearTimeout(current?.noticeTimer);
     window.clearTimeout(current?.canvasTimer);
+    window.clearInterval(current?.notificationTimer);
     if (current?.panel.open) current.panel.close();
     current?.panel.remove();
     if (restoreFocus && current?.returnFocus?.isConnected) current.returnFocus.focus({preventScroll:true});
@@ -2802,7 +2817,7 @@
     report.current=['Browser observed · '+initiativeDebugTime(new Date().toISOString()),'Report updated · '+captured,'Page navigation started · '+opened,
       'DDD display · '+(current.visual?'Dashboard':current.canvasLoading?'Opening':'Compact')+
         (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'',...processes.phone,'','Specialists in this build',...roster,...ownerReviewLines(current.snapshot?.engagement?.owner_review),
-      ...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
+      '',...notificationDebugLines(),...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
     if(current.visual?.connectionReport)report.current+='\n\n'+current.visual.connectionReport();
     if(current.gmailTrace)report.current+='\n\n'+current.gmailTrace;
     if (current.report.textContent !== report.current) current.report.textContent = report.current;
@@ -3225,7 +3240,12 @@
       grid.append(tile);
     }
     current.detail.title.tabIndex = -1;
-    refresh.addEventListener('click',() => void refreshInitiativeDebug(current));
+    const readNotifications=async()=>{
+      if(initiativeDebug!==current||!current.panel.open)return;
+      await window.VP3MainPushRefreshV1?.();
+      if(initiativeDebug===current&&current.panel.open)updateInitiativeDebug();
+    };
+    refresh.addEventListener('click',() => {void readNotifications();void refreshInitiativeDebug(current);});
     initiativeDebug = current;
     if (!updateInitiativeDebug()) return;
     panel.querySelector('[data-initiative-debug-download]').addEventListener('click',()=>{
@@ -3264,6 +3284,8 @@
     document.body.append(panel);
     panel.showModal();
     showCompactDashboard(current);
+    void readNotifications();
+    current.notificationTimer=window.setInterval(readNotifications,30000);
     void attachDebugCanvas(current);
     void refreshInitiativeDebug(current);
   }

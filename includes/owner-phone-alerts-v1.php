@@ -62,7 +62,7 @@ function vp3_owner_pwa_state_v1(PDO $db,array $d,array $user,array $feed,string 
     return compact('binding','grant','reason','version');
 }
 
-function vp3_owner_pwa_cards_v1(PDO $db,array $user,array $feed,string $key,int $now):array
+function vp3_owner_pwa_cards_v1(PDO $db,array $user,array $feed,string $key,int $now,bool $history=false):array
 {
     $owner=(int)$user['id'];$cards=[];
     $preview=schema_metadata_column_exists($db,'vp3_phone_push_outbox_v1','preview_result')?'preview_result':'NULL AS preview_result';
@@ -71,6 +71,18 @@ function vp3_owner_pwa_cards_v1(PDO $db,array $user,array $feed,string $key,int 
         $card=['ref'=>$ref,'label'=>vp3_phone_push_caption_v1($d['device_name'],48)?:'Owner phone',
             'version'=>$state['version'],'reason'=>$state['reason'],'enabled'=>$state['reason']==='ready',
             'agent'=>vp3_phone_push_caption_v1(vp3_phone_agent_workspace_agent_v1($db,$owner,$feed['agent_id'])['name'],40)];
+        if($history){
+            require_once __DIR__.'/alert-history-v4.php';
+            try{
+                // Phone chat and other app activity are independent of Main Feed.
+                $card['phone_history']=vp3_alert_history_v4($db,$owner,'phone',$d['id'],$now);
+            }catch(Throwable){$card['phone_history_error']=true;}
+            if($card['enabled']||($state['reason']==='off'&&($state['grant']['binding']??'')===$state['binding'])){
+                try{
+                    $card['history']=vp3_alert_history_v4($db,$owner,'owner',$d['id'],$now,0,$state['grant']['id'],(int)$feed['conversation_id']);
+                }catch(Throwable){$card['history_error']=true;}
+            }
+        }
         if($card['enabled']){
             // Surface a pending or skipped decision even before an outbox row exists.
             $decision=vp3_phone_sql_v1($db,"SELECT kind,created_epoch,reason,next_epoch FROM vp3_alert_targets_v4
@@ -108,7 +120,8 @@ function vp3_owner_pwa_cards_v1(PDO $db,array $user,array $feed,string $key,int 
 }
 
 /** Owner session, same-origin and CSRF are checked by main-feed-push-v1.php.
- * Lock the owner and exact device before checking the current approval version. */
+ * Approval changes serialize on the account. A test only queues an opaque
+ * reference, with the exact device, approval, subscription and preference locked. */
 function vp3_owner_pwa_control_v1(PDO $db,array $user,array $input,int $now):array
 {
     $action=$input['action'];
@@ -117,12 +130,17 @@ function vp3_owner_pwa_control_v1(PDO $db,array $user,array $input,int $now):arr
         &&is_string($input['phone']??null)&&is_string($input['version']??null)
         &&(!$test||(is_string($input['request_id']??null)&&preg_match('/^[a-f0-9]{32}$/D',$input['request_id']))));
     return request_performance_poll_transaction_v1($db,static fn()=>vp3_phone_transaction_v1($db,static function()use($db,$user,$input,$action,$test,$now):array{
-        $user=vp3_phone_agent_workspace_owner_v1($db,$user,true);
+        $user=vp3_phone_agent_workspace_owner_v1($db,$user,!$test);
         $owner=(int)$user['id'];
         $match=vp3_owner_pwa_devices_v1($db,$owner,$now)[$input['phone']]??null;
         vp3_phone_push_need_v1($match!==null,403);
         $d=vp3_phone_row_v1($db,$owner,$match['id']);
         $c=vp3_phone_dashboard_control_v1($db,$d);
+        if($test){
+            $revision=vp3_phone_sql_v1($db,'SELECT revision FROM vp3_phone_controls_v1 WHERE owner_user_id=? AND device_id=?'.vp3_phone_lock_v1($db),
+                [$owner,$d['id']])->fetchColumn();
+            vp3_phone_push_need_v1($revision!==false&&(int)$revision===$c['revision'],409);
+        }
         $d['control_json']=json_encode($c['policy'],JSON_THROW_ON_ERROR);
         $feed=vp3_main_push_feed_v1($db,$user);
         $push=vp3_phone_push_config_v1($db);
@@ -130,7 +148,7 @@ function vp3_owner_pwa_control_v1(PDO $db,array $user,array $input,int $now):arr
         $state=vp3_owner_pwa_state_v1($db,$d,$user,$feed,$key,$now,true);
         vp3_phone_push_need_v1(hash_equals($state['version'],$input['version'])&&$state['reason']!=='unavailable',409);
         if($test){
-            vp3_phone_push_need_v1($state['reason']==='ready'&&vp3_phone_push_delivery_status_v1($db,$now)['ready'],409);
+            vp3_phone_push_need_v1($state['reason']==='ready'&&vp3_main_test_available_v1(vp3_phone_push_delivery_status_v1($db,$now),$now),409);
             vp3_phone_push_delivery_enqueue_v1($db,$d,['type'=>'test','id'=>$input['request_id'],'revision'=>1,
                 'grant_id'=>$state['grant']['id'],'expires_epoch'=>$now+600],$now,'vp3_phone_push_source_current_v1');
             vp3_cloud_alert_wake_v1($db);

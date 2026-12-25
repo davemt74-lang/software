@@ -38,6 +38,8 @@ try{
     if($error->getMessage()==='main_feed_required'){
         http_response_code(409);echo '{"ok":false,"code":"main_feed_required"}';
     }elseif(request_performance_poll_busy_v1($error)){
-        http_response_code(409);echo '{"ok":false,"code":"alert_busy"}';
+        http_response_code(409);
+        $reason=vp3_notification_issue_v1($error);
+        echo json_encode(['ok'=>false,'code'=>'alert_busy','reason'=>$reason]);
     }else vp3_phone_http_error_v1($error);
 }

@@ -148,6 +148,103 @@ try {
     }
     return route.fulfill({json:{ok:true,private:'SECRET_RESPONSE'}});
   });
+  // Use the actual settings and status code in the same dashboard, including
+  // the state in which the owner has never opened Activity Center or Agent Eyes.
+  {
+    const phone={ref:'1'.repeat(32),version:'2'.repeat(32),agent:'Longfellow',label:'Private handset',
+      enabled:true,reason:'ready',history:{activity:[
+        {kind:'gmail_arrival',stage:'opened',created:1700000000,attempt:1700000001,accepted:1700000002,shown:1700000003,opened:1700000004,http:201},
+        {kind:'phone_stream',stage:'retry',created:1699999999,reason:'worker_retry',retry:1700000020}
+      ],tests:[]}};
+    let writes=[],pending=false;
+    const pushUrl=origin+'/api/main-feed-push-v1.php';
+    const handler=async route=>{
+      const input=route.request().postDataJSON();
+      if(input.action!=='status')writes.push(input);
+      if(input.action==='phone_test'){
+        if(writes.length===1)return route.fulfill({status:409,json:{ok:false,code:'alert_busy',reason:'lock_timeout'}});
+        pending=true;
+        phone.test={kind:'test',stage:'queued',age:0};
+        phone.history.tests=[{kind:'test',stage:'queued',created:1700000009}];
+      }
+      return route.fulfill({json:{ok:true,subscribed:false,state:'worker_unavailable',test_available:true,owner_phones:[phone],
+        push_debug:{at:1700000009,heartbeat:'stale',worker_at:1699999465,interval:60,fresh_for:180,transport:true,
+          runtime:'8.2',wake:'available',checkpoints:[{mode:'minute',stage:'checking_inbox',started:1700000000,at:1700000001}]},
+        phone_delivery_state:'worker_unavailable',queue:pending?{queued:{count:1,oldest:1700000009}}:{},
+        routes:{available:true,agent:'Longfellow',browsers:1,registered:1,authorized:1,phones:1,renew:0,off:0,wrong_agent:0,
+          devices:[{channel:'main',here:true,label:'This browser',reason:'ready',registered:true,activity:[
+            {kind:'image_ready',stage:'accepted',created:1700000005,accepted:1700000006}]},
+            {channel:'phone',label:'Connected',registered:true,notifications:true,inbox:true,activity:[
+              {kind:'phone_location',stage:'skipped',reason:'missing_consent',created:1700000000}]}]}}});
+    };
+    await page.route(pushUrl,handler);
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(origin);
+    await page.evaluate(()=>{
+      delete window.VP3AgentEyes;
+      window.STONEFELLOW_NOTIFICATION_DRAWER={mainPush:true,csrf:'PRIVATE_CSRF',userId:7};
+    });
+    await page.addStyleTag({content:(await source('chat-notifications-drawer-v240.css')).toString()});
+    await page.addScriptTag({content:(await source('main-feed-push-v1.js')).toString()});
+    await open();
+    const button=locator('.ddd-metrics button[data-do=notifications]');
+    await button.waitFor();
+    await button.tap();
+    const modal=locator('.ddd-notifications[open]');
+    const tab=name=>modal.getByRole('button',{name,exact:true});
+    await modal.getByText('Gmail',{exact:true}).waitFor();
+    assert.equal(await modal.locator('article').count(),4);
+    assert.ok((await modal.innerText()).includes('Provider HTTP 201'));
+    await modal.locator('select').selectOption({label:'Problems'});
+    assert.equal(await modal.locator('article').count(),2);
+    await modal.locator('select').selectOption({index:0});
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/notifications.png'});
+    await tab('Diagnostics').click();
+    await modal.getByText(/544s ago/).waitFor();
+    assert.ok((await modal.innerText()).includes('checking inbox'));
+    assert.equal(writes.length,0);
+    await tab('Settings').click();
+    await modal.getByText('Longfellow · On').waitFor();
+    assert.equal(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/settings.png'});
+    await tab('Send test').tap();
+    await modal.getByText(/Last phone test/).waitFor();
+    assert.equal(writes.length,2);
+    assert.equal(writes[0].action,'phone_test');
+    assert.deepEqual(writes[0],writes[1]);
+    await tab('Refresh').click();
+    await tab('History').click();
+    await modal.getByText('Test',{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await modal.waitFor({state:'hidden'});
+    assert.ok(await button.isVisible());
+    await locator('[data-initiative-debug-copy]').click();
+    const copy=await page.evaluate(()=>window.report);
+    for(const text of ['phone_test','HTTP 409','lock_timeout','Owner phone 1','Gmail','checking inbox','1 queued','Provider HTTP 201']){
+      assert.ok(copy.includes(text),text+' visible in DDD copy');
+    }
+    assert.doesNotMatch(copy,/PRIVATE_CSRF|Private handset|1{32}|2{32}/);
+    await page.evaluate(()=>{
+      const drawer=document.createElement('aside');
+      drawer.id='standin';drawer.innerHTML='<header class="chat-notification-drawer-head"></header>';
+      document.body.append(drawer);
+      window.VP3MainPushOpenV1(drawer);
+      drawer.hidden=true;
+    });
+    assert.equal(await locator('#standin .main-push-panel').count(),1);
+    await page.setViewportSize({width:1440,height:900});
+    await button.click();
+    await tab('Settings').click();
+    await modal.getByText('Longfellow · On').waitFor();
+    assert.equal(await locator('.main-push-panel').count(),1);
+    await click('dismiss');
+    await page.waitForFunction(()=>document.querySelector('#standin .main-push-panel'));
+    await locator('[data-initiative-debug-close]').click();
+    await page.unroute(pushUrl,handler);
+    await page.setViewportSize({width:1536,height:1024});
+    reads.length=0;
+    console.log('PASS notification history, worker timing, safe retry, shared settings, mobile layout and redacted DDD export');
+  }
   // Replay a host that stops returning assets and both diagnostics after Chat opens.
   const embedded=execFileSync(process.env.VP3_PHP_BINARY||'php',['-r',
     "require 'includes/chat-fast-open-v1.php';echo vp3_chat_ddd_assets_v1();"],
@@ -376,7 +473,7 @@ try {
         await dashboard.evaluate(el=>el.getBoundingClientRect().height>=innerHeight-1),
         'expanded ticker uses the full height and retains restore at '+width);
       assert.equal(await controls.count(),5,'camera, tracking, motion, view and Pose Studio at '+width);
-      assert.equal(await locator('.ddd-metrics > :visible').count(),8,'status bar at '+width);
+      assert.equal(await locator('.ddd-metrics > :visible').count(),9,'status bar at '+width);
       check(view.overflow<=1 && view.height<=1 && !view.clipped && !view.overlap && view.joins===4 &&
         view.wires.length===3 && correct(view),'cards, controls and live icon connectors fit '+width+' '+JSON.stringify(view));
       assert.ok(await dimmed(),'subdued cards at '+width);
@@ -1223,7 +1320,7 @@ try {
     const panel=locator('.ddd-inspect'),inside=locator('.ddd-connection-body');
     await locator('[data-do=home] small:text-is("Connected")').waitFor();
     await locator('.pose-dots').waitFor();await click('expand');await settle(600);
-    check(await locator('.ddd-metrics > :visible').count()===8 && await locator('.ddd-motion').isVisible() && inventories===0,'live status without inventory traffic');
+    check(await locator('.ddd-metrics > :visible').count()===9 && await locator('.ddd-motion').isVisible() && inventories===0,'live status without inventory traffic');
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/connected.png'});
     // Repaint the live footer between press and release, as Chat diagnostics
     // can do on pointerdown. Exercise the status itself, not the button edge.

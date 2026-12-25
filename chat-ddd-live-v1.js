@@ -675,6 +675,7 @@ const metricData = (frame,links) => [
   ['Coins','API cost '+frame.cost,'30-day ledger estimate. + means some requests are unpriced.'],
   ['Monitor','HomeServer','HomeServer connection and updates','home',links.home.state],
   ['Cpu','Hardware','Hardware connections and updates','hardware',links.hardware.state],
+  ['Bell','Notifications','Notification history, diagnostics and settings','notifications',window.VP3MainPushDiagnosticsV1?.().label||'Unavailable'],
   [frame.incidentCount?'TriangleAlert':'CircleCheck',frame.incidentCount?
     frame.incidentCount+' to review':'Recovery', 'View failures, server checks and verified recoveries']
 ];
@@ -773,7 +774,7 @@ function showProfile(root, frame, cid, links) {
   metrics.toggleAttribute('data-worker-warning',!!frame.worker);
   metrics.toggleAttribute('data-issues',!!frame.incidentCount);
   metricData(frame,links).forEach(([symbol,title,tooltip,connection,state],index)=>{
-    const key=connection||(index===0?'worker':index===7?'recovery':'');
+    const key=connection||(index===0?'worker':index===8?'recovery':'');
     const label=metrics.children[index]||el(key?'button':'span','');
     if (key) {
       label.type='button';label.dataset.do=key;label.setAttribute('aria-haspopup','dialog');
@@ -788,7 +789,7 @@ function showProfile(root, frame, cid, links) {
       if(connection)label.append(el('small','',state));
     }
     if(connection){
-      label.dataset.connected=String(connection==='home'?links.home.connected===true:parseInt(state,10)>0&&state.includes('/'));
+      label.dataset.connected=String(connection==='notifications'?state==='On':connection==='home'?links.home.connected===true:parseInt(state,10)>0&&state.includes('/'));
       const status=label.lastElementChild;
       if(status.textContent!==state)status.textContent=state;
     }
@@ -1166,7 +1167,110 @@ export function mount(panel,options) {
     if (btn?.dataset.specialist) diagnostics(btn.dataset.specialist);
     if (btn?.dataset.event) inspect(logItems.find(v=>v.key===btn.dataset.event));
   });
-  on(detail,'close',()=>{logItems=[];connectionPanel='';});
+  let notificationPanel=null;
+  function closeNotifications(){
+    notificationPanel?.dispose();
+    notificationPanel=null;
+    detail.classList.remove('ddd-notifications');
+  }
+  function openNotifications(){
+    detail.classList.add('ddd-notifications');
+    detail.querySelector('h3').textContent='Notifications';
+    const inside=detail.querySelector('.ddd-inside');
+    const nav=el('div','ddd-notification-nav'),warning=el('p','ddd-notification-warning');
+    const tabs=['History','Diagnostics','Settings'];
+    const sections=tabs.map(()=>el('section','ddd-notification-section'));
+    const [history,diagnostics,settings]=sections;
+    const controls=el('div','ddd-notification-controls');
+    const filter=el('select',''),list=el('div','ddd-notification-items');
+    filter.setAttribute('aria-label','Show notification history');
+    for(const label of ['All activity','Tests','Awaiting confirmation','Problems','Owner phones','Browsers','Connected Inbox']){
+      filter.append(el('option','',label));
+    }
+    const count=el('span','');
+    controls.append(filter,count);
+    history.append(controls,list);
+    const summary=el('div',''),routes=el('div',''),requests=el('div','');
+    for(const [title,node] of [['Worker and queues',summary],['Destinations',routes],['Requests on this page',requests]]){
+      diagnostics.append(el('h4','',title),node);
+    }
+    const choices=tabs.map((name,index)=>{
+      const button=el('button','',name);
+      button.type='button';
+      button.onclick=()=>select(index);
+      nav.append(button);
+      sections[index].setAttribute('aria-label',name);
+      return button;
+    });
+    function select(index){
+      choices.forEach((button,i)=>{
+        button.setAttribute('aria-pressed',String(i===index));
+        sections[i].hidden=i!==index;
+      });
+      detail.scrollTop=0;
+    }
+    const refresh=el('button','ddd-link-refresh','Refresh');
+    refresh.type='button';
+    refresh.onclick=()=>notificationPanel?.refresh();
+    nav.append(refresh);
+    warning.setAttribute('role','status');
+    const updated=el('p','ddd-notification-time');
+    inside.replaceChildren(nav,updated,warning,...sections);
+    let snapshot;
+    function renderHistory(){
+      if(!snapshot)return;
+      const rows=snapshot.entries.filter(e=>[
+        true,e.title==='Test'||e.title.startsWith('Test #'),
+        ['queued','claimed','sending','accepted','retry','uncertain','unconfirmed'].includes(e.stage),
+        ['failed','expired','not_displayed','cancelled','skipped','retry','uncertain'].includes(e.stage),
+        e.label.startsWith('Owner phone'),/browser/i.test(e.label),/Inbox/.test(e.label)
+      ][filter.selectedIndex]);
+      count.textContent=rows.length+' '+(rows.length===1?'event':'events');
+      list.replaceChildren();
+      if(!rows.length)list.append(el('p','ddd-caption',filter.selectedIndex?'No matching notifications.':
+        snapshot.busy?'Checking recent notifications…':'No history returned for these destinations. Check Diagnostics for routing and queue status.'));
+      for(const row of rows){
+        const item=el('article',''),head=el('div',''),status=el('span','',row.state);
+        head.append(el('strong','',row.title),el('span','',row.label));
+        status.dataset.tone=['opened','shown'].includes(row.stage)?'good':
+          ['failed','expired','not_displayed','cancelled','skipped','uncertain'].includes(row.stage)?'bad':'pending';
+        item.append(head,status);
+        const times=el('dl','ddd-notification-steps');
+        for(const {name,at,elapsed} of row.steps){
+          const date=new Date(at*1000);
+          const day=date.toLocaleDateString(undefined,{month:'short',day:'numeric'});
+          times.append(el('dt','',name),el('dd','',day+' · '+date.toLocaleTimeString()),el('dd','',elapsed));
+        }
+        if(times.childElementCount)item.append(times);
+        if(row.note)item.append(el('p','',row.note));
+        list.append(item);
+      }
+    }
+    filter.onchange=renderHistory;
+    function renderNotifications(){
+      if(!options.live()||!detail.open)return;
+      snapshot=window.VP3MainPushDiagnosticsV1?.();
+      if(!snapshot){
+        warning.textContent='Notification controls are unavailable for this session. Open Chat as the signed-in owner.';
+        refresh.disabled=true;
+        return;
+      }
+      refresh.disabled=snapshot.busy;
+      updated.textContent=snapshot.busy?'Checking notifications…':snapshot.at?'Checked '+new Date(snapshot.at*1000).toLocaleString()+' · Latest events':'Waiting for a full status check';
+      warning.hidden=!snapshot.warning;
+      warning.textContent=snapshot.warning;
+      renderHistory();
+      for(const [node,rows] of [[summary,snapshot.summary],[routes,snapshot.routes],[requests,snapshot.requests]]){
+        node.replaceChildren(...(rows.length?rows:['No reading yet.']).map(line=>el('p','',line)));
+      }
+      if(!snapshot.busy)options.connectionChanged?.();
+    }
+    select(0);
+    detail.showModal();
+    notificationPanel=window.VP3MainPushMountV1?.(settings,renderNotifications);
+    renderNotifications();
+  }
+  on(detail,'close',()=>{closeNotifications();logItems=[];connectionPanel='';});
   on(detail,'keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
   on($('.ddd-filter select'),'change',e=>{filter=e.target.value;displayList();});
   on($('input'),'input',e=>choose(frames.findLast(f=>f.now<=Number(e.target.value)) || frames[0]));
@@ -1183,6 +1287,7 @@ export function mount(panel,options) {
     switch (btn.dataset.do) {
       case 'recovery': recoveryList();break;
       case 'worker': inspect(current.workerInfo);break;
+      case 'notifications': openNotifications();break;
       case 'home': case 'hardware': openConnection(btn.dataset.do);break;
       case 'assessment': {
         const info=current.assessmentInfo;
@@ -1335,6 +1440,7 @@ export function mount(panel,options) {
     clearInterval(linkTimer);linkRequest?.abort();
     clearInterval(clockTimer);scope.abort();observer.disconnect();cancelAnimationFrame(raf);
     if (detail.open) detail.close();
+    closeNotifications();
     detail.remove(); root.remove();back.remove();tag.remove();mark.remove();badge.remove();
     iconsAdded.forEach(node=>node.remove());
     old.hidden=false; panel.classList.remove('ddd','ddd-details');

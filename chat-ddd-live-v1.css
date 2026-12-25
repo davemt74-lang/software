@@ -238,7 +238,7 @@
 .ddd .ddd-ticks i {position:absolute;top:-8px;height:16px;width:4px;transform:translateX(-50%);background:currentColor;box-shadow:0 0 0 1px white;border-radius:8px}
 .ddd .ddd-ticks i:nth-child(3n+2) {top:-5px;height:10px;width:10px}
 .ddd .ddd-times {display:flex;justify-content:space-between;font-size:var(--sub)}
-.ddd .ddd-metrics {display:grid;grid-template-columns:1fr 1fr 1.3fr .9fr 1fr 1fr 1fr 1fr;gap:0;font-size:var(--sub);font-weight:580}
+.ddd .ddd-metrics {display:grid;grid-template-columns:1fr 1fr 1.25fr .85fr .95fr 1fr .91fr 1.18fr .96fr;gap:0;font-size:var(--sub);font-weight:580}
 .ddd .ddd-metrics > :is(span,button) {display:flex;align-items:center;justify-content:center;gap:.62em;letter-spacing:-.02em;white-space:nowrap;min-width:0}
 .ddd .ddd-metrics > * + * {border-left:1px solid var(--line)}
 .ddd .ddd-metrics[data-worker-warning] button:first-child,.ddd .ddd-metrics[data-issues] button:last-child {color:#a92a25;font-weight:700}
@@ -321,7 +321,7 @@
   .ddd .ddd-stage {order:1;height:min(74vw,605px);margin:0 var(--pad)}
   .ddd .ddd-person {height:min(100%,90cqw)}
   .ddd .ddd-replay {order:2;min-height:68px}
-  .ddd .ddd-metrics {order:3;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--line);min-height:76px}
+  .ddd .ddd-metrics {order:3;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--line);min-height:76px}
   .ddd .ddd-info,.ddd .ddd-events {order:4;padding:20px var(--pad)}
   .ddd .ddd-events {order:5}
   .ddd .ddd-avatar {width:72px}
@@ -555,4 +555,52 @@
   .ddd .ddd-metrics {font-size:clamp(11px,3vw,12px);padding:6px 0;row-gap:6px}
   .ddd .ddd-metrics > :is(span,button),.ddd .ddd-metrics button[data-connected] {display:flex;flex-direction:column;text-align:center;gap:2px}
   .ddd .ddd-metrics button[data-connected] small {font-size:10px}
+}
+
+/* The same owner controls move between Activity Center and this dialog.
+   The dialog is the only scrolling surface, including on small phones. */
+.ddd .ddd-inspect.ddd-notifications {width:min(640px,96vw);max-height:88dvh;font-size:14px;line-height:1.45;letter-spacing:normal;scroll-padding-top:70px}
+.ddd .ddd-notifications h3 {font-size:20px}
+.ddd .ddd-notification-nav,.ddd .ddd-notification-controls,.ddd .ddd-notification-items article > div {
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap
+}
+.ddd .ddd-notification-nav {border-bottom:1px solid #ccdced;padding:4px 0 10px;gap:4px}
+.ddd .ddd-notification-nav button,.ddd .ddd-notifications .main-push-panel button {
+  font:650 13px/1.32 Inter,"Segoe UI",sans-serif;background:#e3efff;color:#114f9b;padding:9px 11px;min-height:38px;border-radius:8px
+}
+.ddd .ddd-notification-nav button[aria-pressed=true],.ddd .ddd-notifications .main-push-panel button:not(:disabled):hover {
+  background:#125cbb;color:white
+}
+.ddd .ddd-notification-nav button.ddd-link-refresh {margin-left:auto}
+.ddd .ddd-notification-time,.ddd .ddd-notification-controls span {font-size:12px;color:#4d6280;margin:10px 0}
+.ddd .ddd-notification-warning {margin:10px 0;padding:11px 13px;color:#77420a;background:#fff4da;border:1px solid #f6db99;border-radius:9px}
+.ddd .ddd-notification-controls {justify-content:space-between;margin-bottom:10px}
+.ddd .ddd-notification-controls select {font-size:14px;padding:7px 9px;min-height:38px;max-width:100%;border:1px solid #bfd0e4;background:white;border-radius:8px;color:#173759}
+.ddd .ddd-notification-items article,.ddd .ddd-notifications .main-push-panel,.ddd .ddd-notification-section[aria-label=Diagnostics] > div {
+  padding:13px 15px;border:1px solid #d1e0ef;border-radius:12px;background:white;margin-bottom:10px
+}
+.ddd .ddd-notification-items article > div {justify-content:space-between;color:#445d7a;font-size:12px}
+.ddd .ddd-notification-items article strong {font-size:15px;color:#172d4d}
+.ddd .ddd-notification-items [data-tone] {display:inline-block;margin:6px 0;padding:3px 7px;border-radius:6px;font-size:12px;font-weight:650;background:#fff1db;color:#78400d}
+.ddd .ddd-notification-items [data-tone=good] {color:#086547;background:#e0f5eb}
+.ddd .ddd-notification-items [data-tone=bad] {color:#a62233;background:#ffebed}
+.ddd .ddd-notification-steps {display:grid;grid-template-columns:auto 1fr auto;gap:3px 10px;margin:5px 0;color:#425a78;font-size:12px;font-variant-numeric:tabular-nums}
+.ddd .ddd-notification-steps :is(dt,dd) {margin:0;font-weight:500}
+.ddd .ddd-notification-steps dd:nth-child(3n) {text-align:right;color:#175598}
+.ddd .ddd-notification-section h4 {margin:18px 0 6px;font-size:15px}
+.ddd .ddd-notification-section p {margin:0;color:#455d7b;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums}
+.ddd .ddd-notification-section p+p {margin-top:6px}
+.ddd .ddd-notifications .main-push-panel {margin-top:8px}
+.ddd .ddd-notifications .main-push-panel strong {font-size:15px}
+.ddd .ddd-notifications .main-push-panel button {border:1px solid #cadcf1}
+.ddd .ddd-notifications .main-push-panel label {display:flex;align-items:center;gap:8px;margin-top:12px;font-size:14px}
+.ddd .ddd-notifications .main-push-panel input[type=checkbox] {margin:0;flex:none;width:18px;height:18px}
+.ddd .ddd-notifications .main-push-phones section {padding:12px 0}
+@media(max-width:520px){
+  .ddd .ddd-inspect.ddd-notifications {padding:12px}
+  .ddd .ddd-inspect.ddd-notifications > .ddd-row {top:-12px}
+  .ddd .ddd-notification-nav button {padding:9px 7px;font-size:12px}
+  .ddd .ddd-notification-nav button.ddd-link-refresh {font-size:12px}
+  .ddd .ddd-notifications .main-push-panel {padding:10px}
+  .ddd .ddd-notification-controls select {font-size:16px}
 }

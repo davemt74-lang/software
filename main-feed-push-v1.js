@@ -17,7 +17,7 @@
     off:'Background delivery is off in Admin → Phone.',
     enrollment_off:'Enable notification enrollment in Admin → Phone.',
     credential_unavailable:'Check notification credentials in Admin → Phone.',
-    worker_unavailable:'No recent notification worker run. Check the cron command in Admin → Phone.',
+    worker_unavailable:'No recent notification worker check-in. Delivery is unconfirmed.',
     transport_unavailable:'The server cannot send alerts. Check its PHP runtime in Admin → Phone.'
   };
   const outcomes={not_displayed:'The device could not display the last alert. Check notification settings.',queued:'Test queued. Waiting for the worker.',accepted:'Push service accepted the alert. Display unconfirmed.',
@@ -26,11 +26,13 @@
     unavailable:'The last delivery check failed. The worker will check again.'};
   let testUntil=0,reg,sub,data,endpointHash='',busy=false,host,timer,report,button,test,preview;
   let routes,ownerPanel,problem='',limitation='',pendingTest=null,pendingPhone=null,phoneError='';
+  let panelHome=null,diagnosticUpdate=null,refreshAfterWrite=false;
   const permitted=()=>window.Notification?.permission==='granted';
   const eventKinds={chat:'Chat',gmail:'Gmail',image_ready:'Image Generator',phone_stream:'Live stream',
     phone_location:'Location sharing',youtube:'YouTube',music:'Music',youtube_play:'YouTube playback',
     playlist_play:'Playlist',listening:'Listening',agent_post:'Agent post',reminder:'Reminder',gmail_arrival:'Gmail',image:'Image Generator',agent_result:'Agent activity',
-    stream:'Live stream',location:'Location sharing',test:'Test',opportunity:'Opportunity'};
+    eyes_report:'Agent Eyes',image_concept:'Image concept',check_in:'Agent check-in',initiative:'Proactive update',
+    private_chat:'Phone chat',playlist:'Playlist',stream:'Live stream',location:'Location sharing',test:'Test',opportunity:'Opportunity'};
   const routingReasons={
     ready:'Set up for immediate alerts',chat_only:'Chat only. Approve Inbox access for private agent alerts.',
     wrong_agent:'This phone’s Inbox does not include Main Feed.',renew_approval:'Renew approval after the account change.',
@@ -49,7 +51,7 @@
     source_unavailable:'The source is unavailable or has been withdrawn.',not_eligible:'No current alert for this item.',
     outside_scope:'Outside this agent’s private Chat or no longer available.',before_consent:'Predates approval.',
     grant_changed:'Inbox approval changed.',route_or_read:'Check read status and routing.',storage_retry:'Storage unavailable. Will retry.',
-    worker_retry:'Worker interrupted. Will retry.',expired:'The alert window expired.'};
+    owner_off:'Owner alerts were off for this phone.',worker_retry:'Worker interrupted. Will retry.',expired:'The alert window expired.'};
   const routeLabels={now:'immediate',brief:'briefing',chat:'Chat'};
   const cleanCode=value=>typeof value==='string'&&/^[a-z][a-z0-9_]{0,63}$/.test(value)?value:'';
   function eventLine(e){
@@ -147,7 +149,7 @@
   function latestTest(){
     if(pendingTest)return null;
     const t=data?.last_test;
-    return data?.subscribed&&Notification.permission==='granted'&&Number.isSafeInteger(t?.age)&&t.age>=0
+    return data?.subscribed&&permitted()&&Number.isSafeInteger(t?.age)&&t.age>=0
       &&t.age<=86400&&Object.hasOwn(testStages,t.stage)?t:null;
   }
   // No installation identifier, endpoint, message or proof enters DDD.
@@ -158,6 +160,133 @@
     checked:!!data,...(routeInfo()?{routes:routeInfo()}:{}),...(problem?{problem}:{}),stage:latestTest()?.stage||'',seconds:latestTest()?.age??null,
     ...(data&&(!data.subscribed||!permitted())?{reason:window.Notification?.permission==='denied'?'blocked':
       !permitted()?'permission':data?.result==='expired'||sub?'reconnect':'off'}:{})});
+  // Compose the modal and copied report from the same redacted snapshot.
+  // Keep phone names on the signed-in settings panel only.
+  const integer=n=>Number.isSafeInteger(n)&&n>=0?n:0;
+  const when=n=>integer(n)&&n<1e11?new Date(n*1000).toLocaleString(undefined,{dateStyle:'short',timeStyle:'medium'}):'No timestamp';
+  const readable=code=>cleanCode(code).replaceAll('_',' ');
+  const ownerReasons={ready:'On',off:'Off',renew:'Confirm this phone again',phone_off:'Phone notifications off',
+    no_subscription:'Missing phone subscription',expired:'Expired subscription',key_changed:'Subscription key changed'};
+  const wakeLabels={available:'Available',response_release_unavailable:'Unavailable. The web server cannot release the response before launch.',
+    process_launch_disabled:'Unavailable. PHP process launch is disabled.',cli_unavailable:'Unavailable. No runnable CLI worker was found.'};
+  function workerSummary(){
+    const w=data?.push_debug,q=data?.queue,lines=[];
+    if(w){
+      const last=integer(w.worker_at),time=integer(w.at);
+      lines.push('Snapshot · '+when(time)+' · Delivery '+readable(data.phone_delivery_state||data.state));
+      lines.push(['Scheduled push check',readable(w.heartbeat),last?when(last):'No check-in recorded',
+        last>time+5?'Server clock ahead':last?Math.max(0,time-last)+'s ago':'',
+        w.interval?'Cloud interval '+integer(w.interval)+'s':'', 'Freshness limit '+integer(w.fresh_for)+'s'].filter(Boolean).join(' · '));
+      lines.push(['Transport',last?(w.transport?'Ready at last check':'Unavailable at last check'):'Not checked',
+        /^[0-9]+\.[0-9]+(?:\.[0-9]+)?$/.test(w.runtime)?'PHP '+w.runtime:'',readable(w.code)].filter(Boolean).join(' · '));
+      lines.push('On-demand launch · '+(wakeLabels[cleanCode(w.wake)]||'Unknown'));
+      for(const r of (w.checkpoints||[]).slice(0,7)){
+        const duration=Math.max(0,integer(r.at)-integer(r.started));
+        lines.push(['Worker',readable(r.mode),readable(r.stage),readable(r.issue),when(r.at),
+          duration+'s from start',Math.max(0,time-integer(r.at))+'s ago'].filter(Boolean).join(' · '));
+      }
+      if(!w.checkpoints?.length)lines.push('No worker checkpoints recorded on this server yet.');
+    }else lines.push(data?.push_debug_error?'Worker status read failed.':'Waiting for a full notification status check.');
+    if(q){
+      lines.push('Browser queue · '+integer(q.browser_tests)+' tests · '+(q.browser_items==null?'activity count unavailable':integer(q.browser_items)+' activity items'));
+      if(q.routing!=null)lines.push('Awaiting routing · '+integer(q.routing)+' items · '+integer(q.due)+' due now');
+      const pending=['queued','retry','claimed','sending'].filter(k=>integer(q[k]?.count));
+      if(!pending.length)lines.push('Phone queue · No pending items');
+      for(const k of pending)lines.push('Phone queue · '+integer(q[k].count)+' '+k+' · oldest '+when(q[k].oldest)+
+        (k==='retry'?' · next retry '+when(q[k].due):''));
+    }else if(data?.queue_error)lines.push('Could not read the owner’s pending queues.');
+    return lines;
+  }
+  function pushSnapshot(){
+    const entries=[],routes=[],summary=workerSummary(),w=data?.push_debug;
+    const add=(label,e)=>{
+      if(!e)return;
+      const kind=cleanCode(e.kind),stage=cleanCode(e.stage),issue=cleanCode(e.reason||e.code);
+      const created=integer(e.created)||(integer(w?.at)&&Number.isSafeInteger(e.age)?w.at-e.age:0);
+      const latest=Math.max(created,...['attempt','accepted','shown','failed','opened'].map(k=>integer(e[k])));
+      const title=(eventKinds[kind]||readable(kind)||'Activity')+(/^[a-f0-9]{10}$/.test(e.trace)?' #'+e.trace:'');
+      const state=stage==='shown'&&!/browser/i.test(label)?'Phone accepted for display':stages[stage]||readable(stage)||'No result';
+      const steps=[],parts=[];
+      const times={created,queued:e.queued,attempt:e.attempt,accepted:e.accepted,shown:e.shown,failed:e.failed,opened:e.opened,retry:e.retry};
+      for(const [key,time] of Object.entries(times)){
+        const at=integer(time);
+        if(!at)continue;
+        const name=key==='attempt'&&['skipped','queued'].includes(stage)?'Route check':key[0].toUpperCase()+key.slice(1);
+        const elapsed=created&&at>=created&&key!=='created'?'+'+(at-created)+'s':'';
+        steps.push({name,at,elapsed});
+      }
+      if(e.attempts!=null)parts.push(integer(e.attempts)+(e.attempts===1?' attempt':' attempts'));
+      if(integer(e.http))parts.push('Provider HTTP '+e.http);
+      if(issue&&!['provider_accepted','waiting'].includes(issue))parts.push(reasons[issue]||readable(issue));
+      if(integer(e.expires)&&['queued','retry','claimed','sending','expired'].includes(stage))parts.push('Expiry '+when(e.expires));
+      const timeline=steps.map(s=>s.name+' '+when(s.at)+(s.elapsed?' ('+s.elapsed+')':''));
+      entries.push({label,title,stage,state,latest,steps,note:parts.join(' · '),detail:[...timeline,...parts].join(' · ')});
+    };
+    const history=(label,h,fallback)=>{
+      for(const e of h?.activity?.length?h.activity:[fallback?.activity])add(label,e);
+      for(const e of h?.tests?.length?h.tests:[h?.test||fallback?.test])add(label,e);
+    };
+    const phones=ownerPhones();
+    if(data?.owner_phones_error)routes.push('Owner phones · Status read failed');
+    else if(data?.owner_phones)routes.push('Owner phones · '+phones.filter(p=>p.enabled).length+' of '+phones.length+' enabled for Main Feed');
+    phones.forEach((p,i)=>{
+      const label='Owner phone '+(i+1);
+      routes.push(label+' · '+(ownerReasons[cleanCode(p.reason)]||'Unavailable')+(p.history_error?' · History read failed':''));
+      history(label,p.history,p);
+      if(p.phone_history_error)routes.push(label+' · Phone app history read failed');
+      history(label+' · Phone app',p.phone_history);
+    });
+    const r=data?.routes;
+    if(r?.available){
+      let browser=0,phone=0;
+      for(const d of r.devices||[]){
+        const label=d.channel==='phone'?'Connected Inbox '+(++phone):d.here?'This browser':'Other browser '+(++browser);
+        routes.push(label+' · '+deviceLines(d)[0]);
+        history(label,d);
+      }
+      for(const channel of ['main','phone'])for(const e of r.unrouted?.[channel]||[])add(channel==='main'?'Browser routing':'Inbox routing',e);
+    }else if(data)routes.push(r?.available===false?'Browser and Inbox history read failed.':'Detailed history awaiting refresh.');
+    const permission=window.Notification?.permission;
+    routes.push(['This browser',installed()?'Installed app':'Browser tab',
+      'Permission '+(['default','denied','granted'].includes(permission)?permission:'unavailable'),
+      reg?.active?'Service worker active':'Service worker unconfirmed',
+      sub?'Local subscription found':'No verified local subscription',data?.subscribed?'Server subscription saved':'No verified server subscription',
+      data?.preview?'Previews on':'Previews off'].join(' · '));
+    entries.sort((a,b)=>b.latest-a.latest);
+    const state=data?.phone_delivery_state||data?.state;
+    const enabled=phones.some(p=>p.enabled)||(data?.subscribed&&permitted())||routeInfo()?.authorized>0;
+    const label=problem?'Check failed':!data?'Check status':state==='worker_unavailable'?'Check late':
+      state==='off'?'Off':state!=='ready'?'Check setup':enabled?'On':'Set up';
+    const warning=problem?'Last request failed · '+readable(problem):
+      !data?'Checking notification status…':state==='worker_unavailable'?
+      'No recent notification worker check-in. '+(data.test_available?'Tests can queue while waiting for pickup.':'Delivery is unconfirmed.'):
+      stateLabels[state]||'';
+    const requests=trail.slice().reverse().map(r=>[
+      new Date(r.at).toLocaleTimeString(),readable(r.action),readable(r.state),readable(r.reason),
+      r.status?'HTTP '+r.status:'No HTTP response',r.ms+' ms'
+    ].filter(Boolean).join(' · '));
+    return {label,warning,summary,routes,entries,requests,at:integer(w?.at),busy};
+  }
+  // A DDD repaint reads the same snapshot for the footer, modal and export.
+  // Reformat timelines only when a new reading or request actually arrives.
+  let lastSnapshot;
+  window.VP3MainPushDiagnosticsV1=()=>{
+    const last=trail.at(-1);
+    if(lastSnapshot?.data!==data||!lastSnapshot||lastSnapshot.last!==last||lastSnapshot.problem!==problem
+      ||lastSnapshot.busy!==busy||lastSnapshot.permission!==window.Notification?.permission){
+      lastSnapshot={data,last,problem,busy,permission:window.Notification?.permission,view:pushSnapshot()};
+    }
+    return lastSnapshot.view;
+  };
+  window.VP3MainPushWorkerV1=()=>{
+    const w=data?.push_debug;
+    if(!w)return null;
+    const latest=ownerPhones().map(p=>p.test).filter(Boolean).sort((a,b)=>a.age-b.age)[0];
+    return {at:integer(w.at),worker:{state:cleanCode(w.heartbeat),last_observed_epoch:integer(w.worker_at),
+      ...(w.worker_at?{transport_ready:w.transport===true}:{})},
+      latest_test:latest&&integer(w.at)>0&&w.at<1e11?{state:cleanCode(latest.stage),
+        created_at:new Date((w.at-integer(latest.age))*1000).toISOString()}:null};
+  };
   function hint(message){
     const bell=document.getElementById?.('chatNotificationButton');
     if(!bell)return;
@@ -180,7 +309,7 @@
   const trail=[];
   window.VP3MainPushTransportV1=()=>trail.map(row=>({...row}));
   let passiveStatus=null;
-  const foreground=()=>!!host&&!host.closest('[hidden]');
+  const foreground=()=>!!diagnosticUpdate||!!host?.isConnected&&!host.closest('[hidden]');
   function reconcileTest(saved){
     if(!pendingTest)return;
     const {installation,hash,prior,verified}=pendingTest;
@@ -211,8 +340,17 @@
     if(action==='test')body.request_id=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
     phoneError='';
     try{
-      const saved=await send('phone_'+action,body);
+      let saved;
+      try{saved=await send('phone_'+action,body);}
+      catch(error){
+        // A typed DB rollback is the only retryable write. Reuse the same
+        // request id. A missing HTTP reply must only trigger reconciliation.
+        if(action!=='test'||!error.rolledBack)throw error;
+        await new Promise(resolve=>setTimeout(resolve,200+Math.random()*200));
+        saved=await send('phone_test',body);
+      }
       data={...data,owner_phones:saved.owner_phones};
+      refreshAfterWrite=true;
     }catch(error){
       if(problem==='session'||problem==='redirect')throw error;
       if(problem==='response')phoneError=explain(error);
@@ -252,12 +390,12 @@
       const delivery=data.phone_delivery_state||data.state;
       if(p.enabled){
         action('Turn off','disable');
-        action('Send test','test',delivery!=='ready'||p.test?.stage==='queued'||p.test?.age<30);
+        action('Send test','test',(delivery!=='ready'&&data.test_available!==true)||p.test?.stage==='queued'||p.test?.age<30);
       }else if(['off','renew'].includes(p.reason))action('Turn on','enable');
       const message=line(section,p.agent+' · '+status);
       message.setAttribute('role','status');
       if(pendingPhone?.ref===p.ref)message.textContent+=' · Checking the phone update…';
-      else if(p.enabled&&delivery!=='ready')line(section,stateLabels[delivery]||'Check the notification worker.');
+      else if(p.enabled&&delivery!=='ready')line(section,data.test_available?'Last scheduled check-in is late. A test can queue for the next available worker.':stateLabels[delivery]||'Check the notification worker.');
       else if(!p.enabled&&['off','renew'].includes(p.reason))line(section,'Send agent activity to this phone using its lock screen settings.');
       for(const e of [p.test,p.activity]){
         if(!e)continue;
@@ -277,9 +415,12 @@
     if(!urgent)passiveStatus=controller;
     const at=performance.now();
     let status=0;
-    const record=state=>{
-      trail.push({action,state,status,ms:Math.round(performance.now()-at),at:new Date().toISOString()});
-      if(trail.length>8)trail.shift();
+    const record=(state,reason='')=>{
+      trail.push({action,state,status,...(reason?{reason}:{}),ms:Math.round(performance.now()-at),at:new Date().toISOString()});
+      if(trail.length>24){
+        const first=trail.findIndex(r=>r.action==='status'&&r.state==='confirmed');
+        trail.splice(Math.max(0,first),1);
+      }
     };
     const headers={'Content-Type':'application/json','X-VP3-Main':'1'};
     // The optional, multi-device audit must not hold up a write acknowledgement
@@ -300,14 +441,19 @@
       if(status>=500)throw new TypeError('service');
       value=await response.json();
       if(!response.ok||!value?.ok){
-        problem='response';record(problem);
+        problem='response';
+        const lock=status===409&&value?.code==='alert_busy';
+        const reason=lock?(['lock_timeout','deadlock','row_busy'].includes(value.reason)?value.reason:'busy'):
+          value?.code==='main_feed_required'?'main_feed_required':status===429?'rate_limited':status===409?'version_changed':'';
+        record(problem,reason);
+        if(lock)throw Object.assign(Error('The database was busy ('+readable(reason)+'). This update was not saved. Try again.'),{rolledBack:true});
         throw Error(value?.code==='main_feed_required'?'Create your first private Chat with + to activate Main Feed.'
-          :value?.code==='alert_busy'?'Another notification update is in progress. Check again in a moment.'
           :status===429?'Wait one minute before sending another test.':status===409?'Subscription changed. Reopen Activity Center.'
           :'Alert service returned HTTP '+status+'. Check your sign-in.');
       }
       problem='';record('confirmed');
-      if(read)reconcileTest(value);
+      if(read){reconcileTest(value);if(retry)refreshAfterWrite=false;}
+      else refreshAfterWrite=true;
       if(!read&&!action.startsWith('phone_')&&data?.owner_phones)value.owner_phones=data.owner_phones;
       return value;
     }catch(error){
@@ -332,7 +478,7 @@
         }
       }
       problem=issue;
-      const name={status:'Status check',enable:'Turn on',restore:'Reconnect',test:'Send test',disable:'Turn off',preview:'Preview setting'}[action];
+      const name={phone_enable:'Turn on phone',phone_disable:'Turn off phone',phone_test:'Phone test',status:'Status check',enable:'Turn on',restore:'Reconnect',test:'Send test',disable:'Turn off',preview:'Preview setting'}[action];
       const reason={offline:'This device is offline.',timeout:'The alert service timed out.',
         queue:'Chat postponed the request before it reached the server.',cancelled:'The request was cancelled.',
         server:'Alert service returned HTTP '+status+'.',response:'The alert service returned an incomplete response.',
@@ -369,7 +515,7 @@
     test.title='Send a test to this browser only';
     test.textContent=ownerPhones().length?'Test browser':'Send test';
     test.hidden=!on;
-    test.disabled=busy||data.state!=='ready'||data.result==='queued';
+    test.disabled=busy||(data.state!=='ready'&&data.test_available!==true)||data.result==='queued';
     if(on&&pendingTest){
       test.disabled=busy||Date.now()<pendingTest.until;
       say(test.disabled?'Checking whether the test was saved. Check the last test before sending again.':
@@ -432,7 +578,7 @@
         'Push is unavailable in this browser. Open the installed app over HTTPS.':'';
     if(limitation){
       // The owner can still inspect the other devices from a browser without Push.
-      if(host&&window.isSecureContext)data=await send('status');
+      if(window.isSecureContext)data=await send('status');
       say(limitation);return;
     }
     // Status checks must never install a worker while Chat is starting.
@@ -476,7 +622,10 @@
   }
   async function run(fn){
     if(busy)return;
-    busy=true;clearTimeout(timer);button.disabled=test.disabled=true;
+    if(fn===check&&!pendingPhone)phoneError='';
+    busy=true;clearTimeout(timer);
+    diagnosticUpdate?.();
+    button.disabled=test.disabled=true;
     ownerPanel?.querySelectorAll('button').forEach(b=>b.disabled=true);
     preview.disabled=true;
     let ok=false;
@@ -490,18 +639,19 @@
         button.hidden=false;button.textContent='Check again';button.disabled=false;
         preview.parentElement.hidden=routes.hidden=test.hidden=true;data=null;problem||='browser';
       }
-      if(pendingTest&&Date.now()<pendingTest.until&&!host.closest('[hidden]')){
+      if(pendingTest&&Date.now()<pendingTest.until&&foreground()){
         // The first status read may have raced the write. Poll only the same
         // subscription. Never send another test, restore or approval here.
-        timer=setTimeout(()=>{if(!document.hidden&&!host.closest('[hidden]'))void run(async()=>{
+        timer=setTimeout(()=>{if(!document.hidden&&foreground())void run(async()=>{
           data=await send('status',{},false);
         });},3000);
-      }else if(ok&&data&&!host.closest('[hidden]')){
+      }else if(ok&&data&&foreground()){
         const latest=latestTest();
         const watching=latest?latest.age<90&&['queued','accepted','shown','retry','unconfirmed'].includes(latest.stage):
           Date.now()<testUntil&&['queued','accepted','uncertain','retry','shown'].includes(data.result);
-        timer=setTimeout(()=>{if(!document.hidden&&!host.closest('[hidden]'))void run(check);},watching||phoneWatching()?3000:60000);
+        timer=setTimeout(()=>{if(!document.hidden&&foreground())void run(check);},refreshAfterWrite&&diagnosticUpdate?600:watching||phoneWatching()?3000:diagnosticUpdate?15000:60000);
       }
+      diagnosticUpdate?.();
     }
   }
   async function toggle(){
@@ -540,7 +690,7 @@
     await caches.delete(off(data.installation));
     await remember(data.installation);
   }
-  window.VP3MainPushOpenV1=drawer=>{
+  function ensurePanel(){
     if(!host){
       host=document.createElement('section');host.className='main-push-panel';
       host.innerHTML='<div><strong>Main Feed notifications</strong><button type="button" hidden></button><button type="button" hidden>Send test</button></div><p role="status">Checking this installation…</p>';
@@ -557,30 +707,51 @@
         const value=preview.checked;
         void run(async()=>{data=await send('preview',{installation:data.installation,preview:value});});
       });
-      const head=drawer.querySelector('.chat-notification-drawer-head');
-      // The close button stays reachable while expanded histories, tabs and
-      // the Activity Center list share a single scroll area on small screens.
-      const wrap=document.createElement('div');wrap.className='main-push-content';
-      wrap.append(host);
-      while(head.nextSibling)wrap.append(head.nextSibling);
-      drawer.classList.add('with-main-push');drawer.append(wrap);
       button.addEventListener('click',event=>{if(event.isTrusted)void run(toggle);});
       test.addEventListener('click',event=>{if(event.isTrusted&&data?.subscribed)void run(async()=>{
         pendingTest=null;
         data=await send('test',{installation:data.installation});testUntil=Date.now()+90000;
       });});
-      document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!drawer.hidden)void run(check);});
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden&&foreground())void run(check);});
     }
+  }
+  function refreshPanel(){
     // Promote an automatic status check already waiting in the background
     // queue. The original read's single retry runs at foreground priority.
     if(passiveStatus)passiveStatus.abort('panel');
     if(!busy)void run(check);
   };
+  window.VP3MainPushOpenV1=drawer=>{
+    ensurePanel();
+    if(!panelHome||!drawer.contains(panelHome)){
+      const head=drawer.querySelector('.chat-notification-drawer-head');
+      // The close button stays reachable while expanded histories, tabs and
+      // the Activity Center list share a single scroll area on small screens.
+      const wrap=document.createElement('div');wrap.className='main-push-content';
+      panelHome=wrap;
+      while(head.nextSibling)wrap.append(head.nextSibling);
+      drawer.classList.add('with-main-push');drawer.append(wrap);
+    }
+    if(!diagnosticUpdate&&host.parentNode!==panelHome)panelHome.prepend(host);
+    refreshPanel();
+  };
+  window.VP3MainPushMountV1=(target,notify)=>{
+    ensurePanel();
+    diagnosticUpdate=notify;
+    target.append(host);
+    refreshPanel();
+    return {refresh:refreshPanel,dispose(){
+      if(diagnosticUpdate!==notify)return;
+      diagnosticUpdate=null;
+      if(panelHome?.isConnected)panelHome.prepend(host);
+      else host.remove();
+    }};
+  };
   // Reconcile the local permission, service worker, endpoint and signed-in
   // account. Only renew an installation with existing owner and local approval.
   async function inspect(){
     if(busy||document.hidden)return;
-    if(host&&!host.closest('[hidden]')){void run(check);return;}
+    if(host&&foreground()){void run(check);return;}
     busy=true;
     try{await check();if(data)render();}
     catch(error){
@@ -596,10 +767,24 @@
       // A drawer opened while the automatic status read was pending must
       // have usable controls even when the read finishes in the background.
       if(host&&data)render();
+      diagnosticUpdate?.();
+      if(diagnosticUpdate&&data)timer=setTimeout(()=>{if(diagnosticUpdate)void run(check);},15000);
     }
   }
+  // Keep DDD current even when Activity Center has never been opened.
+  // The passive read is not an enrollment, a test or a worker heartbeat.
+  window.VP3MainPushRefreshV1=async()=>{
+    if(foreground()||busy||!window.isSecureContext)return;
+    busy=true;
+    try{data=await send('status');}
+    catch{data=null;problem||='response';}
+    finally{
+      busy=false;
+      if(foreground())void run(check);
+    }
+  };
   window.addEventListener('online',()=>{flush();void inspect();});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&(!host||host.closest('[hidden]')))void inspect();});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!foreground())void inspect();});
   if(document.readyState==='complete')void inspect();
   else window.addEventListener('load',()=>void inspect(),{once:true});
 })();

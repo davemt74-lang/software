@@ -59,6 +59,8 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         ppd_check($sequence===['released','launch'],'fast event handoff runs only after releasing the client');
         ppd_check(vp3_cloud_push_backup_v1($db,$now,$send)==='checked','Cloud cron covers a missing worker');
         $current=$control('status',$identity);
+        $checks=array_column($current['push_debug']['checkpoints'],null,'mode');
+        ppd_check(($checks['cloud_backup']['stage']??'')==='finished','Scheduled worker checkpoint is recorded independently of receipts.');
         ppd_check($current['result']==='accepted'&&$current['observed']===0&&count($writes)===1&&!str_contains($writes[0]['body'],'voicemail'),'one encrypted alert with no display claim');
         ppd_check(vp3_cloud_push_backup_v1($db,$now,$send)==='covered'&&vp3_cloud_push_dispatch_v1($db,$now,$send)['main_feed']==='idle'&&count($writes)===1,'a second scheduler cannot repeat the alert');
         $first=$db->query('SELECT * FROM vp3_main_receipts_v2')->fetch(PDO::FETCH_ASSOC);
@@ -293,6 +295,7 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         vp3_main_push_tick_v1($db,$now,$send);
         ppd_check(count($writes)===3&&!$db->query('SELECT COUNT(*) FROM vp3_main_push_v1')->fetchColumn(),'shared conversation cannot send owner alerts');
     }finally{
+        foreach(glob(STONEFELLOW_ROOT.'/private/phone-push-v1/checkpoint-*.json') as $checkpoint)unlink($checkpoint);
         @unlink(STONEFELLOW_ROOT.'/private/phone-push-v1/worker.lock');
         @rmdir(STONEFELLOW_ROOT.'/private/phone-push-v1');
         $GLOBALS['ppd_db']=$previous;$_SESSION=$session;

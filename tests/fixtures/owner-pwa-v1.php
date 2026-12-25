@@ -30,8 +30,34 @@ pas_reject(409,fn()=>$control('enable',$off),'Reject stale control revision.');
 pas_check($on['enabled']&&$on['agent']==='Longfellow'&&$before===vp3_phone_agent_device_owner_view_v1($pdo,$device),
     'Turn on grants only Main Feed alerts, leaving the old Inbox intact.');
 $test=['request_id'=>bin2hex(random_bytes(16))];
-$queued=$control('test',$on,$test)['owner_phones'][0];
-pas_check($queued['test']['stage']==='queued'&&$control('test',$on,$test)['owner_phones'][0]['test']===$queued['test'],
+$pdo->exec("UPDATE vp3_phone_push_delivery_config_v1 SET worker_epoch=worker_epoch-544");
+$stale=$status();
+pas_check($stale['state']==='worker_unavailable'&&$stale['test_available']&&$stale['push_debug']['heartbeat']==='stale'
+    &&$stale['push_debug']['fresh_for']===180,'Stale check-in remains visible while a signed-in owner can queue a test.');
+$other=new PDO(preg_replace('/;dbname=[^;]+/','',$dsn).';dbname='.$pdo->query('SELECT DATABASE()')->fetchColumn(),$login,$password,$options);
+$other->beginTransaction();
+try{
+    $other->query('SELECT id FROM users WHERE id=1 FOR UPDATE')->fetchColumn();
+    $other->query('SELECT id FROM vp3_phone_push_config_v1 WHERE id=1 FOR UPDATE')->fetchColumn();
+    $queued=$control('test',$on,$test)['owner_phones'][0];
+}finally{$other->rollBack();}
+$other->beginTransaction();
+try{
+    $other->query('SELECT id FROM vp3_phone_devices_v1 WHERE owner_user_id=1 FOR UPDATE')->fetchColumn();
+    try{
+        $control('test',$on,$test);
+        throw new RuntimeException('The destination lock was bypassed.');
+    }catch(PDOException $error){
+        pas_check(vp3_notification_issue_v1($error)==='lock_timeout'&&!$pdo->inTransaction(),
+            'Contention on the actual phone rolls back and reports a typed timeout.');
+    }
+}finally{$other->rollBack();}
+unset($other);
+$snapshot=$status();
+pas_check($snapshot['queue']['queued']['count']>=1&&$snapshot['owner_phones'][0]['history']['test']['stage']==='queued'
+    &&!str_contains(json_encode($snapshot['owner_phones'][0]['history']),$test['request_id']),'A pending test is visible without its request id.');
+pas_check($queued['test']['stage']==='queued'&&$control('test',$on,$test)['owner_phones'][0]['test']['trace']===$queued['test']['trace']
+    &&(int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='test' AND source_grant_id IS NOT NULL")->fetchColumn()===1,
     'A repeated test request is idempotent.');
 $mainCount=static fn()=>(int)$pdo->query("SELECT COUNT(*) FROM vp3_main_push_v1 WHERE test_pending=1")->fetchColumn();
 pas_check(!$mainCount(),'Phone Send test cannot queue a browser test.');
@@ -48,7 +74,11 @@ if($argv[1]==='owner-pwa-closed')unset($_SESSION);
 $drain();
 pas_check($sent===['phone'],'Only the selected PWA receives Send test.');
 $_SESSION=$sessionBefore;
-pas_check($status()['owner_phones'][0]['test']['stage']==='accepted','Phone test receipt is separate from the browser.');
+$observed=$status();$record=$observed['owner_phones'][0]['history']['test'];
+pas_check($observed['owner_phones'][0]['test']['stage']==='accepted'&&$record['stage']==='accepted'&&$record['http']===201
+    &&$record['attempts']===1&&$record['accepted']>0&&!isset($record['shown'],$record['opened'])
+    &&$observed['push_debug']['heartbeat']==='stale','Provider acceptance is separate from display, opening and the scheduled heartbeat.');
+vp3_phone_push_delivery_heartbeat_v1($pdo,time(),["runtime"=>PHP_VERSION,"transport_ready"=>true,"code"=>"ready"]);
 $pdo->exec('UPDATE vp3_phone_agent_enrollments_v1 SET enabled=0,notifications_enabled=0 WHERE owner_user_id=1');
 if($argv[1]==='owner-pwa-closed')unset($_SESSION);
 $sent=[];
@@ -80,6 +110,10 @@ pas_check(vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_push_activity_preview_v1
 pas_check($caption['title']==='Longfellow'&&str_contains($caption['body'],'Gmail'),'Configured name and Gmail action on the lock screen.');
 pas_check(vp3_phone_push_source_target_v1($pdo,$device,$source,time(),true)===['tab'=>'main_feed'],'Tap opens authenticated Chat without conferring an owner session.');
 $_SESSION=$sessionBefore;
+$history=$status()['owner_phones'][0]['history'];
+pas_check(in_array('gmail_arrival',array_column($history['activity'],'kind'),true)
+    &&!str_contains(json_encode($history),'inbox@example.test')&&!str_contains(json_encode($history),'Receipt confirmed'),
+    'Recent owner history recognizes an actual Gmail arrival without sender, subject or message.');
 $grant(0,$named['revision']);
 // Test actual overlap after the Inbox consent boundary, not a same-second skip.
 $since=(int)$pdo->query('SELECT notifications_since_epoch FROM vp3_phone_agent_enrollments_v1 WHERE owner_user_id=1')->fetchColumn();

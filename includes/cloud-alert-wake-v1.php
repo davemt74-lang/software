@@ -91,12 +91,16 @@ function vp3_cloud_alert_start_v1(PDO $pdo):void
 {
     require_once __DIR__.'/phone-push-cron-v1.php';
     $cron=vp3_phone_push_cron_v1();
-    if (!$cron['can_run']) return;
-    vp3_cloud_alert_gate_v1(STONEFELLOW_ROOT.'/private/phone-push-v1',time(),static function() use($cron):void {
+    require_once __DIR__.'/notification-diagnostics-v1.php';
+    $start=time();
+    if (!$cron['can_run']){vp3_notification_mark_v1('wake','cli_unavailable',$start);return;}
+    vp3_notification_mark_v1('wake','launching',$start);
+    $result=vp3_cloud_alert_gate_v1(STONEFELLOW_ROOT.'/private/phone-push-v1',time(),static function() use($cron):void {
         $handles=[['file','/dev/null','r'],['file','/dev/null','a'],['file','/dev/null','a']];
         $child=@proc_open([$cron['path'],$cron['worker'],'--events'],$handles,$pipes,STONEFELLOW_ROOT);
         if (!is_resource($child) || proc_close($child)!==0) throw new RuntimeException('Notification startup failed.');
     },static fn()=>vp3_cloud_alert_due_v1($pdo,time()));
+    vp3_notification_mark_v1('wake',$result,$start);
 }
 
 function vp3_cloud_alert_wake_v1(PDO $pdo): void
@@ -111,6 +115,8 @@ function vp3_cloud_alert_wake_v1(PDO $pdo): void
             if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
             vp3_cloud_alert_handoff_v1($pdo,$finish,static fn()=>vp3_cloud_alert_start_v1($pdo));
         } catch (Throwable $e) {
+            require_once __DIR__.'/notification-diagnostics-v1.php';
+            vp3_notification_mark_v1('wake','failed',time(),vp3_notification_issue_v1($e));
             error_log('VP3 event wake unavailable. Scheduled delivery will retry.');
         }
     });

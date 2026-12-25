@@ -33,7 +33,7 @@
   const endpoints=new Set([...(Array.isArray(cfg.processRoutes)?cfg.processRoutes:[]),'chat.php','chat-v236.php','agent-phone-shell-v1.php','agent-missions-cloud-v1.php',
     'chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php',
     'phone-workspace-v1.php','gmail-inbox-initial-v1.php','main-feed-push-v1.php',...Object.values(featureRoutes).flat()]);
-  const actions=new Set(['enable','disable','restore','test','preview','load','list','activity','messages_after','history_findings','new','send','state','history','attention','recent_history',
+  const actions=new Set(['phone_test','phone_enable','phone_disable','enable','disable','restore','test','preview','load','list','activity','messages_after','history_findings','new','send','state','history','attention','recent_history',
     'progress.feed','sidebar','acknowledge','phone_context','initiative_diagnostics','status','advance','check_overdue','analyze_recent','replacement_pending','shopping_recap_read','shopping_recap_decide','replacement_pref_read','replacement_pref_save']);
   const requests=[],assets=[];let history=null,historyRequest=null,phoneWorkspace=null,sequence=0,disposed=false,participant=0,firstChatReady=null;
   const reports=new Map(),started=new WeakMap();

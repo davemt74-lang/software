@@ -6,6 +6,7 @@ require_once __DIR__.'/phone-agent-workspace-v1.php';
 require_once __DIR__.'/phone-push-worker-v1.php';
 require_once __DIR__.'/request-performance.php';
 require_once __DIR__.'/owner-phone-alerts-v1.php';
+require_once __DIR__.'/notification-diagnostics-v1.php';
 
 function vp3_main_push_session_v1():string
 {
@@ -24,6 +25,16 @@ function vp3_main_push_feed_v1(PDO $pdo,array $user):array
     return $feed;
 }
 
+/** A delayed scheduled heartbeat need not block a test. An event wake may
+ * collect it. Never count admission as proof of a healthy worker or delivery. */
+function vp3_main_test_available_v1(array $delivery,int $now):bool
+{
+    if($delivery['ready'])return true;
+    $worker=$delivery['worker'];
+    return $delivery['state']==='worker_unavailable'&&$worker['last_observed_epoch']<=$now
+        &&($worker['transport_ready']||$worker['state']==='never_seen');
+}
+
 /** Registration belongs to the authenticated owner on this browser, never a paired holder. */
 function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,bool $includeRoutes=true):array
 {
@@ -37,8 +48,8 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
         &&is_string($hash)&&($hash===''||preg_match('/^[a-f0-9]{64}$/D',$hash))
         &&!array_diff(array_keys($input),['action','endpoint_hash','subscription','key_id','installation','preview']));
     if(!vp3_main_push_ready_v1($pdo))return ['state'=>'upgrade_required','subscribed'=>false];
-    $report=null;
-    $control=static function()use($pdo,$user,$input,$now,$hash,$action,&$report):array{
+    $report=null;$delivery=null;
+    $control=static function()use($pdo,$user,$input,$now,$hash,$action,&$report,&$delivery):array{
         // Test only queues work on an existing installation. Serialize that row,
         // without locking every alert or account task. The worker revalidates
         // the live owner, feed, installation and delivery keys before dispatch.
@@ -128,7 +139,7 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
             $row=$lookup();
         }
         if($action==='test'){
-            vp3_phone_push_need_v1($active&&$row['installation']===($input['installation']??null)&&$delivery['ready'],409);
+            vp3_phone_push_need_v1($active&&$row['installation']===($input['installation']??null)&&vp3_main_test_available_v1($delivery,$now),409);
             if(!$row['test_pending']){
                 vp3_phone_push_need_v1((int)$row['test_at']<=$now-60,429);
                 vp3_cloud_alert_wake_v1($pdo);
@@ -158,6 +169,7 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
         $report=[$owner,$feed,$password,$keyId,$active?$row['installation']:null,$now,$user];
         return ['state'=>$delivery['state']==='ready'&&!$canEnroll&&!$active?'enrollment_off':$delivery['state'],
             'phone_delivery_state'=>$delivery['state'],
+            'test_available'=>vp3_main_test_available_v1($delivery,$now),
             'test_at'=>$active?(int)$row['test_at']:0,'last_test'=>$test,'restore'=>$recoverable['installation']??null,
             'subscribed'=>(bool)$active,'installation'=>$row['installation']??null,
             'audit_ready'=>schema_metadata_table_exists($pdo,'vp3_alert_targets_v4'),
@@ -172,12 +184,16 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
     if($report&&($includeRoutes||$action==='status')){
         $live=array_pop($report);
         try{
-            $result['owner_phones']=vp3_owner_pwa_cards_v1($pdo,$live,$report[1],$report[3],$now);
+            $result['owner_phones']=vp3_owner_pwa_cards_v1($pdo,$live,$report[1],$report[3],$now,$includeRoutes);
         }catch(Throwable $error){
             $result['owner_phones_error']=true;
             error_log('VP3 owner phone status unavailable ('.get_class($error).').');
         }
         if(!$includeRoutes)return $result;
+        try{$result['push_debug']=vp3_notification_workers_v1($delivery,$now);}
+        catch(Throwable){$result['push_debug_error']=true;}
+        try{$result['queue']=vp3_notification_queue_v1($pdo,$report[0],$now);}
+        catch(Throwable){$result['queue_error']=true;}
         try{
             require_once __DIR__.'/main-feed-alert-health-v3.php';
             $result['routes']=vp3_main_alert_health_v3($pdo,...$report);

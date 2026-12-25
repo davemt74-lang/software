@@ -26,7 +26,7 @@ function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $passwor
         }
     }
     $state['devices']=[];
-    $q=$db->prepare('SELECT installation,agent_id,conversation_id,owner_hash,key_id,last_result,next_at,test_pending
+    $q=$db->prepare('SELECT installation,agent_id,conversation_id,owner_hash,key_id,last_result,next_at,test_pending,test_at
         FROM vp3_main_push_v1 WHERE owner_user_id=? ORDER BY installation');
     $q->execute([$owner]);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $i=>$browser){
@@ -37,8 +37,11 @@ function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $passwor
             $browser['last_result']==='expired'=>'expired',
             $browser['key_id']!==$key||$key===''=>'key_changed',
             default=>'ready'};
-        $history=vp3_alert_history_v4($db,$owner,'main',$id,$now,(int)$browser['next_at']);
-        if($browser['test_pending'])$history['test']=['kind'=>'test','stage'=>'queued'];
+        $history=vp3_alert_history_v4($db,$owner,'main',$id,$now,(int)$browser['next_at'],'',(int)$feed['conversation_id']);
+        if($browser['test_pending']){
+            $history['test']=['kind'=>'test','stage'=>'queued','created'=>(int)$browser['test_at']];
+            array_unshift($history['tests'],$history['test']);
+        }
         $state['devices'][]=['channel'=>'main','label'=>$id===$installation?'This browser':'Main Feed browser '.($i+1),
             'here'=>$id===$installation,'reason'=>$reason,'registered'=>$reason==='ready','agent'=>$state['agent']]+$history;
     }

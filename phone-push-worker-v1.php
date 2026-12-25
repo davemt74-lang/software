@@ -30,15 +30,27 @@ if(!is_dir($directory)&&!mkdir($directory,0700,true)&&!is_dir($directory)){
     fwrite(STDERR,"Private worker storage is unavailable.\n");exit(1);
 }
 $lock=fopen($directory.'/worker.lock','c+');
-if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))exit(0);
+require_once __DIR__.'/includes/notification-diagnostics-v1.php';
+$pushStart=time();
+if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){
+    vp3_notification_mark_v1('dedicated',$lock?'lock_busy':'storage_unavailable',$pushStart);
+    exit(0);
+}
 @chmod($directory.'/worker.lock',0600);
 $exit=1;
 try{
+    vp3_notification_mark_v1('dedicated','preflight',$pushStart);
     $transport=vp3_phone_push_transport_ready_v1();
     $health=['runtime'=>PHP_VERSION,'transport_ready'=>$transport['available'],'code'=>$transport['code']];
     vp3_phone_push_delivery_heartbeat_v1($pdo,time(),$health);
-    try{$reconciled=vp3_phone_notification_reconcile_v1($pdo,time());}
-    catch(Throwable){$reconciled=['state'=>'unavailable'];error_log('VP3 notification reconciliation will retry on the next tick.');}
+    if($transport['available']){
+        require_once __DIR__.'/includes/phone-push-cloud-v1.php';
+        $result=vp3_notification_scheduled_pass_v1($pdo,'dedicated',$pushStart);
+        vp3_notification_mark_v1('dedicated','cleanup',$pushStart,$result['issue']);
+    }else{
+        vp3_notification_mark_v1('dedicated','transport_unavailable',$pushStart,$transport['code']);
+        try{vp3_phone_notification_reconcile_v1($pdo,time());}catch(Throwable){error_log('VP3 notification reconciliation deferred.');}
+    }
     if(schema_metadata_table_exists($pdo,'stem_master_reviews')){
         try{
             require_once __DIR__.'/includes/stem-mastering.php';
@@ -53,17 +65,6 @@ try{
         // Three requests per pass, at most eight seconds each after DNS. A
         // second cron cannot overlap this process; durable leases also protect
         // multiple hosts and recover a crash without repeating an unknown send.
-        // Pick up newly posted Agent items even when the general Cloud runner is delayed.
-        try {
-            require_once __DIR__.'/includes/phone-agent-workspace-worker-v1.php';
-            $ingestion=vp3_phone_agent_workspace_sweep_v1($pdo,time(),3);
-        } catch (Throwable $error) {
-            $ingestion=['state'=>'unavailable'];
-        }
-        require_once __DIR__.'/includes/phone-push-cloud-v1.php';
-        $result=vp3_cloud_push_catch_up_v4($pdo,time());
-        $result['agent_items']=$ingestion;
-        $result['reconciled']=$reconciled;
         $result['pruned']=vp3_phone_push_delivery_prune_v1($pdo,time(),100);
         vp3_phone_trip_eta_alert_prune_v1($pdo,time());
         vp3_phone_push_delivery_heartbeat_v1($pdo,time(),$health);
@@ -91,7 +92,9 @@ try{
         require_once __DIR__.'/includes/phone-tracking-chat-v1.php';
         vp3_phone_assist_scan_v1($pdo,time());
     }catch(Throwable){fwrite(STDERR,"Phone health monitoring was unavailable.\n");}
-}catch(Throwable){
+    if($exit===0)vp3_notification_mark_v1('dedicated','finished',$pushStart,$result['issue']);
+}catch(Throwable $error){
+    vp3_notification_mark_v1('dedicated','failed',$pushStart,vp3_notification_issue_v1($error));
     fwrite(STDERR,"Phone notification worker did not complete.\n");
     try{vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>false,'code'=>'worker_failed']);}catch(Throwable){}
 }finally{flock($lock,LOCK_UN);fclose($lock);}
