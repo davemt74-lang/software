@@ -3,15 +3,19 @@ import {readFile} from 'node:fs/promises';
 
 // Browser permissions and push service are fakes. Exercise actual trusted taps,
 // status API actions, the shipped panel and its responsive CSS in Chromium.
-export async function testMainPanel(browser){
+export async function testMainPanel(browser,scenario="normal"){
   const script=await readFile(new URL('../../main-feed-push-v1.js',import.meta.url),'utf8');
   const style=await readFile(new URL('../../chat-notifications-drawer-v240.css',import.meta.url),'utf8');
   const page=await browser.newPage({viewport:{width:360,height:640}});
   const actions=[],errors=[];
   let failures=0;
+  const dropped=new Set();
+  const unsaved=scenario==='unsaved';
+  const commitWithoutReply=scenario==='disconnect';
+  const congested=scenario==='congestion';
   const id='1'.repeat(32);
   const state={ok:true,expanded:true,preview:false,subscribed:false,result:null,installation:null,
-    state:'ready',application_server_key:'A'.repeat(87),key_id:'test'};
+    test_at:0,state:'ready',application_server_key:'A'.repeat(87),key_id:'test'};
   page.on('pageerror',err=>errors.push(err.message));
   page.setDefaultTimeout(5000);
   await page.route('https://vp3.test/**',async route=>{
@@ -26,9 +30,14 @@ export async function testMainPanel(browser){
     if(failures>0&&input.action==='status'){failures--;return route.fulfill({status:503,body:'Unavailable'});}
     assert.equal(input.owner,7);assert.equal(input.csrf,'fixture');
     if(input.action==='enable'||input.action==='restore')Object.assign(state,{subscribed:true,installation:id,restore:null});
-    if(input.action==='test'){assert.equal(input.installation,id);state.result='queued';}
+    if(unsaved&&input.action==='test')return route.abort('connectionreset');
+    if(input.action==='test'){assert.equal(input.installation,id);state.result='queued';state.test_at=Math.floor(Date.now()/1000);}
     if(input.action==='preview'){assert.equal(input.installation,id);state.preview=input.preview;}
     if(input.action==='disable')Object.assign(state,{subscribed:false,installation:null,result:null});
+    if(commitWithoutReply&&['enable','test'].includes(input.action)&&!dropped.has(input.action)){
+      dropped.add(input.action);
+      return route.abort('connectionreset');
+    }
     await route.fulfill({json:state});
   });
   try{
@@ -56,7 +65,26 @@ export async function testMainPanel(browser){
         ready:new Promise(()=>{})
       }});
     });
+    if(congested){
+      await page.evaluate(()=>{
+        window.STONEFELLOW_CHAT={userId:7,agentId:0,mainFeedConversationId:56,workingAttentionBinding:'owner'};
+      });
+      await page.addScriptTag({content:await readFile(new URL('../../chat-startup-requests-v1.js',import.meta.url),'utf8')});
+    }
     await page.addScriptTag({content:script});
+    if(congested){
+      // A pending startup status read is cancelled when the owner opens the panel
+      // during Chat navigation. No status read has reached the server yet.
+      await page.waitForFunction(()=>window.VP3ChatStartupRequestsV1.snapshot().queued===1);
+      await page.evaluate(()=>{
+        const a=document.querySelector('aside');a.hidden=false;window.VP3MainPushOpenV1(a);
+      });
+      await page.getByText('Turn on',{exact:true}).waitFor({timeout:1600});
+      assert.deepEqual(actions,['status']);
+      assert.equal(await page.evaluate(()=>window.asks),0);
+      console.log('PASS Main Feed opens during a pending startup queue without another permission prompt');
+      return;
+    }
     await page.locator('[data-main-alert-check]').waitFor();
     assert.deepEqual(actions,['status']);
     assert.equal(await page.evaluate(()=>window.VP3MainPushHealthV1().reason),'permission');
@@ -76,8 +104,27 @@ export async function testMainPanel(browser){
     assert.equal(state.preview,true);
     assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
     await page.getByText('Send test',{exact:true}).click();
+    if(unsaved){
+      await page.getByText(/Check the last test before sending again/).waitFor();
+      assert.equal(actions.filter(x=>x==='test').length,1);
+      assert.equal(actions.at(-1),'status');
+      assert.equal(await page.evaluate(()=>window.VP3MainPushTransportV1().some(item=>item.state==='verified')),false);
+      console.log('PASS A missing test acknowledgement does not claim success or send twice');
+      return;
+    }
     await page.getByText(/Test queued/).waitFor();
     assert.equal(await page.getByText('Send test',{exact:true}).isDisabled(),true);
+    if(commitWithoutReply){
+      assert.deepEqual([...dropped],['enable','test']);
+      for(const action of dropped)assert.equal(actions.filter(x=>x===action).length,1);
+      assert.ok(await page.evaluate(()=>caches.keys().then(k=>k.some(v=>v.startsWith('vp3-main-on:')))));
+      const trail=await page.evaluate(()=>window.VP3MainPushTransportV1());
+      assert.doesNotMatch(JSON.stringify(trail),/push.invalid|fixture|1{32}/);
+      assert.ok(trail.some(item=>item.action==='enable'&&item.state==='verified'));
+      assert.ok(trail.some(item=>item.action==='test'&&item.state==='verified'));
+      console.log('PASS Lost enrollment and test replies recovered by readback with exactly one write each');
+      return;
+    }
     Object.assign(state,{result:'shown',display_seconds:2});await open();
     await page.getByText(/Browser receipt \+2s/).waitFor();
     await page.getByText(/Tap the test notification to verify opening/).waitFor();

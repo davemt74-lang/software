@@ -9,16 +9,22 @@ const pendingIds=source.slice(source.indexOf('  function pendingAssistantMessage
 const binding=source.slice(source.indexOf('  const initiativePage ='),source.indexOf('  const thread ='));
 const identity=source.slice(source.indexOf('  function initiativeIdentityMatchesV1()'),source.indexOf('  function validInitiativeReplyV1('));
 assert.doesNotMatch(source,/\bliveStatus\b|chatLiveStatus/,'Removed activity status must not be referenced');
-let response,requestCount=0,timer,delay,cleared=0;
+let response,requestCount=0,timer,delay,fallback;
+const timers=new Set();
 const requestBodies=[],syncedConversations=[],pendingMeetingReviews=[];
 const context={AbortController,DOMException,Event,URLSearchParams,location:new URL('https://app.test/chat.php'),navigator:{onLine:true},document:{hidden:false,getElementById:()=>null},cfg:{endpoint:'/api/chat.php',csrf:'token',agentId:7,userId:1,workingAttentionBinding:'fixture-page-binding'},
-    window:{setTimeout:(fn,ms)=>{timer=fn;delay=ms;return 1;},clearTimeout:()=>{cleared++;},dispatchEvent:()=>{},addEventListener(){}},
+    window:{setTimeout:(fn,ms)=>{
+      if(ms===1600)fallback=fn;
+      else {timer=fn;delay=ms;}
+      timers.add(fn);
+      return fn;
+    },clearTimeout:id=>{assert.ok(timers.delete(id),'Unknown polling timer');},dispatchEvent:()=>{},addEventListener(){}},
     fetch:async(_url,options)=>{requestCount++;requestBodies.push(JSON.parse(options.body));return response(options.signal);},
     writeActivityCursor:value=>{context.activityCursor=value;},updateNotificationBadge:value=>{context.unread=value;},
     syncConversationMessagesV101:async id=>{syncedConversations.push(id);},activityRequest:null,activityWakePending:false,activityCursor:0,
     conversationId:1,chatRevision:0,lastLoadedMessageId:0,pendingConversationSync:0,busy:false,
     pendingAssistantMessages:new Map(),initiativePosts:new Map(),initiativeReplyTarget:null,initiativeReplyStates:new Set(),
-    canvasActivityStatus:null,canvasFallback:null,historyParticipant:0,
+    canvasActivityStatus:null,canvasFallback:null,historyParticipant:0,historyPaging:null,historyAuthority:0,earlierHistoryRead:null,
     thread:{isConnected:true,dataset:{view:'chat'},querySelectorAll:()=>pendingMeetingReviews},
     contextReady:false,initialRestorePending:true,restoringConversation:1};
 context.window.STONEFELLOW_CHAT=context.cfg;
@@ -37,6 +43,10 @@ assert.equal(delay,15000,'Activity polling must have a finite timeout');
 let finish;
 response=signal=>new Promise((resolve,reject)=>{finish=resolve;signal.addEventListener('abort',()=>reject(new Error('timeout')),{once:true});});
 const pending=context.poll(true);await context.poll(true);assert.equal(requestCount,2,'Concurrent polling was not coalesced');
+assert.ok(timers.has(fallback)&&timers.has(timer),'Separate saved-message and optional activity deadlines');
+fallback();
+assert.deepEqual(syncedConversations,[1],'Saved Chat posts are fetched while the activity request is still pending');
+assert.ok(context.activityRequest,'The fallback must not cancel a slower phone update');
 timer();await pending;assert.equal(context.activityRequest,null,'Timeout permanently blocked polling');
 assert.deepEqual(syncedConversations,[1],'An activity timeout still checks saved messages in the active scoped Chat');
 response=async()=>({ok:false,json:async()=>({ok:false,error:'Access revoked'})});
@@ -85,7 +95,21 @@ for (const [focus,claim] of [[undefined,false],[()=>false,false],[()=>true,true]
   assert.equal(requestCount,before+1,'Ordinary activity still polls regardless of focus API or focus state');
   assert.equal(requestBodies.at(-1).phone_updates===true,claim,'Only the focused owner Chat asks to claim phone announcements');
 }
-assert.equal(cleared,requestCount,'Polling timers leaked');
+let retries=0;
+context.historyPaging={retryTailAt:Date.now()-1};
+context.loadMainFeedTail=(page,current,attempt)=>{
+  assert.equal(page,context.historyPaging);
+  assert.equal(current(),true);
+  assert.equal(attempt,2);
+  retries++;
+};
+context.historyParticipant=9;
+await context.poll(true);
+assert.equal(retries,0,'A participant may not request the private tail');
+context.historyParticipant=0;
+await context.poll(true);await context.poll(true);
+assert.equal(retries,1,'An expired recovery deadline triggers one fresh read');
+assert.equal(timers.size,0,'Polling timers leaked');
 
 const stem=source.slice(source.indexOf('  function stemMediaHtml(item)'),source.indexOf('  function showChatMediaError('));
 vm.runInContext(stem+'\nglobalThis.stem=stemMediaHtml;',context);

@@ -23,7 +23,7 @@ function vp3_main_push_feed_v1(PDO $pdo,array $user):array
 }
 
 /** Registration belongs to the authenticated owner on this browser, never a paired holder. */
-function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):array
+function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,bool $includeRoutes=true):array
 {
     $action=$input['action']??'';
     $hash=$input['endpoint_hash']??'';
@@ -147,7 +147,7 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
         }
         $report=[$owner,$feed,$password,$keyId,$active?$row['installation']:null,$now];
         return ['state'=>$delivery['state']==='ready'&&!$canEnroll&&!$active?'enrollment_off':$delivery['state'],
-            'last_test'=>$test,'restore'=>$recoverable['installation']??null,
+            'test_at'=>$active?(int)$row['test_at']:0,'last_test'=>$test,'restore'=>$recoverable['installation']??null,
             'subscribed'=>(bool)$active,'installation'=>$row['installation']??null,
             'audit_ready'=>schema_metadata_table_exists($pdo,'vp3_alert_targets_v4'),
             'expanded'=>$expanded,'preview'=>$active&&!empty($row['allow_preview']),
@@ -157,7 +157,7 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
             'result'=>!$row?null:(!empty($row['test_pending'])?'queued':$row['last_result']),
             'observed'=>(int)($row['observed_at']??0),'worker_at'=>(int)$delivery['worker']['last_observed_epoch']];
     });
-    if($report){
+    if($includeRoutes&&$report){
         try{
             require_once __DIR__.'/main-feed-alert-health-v3.php';
             $result['routes']=vp3_main_alert_health_v3($pdo,...$report);

@@ -80,6 +80,10 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         ppd_check((int)$db->query('SELECT opened_epoch FROM vp3_main_receipts_v2')->fetchColumn()===$now+1
             &&!vp3_main_push_confirm_v4($db,$match,$now),'activity display and opening are independently single-use');
         ppd_check($control('test',$identity)['result']==='queued'&&$control('test',$identity)['result']==='queued','double taps queue a single owner test');
+        $compact=vp3_main_push_control_v1($db,$owner,['action'=>'status']+$identity,$now,false);
+        ppd_check(!isset($compact['routes'])&&$compact['test_at']===$now&&$compact['subscribed']
+            &&$compact['installation']===$identity['installation']&&$compact['last_test']['stage']==='queued',
+            'the fast recovery read verifies this browser test without device audit queries');
         ppd_check(vp3_main_push_tick_v1($db,$now,$send)==='accepted'&&count($writes)===2,'owner test uses the same encrypted transport');
         ppd_check($control('status',$identity)['last_test']['stage']==='accepted','provider receipt alone cannot confirm opening');
         $event=$db->query('SELECT last_event FROM vp3_main_push_v1')->fetchColumn();

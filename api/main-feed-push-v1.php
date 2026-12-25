@@ -32,7 +32,7 @@ try{
         // Release the PHP lock before waiting on the delivery database or the worker.
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         unset($input['csrf'],$input['owner']);
-        vp3_phone_http_send_v1(vp3_main_push_control_v1($pdo,$user,$input,time()));
+        vp3_phone_http_send_v1(vp3_main_push_control_v1($pdo,$user,$input,time(),($_SERVER['HTTP_X_VP3_MAIN_CORE']??'')!=='1'));
     }
 }catch(Throwable $error){
     if($error->getMessage()==='main_feed_required'){

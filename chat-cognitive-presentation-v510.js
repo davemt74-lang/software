@@ -1428,8 +1428,15 @@
       lines.push('Camera event history: '+h.waiting+' waiting · '+h.busy+' lock conflicts · '+h.delayed+' retries scheduled · '+h.recovered+' recovered · '+h.discarded+' discarded');
     }
     const push=window.VP3MainPushHealthV1?.();
-    if(['network','session','response','server','browser','timeout'].includes(push?.problem))
+    if(['network','session','response','server','browser','timeout','offline','cancelled','queue','redirect'].includes(push?.problem))
       lines.push('Main Feed route check failed · '+push.problem);
+    for(const row of window.VP3MainPushTransportV1?.()||[]){
+      if(!['status','test','enable','restore','disable','preview'].includes(row?.action)
+        ||!['network','session','response','server','timeout','offline','cancelled','queue','redirect','confirmed','verified'].includes(row.state)
+        ||!Number.isSafeInteger(row.ms)||!Number.isSafeInteger(row.status))continue;
+      lines.push('Main Feed request · '+initiativeDebugTime(row.at)+' · '+row.action+' · '+
+        (row.state==='verified'?'confirmed by status check':row.state+(row.status?' · HTTP '+row.status:' · no HTTP response'))+' · '+row.ms+' ms');
+    }
     if(push?.checked){
       const r=push.routes;
       if(r){
@@ -2865,10 +2872,14 @@
       const check=data?.checkpoint;
       const hasRun=Number.isSafeInteger(check?.run_id)&&check.run_id>0;
       const unavailable=!hasRun&&check?.state==='unavailable'&&check.assessment_diagnostic;
-      if(controller.signal.aborted||current.request!==full||!canRefreshInitiativeDebug(current)
-          ||check?.agent_id!==pageAgent||check.conversation_id!==current.conversationId
-          ||(!hasRun&&!unavailable&&check.state!=='waiting')||!/^[a-z_]{2,32}$/.test(check.state||'')||!/^[a-f0-9]{32}$/.test(check.revision||'')
-          ||!Number.isFinite(Date.parse(check.observed_at))||initiativeSupersededRevisions.has(check.revision))return;
+      if(controller.signal.aborted||current.request!==full||!canRefreshInitiativeDebug(current))return;
+      if(!check||check.agent_id!==pageAgent||check.conversation_id!==current.conversationId
+          ||initiativeSupersededRevisions.has(check.revision)){
+        current.checkpoint=null;
+        return;
+      }
+      if((!hasRun&&!unavailable&&check.state!=='waiting')||!/^[a-z_]{2,32}$/.test(check.state||'')||!/^[a-f0-9]{32}$/.test(check.revision||'')
+          ||!Number.isFinite(Date.parse(check.observed_at)))return;
       // A fresh checkpoint must never re-date old specialist or delivery evidence.
       const state=check.state==='completed'&&check.verified_run_id!==check.run_id?'unverified':check.state;
       const facts=unavailable?['OB1 assessment could not be verified',
@@ -2917,7 +2928,7 @@
       current.readStatus = 'Reading a fresh diagnostic snapshot…';
       updateInitiativeDebug();
     }
-    let received = false;
+    let received = false, scopeMismatch = false;
     try {
       const url = endpoint('initiative_diagnostics');
       if(!current.snapshot||current.readFailed)url.searchParams.set('parts','overview');
@@ -2940,8 +2951,15 @@
       }
       const snapshot = data.diagnostics;
       const serverAt = debugActivityDate(snapshot?.observed_at);
-      if (snapshot?.agent_id !== pageAgent || snapshot?.conversation_id !== current.conversationId
-          || !Number.isFinite(serverAt) || !initiativeHealth(snapshot.initiative,current.conversationId)) {
+      scopeMismatch=!!snapshot && (snapshot.agent_id!==pageAgent||snapshot.conversation_id!==current.conversationId);
+      if(scopeMismatch){
+        // Another scope is not a transient network error. Withdraw even a
+        // formerly valid receipt and cancel in-flight recovery for this read.
+        current.checkpointRequest?.abort();
+        current.checkpoint=null;
+        current.snapshot=null;
+      }
+      if (!snapshot || scopeMismatch || !Number.isFinite(serverAt) || !initiativeHealth(snapshot.initiative,current.conversationId)) {
         current.readStatus = 'The server did not return a diagnostic snapshot for this Chat.';
         return;
       }
@@ -2990,7 +3008,7 @@
         current.readStatus+=' Last full snapshot · '+initiativeDebugTime(current.snapshot?.observed_at)+'.';
         current.readFailed=true;
         updateInitiativeDebug();
-        if(navigator.onLine!==false){
+        if(!scopeMismatch&&navigator.onLine!==false){
           if(checkpoint)await checkpoint;
           // A timeout of the overview does not invalidate a separately scoped
           // checkpoint. Give it one chance after congestion clears.

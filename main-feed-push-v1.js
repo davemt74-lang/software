@@ -161,34 +161,80 @@
     if(error?.name==='NotAllowedError')return 'Allow notifications for VP3 in device settings and check again.';
     return 'The browser could not access its push subscription. Check site permissions and try again.';
   }
+  // Keep only transport facts in diagnostics. No endpoints, IDs, push keys,
+  // receipt proofs, response text or browser exception messages.
+  const trail=[];
+  window.VP3MainPushTransportV1=()=>trail.map(row=>({...row}));
+  let passiveStatus=null;
+  const foreground=()=>!!host&&!host.closest('[hidden]');
   async function send(action,extra={},retry=action==='status'){
+    const read=action==='status';
+    const urgent=!read||!retry||foreground();
     const controller=new AbortController(),stop=setTimeout(()=>controller.abort(),10000);
+    if(!urgent)passiveStatus=controller;
+    const at=performance.now();
+    let status=0;
+    const record=state=>{
+      trail.push({action,state,status,ms:Math.round(performance.now()-at),at:new Date().toISOString()});
+      if(trail.length>8)trail.shift();
+    };
+    const headers={'Content-Type':'application/json','X-VP3-Main':'1'};
+    // The optional, multi-device audit must not hold up a write acknowledgement
+    // or a recovery read. An ordinary panel refresh still shows the full audit.
+    if(!read||!retry)headers['X-VP3-Main-Core']='1';
+    let value;
     try{
       const response=await fetch(endpoint.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',
-        redirect:'error',referrerPolicy:'strict-origin',signal:controller.signal,headers:{'Content-Type':'application/json','X-VP3-Main':'1'},
+        priority:urgent?'high':'auto',redirect:'manual',referrerPolicy:'strict-origin',signal:controller.signal,headers,
         body:JSON.stringify({action,csrf:cfg.csrf,owner:cfg.userId,endpoint_hash:endpointHash,...extra})});
-      if(response.status>=500){
-        if(retry)return send(action,extra,false);
-        problem='server';
-        throw Error('Alert service returned HTTP '+response.status+'. Check again.');
+      status=response.status;
+      if(response.type==='opaqueredirect'||(status>=300&&status<400)){
+        problem='redirect';record(problem);throw Error('The alert service redirected this request. Reopen Chat and check your sign-in.');
       }
-      if(response.status===401||response.status===403||response.status===419){
-        problem='session';throw Error('Session expired or account changed. Reload Chat and sign in again.');
+      if(status===401||status===403||status===419){
+        problem='session';record(problem);throw Error('Session expired or account changed. Reload Chat and sign in again.');
       }
-      const value=await response.json();
-      if(!response.ok||!value.ok)throw Error(value.code==='main_feed_required'?'Create your first private Chat with + to activate Main Feed.'
-        :response.status===429?'Wait one minute before sending another test.':response.status===409?'Subscription changed. Reopen Activity Center.'
-        :'Could not verify the signed-in account. Reload Chat.');
-      problem='';
+      if(status>=500)throw new TypeError('service');
+      value=await response.json();
+      if(!response.ok||!value?.ok){
+        problem='response';record(problem);
+        throw Error(value?.code==='main_feed_required'?'Create your first private Chat with + to activate Main Feed.'
+          :status===429?'Wait one minute before sending another test.':status===409?'Subscription changed. Reopen Activity Center.'
+          :'Alert service returned HTTP '+status+'. Check your sign-in.');
+      }
+      problem='';record('confirmed');
       return value;
     }catch(error){
-      if(error.name==='Error')throw error;
-      // Only a read may be repeated after a lost response. A test may already be on its way.
-      if(retry&&navigator.onLine!==false)return send(action,extra,false);
-      problem=controller.signal.aborted?'timeout':error.name==='SyntaxError'?'response':'network';
-      throw Error(({timeout:'The alert service timed out.',response:'The server returned an unreadable alert status.',
-        network:'The connection to the alert service dropped.'})[problem]+(action==='test'?' Check the last test before sending again.':' Check again.'));
-    }finally{clearTimeout(stop);}
+      if(error?.name==='Error')throw error;
+      const issue=status>=500?'server':navigator.onLine===false?'offline':
+        error?.vp3QueueDeferred||controller.signal.reason==='panel'?'queue':controller.signal.aborted?'timeout':
+        error?.name==='AbortError'?'cancelled':status||error?.name==='SyntaxError'?'response':'network';
+      record(issue);
+      if(navigator.onLine!==false&&!window.VP3PageLeavingV1?.()){
+        if(read&&retry)return send('status',{},false);
+        // A transport error cannot establish whether a write committed. Never
+        // replay a write. Match the same browser and a strictly newer test.
+        if(['enable','restore','test'].includes(action)&&endpointHash){
+          const prior=data?.test_at;
+          const saved=await send('status',{},false);
+          const same=saved.subscribed&&saved.installation&&(!extra.installation||extra.installation===saved.installation);
+          const confirmed=action==='test'
+            ?Number.isSafeInteger(prior)&&Number.isSafeInteger(saved.test_at)&&saved.test_at>prior
+            :saved.key_id===extra.key_id;
+          if(same&&confirmed){record('verified');return saved;}
+        }
+      }
+      problem=issue;
+      const name={status:'Status check',enable:'Turn on',restore:'Reconnect',test:'Send test',disable:'Turn off',preview:'Preview setting'}[action];
+      const reason={offline:'This device is offline.',timeout:'The alert service timed out.',
+        queue:'Chat postponed the request before it reached the server.',cancelled:'The request was cancelled.',
+        server:'Alert service returned HTTP '+status+'.',response:'The alert service returned an incomplete response.',
+        network:'No HTTP response reached this browser.'}[issue];
+      throw Error(name+' · '+reason+(action==='test'?' Check the last test before sending again.':' Check again.'));
+    }finally{
+      if(passiveStatus===controller)passiveStatus=null;
+      clearTimeout(stop);
+    }
   }
   function render(){
     if(limitation){
@@ -383,6 +429,9 @@
       });});
       document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!drawer.hidden)void run(check);});
     }
+    // Promote an automatic status check already waiting in the background
+    // queue. The original read's single retry runs at foreground priority.
+    if(passiveStatus)passiveStatus.abort('panel');
     if(!busy)void run(check);
   };
   // Reconcile the local permission, service worker, endpoint and signed-in
