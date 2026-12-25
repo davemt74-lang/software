@@ -240,6 +240,14 @@ function vp3_phone_push_delivery_source_v1(array $source,int $now):array
         &&is_string($source['id']??null)&&preg_match('/^[A-Za-z0-9._:-]{1,96}$/D',$source['id'])===1
         &&is_int($source['revision']??null)&&$source['revision']>0&&$source['revision']<=9007199254740990
         &&is_int($source['expires_epoch']??null)&&$source['expires_epoch']>$now&&$source['expires_epoch']<=$now+86400);
+    // Reject malformed owner references before lookup, deduplication or queue
+    // admission. Only ordinary Phone app tests may omit the slideout approval.
+    if($source['type']==='owner_feed'){
+        vp3_phone_push_delivery_need_v1(isset($source['grant_id'])&&$source['revision']===1
+            &&preg_match('/^[a-z][a-z0-9_]{0,49}:[A-Za-z0-9._:-]{1,64}$/D',$source['id'])===1);
+    }elseif($source['type']==='test'&&isset($source['grant_id'])){
+        vp3_phone_push_delivery_need_v1($source['revision']===1&&preg_match('/^[a-f0-9]{32}$/D',$source['id'])===1);
+    }
     return ['type'=>$source['type'],'id'=>$source['id'],'revision'=>$source['revision'],'expires_epoch'=>$source['expires_epoch']]
         +(isset($source['wake_revision'])?['wake_revision'=>$source['wake_revision']]:[])
         +(isset($source['grant_id'])?['grant_id'=>$source['grant_id']]:[]);

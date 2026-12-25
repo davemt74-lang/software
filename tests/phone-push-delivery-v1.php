@@ -112,6 +112,14 @@ try{
     ppd_reject(403,fn()=>ppd_enqueue($pdo,$b,$test,$now,$key),'another phone of the same owner cannot receive this exact-device source');
     ppd_reject(403,fn()=>ppd_enqueue($pdo,$other,$test,$now,$key),'another account cannot receive the source');
     ppd_reject(422,fn()=>ppd_enqueue($pdo,$a,array_replace($test,['type'=>'voicemail']),$now,$key),'owner-role pairing does not authorize private owner voicemail');
+    $activity=['type'=>'owner_feed','id'=>'agent_post:123','revision'=>1,'expires_epoch'=>$now+600];
+    ppd_reject(422,fn()=>vp3_phone_push_delivery_source_v1($activity,$now),'owner role and subscription alone cannot enter the Main Feed queue');
+    $approved=$activity+['grant_id'=>bin2hex(random_bytes(16))];
+    ppd_check(vp3_phone_push_delivery_source_v1($approved,$now)===$approved,'an owner event retains its exact approval through validation');
+    ppd_reject(422,fn()=>vp3_phone_push_delivery_source_v1(array_replace($approved,['id'=>'123']),$now),
+        'an untyped reference cannot be queued as owner activity');
+    ppd_reject(422,fn()=>vp3_phone_push_delivery_source_v1(array_replace($approved,['type'=>'test']),$now),
+        'an agent post cannot be relabeled as an owner Send test request');
     ppd_reject(422,fn()=>ppd_enqueue($pdo,$a,$test+['payload'=>'private text'],$now,$key),'caller cannot provide notification content');
     ppd_reject(404,fn()=>vp3_phone_push_delivery_resolve_v1($pdo,ppd_row($pdo,$a),$queued['event_ref'],$now,'ppd_source_current',$key),'queued unsent event cannot be forged into an opened notification');
     $payload=null;
