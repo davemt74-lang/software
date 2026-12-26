@@ -57,6 +57,9 @@
         knownOnly&&!active.length?mode+' matching has no usable profile. Review the selected voice settings or learn a voice.':
         mode+' matching · '+active.length+' ready on this device. '+(knownOnly?'Other speakers are ignored.':
         policy==='auto'?'Learn a voice to filter other speakers.':'Unrecognized speakers can also speak to Chat.');
+      if(enabled&&!trainedOn()&&active.some(p=>p.voiceProfileLegacy)){
+        q('[data-voice-policy]').textContent+=' Earlier profiles may miss speech. Choose Learn this voice and record three phrases to update one.';
+      }
     }
     const strict=()=>enabled&&(knownOnly||(policy==='auto'&&!rosterKnown));
     function changed(){
@@ -89,7 +92,7 @@
       try{
         const rows=await profiles(),select=q('[data-voice-person]'),selected=select.value;
         select.replaceChildren(...rows.map(p=>{
-          const local=p.voiceProfileReady?' · learned':'';
+          const local=p.voiceProfileLegacy?' · earlier voice profile':p.voiceProfileReady?' · learned':'';
           const trained=p.voiceTrainedProfile?.embeddings?.length>=3?' · trained samples saved':'';
           return new Option(p.name+local+trained,p.id);
         }));
@@ -302,6 +305,7 @@
           phase='matching';
           const first=frames.indexOf(clean[0]),last=frames.indexOf(clean.at(-1));
           const pcm=mergePcm(trained?frames.slice(Math.max(0,first-1),last+2):clean);
+          if(steadyOrClipped(pcm,sampleRate))return {status:'sample-quality',message:'Use a quiet room and a natural speaking voice.'};
           const lib=await module();
           if(!current())return {status:expired?'timeout':'cancelled'};
           const result=trained?await window.VP3TrainedVoice.extract(pcm,sampleRate):null;
@@ -313,7 +317,7 @@
           if(!current())return {status:expired?'timeout':'cancelled'};
           if(!profile?.voiceConsent||profile.consentRevision!==selected.consentRevision||!ready(profile))return {status:'consent-changed'};
           phase='matching';
-          const match=trained?await window.VP3TrainedVoice.match(embedding,rows):lib.bestVoiceParticipantMatch(embedding,rows);
+          const match=trained?await window.VP3TrainedVoice.match(embedding,rows):localMatch(lib,pcm,embedding,rows,sampleRate);
           if(!current())return {status:expired?'timeout':'cancelled'};
           if((window.VP3TrainedVoice?.enabled()===true)!==trained)return {status:'engine-changed'};
           if(!match.matched)return {status:match.ambiguous||match.reason==='ambiguous'?'ambiguous':'unrecognized'};
@@ -351,9 +355,9 @@
       if(first<0)return [];
       return frames.slice(Math.max(0,first-1),last+2);
     }
-    function steadyOrClipped(pcm){
-      if(pcm.length<rate*.45)return false;
-      const step=Math.round(rate*.02),levels=[];
+    function steadyOrClipped(pcm,sampleRate=rate){
+      if(!sampleRate||pcm.length<sampleRate*.45)return false;
+      const step=Math.round(sampleRate*.02),levels=[];
       let clipped=0;
       for(let i=0;i+step<=pcm.length;i+=step){
         let sum=0;
@@ -366,14 +370,14 @@
       levels.sort((a,b)=>a-b);
       return clipped>pcm.length*.01||levels[Math.floor(.85*levels.length)]<1.12*levels[Math.floor(.15*levels.length)];
     }
-    function localMatch(lib,pcm,embedding,people){
+    function localMatch(lib,pcm,embedding,people,sampleRate=rate){
       const match=lib.bestVoiceParticipantMatch(embedding,people);
-      if(!match.matched||pcm.length<rate*1.2)return match;
+      if(!match.matched||pcm.length<sampleRate*1.2)return match;
       // A strong aggregate match must not authorize a different person at
       // the end of a mixed turn. Compare each half with the same references.
       const middle=Math.floor(pcm.length/2);
       for(const segment of [pcm.subarray(0,middle),pcm.subarray(middle)]){
-        const part=lib.bestVoiceParticipantMatch(lib.voiceEmbeddingFromPcm(segment,rate),people);
+        const part=lib.bestVoiceParticipantMatch(lib.voiceEmbeddingFromPcm(segment,sampleRate),people);
         if(part.ambiguous||part.similarity<.78||(part.matched&&part.participant.id!==match.participant.id))
           return {matched:false,ambiguous:true,reason:'mixed'};
       }

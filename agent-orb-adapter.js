@@ -221,9 +221,12 @@
         const id=String(p.id),revision=consentRevision(p,'voice'),enabled=activeConsent(p,'voice');
         const voice=local.find(row=>row.id==='voice:'+id),trained=local.find(row=>row.id==='trained-voice:'+id);
         const embeddings=enabled&&voice?.consentRevision===revision?voice.embeddings||[]:[];
-        return {id,name:p.display_name,consentRevision:revision,voiceConsent:enabled,voiceEmbeddings:embeddings,
+        const updated=embeddings.filter(v=>v?.length===64);
+        const ready=updated.length>=3?updated:embeddings.filter(v=>v?.length!==64);
+        return {id,name:p.display_name,consentRevision:revision,voiceConsent:enabled,
+          voiceEmbeddings:ready.length>=3?ready:embeddings,voiceProfileLegacy:ready.length>=3&&ready[0]?.length===32,
           voiceTrainedProfile:enabled&&trained?.consentRevision===revision?trained.profile||null:null,
-          voiceRecognitionEnabled:enabled&&embeddings.length>0,voiceProfileReady:enabled&&embeddings.length>=3};
+          voiceRecognitionEnabled:enabled&&embeddings.length>0,voiceProfileReady:enabled&&ready.length>=3};
       });
     },
     saveTrainedVoiceProfile:async request=>{
@@ -263,9 +266,15 @@
         voiceProfileReady:record.profile.embeddings.length>=lib.MIN_SAMPLES};
     },
     saveVoiceSample:async request=>{
-      const {id,name,consentRevision,record}=await updateVoiceRecord(request,'voice:'+request.id,previous=>
-        ({embeddings:[...(previous?.embeddings||[]),request.embedding].slice(-5)}));
-      return {id,name,consentRevision,voiceEmbeddings:record.embeddings,voiceRecognitionEnabled:true,voiceProfileReady:record.embeddings.length>=3};
+      const compatible=v=>v?.length===request.embedding.length;
+      const {id,name,consentRevision,record}=await updateVoiceRecord(request,'voice:'+request.id,previous=>{
+        // Keep an older working set until three compatible replacements
+        // have been accepted. Cancellation never erases the earlier voice.
+        const old=previous?.embeddings||[],next=[...old.filter(compatible),request.embedding].slice(-5);
+        return {embeddings:next.length>=3?next:[...old.filter(v=>!compatible(v)).slice(-3),...next]};
+      });
+      const voiceEmbeddings=record.embeddings.filter(compatible);
+      return {id,name,consentRevision,voiceEmbeddings,voiceRecognitionEnabled:true,voiceProfileReady:voiceEmbeddings.length>=3};
     },
     revokeLocalRecognition:(id,modality)=>participantApi({action:'revoke_local_'+modality+'_recognition',participant_id:Number(id)}),
     forgetVoice:id=>samples('forgetVoice',id),

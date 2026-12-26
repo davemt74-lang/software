@@ -7,6 +7,21 @@ window.audioContext={sampleRate:16000,destination:{},createMediaStreamSource:()=
 window.feed=(kind='voice')=>{for(let f=0;f<8;f++){const samples=Float32Array.from({length:2048},(_,i)=>{const t=(i+f*2048)/16000;return kind==='outsider'?.11*Math.sin(t*37000)*(.7+.3*Math.sin(t*13)):kind==='clipped'?(i%2?1:-1):kind==='noise'?.001*Math.sin(t*400):kind==='other'?.12*Math.sin(t*37000):(.08*Math.sin(t*1256)+.04*Math.sin(t*3140))*(.7+.3*Math.sin(t*13));});processor.onaudioprocess({inputBuffer:{getChannelData:()=>samples}});}};
 </script><script src="/agent-voice-guard.js"></script>`);});await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,args:['--no-sandbox']});let checks=0;const test=async(name,fn)=>{await fn();checks++;console.log('PASS '+name);};
 try{const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(`http://127.0.0.1:${server.address().port}`);await page.locator('.vp3-voice-filter summary').click();await page.waitForFunction(()=>document.querySelector('[data-voice-person]').options.length===1);
+await test('hardware rate and gain do not change a speaker or authorize a different pitch',async()=>{
+ const result=await page.evaluate(async()=>{
+   const lib=await import('/voice-profile-core.js');
+   const sample=(rate,hz,gain)=>lib.voiceEmbeddingFromPcm(Float32Array.from({length:rate*2},(_,i)=>{
+     const t=i/rate,phase=2*Math.PI*hz*t+.3*Math.sin(t*21);
+     return gain*(.7+.25*Math.sin(t*9))*(Math.sin(phase)+.45*Math.sin(2*phase)+.3*Math.sin(3*phase));
+   }),rate);
+   const refs=[.04,.08,.16].map(g=>sample(16000,123,g));
+   const match=(v,voiceEmbeddings=refs)=>lib.bestVoiceParticipantMatch(v,[{id:'p1',voiceRecognitionEnabled:true,voiceProfileReady:true,voiceEmbeddings}]).matched;
+   const current=sample(48000,123,.06),older=refs.map(v=>v.slice(0,32));
+   return [refs[0].length,match(current),match(sample(44100,123,.115)),
+     match(sample(48000,185,.06)),match(current,older),match(current,[refs[0],refs[1],older[0]])];
+ });
+ assert.deepEqual(result,[64,true,true,false,true,false]);
+});
 await test('voice enrollment requires participant consent',async()=>{await page.locator('[data-voice-learn]').click();assert.match(await page.locator('[data-voice-status]').innerText(),/allow/);assert.equal(await page.evaluate(()=>saved),0);});
 await test('three clean phrases create a local profile and survive audio reattachment',async()=>{await page.locator('[data-voice-consent]').check();await page.waitForFunction(()=>VP3VoiceGuard.enrolling());for(let n=0;n<3;n++){await page.waitForTimeout(20);const decision=await page.evaluate(async()=>{VP3VoiceGuard.attach({},audioContext);feed();return await VP3VoiceGuard.check('a clean sample phrase');});assert.equal(decision.allowed,false,'Training phrases must not be submitted as Chat messages');assert.equal(decision.learning,true);}assert.equal(await page.evaluate(()=>saved),3);assert.equal(await page.evaluate(()=>people[0].voiceProfileReady),true);assert.equal(await page.locator('[data-voice-consent]').isChecked(),false);});
 await test('recognized voice exposes only one-use conversation context and bounded history',async()=>{const result=await page.evaluate(async()=>{feed();const decision=await VP3VoiceGuard.check('Hello agent');return {decision,recognized:VP3VoiceGuard.hasRecognizedTurn('Hello agent'),wrong:VP3VoiceGuard.hasRecognizedTurn('different text'),context:VP3VoiceGuard.takeContext('Hello agent'),again:VP3VoiceGuard.takeContext('Hello agent'),event:events.at(-1)};});assert.equal(result.decision.participant.display_name,'David');assert.equal(result.recognized,true);assert.equal(result.wrong,false);assert.equal(result.context.authentication_authority,false);assert.equal(result.again,null);assert.equal(result.event.event_type,'voice_turn');assert.equal('embedding' in result.event,false);assert.equal('audio' in result.event,false);});

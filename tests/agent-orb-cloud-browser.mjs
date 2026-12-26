@@ -59,6 +59,26 @@ try{
   await check('introductions reuse the canonical participant without altering any consent or voice settings',async()=>{const p=await page.evaluate(()=>window.VP3_ORB_ADAPTER.introduceEyes({name:'david'}));assert.equal(p.name,'David');assert.equal(p.id,'7');assert.equal(writes.length,1);});
   await check('a cancelled introduction cannot create a participant',async()=>{assert.equal(await page.evaluate(async()=>{try{await window.VP3_ORB_ADAPTER.introduceEyes({name:'Alex',isCurrent:()=>false});return false;}catch(_){return true;}}),true);assert.equal(writes.length,1);});
   await check('local voice learning uses its own sample key without uploading voice features',async()=>{await page.evaluate(async v=>{for(let i=0;i<3;i++)await VP3_ORB_ADAPTER.saveVoiceSample({id:'7',embedding:v,isCurrent:()=>true});},v);const profiles=await page.evaluate(()=>VP3_ORB_ADAPTER.loadVoiceProfiles());assert.equal(profiles[0].voiceProfileReady,true);assert.equal(profiles[0].voiceEmbeddings.length,3);assert.ok(writes.slice(1).every(w=>w.action==='allow_local_voice_recognition'&&!('embedding' in w)&&!('cloning_consent' in w)));assert.equal((await page.evaluate(()=>VP3_ORB_ADAPTER.loadEyesProfiles()))[0].embeddings.length,0);});
+  await check('an earlier voice remains usable until all three replacement samples are saved locally',async()=>{
+    const previous=writes.length;
+    const states=await page.evaluate(async v=>{
+      const states=[];
+      for(let i=0;i<3;i++){
+        const saved=await VP3_ORB_ADAPTER.saveVoiceSample({id:'7',embedding:v.concat(v)});
+        const [p]=await VP3_ORB_ADAPTER.loadVoiceProfiles();
+        states.push([saved.voiceProfileReady,p.voiceProfileReady,p.voiceProfileLegacy,p.voiceEmbeddings.map(e=>e.length)]);
+      }
+      return states;
+    },v);
+    assert.deepEqual(states,[[false,true,true,[32,32,32]],[false,true,true,[32,32,32]],[true,true,false,[64,64,64]]]);
+    const approvals=writes.slice(previous);
+    assert.equal(approvals.length,3);
+    for(const request of approvals){
+      assert.equal(request.action,'allow_local_voice_recognition');
+      assert.equal(request.consent_confirmed,true);
+      assert.deepEqual(Object.keys(request).sort(),['action','consent_confirmed','consent_revision','csrf_token','participant_id']);
+    }
+  });
   await check('voice features remain account scoped and forgetting them preserves visual samples',async()=>{const other=await context.newPage();await other.goto(url+'?owner=2');assert.equal((await other.evaluate(()=>VP3_ORB_ADAPTER.loadVoiceProfiles()))[0].voiceProfileReady,false);await other.close();await page.evaluate(async v=>{await VP3_ORB_ADAPTER.enrollEyes({id:'7',embeddings:[v,v,v],portraits:Array.from({length:3},()=>({image:'data:image/jpeg;base64,/9j/2Q==',captured_at:new Date().toISOString()})),isCurrent:()=>true});await VP3_ORB_ADAPTER.forgetVoice('7');},v);assert.equal((await page.evaluate(()=>VP3_ORB_ADAPTER.loadEyesProfiles()))[0].embeddings.length,3);assert.equal((await page.evaluate(()=>VP3_ORB_ADAPTER.loadVoiceProfiles()))[0].voiceProfileReady,false);});
   await check('name and conversation note updates leave recognition and cloning fields untouched',async()=>{await page.evaluate(()=>VP3_ORB_ADAPTER.saveParticipantDetails({id:'7',name:'David Evans',note:'Prefers brief replies',isCurrent:()=>true}));const p=await page.evaluate(()=>VP3_ORB_ADAPTER.participantDetails('7'));assert.equal(p.name,'David Evans');assert.equal(p.note,'Prefers brief replies');assert.equal(writes.at(-1).action,'save_agent_details');assert.equal('recognition_consent' in writes.at(-1),false);assert.equal('cloning_consent' in writes.at(-1),false);});
   await check('full Chat links preserve conversation and selected agent within the subdirectory',async()=>{const link=await page.evaluate(()=>VP3_ORB_ADAPTER.conversationUrl({id:73,agent:5}));assert.match(link,/\/sub\/chat.php\?conversation_id=73&agent=5$/);});
