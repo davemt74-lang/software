@@ -1,0 +1,66 @@
+name: VP3 Cloud ZIP for bd6bcb38bcea
+on:
+  push:
+    branches: [vp3-cloud-deploy-bd6bcb38bcea]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'davemt74-lang/software' && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      PACKAGE: VP3-Cloud-Full-bd6bcb38.zip
+      EXPECTED: 62312fab100f25cd4084d1f837e2554796762c83a7ab34953a72ec526ed6653c
+      TAG: vp3-cloud-chat-startup-bd6bcb38bcea
+      SOURCE: bd6bcb38bcea44548a121dcdb47ad8d313830247
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the Cloud files and reproduce the exact development ZIP
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          manifest = pathlib.Path('VP3_RELEASE_MANIFEST.json')
+          assert hashlib.sha256(manifest.read_bytes()).hexdigest() == '8352f65a00319076170ab944e61bd86f990c64d3a01ae20f7b3c52a8313a2767'
+          catalog = json.loads(manifest.read_bytes())
+          assert catalog['commit'] == os.environ['SOURCE']
+          assert catalog['repository'] == 'davemt74-lang/software'
+          assert catalog['file_count'] == len(catalog['files']) == 4292
+          names = {manifest.name}
+          for item in catalog['files']:
+              path = pathlib.Path(item['path'])
+              assert not path.is_absolute() and '..' not in path.parts and not path.is_symlink()
+              assert path.parts[0] not in {'config.php', '.env', 'private', 'uploads', '.git', '.github', 'tests'}
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == item['sha256'], path
+              names.add(item['path'])
+          assert len(names) == 4293
+          # Match the original package order, metadata and compression.
+          with zipfile.ZipFile(os.environ['PACKAGE'], 'x', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+              for name in sorted(names):
+                  stamp = (2026,12,26,9,42,0) if name == manifest.name else (2026,12,26,9,41,58)
+                  info = zipfile.ZipInfo(name, date_time=stamp)
+                  info.create_system = 3
+                  info.external_attr = 0o100644 << 16
+                  archive.writestr(info, pathlib.Path(name).read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+          print('Verified all', len(names), 'files')
+          PY
+          echo "$EXPECTED  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish the verified Chat startup development ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE" --prerelease --latest=false \
+            --title 'VP3 Cloud · Chat startup · bd6bcb38bcea' \
+            --notes "Full VP3 Cloud development deploy from $SOURCE. Download $PACKAGE under Assets and extract it directly into the existing VP3 Cloud directory. No database changes from 923c593a5575. SHA-256 $EXPECTED"
+      - name: Download the public release asset and verify every byte
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/verified.zip" 'https://github.com/davemt74-lang/software/releases/download/vp3-cloud-chat-startup-bd6bcb38bcea/VP3-Cloud-Full-bd6bcb38.zip'
+          cmp "$PACKAGE" "$RUNNER_TEMP/verified.zip"
+          sha256sum "$RUNNER_TEMP/verified.zip"
