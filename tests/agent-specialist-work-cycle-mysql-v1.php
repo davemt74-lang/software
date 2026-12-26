@@ -306,4 +306,47 @@ $pdo->exec("CREATE TABLE agent_screen_sessions_v1(owner_user_id INT,agent_id INT
     CREATE TABLE agent_screen_captures_v1(owner_user_id INT,session_id VARCHAR(48),capture_id VARCHAR(48),memory_id INT,
         revision VARCHAR(64),captured_at VARCHAR(32),body_json TEXT,kind VARCHAR(16))");
 cycle_mysql_check(vp3_curiosity_screen_briefs_v1($pdo,$user,7)===[],'old and new screen tables with different collations can be inspected together');
+
+// Studio pins its own collation. A saved Agent Eyes reference can inherit a
+// different hosting default. Consent revisions are exact tokens, not names.
+require_once dirname(__DIR__).'/includes/agent-specialist-connected-v5.php';
+require_once dirname(__DIR__).'/includes/agent-eyes-photoshoot.php';
+require_once dirname(__DIR__).'/includes/agent-try-on-v1.php';
+$pdo->exec("CREATE TABLE studio_participants(id BIGINT UNSIGNED PRIMARY KEY,owner_user_id INT UNSIGNED,
+    is_active TINYINT,local_visual_consent TINYINT,local_visual_consent_revision CHAR(32) NOT NULL,display_name VARCHAR(30))
+    ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+vp3_shoot_install($pdo);
+$pdo->exec("ALTER TABLE vp3_eyes_account_looks MODIFY visual_revision CHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL");
+$visual=str_repeat('ab',16);
+$pdo->prepare('INSERT INTO studio_participants VALUES(501,1,1,1,?,NULL)')->execute([$visual]);
+$pdo->prepare("INSERT INTO vp3_eyes_account_looks(owner_id,agent_id,chat_id,participant_id,visual_revision,revision,photo)
+    VALUES(1,7,170,501,?,?,'PRIVATE IMAGE BYTES')")->execute([$visual,str_repeat('c',32)]);
+$pdo->exec("CREATE TABLE vp3_participant_creative_photos_v1(
+    owner_user_id INT,agent_id INT,conversation_id INT,participant_id BIGINT UNSIGNED,
+    photo BLOB,visual_revision CHAR(32),revision CHAR(32)) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+$pdo->exec('INSERT INTO vp3_participant_creative_photos_v1 SELECT owner_id,agent_id,chat_id,participant_id,
+    photo,visual_revision,revision FROM vp3_eyes_account_looks');
+$portraits=static fn():array=>[
+    (bool)vp3_shoot_looks($pdo,[1,7,170]),
+    (bool)vp3_shoot_account_reference($pdo,[1,7,170],'profile:501:'.$visual),
+    (bool)vp3_try_on_portraits($pdo,1,7,170),
+];
+cycle_mysql_check($portraits()===[true,true,true],'Photo lists, single references and Try On use exact matching consent');
+$eyesPage=static fn(int $chat=170,int $agent=7,int $owner=1):array=>vp3_connected_eyes_page_v5($pdo,
+    ['user'=>['id'=>$owner],'agent_id'=>$agent,'conversation_id'=>$chat],0);
+[$coverage,$reports]=$eyesPage();
+cycle_mysql_check($coverage==='ready'&&array_column($reports,'observed')===['authorized_reference_only']
+    &&!str_contains(json_encode($reports,JSON_THROW_ON_ERROR),'PRIVATE IMAGE BYTES'),
+    'Agent Eyes reads only authorized reference metadata across different Studio and account collations');
+cycle_mysql_check(!$eyesPage(171)[1]&&!$eyesPage(170,8)[1]&&!$eyesPage(170,7,2)[1],
+    'Agent Eyes references cannot cross Chat, agent or owner boundaries');
+$consent=$pdo->prepare('UPDATE studio_participants SET local_visual_consent_revision=?,local_visual_consent=? WHERE id=501');
+$consent->execute([str_repeat('d',32),1]);
+cycle_mysql_check(!$eyesPage()[1],'Agent Eyes excludes a stale consent revision');
+$consent->execute([strtoupper($visual),1]);
+cycle_mysql_check(!$eyesPage()[1],'Agent Eyes excludes a case-only consent mismatch under case-insensitive collations');
+cycle_mysql_check($portraits()===[false,false,false],'Neither Photoshoot nor Try On accepts case variants');
+$consent->execute([$visual,0]);
+cycle_mysql_check($portraits()===[false,false,false],'Revocation immediately hides both types of portrait');
+cycle_mysql_check(!$eyesPage()[1],'Agent Eyes excludes a revoked reference even when revisions match');
 echo "SPECIALIST_WORK_CYCLE_MYSQL_V1=PASS ($checks cases)\n";

@@ -102,7 +102,7 @@ function vp3_shoot_looks(PDO $db,array $key): array
     $q=vp3_shoot_query($db,'SELECT l.participant_id,l.revision,l.visual_revision,l.photo IS NOT NULL AS saved,p.display_name
         FROM vp3_eyes_account_looks l JOIN studio_participants p ON p.id=l.participant_id AND p.owner_user_id=l.owner_id
         WHERE l.owner_id=? AND l.agent_id=? AND l.chat_id=? AND p.is_active=1 AND p.local_visual_consent=1
-        AND l.visual_revision=p.local_visual_consent_revision ORDER BY p.display_name,l.participant_id',array_slice($key,0,3));
+        AND HEX(l.visual_revision)=HEX(p.local_visual_consent_revision) ORDER BY p.display_name,l.participant_id',array_slice($key,0,3));
     $out=[];
     foreach($q as $row)$out[]=['subject'=>'profile:'.$row['participant_id'].':'.$row['visual_revision'],
         'revision'=>$row['revision'],'saved'=>(bool)$row['saved'],'name'=>$row['display_name']];
@@ -144,7 +144,7 @@ function vp3_shoot_account_reference(PDO $db,array $key,string $subject,bool $wi
     $fields=$withPixels?'l.revision,l.photo':'l.revision';
     $r=vp3_shoot_query($db,"SELECT $fields FROM vp3_eyes_account_looks l JOIN studio_participants p ON p.id=l.participant_id AND p.owner_user_id=l.owner_id
         WHERE l.owner_id=? AND l.agent_id=? AND l.chat_id=? AND l.participant_id=? AND l.visual_revision=? AND l.photo IS NOT NULL
-        AND p.is_active=1 AND p.local_visual_consent=1 AND p.local_visual_consent_revision=l.visual_revision".$lock,
+        AND p.is_active=1 AND p.local_visual_consent=1 AND HEX(p.local_visual_consent_revision)=HEX(l.visual_revision)".$lock,
         [...array_slice($key,0,3),$parts[1],$parts[2]])->fetch(PDO::FETCH_ASSOC);
     return $r?:null;
 }
