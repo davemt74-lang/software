@@ -109,6 +109,23 @@ function vp3_specialist_review_facts_v1(array $row,int $now):array
         $out['last_partial_change_epoch']=(int)$row['partial_epoch'];
     }
     if($decision=vp3_review_explanation_v1($row))$out['reflection']=$decision;
+    elseif($coverage==='unconfigured'){
+        $out['inactive_since_epoch']=$row['inactive_since_epoch']??null;
+        $out['review_reason']='source_inactive';
+    }elseif(in_array($coverage,['limited','queue_only','unavailable'],true)){
+        $work=vp3_review_workload_v1($row['workload']??[]);
+        $out['review_reason']=match(true){
+            $coverage==='unavailable'||isset($row['reader_fault'])=>'reader_retry',
+            $coverage==='queue_only'=>'queue_only',
+            ($out['detail']['pages']??'')==='confirming'=>'confirm_pages',
+            ($out['detail']['pages']??'')==='restarting'=>'restart_pages',
+            ($out['detail']['pages']??'')==='scanning'=>'continue_pages',
+            ($out['detail']['catalog']??'')==='unavailable'=>'catalog_retry',
+            !empty($row['partial_changed'])=>'partial_changed',
+            $work['waiting']+$work['running']+$work['expired']>0=>'partial_active',
+            default=>'partial_unchanged',
+        };
+    }
     if(isset($row['workload']))$out['workload']=vp3_review_workload_v1($row['workload']);
     foreach(['reader_fault','queue_fault','coordination_fault'] as $key){
         if($failure=vp3_specialist_fault_public_v1($row[$key]??null))$out[$key]=$failure;

@@ -117,7 +117,11 @@ function vp3_mgmt_dispatch_v1(array &$loop,array &$entry,array $rows):void
     $role=$entry['role'];$peer=$entry['peer']??null;$at=$entry['at'];
     $to=$entry['action']==='consult'?$peer:$role;
     $from=$entry['action']==='consult'?$role:'ob1';
-    if($to==='ob1'||!isset($rows[$to]))return;
+    if($to==='ob1'||!isset($rows[$to])){
+        $entry['status']='held';
+        $entry['next']='Recheck the recipient and current source on the next worker pass.';
+        return;
+    }
     foreach($loop['exchanges'] as $k=>$x){
         if($x['from']===$from&&$x['to']===$to&&!$x['completed']&&$x['kind']==='request'){
             // Let an existing request finish. Never take credit for it.
@@ -137,6 +141,9 @@ function vp3_mgmt_dispatch_v1(array &$loop,array &$entry,array $rows):void
             $loop['exchanges'][$x['id']]['management_source']=$entry['source'];
         }
         ++$loop['roles'][$to]['inbox'];
+    }else{
+        $entry['status']='held';
+        $entry['next']='No new request was accepted. Recheck the route on the next worker pass.';
     }
 }
 
@@ -199,7 +206,16 @@ function vp3_mgmt_apply_v1(PDO $db,array &$loop,array $state,array $plans,array 
             'break_cycle','limit_retry','consult'=>$e['source']??$target,
             default=>$target,
         };
-        $id=vp3_prod_id_v1($scope,'intervention',$role,$action,$key,$action==='break_cycle'?(string)$peer:'');
+        // Earlier builds keyed a consultation solely by revision. Keep their
+        // receipts authoritative, but let a proven failure try a different route.
+        if($action==='consult'){
+            foreach($state['records']??[] as $past){
+                if($past['action']!=='consult'||$past['role']!==$role||($past['source']??null)!==$key
+                    ||$past['status']==='held')continue;
+                if($past['status']!=='failed'||empty($past['proof'])||$past['peer']===$peer)continue 2;
+            }
+        }
+        $id=vp3_prod_id_v1($scope,'intervention',$role,$action,$key,in_array($action,['break_cycle','consult'],true)?(string)$peer:'');
         if(isset($state['records'][$id]))continue;
         if(!$observe&&!vp3_mgmt_eligible_v1($db,$loop,$plan,$e,$owners,$now))continue;
         $duration=match($action){
@@ -227,6 +243,53 @@ function vp3_mgmt_apply_v1(PDO $db,array &$loop,array $state,array $plans,array 
     return $state;
 }
 
+/**
+ * Build a small, read-only projection from the worker's already scoped
+ * receipts. No task contents, private source identifiers or message text.
+ * Keep the latest assignment for each role before filling remaining slots.
+ */
+function vp3_mgmt_trace_v1(array $state,array $index,array $epochs,int $now):array
+{
+    $jobs=$results=$posts=$checks=$actions=$links=[];
+    foreach($index as $e){
+        if(!isset($epochs[$e['role']])||$e['at']>$now)continue;
+        if($e['kind']==='assignment'&&!empty($e['run']))$jobs[$e['id']]=$e;
+        if($e['kind']==='outcome'&&isset($e['parent']))$results[$e['parent']]=$e;
+        if($e['kind']==='post'&&isset($e['parent']))$posts[$e['parent']]=$e;
+        if($e['kind']==='comparison'&&isset($e['link'],$e['from'],$epochs[$e['from']])&&vp3_mgmt_comparison_v1($e))
+            $links[$e['link']]=[$e['from'],$e['role'],$e['run']??0];
+    }
+    uasort($jobs,static fn($a,$b)=>[$b['at'],$b['run']]<=>[$a['at'],$a['run']]);
+    $first=$rest=[];
+    foreach($jobs as $id=>$e){
+        $row=array_intersect_key($e,array_flip(['role','run','start','at','attempts','assessment','status','reason','delivery']));
+        $row['delivery']??='unverified';
+        $result=$results[$id]??null;
+        if($result&&$result['role']===$e['role']&&($result['run']??0)===$e['run']&&$e['status']==='completed'){
+            $row['output']=$result['status'];
+            $post=$posts[$result['id']]??null;
+            if($post&&$post['role']===$e['role']&&($post['run']??0)===$e['run']){
+                $row['delivery']='posted';
+                $row['posted_at']=$post['at'];
+            }
+        }
+        if(!isset($first[$e['role']]))$first[$e['role']]=$row;
+        else $rest[]=$row;
+    }
+    foreach($state['reviews']??[] as $role=>$review){
+        if(!isset($epochs[$role]))continue;
+        $checks[$role]=array_intersect_key($review,array_flip(['at','state','peer']));
+    }
+    $records=$state['records']??[];
+    uasort($records,static fn($a,$b)=>max($b['at'],$b['resolved'])<=>max($a['at'],$a['resolved']));
+    foreach(array_slice($records,0,24) as $r){
+        $actions[]=array_intersect_key($r,array_flip(['role','peer','action','code','status','at','resolved','until','run']));
+    }
+    return ['at'=>$now,'partial'=>!empty($state['partial']),'checks'=>$checks,'actions'=>$actions,
+        'omitted'=>max(0,count($jobs)-64),'assignments'=>array_slice([...array_values($first),...$rest],0,64),
+        'comparisons'=>$links];
+}
+
 /** No HTTP/Chat dependency. Do analytics before the owner lock. Revalidate
  * grants, owner decisions and the exact saved turn at the point of dispatch. */
 function vp3_mgmt_tick_v1(PDO $db,array $live,array $policy,array $scope,array $grants,array $epochs,array $loop):string
@@ -242,7 +305,14 @@ function vp3_mgmt_tick_v1(PDO $db,array $live,array $policy,array $scope,array $
     $state['cadence']=vp3_prod_cadence_v1($loop);
     $state['prevented']=array_merge($state['prevented']??[],array_values($loop['management']['prevented']??[]));
     $state=vp3_mgmt_reconcile_v1($state,$events,$now,!$coverage['partial']);
-    $decision=vp3_mgmt_rules_v1($loop,$events,$metrics,$state['learning']??[],$now);
+    // Exclude only the exact failed peer and revision from the next choice.
+    $routing=$loop;
+    foreach($state['records']??[] as $record){
+        if($record['action']==='consult'&&$record['status']==='failed'&&!empty($record['proof'])
+            &&isset($record['source'],$record['peer']))
+            $routing['failed_routes'][$record['role']][$record['peer']][$record['source']]=true;
+    }
+    $decision=vp3_mgmt_rules_v1($routing,$events,$metrics,$state['learning']??[],$now);
     $state['reviews']=$decision['reviews'];$state['at']=$now;$state['partial']=$coverage['partial'];
     $index=array_column($events,null,'id');
     return vp3_initiative_followthrough_transaction_v1($db,static function()use(
@@ -262,6 +332,7 @@ function vp3_mgmt_tick_v1(PDO $db,array $live,array $policy,array $scope,array $
         }
         $state=vp3_mgmt_apply_v1($db,$saved,$state,$decision['plans'],$index,$owners,$rows,$now);
         $controls=vp3_mgmt_controls_v1($state,$saved,$index,$now);
+        $controls['trace']=vp3_mgmt_trace_v1($state,$index,$epochs,$now);
         // Preserve prevention receipts committed by another worker while
         // the analytics projection was reading.
         $controls['prevented']=array_diff_key($saved['management']['prevented']??[],$loop['management']['prevented']??[]);

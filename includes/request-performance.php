@@ -179,7 +179,9 @@ function request_performance_snapshot_v1(): bool
             'displayed','not_displayed','test_opened','opened','confirm_installation'],
         'api/agent-development-chat-v1.php','api/gmail-inbox-initial-v1.php'=>['status'],
         'api/coding-canvas-v1.php'=>['list','resume'],
-        'api/agent-task-controls-v1.php'=>['replacement_pending'],
+        // These requests consume identity and CSRF only. The current task,
+        // occurrence and idempotency receipt are verified under the SQL lock.
+        'api/agent-task-controls-v1.php'=>['replacement_pending','attention_execute'],
         'api/chat-email-v1.php'=>['specialist_status'],
         default=>[],
     };
@@ -279,7 +281,7 @@ function request_performance_poll_transaction_v1(PDO $pdo,callable $work):mixed
  * long assessment on an interactive poll. Older servers use the enclosing
  * one-second limit. Leave an existing caller's transaction policy alone.
  */
-function request_performance_poll_owner_v1(PDO $pdo,int $owner,bool $canYield):bool
+function request_performance_poll_owner_v1(PDO $pdo,int $owner,bool $canYield,bool $heartbeat=false):bool
 {
     $driver=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
     $clause=$driver==='sqlite'?'':' FOR UPDATE';
@@ -293,8 +295,21 @@ function request_performance_poll_owner_v1(PDO $pdo,int $owner,bool $canYield):b
     $trace=class_exists('Vp3CloudProcessV1',false);
     if($trace)Vp3CloudProcessV1::stage('owner_lock');
     try{
-        $lock->execute([$owner]);
-        return (int)$lock->fetchColumn()===$owner&&$owner>0;
+        // A short worker commit can collide with the heartbeat's first
+        // NOWAIT read. Retry this read only, before any observation write.
+        // Never replay a transaction, a deadlock or a real lock timeout.
+        $retry=$heartbeat&&str_ends_with($clause,' NOWAIT')&&$pdo->inTransaction();
+        $began=hrtime(true);
+        for($attempt=0;;$attempt++){
+            try{
+                $lock->execute([$owner]);
+                return (int)$lock->fetchColumn()===$owner&&$owner>0;
+            }catch(PDOException $error){
+                if(!$retry||$attempt>=2||!in_array((int)($error->errorInfo[1]??0),[1205,3572],true)
+                    ||!$pdo->inTransaction()||hrtime(true)-$began>25000000)throw $error;
+                usleep($attempt===0?8000:16000);
+            }
+        }
     }finally{if($trace)Vp3CloudProcessV1::stage('owner_locked');}
 }
 

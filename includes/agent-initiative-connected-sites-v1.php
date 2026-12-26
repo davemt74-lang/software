@@ -121,19 +121,42 @@ function vp3_initiative_connected_sites_execute_v1(PDO $pdo,array $user,array $c
     };
     // A completed scan must not be rerun because the receipt insert hit a lock.
     // Reuse its precise result and idempotency key, with fresh scope and lease checks.
-    $receipt=vp3_site_scan_receipt_v1($pdo,$authorize,static function(array $authorized)use($pdo,$claim,$coverage):array{
-        return agent_worker_cloud_result_v1910($pdo,$authorized,$claim,true,'Connected site scan checked.',
+    $receipt=vp3_site_scan_receipt_v1($pdo,$authorize,static function(array $authorized,int $retries)use($pdo,$claim,$coverage):array{
+        $summary='Connected site scan checked.';
+        if($retries)$summary.=' Completion recovered after '.$retries.' local lock '.($retries===1?'retry.':'retries.');
+        return agent_worker_cloud_result_v1910($pdo,$authorized,$claim,true,$summary,
             ['effect_state'=>'connected_site_scan_checked','source_coverage'=>$coverage]);
-    },$live);
+    },$live,$claim);
     return ['ok'=>true,'reason'=>'completed','receipt'=>$receipt];
 }
 
-/** A single retry of the local receipt transaction, never the remote scan. */
-function vp3_site_scan_receipt_v1(PDO $pdo,callable $authorize,callable $record,array $live):array
+/** Retry only the local completion. A successful INSERT may already be durable
+ * if loading the public run after commit failed. Check its exact receipt first. */
+function vp3_site_scan_receipt_v1(PDO $pdo,callable $authorize,callable $record,array $live,?array $claim=null):array
 {
-    try{return $record($live);}
-    catch(PDOException $error){
-        if($pdo->inTransaction()||!vp3_initiative_lock_failure_v1($error))throw $error;
-        return $record($authorize());
+    $started=hrtime(true);
+    for($retries=0;;++$retries){
+        try{
+            if($retries){
+                if($claim!==null){
+                    $uid=(int)$live['id'];$run=(int)$claim['run_id'];$action=(int)$claim['action']['id'];
+                    $attempt=max(1,(int)($claim['action']['attempt_count']??1));
+                    $key=agent_job_receipt_key_v1900($uid,$run,$action,"v1910-cloud-$run-$action-$attempt");
+                    $q=$pdo->prepare("SELECT id FROM agent_workflow_receipts WHERE owner_user_id=? AND run_id=?
+                        AND action_id=? AND receipt_key=? AND attempt_no=? AND executor='cloud' AND status='completed' LIMIT 1");
+                    $q->execute([$uid,$run,$action,$key,$attempt]);
+                    if($id=$q->fetchColumn()){
+                        return ['duplicate'=>true,'receipt_id'=>(int)$id,'run'=>null,'build'=>VP3_AGENT_JOB_ENGINE_V1900];
+                    }
+                }
+                $live=$authorize();
+            }
+            return $record($live,$retries);
+        }catch(PDOException $error){
+            if($pdo->inTransaction()||!vp3_initiative_lock_failure_v1($error)||$retries>=3
+                ||hrtime(true)-$started>2000000000)throw $error;
+            // Two workers immediately retrying in lockstep can deadlock again.
+            usleep(random_int(15000,35000)*(1<<$retries));
+        }
     }
 }

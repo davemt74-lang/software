@@ -23,6 +23,16 @@ sort($roles);
 
 require_once dirname(__DIR__).'/includes/agent-loop-v1.php';
 $stream=in_array('--stream',$argv,true);
+$mixed=in_array('--mixed',$argv,true);
+if($mixed){
+    $disabled=['production','education','github','video','annotation','hardware','development'];
+    foreach([...$disabled,'advertising'] as $id){
+        $settings=vp3_specialist_management_state_v1($pdo,$one);
+        vp3_specialist_management_update_v1($pdo,$one,$id,$settings['revision'],
+            $id==='advertising'?['activity_mode'=>'on_request']:['enabled'=>false]);
+    }
+    $roles=array_values(array_diff($roles,$disabled,['advertising']));
+}
 $open=$stream||in_array('--open',$argv,true);
 if($open)$pdo->prepare("INSERT INTO agent_activity_state VALUES(1,'chat','chat:170','paused',NOW(),NULL,?)")
     ->execute([json_encode(['visible'=>true,'conversation_id'=>170,'chat_focused'=>true,'chat_busy'=>false])]);
@@ -35,7 +45,7 @@ $view=static fn()=>vp3_agent_loop_diagnostics_v1($pdo,$one,17,$binding['conversa
 scope_check($view()['status']==='pending','Opening diagnostics does not start a pass');
 $before=scope_messages();
 $check=static function(array $d,bool $visible)use($roles){
-    scope_check(count($d['roles'])===29&&$d['status']==='running'&&$d['origin']==='timer'
+    scope_check(count($d['roles'])===count($roles)+1&&$d['status']==='running'&&$d['origin']==='timer'
         &&$d['presence']===($visible?'recent':'away'),'All roles observed within the correct Chat context');
     foreach($roles as $id)scope_check($d['roles'][$id]['inspections']>0&&$d['roles'][$id]['cycles']>0,
         $id.' has a native observation and a rule evaluation');
@@ -53,7 +63,7 @@ if($stream){
             if(!$visible||$turn)sleep(10);
             if($visible)$pdo->exec('UPDATE agent_activity_state SET last_heartbeat_at=NOW()');
             $result=$pass();
-            scope_check($result['state']==='complete'&&$result['roles']===29,'Independent server turn committed');
+            scope_check($result['state']==='complete'&&$result['roles']===count($roles)+1,'Independent server turn committed');
         }
         $d=$view();
         $check($d,$visible);
@@ -82,6 +92,14 @@ for($i=0;$i<5;$i++){
 $result=$pass();
 $d=$view();
 $check($d,$open);
+if($mixed){
+    $reviews=$d['management']??[];
+    scope_check(count($roles)===20&&count(array_filter($d['roles'],static fn($r)=>isset($r['review_at'])))===21
+        &&($reviews['at']??0)===$d['at']&&empty($reviews['behind']),'20 scheduled specialists and OB1 have scoped worker review times');
+    foreach($d['exchanges'] as $x)if(!isset($d['roles'][$x['from']],$d['roles'][$x['to']]))throw new RuntimeException('Inactive endpoint');
+    scope_check(!array_intersect(array_keys($d['roles']),[...$disabled,'advertising']),'No disabled or on-request roles were activated');
+    exit;
+}
 scope_check($pass()['state']==='recent'&&$view()===$d,'Duplicate invocation cannot replay a pass');
 scope_check($before===scope_messages()&&!scope_runs(1,17,'initiative.plan'),
     'A local pass does not enqueue a model or send a message');
@@ -169,6 +187,36 @@ agent_brain_v122_upsert_system_memory($one,'initiative_sweep',VP3_LOOP_SUBJECT_V
 $hints=static fn($inputs,$when)=>vp3_loop_comparisons_v1($pdo,$scope,$auth,$catalog,$inputs,$when);
 scope_check(count($hints($inputs,$now+41))===1&&!$hints([$a=>$inputs[$a]],$now+41)&&!$hints($inputs,$now+700),
     'Optional OB1 comparisons require current independent evidence on both sides and expire');
+$pdo->rollBack();
+// Three independent requests compete for two slots. A receipt for the
+// first two must never consume the third, even if a later model ran.
+$fixture=$prior;
+$fixture['exchanges']=[];
+$fixture['roles']['ob1']['last_ob1']=$now;
+$seen=[];
+foreach(VP3_LOOP_LINKS_V1 as $from=>$partners){
+    foreach($partners as $to=>$_){
+        if(isset($seen[$from])||isset($seen[$to]))continue;
+        $seen[$from]=$seen[$to]=true;
+        $id=substr($proof($from.$to),0,12);
+        $fixture['exchanges'][$id]=compact('id','from','to')+['kind'=>'request','outcome'=>'changed','completed'=>$now-2];
+        if(count($seen)===6)break 2;
+    }
+}
+$pdo->beginTransaction();
+agent_brain_v122_upsert_system_memory($one,'initiative_sweep',VP3_LOOP_SUBJECT_V1,'Three independent pairs.',$fixture);
+$ask=static function()use($pdo,$scope,$epochs,$seen,$now){
+    vp3_loop_comparisons_v1($pdo,$scope,$epochs,array_fill_keys(array_keys($seen),['review_access'=>['review'=>'eligible']]),
+        array_fill_keys(array_keys($seen),['evidence_count'=>1]),$now,$offered);
+    return $offered;
+};
+$batch=$ask();
+vp3_loop_record_offers_v1($pdo,$scope,$epochs,$batch,500,$now);
+$remaining=$ask();
+scope_check(count($batch)===2&&count($remaining)===1&&!array_intersect_key($batch,$remaining),
+    'A verified OB1 turn leaves the unoffered pair ready for the next assessment');
+vp3_loop_record_offers_v1($pdo,$scope,$epochs,$remaining,501,$now);
+scope_check(!$ask(),'A comparison offer cannot be consumed again');
 $pdo->rollBack();
 $state=vp3_specialist_management_state_v1($pdo,$one);
 vp3_specialist_management_update_v1($pdo,$one,$a,$state['revision'],['enabled'=>false]);

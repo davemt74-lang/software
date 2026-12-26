@@ -205,7 +205,7 @@ final class Vp3ProductivityMetricsV1
                 if($r==='ob1'||$from==='ob1')break;
                 if(in_array($status,['received','changed','unchanged','partial'],true)){
                     $this->connect($from,$r,$id);
-                    if($status==='changed')$this->engaged[$from]=true;
+                    // A changed peer scan alone cannot prove use of the sender’s finding.
                 }
                 break;
             case 'comparison':

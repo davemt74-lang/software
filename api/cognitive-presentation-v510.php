@@ -128,6 +128,18 @@ try{
                         $timeline=vp3_response_checkpoint_v1($pdo,(int)$live['id'],$agentId,$policy,time());
                     }
                 }catch(Throwable){ /* Preserve OB1 when job receipts are unavailable. */ }
+                // Read persisted counters separately so one slow report cannot
+                // erase the last Cloud turn. This never asks a specialist to run.
+                $checkpointExtra=[];
+                try{
+                    require_once dirname(__DIR__).'/includes/agent-loop-v1.php';
+                    $checkpointExtra['loop']=vp3_agent_loop_diagnostics_v1($pdo,$live,$agentId,$liveConversationId,time());
+                }catch(Throwable $error){
+                    if(in_array($error->getCode(),[403,404],true))throw $error;
+                }
+                try{
+                    $checkpointExtra['queue_review']=vp3_response_queue_v1($pdo,$live,$agentId,$policy,time());
+                }catch(Throwable){ /* Unknown queue is different from empty. */ }
                 $protocol=[];
                 try{
                     require_once dirname(__DIR__).'/includes/agent-work-protocol-v1.php';
@@ -143,7 +155,7 @@ try{
                     'worker'=>$worker['state'],'last_sweep'=>$worker['last_success_at']??'','minute'=>$minute['state'],'wake'=>$wake['state'],
                     'verified_run_id'=>$assessment['last_assessment']['run_id']??null,'revision'=>$policy['revision']]
                     +($diagnostic!==null?['assessment_diagnostic'=>$diagnostic]:[])
-                    +($timeline?['execution_timeline'=>$timeline]:[])
+                    +$checkpointExtra+($timeline?['execution_timeline'=>$timeline]:[])
                     +($protocol?['work_protocol'=>$protocol]:[])
                     +(in_array($minute['expected_seconds']??0,[300,900],true)?['schedule_seconds'=>$minute['expected_seconds']]:[]);
             });

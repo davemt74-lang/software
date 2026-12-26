@@ -5640,19 +5640,24 @@
 
   // Slots reserve the original ordering without a message id, so an unverified
   // card cannot receive a read receipt, a voice announcement or a reply button.
-  function historyFindingSlot(id,brief) {
+  function historyFindingSlot(id,label) {
     const slot=document.createElement('div');
     slot.className='message';
     slot.dataset.historyFinding=String(id);
     slot.setAttribute('role','status');
     slot.append(document.createElement('span'),document.createElement('small'));
-    slot.lastChild.textContent=brief?'Checking Morning Brief…':'Checking Top of Mind…';
+    slot.lastChild.textContent='Checking '+label+'…';
     thread.insertBefore(slot,thread.querySelector(':scope > .chat-listening-continuation'));
     return slot;
   }
 
-  function checkHistoryFindings(slots,cid,historyIsCurrent,briefs=false) {
-    const label=briefs?'Morning Brief':'Top of Mind';
+  const historyCardTypes={
+    brief:{label:'Morning Brief',noun:'brief',request:{briefs:true}},
+    specialist:{label:'specialist updates',noun:'specialist update',request:{specialist_events:true}},
+    finding:{label:'Top of Mind',noun:'finding',request:{}}
+  };
+  function checkHistoryFindings(slots,cid,historyIsCurrent,{label,noun,request}) {
+    const unavailable='This saved '+noun+' is no longer available.';
     // Sending in this thread changes chatRevision but leaves its history live.
     const view=historyView;
     const current=()=>view===historyView && cid===conversationId && historyIsCurrent()
@@ -5668,7 +5673,7 @@
       historySourceReads.add(controller);
       const timeout=setTimeout(()=>controller.abort(),25000);
       try{
-        const data=await readChat({action:'history_findings',conversation_id:cid,...(briefs?{briefs:true}:{}),
+        const data=await readChat({action:'history_findings',conversation_id:cid,...request,
           message_ids:pending.map(slot=>Number(slot.dataset.historyFinding)),
           agent_context:{user_agent_id:initiativePage.agent}},controller.signal);
         if(!current())return;
@@ -5683,11 +5688,11 @@
           const id=Number(slot.dataset.historyFinding),row=byId.get(id);
           if(thread.querySelector('[data-chat-message-id="'+id+'"]')){slot.remove();continue;}
           if(row?.role!=='assistant'||typeof row.message!=='string'||!row.message.trim()){
-            show(slot,'This saved '+(briefs?'brief':'finding')+' is no longer available.');continue;
+            show(slot,unavailable);continue;
           }
           const element=renderSavedHistoryMessage(row);
           if(element)slot.replaceWith(element);
-          else show(slot,'This saved '+(briefs?'brief':'finding')+' is no longer available.');
+          else show(slot,unavailable);
         }
         if(atEnd&&keepEnd)thread.scrollTop=thread.scrollHeight;
         window.dispatchEvent(new Event('vp3:chat-history-updated'));
@@ -5755,7 +5760,10 @@
     historyPager.addEventListener('click',()=>void loadEarlierHistory());thread.prepend(historyPager);
   }
   function renderNewerHistoryPager() {
-    const next=[...thread.querySelectorAll('.message[data-chat-message-id]')].find(node=>Number(node.dataset.chatMessageId)>Number(historyPaging?.after_message_id||0))||thread.querySelector('.message:not([data-chat-message-id])')||thread.querySelector(':scope > .chat-listening-continuation');
+    const next=[...thread.querySelectorAll('.message[data-chat-message-id],.message[data-history-finding]')]
+      .find(node=>Number(node.dataset.chatMessageId||node.dataset.historyFinding)>Number(historyPaging?.after_message_id||0))
+      ||thread.querySelector('.message:not([data-chat-message-id]):not([data-history-finding])')
+      ||thread.querySelector(':scope > .chat-listening-continuation');
     historyNewerPager?.remove();historyNewerPager=null;
     if(!historyPaging?.has_newer)return;
     historyNewerPager=document.createElement('button');historyNewerPager.type='button';historyNewerPager.className='chat-history-earlier';
@@ -5916,9 +5924,7 @@
     const load = messageId => readChat({
       action:'load',
       ...(compactHistory ? {compact_history:true} : {}),
-      ...(!messageId && initiativeIdentityMatchesV1() ? {defer_briefs:true} : {}),
-      ...(!messageId && Number(id)===Number(cfg.mainFeedConversationId) && initiativeIdentityMatchesV1()
-        ? {defer_findings:true} : {}),
+      ...(!messageId && initiativeIdentityMatchesV1() ? {defer_briefs:true,defer_findings:true} : {}),
       ...(initialRestore && !messageId && !compactHistory && Number(id)===Number(cfg.mainFeedConversationId)
         ? {start_main_feed:true} : {}),
       conversation_id:Number(id),
@@ -5956,14 +5962,17 @@
     );
 
     historyPaging=historyPage(data);historyFocusUnread=!sourceMessageId;
-    const findingSlots=[],briefSlots=[];
+    // Keep the specialist board proof in its own bounded read. It must not
+    // delay a saved brief, a coordination reply or the rest of the thread.
+    const cardBatches=new Map();
     for(let index=0;index<data.messages.length;index++){
       if(revision!==chatRevision||!historyIsCurrent())return false;
       controller.signal.throwIfAborted();
       const row=data.messages[index];
       if(row.finding_pending===true&&row.role==='assistant'&&Number.isSafeInteger(row.id)&&row.id>0){
-        const brief=row.brief_pending===true;
-        (brief?briefSlots:findingSlots).push(historyFindingSlot(row.id,brief));
+        const type=historyCardTypes[row.brief_pending===true?'brief':row.specialist_pending===true?'specialist':'finding'];
+        if(!cardBatches.has(type))cardBatches.set(type,[]);
+        cardBatches.get(type).push(historyFindingSlot(row.id,type.label));
       }else renderSavedHistoryMessage(row);
       if((index+1)%8===0&&index+1<data.messages.length){
         window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'rendering',conversationId:Number(id),loaded:index+1,total:data.messages.length,durationMs:Math.round(performance.now()-loadStarted)});
@@ -5988,8 +5997,7 @@
     });
 
     closeNav();
-    if(briefSlots.length)checkHistoryFindings(briefSlots,conversationId,historyIsCurrent,true);
-    if(findingSlots.length)checkHistoryFindings(findingSlots,conversationId,historyIsCurrent);
+    for(const [type,slots] of cardBatches)checkHistoryFindings(slots,conversationId,historyIsCurrent,type);
     const resumePage=historyPaging;
     if(!sourceMessageId&&!draftSourceMessageId&&resumePage?.has_newer&&Number(cfg.mainFeedConversationId)===conversationId){
       requestAnimationFrame(()=>requestAnimationFrame(()=>{

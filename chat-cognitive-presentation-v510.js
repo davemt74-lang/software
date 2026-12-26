@@ -70,6 +70,17 @@
       if(Number.isSafeInteger(d.last_partial_change_epoch)&&d.last_partial_change_epoch>0&&d.last_partial_change_epoch<1e11)
         pairs.push(['Partial findings',(d.partial_changed?'Changed':'Last changed')+' · '+initiativeDebugTime(new Date(d.last_partial_change_epoch*1000).toISOString())]);
       if(d.reflection?.label)pairs.push(['Next review',d.reflection.label+' Target interval '+d.reflection.interval+'s.']);
+      const nextReview={source_inactive:'Check for an active source. No inspection credit or failure recorded.',
+        reader_retry:'Retry the failed source read.',queue_only:'Only the work queue was available.',
+        confirm_pages:'Verify the completed traversal against a second scan.',continue_pages:'Continue with the next page.',
+        restart_pages:'Restart from the first page. The previous scan could not verify every page.',
+        catalog_retry:'Retry the unavailable catalog. Native results remain partial.',
+        partial_changed:'Recheck changed findings while full coverage is pending.',
+        partial_active:'Check open work again while the source remains partial.',
+        partial_unchanged:'Recheck incomplete inputs on the retry schedule.'};
+      if(Object.hasOwn(nextReview,d.review_reason))pairs.push(['Review plan',nextReview[d.review_reason]]);
+      if(Number.isSafeInteger(d.inactive_since_epoch)&&d.inactive_since_epoch>0&&d.inactive_since_epoch<1e11)
+        pairs.push(['Inactive since',initiativeDebugTime(new Date(d.inactive_since_epoch*1000).toISOString())]);
       if(d.workload)pairs.push(['Work at inspection',['running','waiting','expired','paused'].map(k=>k+' '+d.workload[k]).join(' · ')]);
       for(const [field,label] of [['eligible_epoch','Eligible for work'],['inspection_until','Check expires'],['last_work_epoch','Last task activity']]){
         if(Number.isSafeInteger(d[field])&&d[field]>0&&d[field]<8640000000000)pairs.push([label,initiativeDebugTime(new Date(d[field]*1000).toISOString())]);
@@ -719,6 +730,11 @@
       }
       rows.push(['Specialist reviews',count(reviews.overdue)+' awaiting full coverage · '+count(reviews.oldest_wait_seconds)+'s oldest wait for full coverage · '+
         count(reviews.awaiting_ob1)+' awaiting OB1 · '+count(reviews.invalid)+' damaged records']);
+      if(Number.isSafeInteger(reviews.inactive))rows.push(['Last inspection results',count(reviews.complete)+' complete · '+
+        count(reviews.partial)+' partial · '+count(reviews.inactive)+' inactive sources · '+count(reviews.failed)+' read failures'+
+        (reviews.queue_only?' · '+count(reviews.queue_only)+' queue only':'')+(reviews.unobserved?' · '+count(reviews.unobserved)+' unobserved':'')]);
+      if(Number.isSafeInteger(reviews.active_overdue))rows.push(['Excluding inactive sources',
+        count(reviews.active_overdue)+' past due for full coverage · '+count(reviews.oldest_active_wait_seconds)+'s oldest wait']);
       for(const [family] of debugSpecialists){
         const check=reviews.roles[family];
         if(!check)continue;
@@ -1280,6 +1296,17 @@
         proof.status?'HTTP '+proof.status:'',(proof.durationMs??proof.waitMs)+' ms',
         Number.isFinite(checked)?checked+' ms verifying cards on server':''].filter(Boolean).join(' · '));
     }
+    const specialist=connection.specialistRequest;
+    if(specialist){
+      lines.push('Specialist history check after first paint: '+[
+        specialist.reason==='pending'?'Pending':specialist.reason==='complete'?'Completed':'Unavailable',
+        specialist.status?'HTTP '+specialist.status:'',(specialist.durationMs??specialist.waitMs)+' ms',
+        initiativeDebugTime(specialist.at)].filter(Boolean).join(' · '));
+      for(const label of ['Specialist access','Opportunity board','Saved specialist copy','Specialist event']){
+        const ms=specialist.cardTimes?.[label];
+        if(Number.isFinite(ms))lines.push('  '+label+' · '+ms+' ms');
+      }
+    }
     const phone=connection.phone;
     if(phone){
       lines.push('Phone activity polling: '+(phone.stopped?'Stopped':phone.delegated?'Shared with parent page':!phone.enabled?'Disabled':phone.checking?'Checking':phone.deferred?'Deferred in Chat queue':phone.failures?'Backing off':'Active'));
@@ -1786,6 +1813,31 @@
 
   // Display evidence supplied by the scoped status read. Never interpolate raw
   // goals, exception text, route data, or unrecognized timeline strings.
+  function dispatchRows(health) {
+    const q=health?.queue_review;
+    if(q===null)return [['Dispatch queue','Could not verify queue eligibility']];
+    if(!Array.isArray(q?.rows))return [];
+    const names=new Map(debugSpecialists);
+    const seconds=n=>Number.isSafeInteger(n)&&n>=0?n+'s':'unknown';
+    const rows=[['Dispatch queue',q.rows.length+' jobs shown'+(q.more?' · more pending':'')+
+      ' · oldest past due '+seconds(q.oldest_due_seconds)+' · due time excludes recorded holds only']];
+    for(const item of q.rows.slice(0,29)){
+      if(!debugDashboardId(item?.run_id))continue;
+      const reasons={due:'due for pickup',backoff:'retry scheduled',action_backoff:'action retry scheduled',
+        pause:'paused',leased:'lease active',lease_expired:'lease recovery due',active:'executing',
+        action_unavailable:'action unavailable',dependency:'waiting on dependency',budget:'budget hold',
+        portfolio:'portfolio hold',capacity:'worker at capacity',unverified:'eligibility unverified'};
+      rows.push(['Dispatch run '+item.run_id,[
+        names.get(item.specialist)||(item.kind==='assessment'?'OB1':'Preparation'),
+        Object.hasOwn(reasons,item.reason)?reasons[item.reason]:'eligibility unverified',
+        'age '+seconds(item.age_seconds),'past due '+seconds(item.due_seconds),
+        item.due_at?'due '+initiativeDebugTime(item.due_at):'',
+        Number.isSafeInteger(item.attempts)?'attempts '+item.attempts:''
+      ].filter(Boolean).join(' · ')]);
+    }
+    return rows;
+  }
+
   function executionTimelineRows(health) {
     if (health.execution_timeline === null) return [['Run timeline','Temporarily unavailable']];
     if (!Array.isArray(health.execution_timeline)) return [];
@@ -1877,7 +1929,7 @@
       }
       if(['delayed','overdue'].includes(pass.state))rows.push(['Worker pickup','Check Background delivery and Cloud processes in Admin.']);
     }
-    rows.push(...executionTimelineRows(health));
+    rows.push(...dispatchRows(health),...executionTimelineRows(health));
     if(['completed','never_seen','limited','failed','overdue','busy','unknown'].includes(minute?.state)){
       if(Number.isSafeInteger(health.pickup_run_id)&&health.pickup_run_id>0)rows.push(['Queue pickup','Approved run '+health.pickup_run_id+' · worker rechecks eligibility']);
       const configured=[60,300,900].includes(minute.configured_seconds)?minute.configured_seconds:0;
@@ -2765,6 +2817,9 @@
           signals, connection, browserCanvas, browserVoice, motion: browserEyes?.motion,
           verifiedPosts: debugVerifiedPosts(current.snapshot?.engagement),
           brief: state?.brief, snapshot: current.snapshot, clock,
+          checkpoint: current.checkpoint&&!initiativeSupersededRevisions.has(current.checkpoint.revision)
+            &&performance.now()-current.checkpoint.started<debugSnapshotMaxAge?current.checkpoint:null,
+          revoked: initiativeSupersededRevisions.has(current.snapshot?.initiative?.policy_revision),
           health: current.snapshot?.initiative ?? initiativeHealth(),
           readFailed: !!current.readFailed, stale: !!clock && clock.age >= debugSnapshotMaxAge,
           summary: Array.from(current.summary, node => node.textContent)
@@ -2921,15 +2976,23 @@
       const data=await readUntilCancelled(controller.signal,async()=>{
         const response=await fetch(url,{credentials:'same-origin',cache:'no-store',priority:'high',signal:controller.signal,
           headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
+        if([401,403,404].includes(response.status)){
+          if(initiativeDebug===current&&current.request===full&&!controller.signal.aborted)closeInitiativeDebug();
+          return null;
+        }
         return presentationResponse(response,controller.signal);
       });
       const check=data?.checkpoint;
       const hasRun=Number.isSafeInteger(check?.run_id)&&check.run_id>0;
       const unavailable=!hasRun&&check?.state==='unavailable'&&check.assessment_diagnostic;
       if(controller.signal.aborted||current.request!==full||!canRefreshInitiativeDebug(current))return;
-      if(!check||check.agent_id!==pageAgent||check.conversation_id!==current.conversationId
-          ||initiativeSupersededRevisions.has(check.revision)){
+      if(!check)return;
+      if(check.agent_id!==pageAgent||check.conversation_id!==current.conversationId
+          ||initiativeSupersededRevisions.has(check.revision)
+          ||(current.snapshot?.initiative?.policy_revision&&check.revision!==current.snapshot.initiative.policy_revision)){
         current.checkpoint=null;
+        current.snapshot=null;
+        closeInitiativeDebug();
         return;
       }
       if((!hasRun&&!unavailable&&check.state!=='waiting')||!/^[a-z_]{2,32}$/.test(check.state||'')||!/^[a-f0-9]{32}$/.test(check.revision||'')
@@ -2946,11 +3009,11 @@
       if(Number.isFinite(Date.parse(check.last_sweep)))facts.push('Last sweep '+initiativeDebugTime(check.last_sweep));
       facts.push('Checked '+initiativeDebugTime(check.observed_at));
       // These observations never turn a stale dashboard into a live one.
-      const jobs=executionTimelineRows(check);
+      const jobs=[...dispatchRows(check),...executionTimelineRows(check)];
       const details=jobs.length?'\nRecent specialist runs at '+initiativeDebugTime(check.observed_at)+'\n'
         +jobs.map(([key,value])=>key+' · '+value).join('\n'):'';
       current.checkpoint={text:facts.join(' · ')+'.'+details,revision:check.revision,processes:check.processes,
-        roles:check.work_protocol,at:check.observed_at,started};
+        roles:check.work_protocol,loop:check.loop,queue:check.queue_review,at:check.observed_at,started};
       updateInitiativeDebug();
     }catch{/* Keep the last good snapshot and its actual observation time. */}
     finally{
@@ -2993,7 +3056,7 @@
         return {status:response.status,data:response.ok ? await presentationResponse(response,controller.signal) : null};
       });
       if (initiativeDebug!==current) return;
-      if (status === 401 || status === 403) {
+      if ([401,403,404].includes(status)) {
         current.snapshot = null;
         closeInitiativeDebug();
         return;

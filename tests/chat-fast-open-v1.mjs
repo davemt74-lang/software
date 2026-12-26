@@ -67,6 +67,12 @@ try {
     $db=new PDO('sqlite:'.$argv[1]);
     $db->prepare('UPDATE chat_messages SET message=?,context_json=? WHERE id=100')->execute(
       ['PRIVATE_BRIEF',json_encode(['source'=>'agent_initiative_morning_brief','extra'=>'PRIVATE_MARKER'])]);
+    require 'includes/specialist-events-v1.php';
+    vp3_specialist_events_install_v1($db);
+    // No accessible event receipt. Even a saved message with a valid id
+    // must pass the live history projector before its text can appear.
+    $db->prepare("INSERT INTO chat_messages(id,conversation_id,role,message,context_json) VALUES(99,8,'assistant',?,?)")
+      ->execute(['PRIVATE_EVENT',json_encode(['source'=>'specialist_event_v1','specialist_event_id'=>1,'specialist_copy_v1'=>'PRIVATE_COPY'])]);
   `,path.join(temp,'data.sqlite')]);
   const port = await localPort();
   const origin = 'http://127.0.0.1:' + port;
@@ -88,7 +94,7 @@ try {
     await context.addCookies([{name:'PHPSESSID',value:owner.session,url:origin,httpOnly:true,sameSite:'Lax'}]);
     const page=await context.newPage();
     const errors=[],held=[],traces=[];
-    let release,loads=0,sent=0,briefs=0;
+    let release,loads=0,sent=0,briefs=0,specialists=0;
     const barrier=new Promise(resolve=>release=resolve);
     page.on('pageerror',e=>errors.push(e.message));
     await page.route('**/*',async route=>{
@@ -106,6 +112,11 @@ try {
       }
       const isCore=name==='/api/chat-v236.php'||name==='/api/chat.php';
       const action=isCore&&request.method()==='POST'?request.postDataJSON()?.action:'';
+      if(action==='history_findings'&&request.postDataJSON()?.specialist_events){
+        specialists++;assert.deepEqual(request.postDataJSON().message_ids,[99]);
+        await barrier;
+        return route.continue().catch(()=>{});
+      }
       if(action==='history_findings'&&request.postDataJSON()?.briefs){
         briefs++;assert.deepEqual(request.postDataJSON().message_ids,[100]);
         await barrier;
@@ -123,7 +134,8 @@ try {
         assert.ok(total>=0&&total<=Date.now()-at+10,'server duration fits inside the request');
         if(action){
           const saved=await response.text();
-          assert.doesNotMatch(saved,/PRIVATE_BRIEF|PRIVATE_MARKER/);
+          assert.doesNotMatch(saved,/PRIVATE_BRIEF|PRIVATE_MARKER|PRIVATE_EVENT|PRIVATE_COPY/);
+          assert.ok(JSON.parse(saved).messages.some(m=>m.id===99&&m.specialist_pending&&m.message===''&&m.context_json==='{}'));
           assert.ok(JSON.parse(saved).messages.some(m=>m.id===100&&m.brief_pending&&m.message===''));
         }
         if(!action){
@@ -171,12 +183,15 @@ try {
       assert.equal(sent,1,'Send dispatched before the optional assets returned');
       for(let i=0;i<30&&!briefs;i++)await wait(30);
       assert.equal(briefs,1,'exactly one independent verification');
+      await page.locator('[data-history-finding="99"]').waitFor({state:'attached',timeout:2200});
+      assert.equal(await page.locator('[data-chat-message-id="99"]').count(),0);
       // The core diagnostics must work before optional media, the CSS and the first
       // server snapshot arrive. The owner and conversation do not change here.
       await page.waitForFunction(()=>!!window.VP3BundledDDD && !!window.VP3_COGNITIVE_PRESENTATION,null,{timeout:6800});
       await page.evaluate(()=>document.activeElement.blur());
       await page.keyboard.press('d');await page.keyboard.press('d');await page.keyboard.press('d');
       await page.locator('.ddd-viz').waitFor({timeout:5500});
+      await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().specialistRequest?.reason==='pending',null,{timeout:5000});
       await page.evaluate(()=>{
         window.dispatchEvent(new Event('vp3:chat-canvas-view-changed'));
         window.dispatchEvent(new CustomEvent('vp3:participant-task-context',{detail:{participant_id:-1}}));
@@ -191,10 +206,16 @@ try {
       for(let i=0;i<60&&held.length<2;i++)await wait(50);
       assert.deepEqual([...held].sort(),['/chat-media-v86.css','/chat-youtube-v1.js']);
       assert.equal(await page.evaluate(()=>document.readyState),'complete');
+      assert.equal(specialists,1,'one independent specialist batch after first paint');
       release();
       await page.waitForFunction(()=>typeof window.VP3_CHAT_YOUTUBE_V1?.command==='function',null,{timeout:6500});
       await page.locator('[data-chat-message-id="100"]').waitFor({state:'attached',timeout:9000});
-      assert.doesNotMatch(await page.locator('#chatThread').innerText(),/PRIVATE_BRIEF|PRIVATE_MARKER/);
+      await page.locator('[data-chat-message-id="99"]').waitFor({state:'attached',timeout:9000});
+      assert.equal(await page.locator('[data-history-finding="99"]').count(),0);
+      assert.equal(await page.locator('[data-chat-message-id="99"]').count(),1);
+      assert.match(await page.locator('[data-chat-message-id="99"]').innerText(),/no longer available/);
+      assert.equal(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot().specialistRequest),null,'participant change clears the earlier timing');
+      assert.doesNotMatch(await page.locator('#chatThread').innerText(),/PRIVATE_BRIEF|PRIVATE_MARKER|PRIVATE_EVENT|PRIVATE_COPY/);
       await page.waitForLoadState('domcontentloaded');
       for(const name of ['voice-lease-v122.js','chat-header-ui.css']){
         const copies=await page.evaluate(name=>[...document.querySelectorAll('link[rel="stylesheet"],script[src]')]

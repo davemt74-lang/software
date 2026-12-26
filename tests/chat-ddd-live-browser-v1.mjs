@@ -197,7 +197,10 @@ async function runNativeLoop(){
     await click('loops');
     const report=locator('.ddd-role');
     assert.equal(await report.locator('[data-r=loop-role]').count(),29);
-    assert.equal(await report.locator('.dr-content .dr-card').count(),loop.exchanges.length+2);
+    assert.equal(await report.locator('.dr-content .dr-card').count(),loop.exchanges.length+2+
+      loop.management.assignments.length+loop.management.actions.length);
+    assert.equal(loop.management.at,loop.at);
+    assert.equal(Object.values(loop.roles).filter(r=>r.review_at===loop.at).length,29);
     assert.match(await report.innerText(),/Local rule/);
     assert.match(await report.innerText(),/Latest OB1 model receipt/);
     const [download]=await Promise.all([page.waitForEvent('download'),report.locator('[data-r=export]').click()]);
@@ -937,7 +940,11 @@ async function runStandard(){
         {id:'c'.repeat(12),from:'ob1',to:'unknown',kind:'review',at:now},
         {id:'d'.repeat(12),from:'ob1',to:'ob1',kind:'request',at:now}]
     };
-    adjustSnapshot=s=>({...s,loop});
+    loop.management={at:now,partial:true,assignments:[{role:'tasks',at:now-3,run:242,assessment:133,
+        attempts:2,start:now-80,status:'completed',output:'report',delivery:'pending',reason:'question_spacing',secret:'SECRET_BODY'}],
+      actions:[{role:'tasks',peer:'gmail',action:'consult',at:now-4,status:'active'}]};
+    adjustSnapshot=s=>({...s,loop,initiative:{...s.initiative,queue_review:{oldest_due_seconds:65,
+      rows:[{run_id:243,specialist:'tasks',kind:'preparation',reason:'due',age_seconds:3200,due_seconds:65,attempts:0}]}}});
     await refresh();await draws();
     check(ids.length===29&&await handoffs.count()===2,'only known endpoints with evidence');
     check((await handoffs.last().innerText()).includes('Gmail → Tasks')&&await handoffs.first().innerText().then(v=>v.includes('OB1 → Research')),'newest directed handoffs');
@@ -951,6 +958,8 @@ async function runStandard(){
     await dismiss.click();
     await click('loops');
     check(await report.locator('[data-r=loop-role]').count()===29&&(await report.innerText()).includes('No recent Chat presence'),'team view');
+    const work=await report.innerText();
+    check(['OB1 follow-through','Run 242','Run 133','Run 243','Incomplete evidence','Question spacing'].every(x=>work.includes(x)),'assignment, hold and queue timing');
     await report.locator('[data-r=loop-role][data-role=tasks]').click();
     check((await report.innerText()).includes('Check source access')&&!(await report.innerText()).includes('OB1 → Research'),'role filter and blocker');
     await dismiss.click();
@@ -963,6 +972,20 @@ async function runStandard(){
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/loop-mobile.png'});
     await dismiss.click();await click('expand');await page.setViewportSize({width:1536,height:1024});await draws();
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/loop-live.png'});
+    fault=503;await refresh();await draws();
+    check(await handoffs.count()===2&&await text('.ddd-status')==='Read failed'&&
+      (await text('.ddd-connections')).includes('Stale'),'transient failure preserves labeled historical connections');
+    await click('loops');
+    check((await report.innerText()).includes('Historical reading'),'stale loop stays readable');
+    await dismiss.click();
+    const [last]=await Promise.all([page.waitForEvent('download'),locator('[data-initiative-debug-download]').click()]);
+    const prior=await fs.readFile(await last.path(),'utf8');
+    check(prior.includes('status=stale')&&prior.includes('assessment=133')&&prior.includes('run=243')&&!prior.includes('SECRET_'),'stale export preserves scope and exact evidence');
+    fault=0;
+    // Restore the handoff-only sample before checking every directed edge.
+    delete loop.management;
+    adjustSnapshot=s=>({...s,loop});
+    await refresh();await draws();
     await click('pause');loop.exchanges=[];await refresh();
     check(await handoffs.count()===2,'paused records retained');
     await click('live');await draws();
@@ -992,7 +1015,7 @@ async function runStandard(){
     check((await handoffs.count())===0,'inactive worker hides historical links');
     adjustSnapshot=s=>s;await refresh();
     check(!await locator('.ddd-connections').isVisible(),'unavailable evidence cleared');
-  },19);
+  },23);
 
   await suite('Expiry, fallback and scope',async check=>{
     names=['research'];percent=null;phase='Search <img src=x onerror=alert(1)>';expiry=1700;

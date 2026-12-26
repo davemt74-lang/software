@@ -10,8 +10,13 @@ require_once __DIR__.'/agent-coordination-planning-material-v1.php';
 
 /** The same scoped adapters discover new reports and re-read exact saved references. */
 function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?array $selectedRefs = null,
-    ?DateTimeImmutable $now = null, bool $usePostedCasual = true, ?string $specialistOnly = null, ?int $officeBefore = null, bool $findingReport = false, ?array $canvasPage = null): array
+    ?DateTimeImmutable $now = null, bool $usePostedCasual = true, ?string $specialistOnly = null, ?int $officeBefore = null, bool $findingReport = false, ?array $canvasPage = null,
+    ?int $reviewOffset = null): array
 {
+    if ($reviewOffset !== null && ($reviewOffset < 0 || !in_array($specialistOnly,['tasks','transcripts'],true)
+        || $selectedRefs !== null || $officeBefore !== null || $findingReport)) {
+        throw new InvalidArgumentException('Invalid specialist inspection page.');
+    }
     $agent = vp3_initiative_binding_agent_v1($binding);
     $conversation = $binding['conversation_id'] ?? null;
     if (!is_int($conversation) || $conversation < 1
@@ -33,7 +38,7 @@ function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?arr
             $selected[$family][$native] = true;
         }
     }
-    $read = static function () use ($pdo,$user,$agent,$conversation,$binding,$now,$registry,$selectedRefs,$selected,$usePostedCasual,$specialistOnly,$officeBefore,$findingReport,$canvasPage): array {
+    $read = static function () use ($pdo,$user,$agent,$conversation,$binding,$now,$registry,$selectedRefs,$selected,$usePostedCasual,$specialistOnly,$officeBefore,$findingReport,$canvasPage,$reviewOffset): array {
         $scope = ['verification_only'=>true,'finding_report'=>$findingReport] + vp3_agent_activity_scope_v1($pdo,$user,$agent,$conversation);
         $out = ['items'=>[],'coverage'=>[]];
         foreach ($registry as $family=>$adapter) {
@@ -46,6 +51,7 @@ function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?arr
             $sourceStart=hrtime(true);
             try {
                 $readScope=$scope;
+                if($reviewOffset!==null)$readScope['review_offset']=$reviewOffset;
                 if($specialist==='canvas'&&$canvasPage!==null&&$refs===null){
                     if(!vp3_specialist_runtime_access_v1($pdo,$user,'canvas',true)['allowed'])continue;
                     $readScope['canvas_page']=$canvasPage;
@@ -71,6 +77,7 @@ function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?arr
                 if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('source.'.$specialist,$sourceStart);
             }
             $out['items'] += $result['items'];
+            if($reviewOffset!==null&&isset($result['review_page']))$out['review_page']=$result['review_page'];
             if($findingReport&&$specialist==='gmail')$out['pending_trace']=$result['pending_trace']??[];
             $out['coverage'][$specialist] = $result['coverage'];
             if (isset($result['failure'])) $out['failures'][$specialist] = $result['failure'];
@@ -446,12 +453,14 @@ function vp3_coordination_office_report_page_v1(PDO $pdo, array $scope, ?int $be
     if ($agent > 0) $args[] = $agent;
     $cursorWhere = $before !== null ? 'AND id<?' : '';
     if ($before !== null) $args[] = $before;
+    $offset = $scope['review_offset'] ?? null;
+    $window = $offset === null ? 'LIMIT 24' : 'LIMIT 25 OFFSET '.max(0,(int)$offset);
     $query = $pdo->prepare("SELECT id,goal FROM agent_workflow_runs
         WHERE owner_user_id=? AND $agentWhere AND source_kind='agent_initiative'
             AND source_key LIKE 'office-entry:%' AND workflow_type='initiative' AND capability_key='initiative.prepare'
             AND execution_target='cloud'
             AND status IN ('completed','approved','queued','executing','paused','failed') $cursorWhere
-        ORDER BY id DESC LIMIT 24");
+        ORDER BY id DESC $window");
     $query->execute($args);
     $rows = $query->fetchAll(PDO::FETCH_ASSOC);
     $refs = [];
@@ -462,7 +471,9 @@ function vp3_coordination_office_report_page_v1(PDO $pdo, array $scope, ?int $be
         if (($goal['office_entry'] ?? null) === true && is_string($ref) && vp3_coordination_source_ref_valid_v1('office:'.$ref)
             && !isset($seen[$ref])) $refs[$ref] = $ref;
         if (count($refs) === $size || $index === 23) {
-            if ($index + 1 < count($rows) || count($rows) === 24) $next = (int)$row['id'];
+            if ($offset !== null) {
+                if ($index + 1 < count($rows)) $next = $offset + $index + 1;
+            } elseif ($index + 1 < count($rows) || count($rows) === 24) $next = (int)$row['id'];
             break;
         }
     }
@@ -484,7 +495,11 @@ function vp3_coordination_office_sources_v1(PDO $pdo, array $scope, array $bindi
     $candidates = $refs;
     if ($candidates === null) {
         [$candidates,$olderStart] = vp3_coordination_office_report_page_v1($pdo,$scope,null,6);
-        if ($olderStart !== null) $coverage = 'limited';
+        if (isset($scope['review_offset'])) {
+            // Worker inspection uses a contiguous page. The ordinary feed keeps its
+            // existing recent plus older-entry selection and cursor.
+            $out['review_page']=['next'=>$olderStart??0];
+        } elseif ($olderStart !== null) $coverage = 'limited';
         if ($before !== null && $olderStart !== null) {
             $start = $before > 0 ? min($before,$olderStart) : $olderStart;
             [$older,$next] = vp3_coordination_office_report_page_v1($pdo,$scope,$start,4,$candidates);
@@ -497,6 +512,7 @@ function vp3_coordination_office_sources_v1(PDO $pdo, array $scope, array $bindi
         try {
             $record = vp3_initiative_office_entry_source_v1($pdo,$scope,$binding,$ref);
         } catch (RuntimeException $error) {
+            if (isset($out['review_page']) && in_array($error->getCode(),[403,409],true)) $coverage='limited';
             if ($error->getCode() === 403 || $error->getCode() === 404 || $error->getCode() === 409) continue;
             $coverage = 'limited';
             continue;
@@ -509,6 +525,10 @@ function vp3_coordination_office_sources_v1(PDO $pdo, array $scope, array $bindi
     }
 
     $items = [];
+    if(isset($out['review_page'])){
+        $out['review_page']['inventory']=hash('sha256',json_encode(
+            [array_keys($candidates),array_column($records,'revision','ref')],JSON_THROW_ON_ERROR));
+    }
     $localNow = vp3_initiative_task_local_time_v1($pdo,$scope,$now);
     foreach (vp3_initiative_office_entry_projections_v1($pdo,$scope,$cards,$now) as $card) {
         $report = $card['office_report'] ?? null;

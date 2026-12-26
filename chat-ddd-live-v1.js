@@ -419,7 +419,18 @@ function project(input, options, roster, previous) {
       row.reason === 'pending' ? 'waiting' : ['complete','aborted'].includes(row.reason) ? '' : 'error',
       [row.method === 'POST' ? 'POST' : 'GET',endpoint,action].join(' '));
   }
-  return {now,observed:snapshot?.observed_at,status,name,conversation,mode:modeLabel(health),loop:fresh?loopFrame(snapshot.loop,byId):null,roles:roleFrame(input,options,lanes,fresh),
+  // A transport timeout does not refresh the observation or erase the last
+  // scoped counters. Never reuse a snapshot across a policy or Chat change.
+  const sameScope=snapshot&&snapshot.conversation_id===cid&&snapshot.agent_id===agentId&&!input.revoked;
+  const check=!fresh&&!input.revoked?input.checkpoint:null;
+  const loop=loopFrame(check?.loop||(sameScope?snapshot.loop:null),byId,
+    check?.loop?check.queue:health?.queue_review);
+  if(loop&&!fresh){
+    loop.observed=check?.loop?check.at:snapshot?.observed_at;
+    loop.last_status=loop.status;
+    loop.status=check?.loop?'checkpoint':'stale';
+  }
+  return {now,observed:snapshot?.observed_at,status,name,conversation,mode:modeLabel(health),loop,roles:roleFrame(input,options,lanes,fresh),
     uptime: Math.floor(performance.now()/1000),latency,latencySource:last?.endpoint || 'Chat history',cost,
     active,lanes,byId,waiting:waiting.length,errors:errors.length,runtime,objective,worker,workerInfo,issues,incidentCount,assessmentInfo,processLines:conn?.processLines,
     canvasKey:[canvas?.view,canvas?.ready,rendered,post?.message_id,canvas?.lastSync?.at].join('|'),
@@ -1008,7 +1019,7 @@ const reportNumber=v=>Number.isSafeInteger(v)&&v>=0?v:null;
 const reportArray=v=>Array.isArray(v)?v:[];
 // Keep only the scoped counters and directed handoffs in each replay frame.
 // A busy waveform, an OB1 decision or a queue entry is never a receipt.
-function loopFrame(raw,byId){
+function loopFrame(raw,byId,dispatch){
   if(!raw||!['running','late','off','pending','unavailable'].includes(raw.status))return null;
   const number=reportNumber;
   const roles={}, exchanges=[], labels={}, seen=new Set();
@@ -1028,13 +1039,44 @@ function loopFrame(raw,byId){
     for(const k of ['at','next','cycles','waiting','running','expired','paused','found','inbox','sent','received',
       'inspections','blocked','changes','away_cycles','last_change','last_inspection','last_ob1','model_calls','tokens'])r[k]=number(item[k]);
   }
+  for(const [id,r] of Object.entries(roles)){
+    const src=raw.roles[id];
+    if(number(src.review_at)){
+      r.review_at=src.review_at;r.review_state=reportCode(src.review_state);
+      if(Object.hasOwn(roles,src.review_peer))r.review_peer=src.review_peer;
+    }
+  }
+  const trace=raw.management;
+  if(number(trace?.at)){
+    const records=(items,max)=>reportArray(items).slice(0,max).flatMap(x=>{
+      if(!x||!Object.hasOwn(roles,x.role)||!number(x.at)||x.peer&&!Object.hasOwn(roles,x.peer))return [];
+      const row={role:x.role,at:x.at};
+      for(const key of ['run','assessment','attempts','start','resolved','until','posted_at'])
+        if(number(x[key])!==null)row[key]=x[key];
+      for(const key of ['peer','status','code','action','output','delivery','reason'])
+        if(reportCode(x[key]))row[key]=x[key];
+      return [row];
+    });
+    loop.management={at:trace.at,partial:trace.partial===true,behind:trace.behind===true,omitted:number(trace.omitted),
+      assignments:records(trace.assignments,64),actions:records(trace.actions,24)};
+  }
+  if(Array.isArray(dispatch?.rows)){
+    loop.dispatch=dispatch.rows.slice(0,29).flatMap(x=>{
+      const role=x?.kind==='assessment'?'ob1':x?.specialist;
+      if(!Object.hasOwn(roles,role)||!number(x?.run_id))return [];
+      return [{role,run:x.run_id,age:number(x.age_seconds),due:number(x.due_seconds),reason:reportCode(x.reason),
+        attempts:number(x.attempts),due_at:date(x.due_at)?Math.floor(date(x.due_at)/1000):null}];
+    });
+    loop.more=dispatch.more===true;
+  }
   for(const x of reportArray(raw.exchanges)){
     if(!x||typeof x.id!=='string'||!/^[a-f0-9]{12}$/.test(x.id)||seen.has(x.id)||!number(x.at)||
       typeof x.from!=='string'||typeof x.to!=='string'||!Object.hasOwn(roles,x.from)||!Object.hasOwn(roles,x.to)||x.from===x.to||
       !['finding','report','progress','request','review'].includes(x.kind))continue;
     seen.add(x.id);
     exchanges.push({id:x.id,from:x.from,to:x.to,kind:x.kind,at:x.at,reason:code(x.reason),purpose:clean(x.purpose,220),
-      received:number(x.received),outcome:code(x.outcome),completed:number(x.completed),count:number(x.count),run_id:number(x.run_id)});
+      received:number(x.received),outcome:code(x.outcome),completed:number(x.completed),count:number(x.count),run_id:number(x.run_id),
+      offered_run:number(x.offered_run),compared_run:number(x.offered_run)&&x.compared_run===x.offered_run?x.compared_run:null});
     if(exchanges.length===192)break;
   }
   exchanges.sort((a,b)=>handoffUpdated(b)-handoffUpdated(a));
@@ -1042,18 +1084,25 @@ function loopFrame(raw,byId){
 }
 function loopExport(loop,id='ob1'){
   if(!loop)return null;
-  const {labels,roles,exchanges,...worker}=loop;
+  const {labels,roles,exchanges,management,dispatch,...worker}=loop;
+  const include=x=>id==='ob1'||x.role===id||x.peer===id;
+  if(management)worker.management={...management,assignments:management.assignments.filter(include),actions:management.actions.filter(include)};
+  if(dispatch)worker.dispatch=dispatch.filter(include);
   return {...worker,roles:id==='ob1'?roles:roles[id]?{[id]:roles[id]}:{},
     exchanges:exchanges.filter(x=>id==='ob1'||x.from===id||x.to===id).map(({purpose,...item})=>item)};
 }
 function loopText(loop){
   const data=loopExport(loop);
   if(!data)return 'Continuous activity · No verified snapshot';
-  const {roles,exchanges,...worker}=data;
+  const {roles,exchanges,management,dispatch,...worker}=data;
   const fields=row=>Object.entries(row).filter(([,v])=>v!==null&&v!=='').map(([k,v])=>k+'='+v).join(' ');
   return ['Continuous activity · Server counters and recorded handoffs · Unix seconds',
     'OB1 handoff receipt = local rule. last_ob1 = latest model receipt for the role.',fields(worker),
-    ...Object.entries(roles).map(([id,r])=>id+' · '+fields(r)),...exchanges.map(fields)].join('\n');
+    ...Object.entries(roles).map(([id,r])=>id+' · '+fields(r)),...exchanges.map(fields),
+    ...(dispatch||[]).map(x=>'Dispatch · '+fields(x)),
+    ...(management?['OB1 management · '+fields({at:management.at,partial:management.partial,behind:management.behind,omitted:management.omitted}),
+      ...management.actions.map(x=>'Intervention · '+fields(x)),...management.assignments.map(x=>'Assignment · '+fields(x))]:[])
+  ].join('\n');
 }
 const handoffUpdated=x=>Math.max(x.at,x.received||0,x.completed||0);
 function handoffResult(x,loop){
@@ -1243,18 +1292,18 @@ function roleInspector(panel,options,roster,signal,showDetails){
     tabs.forEach((b,i)=>b.setAttribute('aria-pressed',String(tab===i)));
     const focused=body.contains(document.activeElement)?document.activeElement.dataset.role:null;
     body.replaceChildren();note();
-    if(!data||blocked){
+    if((!data&&!(tab===9&&frame.loop))||blocked){
       body.append(el('p','dr-warning',blocked?'Report access changed. Refresh the current Chat.':'Waiting for a verified Chat snapshot.'));return;
     }
     const text=search.value.toLowerCase().trim(),from=Number(range.value)>0?frame.now-Number(range.value)*3600000:0;
     const matches=(v,t)=>t>=from&&(!text||JSON.stringify(v).replaceAll('_',' ').toLowerCase().includes(text)||JSON.stringify(v).toLowerCase().includes(text));
-    const tasks=mergedTasks(data.tasks,older).filter(t=>matches(t,1000*t.updated_epoch)).sort((a,b)=>b.created_epoch-a.created_epoch);
-    const decisions=(all?[...frame.roles.values()].flatMap(x=>x.decisions):data.decisions).filter(d=>matches(d,d.at)).sort((a,b)=>b.at-a.at);
+    const tasks=mergedTasks(data?.tasks||[],older).filter(t=>matches(t,1000*t.updated_epoch)).sort((a,b)=>b.created_epoch-a.created_epoch);
+    const decisions=(!data?[]:all?[...frame.roles.values()].flatMap(x=>x.decisions):data.decisions).filter(d=>matches(d,d.at)).sort((a,b)=>b.at-a.at);
     const issues=frame.issues.filter(i=>i.type===id&&matches(i,i.at));
-    const posts=data.posts.filter(p=>matches(p,p.at));
+    const posts=(data?.posts||[]).filter(p=>matches(p,p.at));
     const ledger=records.filter(r=>matches(r,r.observed_epoch*1000));
-    const checks=data.checks.filter(c=>matches(c,c.at));
-    const queue=data.queue.filter(r=>matches(r,r.at));
+    const checks=(data?.checks||[]).filter(c=>matches(c,c.at));
+    const queue=(data?.queue||[]).filter(r=>matches(r,r.at));
     const section=(title,sub='')=>{body.append(el('h3','',title));if(sub)body.append(el('p','dr-sub',sub));};
     const card=(title,meta,desc='',tone='')=>{
       const c=el('article','dr-card '+tone);c.append(el('strong','',title));
@@ -1299,14 +1348,17 @@ function roleInspector(panel,options,roster,signal,showDetails){
         for(const x of results){
           const c=card(handoffRoute(x,names),line([nice(x.kind),handoffResult(x,loop),x.id]),x.purpose);
           facts(c,[['Why',describe(x.reason)],['Items',x.count],['Sent',time(x.at)],[x.to==='ob1'?'Rule receipt':'Received',timing(x.received,x.at)||'No receipt recorded'],
-            ['Completed',timing(x.completed,x.at)||'No completion recorded'],['Run',x.run_id||'']]);
+            ['Completed',timing(x.completed,x.at)||'No completion recorded'],['Run',x.run_id||''],
+            ['Offered to OB1',x.offered_run?'Run '+x.offered_run:''],['Verified comparison',x.compared_run?'Run '+x.compared_run:'']]);
         }
       };
       if(text||selectedExchange)handoffs();
       const worker=card('Continuous activity · '+nice(loop.status),
         line([loop.origin?'Worker · '+nice(loop.origin):'',loop.at?'Last check '+time(loop.at):'No worker check recorded']),
         'Arrows show recorded handoffs. Lines from waveforms show active work. Rule checks run independently of model calls.',
-        loop.fault||['late','unavailable'].includes(loop.status)?'dr-alert':'');
+        loop.fault||['stale','late','unavailable'].includes(loop.status)?'dr-alert':'');
+      if(loop.observed)facts(worker,[['Last verified',when(date(loop.observed))],
+        ['Scope',loop.status==='checkpoint'?'Worker checkpoint only. Full dashboard pending.':'Historical reading. Waiting for a new snapshot.']]);
       facts(worker,[['Started',time(loop.began)],['Cycles',loop.cycles],['Chat presence',loop.presence==='away'?'No recent Chat presence':
         loop.presence==='recent'?'Recent Chat presence':'Unknown'],['Worker issue',nice(loop.fault)]]);
       if(r){
@@ -1315,6 +1367,7 @@ function roleInspector(panel,options,roster,signal,showDetails){
         facts(c,[['Next check',time(r.next)||'No time recorded'],['Coverage',nice(r.coverage)],['Findings',r.found],['Pending inputs',r.inbox],
           ['Work',line([val('Queued',r.waiting),val('Running',r.running),val('Expired',r.expired),val('Paused',r.paused)])],
           ['Last change',time(r.last_change)],['Last inspection',time(r.last_inspection)],['Latest OB1 model receipt',time(r.last_ob1)||'No receipt recorded']]);
+        if(r.review_at)facts(c,[['OB1 review',line([nice(r.review_state),time(r.review_at)])],['Peer',names.get(r.review_peer)]]);
         section('Totals since joining the loop','Away cycles had no recent Chat presence. See Analytics for model usage by task.');
         metrics([['Rule cycles',r.cycles],['Away cycles',r.away_cycles],['Inspections',r.inspections],['Changes',r.changes],
           ['Blocked cycles',r.blocked],['Sent',r.sent],['Received',r.received],...(r.model_calls!==null?[['Model calls',r.model_calls],['Tokens',r.tokens]]:[])]);
@@ -1331,6 +1384,35 @@ function roleInspector(panel,options,roster,signal,showDetails){
         }
         body.append(grid);
         if(focused)[...grid.children].find(b=>b.dataset.role===focused)?.focus({preventScroll:true});
+      }
+      if(!selectedExchange){
+        const relevant=x=>all||id===x.role||id===x.peer;
+        const waiting=(loop.dispatch||[]).filter(x=>relevant(x)&&(!text||matches(x,frame.now)));
+        if(waiting.length){
+          section('Dispatch queue · '+waiting.length,loop.more?'More work exists outside this sample.':'Age starts at creation. A job may have been held before becoming due.');
+          for(const job of waiting){
+            const c=card(names.get(job.role)+' · Run '+job.run,nice(job.reason));
+            facts(c,[['Age',job.age===null?'Unknown':sec(job.age)],['Past due',job.due===null?'':sec(job.due)],
+              ['Scheduled',time(job.due_at)],['Attempts',job.attempts]]);
+          }
+        }
+        const audit=loop.management;
+        if(audit){
+          const jobs=audit.assignments.filter(x=>relevant(x)&&matches(x,x.at*1000));
+          const actions=audit.actions.filter(x=>relevant(x)&&matches(x,Math.max(x.at,x.resolved||0)*1000));
+          section('OB1 follow-through',line([time(audit.at),audit.behind?'Previous worker turn':'',
+            audit.partial?'Incomplete evidence':'',audit.omitted?audit.omitted+' older assignments outside this view':'']));
+          for(const action of actions){
+            const c=card(line([names.get(action.role),nice(action.action),nice(action.status)]),line([time(action.at),nice(action.code)]));
+            facts(c,[['Peer',names.get(action.peer)],['Run',action.run],['Resolved',time(action.resolved)]]);
+          }
+          for(const job of jobs){
+            const c=card(names.get(job.role)+' · Run '+job.run,line([nice(job.status),time(job.at)]));
+            facts(c,[['OB1 assessment',job.assessment?'Run '+job.assessment:''],['Created',time(job.start)],
+              ['Attempts',job.attempts],['Output',nice(job.output)],['Chat',line([nice(job.delivery),nice(job.reason),time(job.posted_at)])]]);
+          }
+          if(!actions.length&&!jobs.length)body.append(el('p','dr-empty','No matching assignments or interventions in this snapshot.'));
+        }
       }
       if(!text&&!selectedExchange)handoffs();
       return;
@@ -1733,13 +1815,15 @@ export function mount(panel,options) {
     const prior=frames.at(-1);
     const frame=project(input,options,roster,prior);
     // A removed role or a new access scope invalidates past directed edges too.
+    // Preserve prior scope markers only for comparing grants across transport gaps.
+    frame.scopes=frame.roles?new Map([...frame.roles].map(([id,r])=>[id,r.scope])):frame.loop?prior?.scopes:null;
     if(prior?.loop&&(!frame.loop||Object.keys(prior.loop.roles).some(id=>
-      !frame.loop.roles[id]||prior.roles?.get(id)?.scope!==frame.roles?.get(id)?.scope))){
+      !frame.loop.roles[id]||prior.scopes?.get(id)!==frame.scopes?.get(id)))){
       for(const row of frames)row.loop=null;
       if(paused){paused.loop=null;paintConnections(root,paused);}
       reports.clearReplayLoop();
       productivity?.invalidate();
-    }else if(productivity&&prior?.roles&&roster.some(({id})=>
+    }else if(productivity&&prior?.roles&&frame.roles&&roster.some(({id})=>
       prior.roles.get(id)?.scope!==frame.roles?.get(id)?.scope)){
       // A permission change can also occur before the very first loop snapshot.
       productivity.invalidate();

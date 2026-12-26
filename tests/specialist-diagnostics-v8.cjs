@@ -7,6 +7,17 @@ const path = require('node:path');
 
 // Exercise the exact formatter in the shipped Chat script without starting browser polling.
 const script = fs.readFileSync(path.join(__dirname, '..', 'chat-cognitive-presentation-v510.js'), 'utf8');
+const detailFormatter=script.match(/^  function reviewDetails\(check\)\{.*?^  \}/ms);
+assert.ok(detailFormatter);
+const inspection=vm.runInNewContext('('+detailFormatter[0]+')',{initiativeDebugTime:at=>at,specialistFaultDetail:()=>''});
+const inactive=JSON.stringify(inspection({coverage:'unconfigured',diagnostics:{review_reason:'source_inactive',
+  inactive_since_epoch:1798210800,coverage_wait_seconds:10631,worker_wait_seconds:0}}));
+assert.match(inactive,/Inactive since/);
+assert.match(inactive,/10631s/);
+assert.match(inactive,/No inspection credit/);
+assert.match(JSON.stringify(inspection({coverage:'limited',diagnostics:{review_reason:'partial_active'}})),/open work/);
+assert.match(JSON.stringify(inspection({coverage:'limited',diagnostics:{review_reason:'confirm_pages'}})),/second scan/);
+assert.doesNotMatch(JSON.stringify(inspection({coverage:'limited',diagnostics:{review_reason:'private fixture'}})),/private fixture/);
 const renderer = script.match(/^  function reviewDecisionLines\(reviews,id\) \{.*?^  \}/ms);
 assert.ok(renderer && script.includes('parts.push(...reviewDecisionLines(current.snapshot?.engagement?.role_reviews,id))'));
 const render = vm.runInNewContext('('+renderer[0]+')');

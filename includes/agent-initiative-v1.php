@@ -920,7 +920,20 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
         $liveRevision=vp3_initiative_live_revision_v1($pdo,$live,$policy);
         $engagementRevision=vp3_initiative_engagement_revision_v1($pdo,$live,$policy);
         $availability=vp3_initiative_availability_v1(vp3_initiative_owner_context_v1($pdo,$live,$policy,false));
-        $inspectionDue=!empty($specialistCycle['inspection_due'])&&!vp3_ob1_assessment_pending_v1($pdo,$live,$policy);
+        if(!empty($specialistCycle['due'])){
+            $specialistCycle['due']=vp3_ob1_unassigned_handoffs_v1($pdo,$live,$policy,$specialistCycle,time());
+            // Keep the previous checkpoint so a later sweep can see new
+            // evidence. Explicit requests, fresh owner decisions, reports and
+            // other specialists still advance on their own turns.
+            if(!$specialistCycle['due']&&!$receiptBatch
+                &&($previous['engagement_revision']??'')===$engagementRevision
+                &&($previous['live_context_revision']??'')===$liveRevision
+                &&($previous['owner_availability']??null)===$availability){
+                $pdo->commit();
+                return;
+            }
+        }
+        $inspectionDue=!empty($specialistCycle['inspection_due'])&&!empty($specialistCycle['due']);
         if($selectedRefs!==null||$receiptBatch||$inspectionDue||!vp3_initiative_review_recent_v1($pdo,$last,$policy,$liveRevision,$engagementRevision,$availability)){
             $attentionRevision=$previous['attention_revision']??null;
             if(($previous['conversation_id']??null)!==($policy['conversation_id']??null)
@@ -2683,7 +2696,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }elseif(!$planning){
             $stage('Checking the prepared result.',4);
         }
-        $commit=static function()use($reviewInputs,$reviewChecks,$routeRevision,$reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
+        $commit=static function()use($reviewInputs,$reviewChecks,$suggestedLinks,$routeRevision,$reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
@@ -2786,6 +2799,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 +($activityOmitted>0?['activity_sources_omitted'=>$activityOmitted]:[]));
             $assessed=!$canvasDiscovery&&!$changes?->changedAfterRequest()&&!empty($receipt['receipt_id'])&&empty($receipt['duplicate']);
             if($assessed&&vp3_role_ready_v3($pdo)){
+                if($suggestedLinks)vp3_loop_record_offers_v1($pdo,vp3_role_scope_v3($live,$binding),
+                    $roleEpochs,$suggestedLinks,(int)$run['id'],time());
                 if($taskPage&&isset($evidence[$taskPage['source']])
                     &&$evidence[$taskPage['source']]['revision']===$original[$taskPage['source']]['revision'])
                     vp3_ob1_task_ack_v4($pdo,vp3_role_scope_v3($live,$binding),$roleEpochs['tasks'],$taskPage,(int)$run['id']);

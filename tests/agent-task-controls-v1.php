@@ -98,6 +98,11 @@ require_once dirname(__DIR__).'/includes/agent-initiative-office-records-v1.php'
 function user_calendar_default_timezone_v1300($pdo,$u){return 'America/Phoenix';}
 $urgent=runControl(['action'=>'save','kind'=>'task','title'=>'Urgent without a date','priority_rating'=>10,'request_id'=>'urgent-no-date'])['record'];
 $found=vp3_catch_up_tasks_v1($pdo,$u,$p,$now)[1];ck(in_array('task:'.$urgent['id'],array_column($found,'id'),true),'priority 10 task is discovered without a due date');
+$oldMemory=$pdo->query('SELECT id,subject,metadata_json FROM agent_memory_items WHERE id='.(int)$urgent['id'])->fetch(PDO::FETCH_ASSOC);
+$oldControls=vp3_task_controls_state_v1($pdo,1,7,'task',(int)$urgent['id']);
+$oldRevision=hash('sha256',json_encode([$oldMemory,$oldControls],JSON_THROW_ON_ERROR));
+$byId=array_column($found,null,'id');
+ck($byId['task:'.$urgent['id']]['_source_revision']===$oldRevision,'one-pass control lookup preserves previously displayed task references');
 $signal=vp3_initiative_task_attention_v1(['status'=>'open','priority_rating'=>10],$now);ck(!empty($signal['urgent'])&&vp3_initiative_task_attention_priority_v1($signal)===5,'specialist attention recognizes user-rated urgency');
 $urgent=command('archive',$urgent)['record'];$found=vp3_catch_up_tasks_v1($pdo,$u,$p,$now)[1];ck(!in_array('task:'.$urgent['id'],array_column($found,'id'),true),'archived urgent task cannot anchor active catch-up');
 $dst=vp3_task_controls_schedule_v1(['days'=>1,'timezone'=>'America/New_York'],'DST',new DateTimeImmutable('2027-03-13T14:00:00Z'));ck($dst['next_at']==='2027-03-14T13:00:00Z','Remind in days preserves local wall clock across DST');

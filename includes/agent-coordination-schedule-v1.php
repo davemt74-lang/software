@@ -74,12 +74,29 @@ function vp3_coordination_scan_checkpoint_v1(array $user,array $binding,?string 
     });
 }
 
+/** Mirror both dependency checks on the first queued action (a) of run (r).
+ * The locked claimant remains authoritative if an edge changes after this read. */
+function vp3_initiative_job_unblocked_sql_v1(PDO $pdo):string
+{
+    $unblocked="NOT EXISTS (SELECT 1 FROM agent_workflow_action_dependencies d
+        JOIN agent_workflow_actions parent_action ON parent_action.id=d.depends_on_action_id
+        WHERE d.owner_user_id=a.owner_user_id AND d.action_id=a.id AND parent_action.status<>'completed')";
+    if(table_exists('agent_workflow_run_dependencies')){
+        $unblocked.=" AND NOT EXISTS (SELECT 1 FROM agent_workflow_run_dependencies d
+            JOIN agent_workflow_runs parent_run ON parent_run.id=d.depends_on_run_id AND parent_run.owner_user_id=d.owner_user_id
+            WHERE d.owner_user_id=r.owner_user_id AND d.run_id=r.id AND parent_run.status<>'completed')";
+    }
+    return $unblocked;
+}
+
 /** The job engine still claims under a row lock. Screen out jobs that are
- * waiting for a retry or a future action before they consume the queue window. */
-function vp3_initiative_job_due_sql_v1(PDO $pdo): string
+ * waiting for a retry or a future action before they consume the queue window.
+ * A blocked dependency still counts as pending when deduplicating new work. */
+function vp3_initiative_job_due_sql_v1(PDO $pdo,bool $dispatch=false): string
 {
     require_once __DIR__.'/agent-job-engine-v1900.php';
     $pause=agent_job_control_ready_v1900($pdo)?" AND TRIM(COALESCE(r.pause_requested_at,''))=''":'';
+    $dependencies=$dispatch?' AND '.vp3_initiative_job_unblocked_sql_v1($pdo):'';
     return "(r.status IN ('approved','executing') AND COALESCE(r.current_action_id,0)=0
         AND (r.next_attempt_at IS NULL OR r.next_attempt_at<=UTC_TIMESTAMP())
         AND (r.lease_expires_at IS NULL OR r.lease_expires_at<UTC_TIMESTAMP())$pause
@@ -88,7 +105,7 @@ function vp3_initiative_job_due_sql_v1(PDO $pdo): string
             WHERE a.id=(SELECT first_action.id FROM agent_workflow_actions first_action
                 WHERE first_action.run_id=r.id AND first_action.owner_user_id=r.owner_user_id
                 AND first_action.status='queued' ORDER BY first_action.sequence_no,first_action.id LIMIT 1)
-            AND a.execution_target='cloud' AND (a.available_at IS NULL OR a.available_at<=UTC_TIMESTAMP())
+            AND a.execution_target='cloud' AND (a.available_at IS NULL OR a.available_at<=UTC_TIMESTAMP())$dependencies
         ))";
 }
 

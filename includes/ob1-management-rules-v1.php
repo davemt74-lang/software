@@ -80,6 +80,7 @@ final class Vp3ManagementRulesV1
         }
         // A consultation must not immediately reopen a cycle the same pass
         // is breaking. New revisions on that edge remain eligible.
+        $this->cycles=$loop['failed_routes']??[];
         foreach($loop['management']['guards']??[] as $g){
             if($g['action']==='break_cycle'&&$g['until']>$now)$this->cycles[$g['role']][$g['peer']][$g['source']]=true;
         }

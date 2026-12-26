@@ -220,7 +220,14 @@ function vp3_prod_work_events_v1(PDO $db,array $live,array $scope,array $runs,ar
             default=>$row['state'],
         };
         $base=['run'=>$run,'role'=>$row['role'],'start'=>$row['start'],'at'=>$row['at']]+$row['context'];
-        $events[$id]=['id'=>$id,'kind'=>'assignment','status'=>$status]+$base;
+        $events[$id]=['id'=>$id,'kind'=>'assignment','status'=>$status,'attempts'=>$row['attempts']??0]+$base;
+        if(isset($admissions[$run]))$events[$id]['assessment']=$row['parent'];
+        if($status==='completed'&&!$row['plan']){
+            $delivery=$row['result']['initiative_delivery']??null;
+            if(in_array($delivery,['private','pending','withheld'],true))$events[$id]['delivery']=$delivery;
+            if(function_exists('vp3_agent_protocol_reason_v1')&&($reason=vp3_agent_protocol_reason_v1($row['result'])))
+                $events[$id]['reason']=$reason;
+        }
         if(in_array($status,['queued','running','paused','interrupted'],true))$events[$id]['active']=true;
         if(isset($admissions[$run]))$events[$id]['parent']=$admissions[$run];
         if($status!=='completed'||$row['plan'])continue;

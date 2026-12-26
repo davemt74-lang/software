@@ -25,6 +25,7 @@
     gmail_priority:'Priority Gmail', gmail_content:'Gmail content', gmail_update:'Gmail inbox update',
     gmail_first:'First inbox review', email_followup:'Email follow-up', coordination:'Specialist routing',
     specialist_event:'Specialist event', operator_callback:'Operator callback', advertising:'Advertising',
+    specialist_access:'Specialist access', specialist_board:'Opportunity board', specialist_archive:'Saved specialist copy',
     morning_brief:'Morning brief', initiative_reminder:'Initiative reminder', canvas_feedback:'Canvas feedback',
     top_of_mind:'Top of Mind', gmail_capture:'Gmail capture', reviewed_sources:'Reviewed sources',
     github_watches:'GitHub watches', coding_canvas:'Coding Canvas', screen_insights:'Screen insights',
@@ -84,7 +85,7 @@
     const entries=[...new Set([...pending,...issues.slice().reverse(),...recent.slice().reverse()])];
     return {total,peak,succeeded,failed,cancelled,evicted,pending:pending.size,entries:entries.map(copyRequest)};
   }
-  let findingRequest=null,workFailure=null;
+  let findingRequest=null,specialistRequest=null,workFailure=null;
   // The full Chat shell loads more than 250 assets on a cold navigation.
   try{performance.setResourceTimingBufferSize?.(768);}catch{}
   const reportKeys=new Set(['activity-center','overview','task-history','top-of-mind','tasks-inventory','image-history',...Object.keys(window.VP3_COGNITIVE_PRESENTATION_V510?.specialistLabels||{}),
@@ -123,7 +124,7 @@
     };
   }
   let lastTurn=null;
-  const clear=()=>{lastTurn=null;pending.clear();recent.length=issues.length=0;total=peak=succeeded=failed=cancelled=evicted=0;findingRequest=null;workFailure=null;reports.clear();resetPanels();requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;firstChatReady=null;};
+  const clear=()=>{lastTurn=null;pending.clear();recent.length=issues.length=0;total=peak=succeeded=failed=cancelled=evicted=0;findingRequest=specialistRequest=null;workFailure=null;reports.clear();resetPanels();requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;firstChatReady=null;};
   const current=()=>!disposed&&Number(window.STONEFELLOW_CHAT?.userId)===owner
     &&Number(window.STONEFELLOW_CHAT?.agentId||0)===agent&&String(window.STONEFELLOW_CHAT?.workingAttentionBinding||'')===binding
     &&!participant&&!window.VP3ParticipantContinuity?.selectedContext?.();
@@ -136,7 +137,7 @@
   const duration=start=>Math.max(0,Math.round(performance.now()-start));
   const copyRequest=row=>({...row,...(row.reason==='pending'?{waitMs:duration(started.get(row))}:{}),...(row.diagnostic?{diagnostic:{...row.diagnostic}}:{})});
   function finish(row,start,status,reason){
-    if(!current()||!pending.has(row)&&!requests.includes(row)&&row!==phoneWorkspace&&row!==historyRequest&&row!==findingRequest)return;
+    if(!current()||!pending.has(row)&&!requests.includes(row)&&row!==phoneWorkspace&&row!==historyRequest&&row!==findingRequest&&row!==specialistRequest)return;
     done(row,reason);
     row.status=Number.isInteger(status)&&status>=100&&status<=599?status:null;
     row.reason=reason;row.durationMs=duration(start);row.finishedAt=new Date().toISOString();changed();
@@ -147,11 +148,12 @@
   window.fetch=function(input,init){
     const name=filename(typeof input==='string'||input instanceof URL?String(input):input?.url);
     if(!current()||!endpoints.has(name))return previousFetch.apply(this,arguments);
-    let action='', openingHistory=false;
+    let action='', openingHistory=false, specialistHistory=false;
     try {
       if(typeof init?.body==='string' && init.body.length<=16384) {
         const payload=JSON.parse(init.body);
         if(actions.has(payload?.action)||operations.has(payload?.action))action=payload.action;
+        specialistHistory=payload?.specialist_events===true;
         openingHistory=action==='load' && history?.state==='loading' && payload.conversation_id===history.conversationId
           && !payload.before_message_id && !payload.after_message_id;
       }
@@ -174,7 +176,10 @@
       name==='chat-notifications-brain-v240.php'&&action==='state'?'activity-center':'';
     const panelRow=reports.get(panel);
     if(name==='phone-workspace-v1.php'&&action==='state')phoneWorkspace=row;
-    if(['chat.php','chat-v236.php'].includes(name)&&action==='history_findings')findingRequest=row;
+    if(['chat.php','chat-v236.php'].includes(name)&&action==='history_findings'){
+      if(specialistHistory)specialistRequest=row;
+      else findingRequest=row;
+    }
     if(['chat.php','chat-v236.php'].includes(name)&&openingHistory)historyRequest=row;
     requests.push(row);if(requests.length>40)requests.shift();changed();
     try{return previousFetch.apply(this,arguments).then(response=>{
@@ -182,7 +187,7 @@
       if(panelRow&&panelRow.state==='loading'&&reports.get(panel)===panelRow){
         for(const key of ['stage','fault','trace','session'])if(row[key]!==undefined)panelRow[key]=row[key];
       }
-      if((row===historyRequest||row===findingRequest) && current()){
+      if((row===historyRequest||row===findingRequest||row===specialistRequest) && current()){
         const stage=response.headers?.get('X-VP3-History-Stage');
         if(['rows','cards','encoding','ready'].includes(stage))row.serverStage=stage;
         const timing=response.headers?.get('Server-Timing')||'';
@@ -361,6 +366,7 @@
         (row.durationMs??row.waitMs)+' ms',row.heartbeatIssue,row.stage,row.component?'Partial · '+row.component+(row.fault?' · '+row.fault:''):'',
         ...['session','recheck','owner','init','total'].filter(key=>Number.isFinite(row[key])&&(row[key]||!['recheck','owner'].includes(key)))
           .map(key=>(key==='owner'?'account row lock':key==='recheck'?'session recheck':key)+' '+row[key]+' ms'),
+        Number.isFinite(row.total)&&row.durationMs-row.total>=250?(row.durationMs-row.total)+' ms outside measured PHP':'',
         row.trace?'Trace '+row.trace:''].filter(Boolean).join(' · '));
     }
     return lines;
@@ -400,11 +406,12 @@
       ...(includeFeatures?{processLines:processLines(log),navigation:navigationTiming(),features:featureObservations(),reports:[...reports.values()].filter(row=>row.cid===Number(runtime?.conversationId?.()||0)).map(row=>({...row}))}:{}),online:navigator.onLine!==false,ready,restoring,conversationId:ready?Number(runtime.conversationId?.()||0):0,
       workFailure:workFailure?{...workFailure}:null,startup:window.VP3ChatStartupRequestsV1?.snapshot?.()||null,
       findingRequest:findingRequest?copyRequest(findingRequest):null,
+      specialistRequest:specialistRequest?copyRequest(specialistRequest):null,
       history:history?{...history}:null,historyRequest:historyRequest?copyRequest(historyRequest):null,phone,phoneWorkspace:phoneWorkspace?copyRequest(phoneWorkspace):null,
       requests:requests.slice(-25).map(copyRequest),assets:assets.map(row=>({...row}))};
   }
   window.addEventListener('stonefellow:chat-context-changing',()=>{
-    lastTurn=null;reports.clear();resetPanels();findingRequest=null;workFailure=null;
+    lastTurn=null;reports.clear();resetPanels();findingRequest=specialistRequest=null;workFailure=null;
     if(history&&history.state!=='loading'){pending.clear();recent.length=issues.length=requests.length=0;total=peak=succeeded=failed=cancelled=evicted=0;}
     if(history?.state==='loading'){history={...history,state:'cancelled',reason:'aborted',at:new Date().toISOString()};changed();}
   });

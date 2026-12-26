@@ -76,6 +76,11 @@ $done=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,(int)$child['id']),
 $delivered=vp3_prod_sources_v1($pdo,$live,$scope,$grants,$epochs,time()-3600,time(),$issues);
 $resolved=vp3_mgmt_reconcile_v1($current,$delivered,time(),true);
 $impact=vp3_mgmt_report_v1($resolved,$now-3600,time())['stats'];
+$trace=vp3_mgmt_trace_v1($resolved,array_column($delivered,null,'id'),$epochs,time());
+$exact=array_column($trace['assignments'],null,'run')[$child['id']];
+scope_check($exact['assessment']===$plan&&$exact['status']==='completed'&&$exact['output']==='draft'
+    &&$exact['delivery']!=='posted'&&!str_contains(json_encode($trace),'Private test plan'),
+    'Worker trace binds assessment, exact child and private output without disclosing contents');
 scope_check($done['ok']&&$impact['assigned']===1&&$impact['results']===1&&$impact['discovery_seconds']>=7200,
     'A verified child result closes the discovery-to-result measurement exactly once');
 $pdo->exec("UPDATE vp3_owner_decisions_v6 SET version_no=version_no+1,owner_priority='informational' WHERE decision_id='$offer'");

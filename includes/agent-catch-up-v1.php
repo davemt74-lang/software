@@ -121,10 +121,19 @@ function vp3_catch_up_tasks_v1(PDO $pdo,array $user,array $principal,DateTimeImm
     if(!personal_capability_has_v242('agent_brain.access',$user))return ['forbidden',[]];
     if(!vp3_agent_memory_scope_schema_ready_v410($pdo))return ['unavailable',[]];
     vp3_task_list_authorize_v1($pdo,$user,$principal,0);
-    [$where,$params]=vp3_agent_memory_scope_sql_v410((int)$principal['agent_id']);
-    $priorityOrder=table_exists('agent_task_controls_v1')?"COALESCE((SELECT tc.priority_rating FROM agent_task_controls_v1 tc WHERE tc.owner_user_id=agent_memory_items.user_id AND tc.agent_scope_id=".(int)$principal['agent_id']." AND tc.kind='task' AND tc.record_id=agent_memory_items.id),5) DESC,":'';
-    $q=$pdo->prepare("SELECT id,subject,metadata_json,last_seen_at FROM agent_memory_items WHERE user_id=? AND {$where} AND is_active=1 AND memory_type IN ('task','commitment') ORDER BY $priorityOrder last_seen_at DESC,id DESC LIMIT 100");
-    $q->execute([(int)$user['id'],...$params]);
+    // The attention action repeats this read under the owner lock. Read the
+    // control row once with its task instead of issuing up to 100 extra reads.
+    $agent=(int)$principal['agent_id'];
+    [$where,$params]=vp3_agent_memory_scope_sql_v410($agent,'m');
+    $hasControls=table_exists('agent_task_controls_v1');
+    $fields=$hasControls?',tc.priority_rating,tc.archived_at,tc.revision':'';
+    $join=$hasControls?"LEFT JOIN agent_task_controls_v1 tc ON tc.owner_user_id=m.user_id AND tc.agent_scope_id=?
+        AND tc.kind='task' AND tc.record_id=m.id":'';
+    $priorityOrder=$hasControls?'COALESCE(tc.priority_rating,5) DESC,':'';
+    $q=$pdo->prepare("SELECT m.id,m.subject,m.metadata_json,m.last_seen_at $fields FROM agent_memory_items m $join
+        WHERE m.user_id=? AND {$where} AND m.is_active=1 AND m.memory_type IN ('task','commitment')
+        ORDER BY $priorityOrder m.last_seen_at DESC,m.id DESC LIMIT 100");
+    $q->execute([...($hasControls?[$agent]:[]),(int)$user['id'],...$params]);
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);$items=[];
     $timezone=new DateTimeZone(reminder_zone_v1(user_calendar_default_timezone_v1300($pdo,$user)));
     $end=$now->setTimezone($timezone)->setTime(23,59,59)->getTimestamp();
@@ -132,7 +141,10 @@ function vp3_catch_up_tasks_v1(PDO $pdo,array $user,array $principal,DateTimeImm
     foreach($rows as $row){
         $meta=json_decode((string)$row['metadata_json'],true);
         if(!is_array($meta)||!in_array($meta['task_status']??'open',['open','in_progress'],true))continue;
-        $controls=vp3_task_controls_state_v1($pdo,(int)$user['id'],(int)$principal['agent_id'],'task',(int)$row['id']);if($controls['archived_at']!==null)continue;
+        if(isset($row['archived_at']))continue;
+        $controls=['priority_rating'=>(int)($row['priority_rating']??5),'archived_at'=>null,'revision'=>(int)($row['revision']??0)];
+        // Keep the existing source revision stable for cards already in Chat.
+        unset($row['priority_rating'],$row['archived_at'],$row['revision']);
         if($holds&&isset($holds[vp3_task_review_key_v1('task',(int)$row['id'],$row['subject'],
             (string)($meta['due_at']??$meta['due_date']??''),$meta['task_status']??'open',$controls['priority_rating'])]))continue;
         $urgent=$controls['priority_rating']===10;

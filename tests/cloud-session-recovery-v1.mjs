@@ -138,6 +138,7 @@ try{
     ['agent-page-engagement-v1','GET','pulse',false],['agent-page-engagement-v1','POST','state',false],
     ['specialist-management-v1','POST','save',false],['agent-coordination-rules-v1','POST','save',false],
     ['phone-test-mode-v1','POST','arm',false],['phone-test-mode-v1','POST','cancel',false],
+    ['agent-task-controls-v1','POST','attention_execute',true],['agent-task-controls-v1','POST','save',false],
     ...['chat','chat-v236'].flatMap(name=>[['GET','load',false],['POST','load',true],['POST','send',false],
       ['POST','load',true,'form'],['POST','send',false,'form']].map(row=>[name,...row]))
   ];
@@ -146,6 +147,12 @@ try{
     if(!existsSync(dest))cpSync(join(repo,'api',name+'.php'),dest);
   }
   // Delay only the user lookup, before authorization is handed to the API.
+  edit('api/agent-task-controls-v1.php','    echo json_encode(vp3_task_controls_execute_v1(',
+    `    if(isset($_GET['stallAttention'])){
+       if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Attention retained the session');
+       ${gate('attention')} echo 'released';exit;
+    }
+    echo json_encode(vp3_task_controls_execute_v1(`);
   edit('includes/auth.php',"$pdo = db();",`
     if(isset($_GET['slowAccount'])){${gate('slowAccount')}}
     if(isset($_GET['switchedAccount'])){${gate('switchedAccount')}}
@@ -301,6 +308,20 @@ try{
   assert.equal(offline.status,503);assert.equal(offline.headers.get('retry-after'),'3');
   assert.equal((await request(1,diagnostics)).status,200);
   console.log('PASS slow authentication does not block a parallel poll and storage failure preserves the session');
+  const task=request(0,'api/agent-task-controls-v1.php?stallAttention=1',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify({owner_key:'1',agent_id:7,conversation_id:8,action:'attention_execute',csrf_token:owner.csrf})});
+  await started('attention');
+  try{
+    const start=Date.now();
+    const [messages,info]=await Promise.all([
+      request(1,'api/chat-v236.php?agent=7',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+        body:JSON.stringify({conversation_id:8,action:'messages_after',after_id:102,csrf_token:owner.csrf}),signal:AbortSignal.timeout(5000)}),
+      request(2,diagnostics,{signal:AbortSignal.timeout(5000)})]);
+    assert.equal(messages.status,200);assert.ok((await messages.json()).messages.some(row=>Number(row.id)===103));
+    assert.equal(info.status,200);assert.equal((await info.json()).diagnostics.conversation_id,8);
+    console.log('PASS Chat sync and DDD during a stalled attention action · '+(Date.now()-start)+' ms');
+  }finally{release('attention');}
+  assert.equal(await (await task).text(),'released');
   const eyes=request(0,'api/agent-eyes.php?stallRead=1',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
     body:JSON.stringify({csrf_token:owner.csrf})});
   await started('eyes');

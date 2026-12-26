@@ -282,7 +282,7 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit,bool $decisionsOnly=f
     return $stats;
 }
 
-function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $chat,array $post,array $context,?array &$image=null,bool $display=false,?bool &$past=null,?array &$opportunities=null): string
+function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $chat,array $post,array $context,?array &$image=null,bool $display=false,?bool &$past=null,?array &$opportunities=null,?Vp3ChatCardTimings $timings=null): string
 {
     $image=null;$past=false;
     $hidden='Specialist update is no longer available.';
@@ -291,7 +291,9 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
     $row=$q->fetch(PDO::FETCH_ASSOC);
     if(!$row||!in_array($row['state'],['posted','recovered'],true)){$past=true;return $hidden;}
     try{
+        $timings?->start('specialist_access');
         $scope=vp3_specialist_event_scope_v1($db,$row,$display,$retired);
+        $timings?->start('specialist_event');
         if($display)$user=$scope['user'];
         if($retired){
             $past=true;
@@ -309,7 +311,9 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
             }elseif($display){
                 if($opportunities===null){
                     $published=[];
+                    $timings?->start('specialist_board');
                     $board=vp3_opportunity_board($db,$user,$agent,$chat,$published);
+                    $timings?->start('specialist_event');
                     $opportunities=[$board['alerts']?$board['items']:[],$published];
                 }
                 $card=$retired?null:vp3_opportunity_match_event_v1($row,$opportunities[0]);
@@ -330,6 +334,7 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
             if($card)return vp3_specialist_opportunity_text_v1($card)."\nTop of Mind → Opportunities";
             if(!$display)return $hidden;
             $past=true;
+            $timings?->start('specialist_archive');
             if(!vp3_owner_opportunity_allowed_v6($db,$row,$user))return $hidden;
             $copy=vp3_specialist_read_copy_v1($row,$context);
             $old=vp3_opportunity_match_event_v1($row,$opportunities[1]??[]);

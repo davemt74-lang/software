@@ -417,6 +417,13 @@ function vp3_agent_loop_diagnostics_v1(PDO $db,array $user,int $agent,int $cid,i
     $out=compact('status','origin','labels')+['roles'=>[],'exchanges'=>[],
         'presence'=>in_array($state['presence'],['recent','away'],true)?$state['presence']:'unknown'];
     if($status==='late')$out+=vp3_loop_worker_hint_v1($now);
+    $trace=$state['management']['trace']??[];
+    if($trace){
+        $out['management']=array_intersect_key($trace,array_flip(['at','partial','actions','omitted','assignments']));
+        $out['management']['behind']=$trace['at']!==$state['at'];
+    }
+    try{$offers=vp3_loop_offers_v1($db,$scope,$epochs['ob1'],$now);}
+    catch(Throwable){$offers=[];$out['offers_unavailable']=true;}
     foreach(['began','at','cycles'] as $k)$out[$k]=(int)$state[$k];
     foreach($state['roles'] as $id=>$r){
         $role=[];
@@ -425,6 +432,9 @@ function vp3_agent_loop_diagnostics_v1(PDO $db,array $user,int $agent,int $cid,i
         foreach(['at','next','cycles','waiting','running','expired','paused','found','inbox','sent','received',
             'inspections','blocked','changes','away_cycles','last_change','last_inspection','last_ob1'] as $k)
             $role[$k]=max(0,(int)$r[$k]);
+        $check=$trace['checks'][$id]??null;
+        if($check)$role+=['review_at'=>$check['at'],'review_state'=>$check['state']]+
+            (isset($state['roles'][$check['peer']??''])?['review_peer'=>$check['peer']]:[]);
         $out['roles'][$id]=$role;
     }
     $outcomes=['pending','received','changed','unchanged','partial','unavailable','withdrawn'];
@@ -435,11 +445,42 @@ function vp3_agent_loop_diagnostics_v1(PDO $db,array $user,int $agent,int $cid,i
         $e=array_intersect_key($link,array_flip(['id','from','to','reason','kind','outcome']));
         $e['purpose']=vp3_loop_purpose_v1($link['from'],$link['to']);
         foreach(['at','received','completed','count'] as $k)$e[$k]=(int)$link[$k];
+        if($offers&&isset($offers[$offer=vp3_loop_offer_key_v1($scope,$link['id'])])){
+            $e['offered_run']=(int)$offers[$offer];
+            $verified=$trace['comparisons'][vp3_prod_id_v1($scope,'handoff',(string)$link['id'])]??null;
+            if($verified===[$link['from'],$link['to'],$e['offered_run']])$e['compared_run']=$e['offered_run'];
+        }
         $out['exchanges'][]=$e;
     }
     usort($out['exchanges'],static fn($a,$b)=>max($b['at'],$b['received'],$b['completed'])
         <=>max($a['at'],$a['received'],$a['completed']));
     return $out;
+}
+
+// Persist only opaque, scope-bound comparison identities. Offering a pair is
+// not proof the planner used it; only a validated comparison can establish that.
+function vp3_loop_offer_key_v1(array $scope,string $id):string
+{
+    require_once __DIR__.'/ddd-productivity-v1.php';
+    return vp3_role_hash_v3([$scope,'offered',vp3_prod_id_v1($scope,'handoff',$id)]);
+}
+
+function vp3_loop_offers_v1(PDO $db,array $scope,string $authority,int $now):array
+{
+    $q=$db->prepare('SELECT evidence,run_id FROM vp3_role_journal_v3 WHERE '.VP3_ROLE_WHERE_V3."
+        AND role_id='ob1' AND kind='peer_offer' AND authority=? AND expiry_epoch>? AND superseded_by IS NULL");
+    $q->execute([...$scope,$authority,$now]);
+    return $q->fetchAll(PDO::FETCH_KEY_PAIR);
+}
+
+function vp3_loop_record_offers_v1(PDO $db,array $scope,array $epochs,array $links,int $run,int $now):void
+{
+    foreach($links as $to=>$peers)foreach($peers as $from=>$link){
+        if(!isset($epochs[$from],$epochs[$to],$epochs['ob1'],VP3_LOOP_LINKS_V1[$from][$to]))continue;
+        $proof=vp3_role_hash_v3([$scope,'offered',$link]);
+        vp3_role_record_v3($db,$scope,'ob1','peer_offer',$proof,$epochs['ob1'],$proof,
+            'offered',1,$now,$now,$now+VP3_LOOP_WINDOW_V1,$run);
+    }
 }
 
 /** Enrich the next already-budgeted assessment with at most two possible
@@ -452,12 +493,23 @@ function vp3_loop_comparisons_v1(PDO $db,array $scope,array $epochs,array $catal
     $state=vp3_loop_load_v1($db,$scope,$epochs);
     if(!$state||!isset($state['roles']['ob1']))return [];
     $controls=$state['management']??[];
+    // A successful assessment only consumes pairs actually put in that
+    // request. A third, competing pair remains eligible on the next turn.
+    $offered=vp3_loop_offers_v1($db,$scope,$epochs['ob1'],$now);
     $candidates=[];
     foreach($state['exchanges'] as $link){
         $from=$link['from'];$to=$link['to'];
         if(!isset(VP3_LOOP_LINKS_V1[$from][$to])||!in_array($link['outcome'],['changed','unchanged'],true)
-            ||$link['completed']<=$now-600||$link['completed']>$now
-            ||$link['completed']<=($state['roles']['ob1']['last_ob1']??0))continue;
+            ||$link['completed']<=$now-600||$link['completed']>$now)continue;
+        $stamp=vp3_loop_offer_key_v1($scope,$link['id']);
+        if(isset($offered[$stamp]))continue;
+        if(isset($link['management_source'])){
+            require_once __DIR__.'/ob1-management-v1.php';
+            if(!vp3_mgmt_current_v1($state,$from,$link['management_source']))continue;
+        }elseif(!empty($link['origin'])){
+            $rev=$link['kind']==='report'?'report:'.($state['roles'][$from]['last_report']??0):($state['roles'][$from]['proof']??'');
+            if($rev===''||$link['origin']!==vp3_role_hash_v3([$scope,$from,$rev]))continue;
+        }
         foreach([$from,$to] as $id){
             if(($catalog[$id]['review_access']['review']??'')!=='eligible'
                 ||($inputs[$id]['evidence_count']??0)+($inputs[$id]['report_count']??0)<1)continue 2;
