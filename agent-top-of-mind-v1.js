@@ -209,7 +209,8 @@
       if(d.worker_wait_seconds)lines.push('Waiting for the worker for '+elapsedLabel(d.worker_wait_seconds)+'.');
       if(d.assessment_run_id)lines.push('OB1 review #'+d.assessment_run_id+' · '+d.assignment);
       if(d.phase==='inspection_interrupted')lines.push('The worker stopped before it saved this check. The check can run again.');
-      if(d.detail?.pages)lines.push('More records remain to check.');
+      if(d.detail?.pages)lines.push(d.detail.pages==='confirming'?
+        'First pass complete. Rechecking the pages for changes.':'More records remain to check.');
       for(const [field,label] of [['native','Source reader'],['catalog','Catalog'],['inputs','Inputs'],['watch','Monitor'],['briefs','Findings']]){
         const detail=d.detail?.[field];
         if(typeof detail==='string'&&/^[a-z_]{1,32}$/.test(detail))lines.push(label+' · '+detail.replaceAll('_',' '));

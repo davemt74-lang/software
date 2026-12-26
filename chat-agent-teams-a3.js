@@ -195,7 +195,8 @@ window.setInterval(()=>{if(followupContext&&followupContext!==JSON.stringify(tas
 void restoreFollowup();
 let directChatBypass=false;
 async function prepareChatTask(){
- if(busy||!chatInput||false)return;
+ if(!chatInput)return;
+ if(busy){root.open=true;say('Mission updates are still loading. Your request is saved in the composer. Try Send again in a moment.');return;}
  const objective=chatInput.value.trim();if(!objective||objective.length>4000){root.open=true;say('Enter a task request of 1 to 4,000 characters.');return;}
  const mode=taskMode.value,intent={objective,...taskContext()},context=JSON.stringify(taskContext());
  const taskStorageKey='vp3.chat-task.pending.a5c7.'+String(cfg.csrf)+'.'+mode+'.'+context;
@@ -250,6 +251,10 @@ form.addEventListener('submit',event=>{
  if(directChatBypass||chat?.hasInitiativeReply?.()||window.VP3ConversationControls?.isSubmittingProactiveReply?.()
     ||taskMode.value==='chat'||taskMode.value==='chrome'
     ||(taskMode.value==='automatic'&&(chatInput.value.trim().length>4000||chat?.isDirectImageRequest?.(chatInput.value))))return;
+ // The Cloud endpoint always returns Chat for these turns. Avoid waiting
+ // on a mission list or a network round trip before showing the user's turn.
+ if(taskMode.value==='automatic'&&runtimeSelect.value==='cloud'&&cfg.cloudMissionCommand
+    &&!new RegExp(cfg.cloudMissionCommand,'iu').test(chatInput.value))return;
  event.preventDefault();event.stopImmediatePropagation();void prepareChatTask();
 },true);
 

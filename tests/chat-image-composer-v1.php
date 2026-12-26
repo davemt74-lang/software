@@ -37,6 +37,9 @@ try{
         'Create a 3D illustration of a house'=>1,
         'Generate 3 cats in an image'=>1,
         'Generate two images of a mountain lake'=>2,
+        'Generate two 3D images of a fox'=>2,
+        'Generate three 4K images of a fox'=>3,
+        'Generate three 16:9 images of a fox'=>3,
         'Please create 3 album cover images of the sea'=>3,
         'Could you render four square watercolor illustrations of roses'=>4,
         'Make me two new portrait versions of the base image'=>2,
@@ -67,6 +70,22 @@ try{
     }
     $offer=['role'=>'assistant','user_id'=>null,'message'=>'Here is the picture I would draw: a golden owl. Should I generate it?',
         'context_json'=>'{}'];
+    foreach(['cancel','stop','Cancel that.','Never mind','hold on','forget it','skip','I changed my mind',
+        'Wait for my approval','Check my email','Add milk to my shopping list','Do not generate it','Show me the prompt first',
+        'Please check my email','Actually, add milk to my shopping list','yes','sure','Not today',
+        'I don’t want that','Please tell me the time','Maybe another day','Give me a minute'] as $text){
+        composer_check(vp3_agent_chat_image_scene_v1($text)===null&&!vp3_agent_chat_image_model_request_v1($text),
+            'no consent to complete a missing image scene: '.$text);
+    }
+    foreach(['Generate an image of a wolf, but show me the prompt first.','Create a logo for my shop. Wait for my approval before generating it.',
+        'Generate an image of a fox, just give me the prompt.', 'Can you estimate cost first?', 'Can you create images with text?',
+        'Can you generate high resolution images?', 'Can you generate images using reference photos?'] as $text){
+        composer_check(!vp3_agent_chat_image_direct_v1($text)&&!vp3_chat_image_reference_generation_requested_v1($text)
+            &&!vp3_agent_chat_image_model_request_v1($text),'an image preview, deferral or capability question cannot authorize a job: '.$text);
+    }
+    composer_check(vp3_agent_chat_reply_image_plan_v1('Create an image of a fox but don’t include text')!==null
+        &&vp3_agent_chat_reply_image_plan_v1('Create a landscape image of a fox in snow')['size']==='1536x1024'
+        &&vp3_agent_chat_image_scene_v1('A blue fox in snow')==='A blue fox in snow','a visual constraint or a clear scene is still actionable');
     composer_check(!vp3_agent_chat_image_direct_v1('Generate that image')
         &&vp3_agent_chat_reply_image_plan_v1('Generate that image',$offer)['prompt']==='a golden owl.',
         'a saved offer stays bound to its own turn and does not need a new upload');
@@ -97,7 +116,8 @@ try{
     $edit=vp3_chat_image_reference_plan_v1('Make this image blue without a transparent background');
     composer_check($edit!==null&&$edit['background']==='opaque','negated transparency is respected');
     foreach(['Remove the background','Erase its background','Change the background to transparent',
-        'Please make the background transparent.'] as $query){
+        'Please make the background transparent.', 'Make the background transparent and keep the subject unchanged',
+        'Remove the background and keep the subject unchanged'] as $query){
         $edit=vp3_chat_image_reference_plan_v1($query);
         composer_check($edit!==null&&$edit['background']==='transparent',
             'background removal requests transparent output from the provider: '.$query);
@@ -107,7 +127,7 @@ try{
     foreach(['Add a pirate hat to the character','Put the ear pieces on the sides of the icon',
         'Change the colors to purple and gold','Please move the logo to the upper left corner',
         'Remove the hat from the character','Remove the hat','Add headphones on both sides',
-        'Change the hat to red','Rotate this image 90 degrees clockwise',
+        'Change the hat to red','Rotate this image 90 degrees clockwise','Make the sky blue','Make the car red',
         'Can you replace the background with a sunset sky?'] as $query){
         $edit=vp3_chat_image_reference_plan_v1($query);
         composer_check($edit!==null&&$edit['prompt']===$query&&$edit['count']===1
@@ -123,7 +143,9 @@ try{
         'Change the colors to purple and gold, but not yet','Add a pirate hat to the character and publish it',
         'Add headphones on both sides. Publish it','Remove this image','Remove the uploaded image',
         'Add milk to my prep list','Add a new reminder to buy milk','Remove my latest calendar event',
-        'Change my account password','Move the image into my media folder',
+        'Change my account password','Move the image into my media folder','Add this to my notes','Add this to my memory',
+        'Add this to my favorites','Add this to my cart','Change my timezone to Phoenix','Change my name to Alex',
+        'Remove this attachment','Remove this from the conversation','Put this on my schedule','Add a note about this photo',
         'Add this image to my shopping list','Put this image on my website','Remove the image from my profile',
         'Move the image into my collection','Add this image to a task','Change my calendar event to tomorrow'] as $query){
         composer_check(vp3_chat_image_reference_plan_v1($query)===null

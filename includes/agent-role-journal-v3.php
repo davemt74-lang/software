@@ -139,11 +139,11 @@ const VP3_INSPECTION_BATCH_V7=12; // Per role. Covers a five-minute review at th
 // One normal worker tick for batching. An unrelated recent plan cannot hide a waiting handoff.
 const VP3_INSPECTION_WAIT_V7=30;
 
-function vp3_role_due_v7(PDO $db,array $scope,int $now):bool
+function vp3_role_due_v7(PDO $db,array $scope,int $now,bool $includeFresh=false):bool
 {
     $q=$db->prepare('SELECT 1 FROM vp3_role_journal_v3 WHERE '.VP3_ROLE_WHERE_V3.' AND '
         .VP3_INSPECTION_OPEN_V7.' AND observed_epoch<=? LIMIT 1');
-    $q->execute([...$scope,$now,$now-VP3_INSPECTION_WAIT_V7]);
+    $q->execute([...$scope,$now,$includeFresh?$now:$now-VP3_INSPECTION_WAIT_V7]);
     return (bool)$q->fetchColumn();
 }
 
@@ -203,10 +203,14 @@ function vp3_role_ack_inspections_v7(PDO $db,array $scope,array $epochs,array $b
     if($q->rowCount()!==$expected)throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
 }
 
+// The review interval is a scheduling goal. Page evidence can be rechecked
+// across slower worker turns, up to the lifetime of an inspection receipt.
+const VP3_INSPECTION_TTL_V7=86400;
+
 function vp3_role_inspection_v3(PDO $db,array $scope,string $role,array $claim,array $result,int $due,int $now):void
 {
     $key=vp3_role_record_v3($db,$scope,$role,'inspection',hash('sha256',$claim['token']),$claim['epoch'],
-        $result['evidence'],$result['coverage'],$result['found'],$due,$now,$now+86400);
+        $result['evidence'],$result['coverage'],$result['found'],$due,$now,$now+VP3_INSPECTION_TTL_V7);
     vp3_role_replace_v3($db,$scope,$role,'inspection',$key);
     vp3_role_accept_v3($db,$scope,[$key],'mind',$now);
 }

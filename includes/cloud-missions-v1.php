@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/cloud-mission-routing-v1.php';
 require_once __DIR__.'/agent-worker-cloud-v1910.php';
 require_once __DIR__.'/agent-specialist-runtime-v1.php';
 require_once __DIR__.'/agent-work-control-v173.php';
@@ -201,7 +202,7 @@ function cloud_mission_dispatch_v1(PDO $pdo,array $user,string $action,array $in
         return ['ok'=>true,'contract'=>'vp3.agent-missions.cloud.v1','execution_target'=>'cloud','mission'=>$view,'tools'=>cloud_mission_tools_v1($mission)];
     }
     $chatRoute=null;
-    if ($action==='task.route' && !preg_match('/\b(?:start|prepare|run|create)\s+(?:(?:a|the)\s+)?(?:cloud\s+)?mission\b/iu',(string)($input['objective']??''))) {
+    if ($action==='task.route' && !preg_match('/'.VP3_CLOUD_MISSION_COMMAND_V1.'/iu',(string)($input['objective']??''))) {
         $chatRoute=['ok'=>true,'contract'=>'vp3.agent-missions.cloud.v1','route'=>'chat','reason'=>'Continue ordinary Cloud Chat. Choose Specialist plan to prepare a Mission.'];
         // The Cloud composer can continue ordinary Chat before the Mission job engine is installed.
         if (($input['executor']??'auto')==='cloud') return $chatRoute;

@@ -26,7 +26,7 @@ function vp3_brainstorm_review_page_v5(array $pool,array $positions,array $prior
     // inputs count. Keep the cursor for fairness even when the proof has to restart.
     $signature=vp3_role_hash_v3([$epoch,$manifest]);
     $continuing=$epoch!==''&&is_int($prior['at']??null)&&$prior['at']<=$now
-        &&$now-$prior['at']<=VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1+60&&is_array($prior['counts']??null)
+        &&$now-$prior['at']<VP3_INSPECTION_TTL_V7&&is_array($prior['counts']??null)
         &&($prior['seal']??null)===vp3_role_hash_v3([$signature,$positions,$prior['counts'],$prior['at']]);
     $counts=[];
     foreach($sizes as $id=>$size){

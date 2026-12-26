@@ -8,7 +8,12 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'vp3-capability-chat-'));
 fs.cpSync('includes',path.join(tmp,'includes'),{recursive:true});fs.mkdirSync(path.join(tmp,'api'));
 for(const name of ['chat-v236.php','chat-stream-v121.php','chat.php','task-notes-v1.php','participant-updates-v1.php'])fs.copyFileSync('api/'+name,path.join(tmp,'api',name));
 for(const name of ['agent-runtime-routing-v420.php','ai-settings.php'])fs.writeFileSync(path.join(tmp,'includes',name),'<?php // Controlled infrastructure fixture; implementation supplied by fixture bootstrap.');
-fs.copyFileSync('tests/fixtures/capability-chat-bootstrap.php',path.join(tmp,'includes/bootstrap.php'));
+const bootstrap=fs.readFileSync('tests/fixtures/capability-chat-bootstrap.php','utf8')
+ .replace("if($query!=='Help me with that')", "file_put_contents(__DIR__.'/../owner-history.json',json_encode($history)); if($query!=='Help me with that')")
+ .replace("if(str_starts_with($prompt,'VP3_CAPABILITY_DISCOVERY_V1')){", "$& file_put_contents(__DIR__.'/../used-planner','yes');")
+ .replace("function calendar_schedule_awareness_snapshot_v1330(...$args){", "$& file_put_contents(__DIR__.'/../calendar-lookup',json_encode([$args[4]??true,session_status()]));");
+// The record fixture has no published shared Knowledge.
+fs.writeFileSync(path.join(tmp,'includes/bootstrap.php'),bootstrap+"\nfunction shared_knowledge_index_item_v236(...$args){return null;}\nfunction agent_brain_tool_prompt(array $user):string{return 'Fixture Brain tool catalog.';}\n");
 fs.copyFileSync('tests/fixtures/phone-agent-schema-v1.php',path.join(tmp,'includes/phone-agent-schema-v1.php'));
 fs.copyFileSync('tests/fixtures/workflow-agent-schema-v1.php',path.join(tmp,'includes/workflow-agent-schema-v1.php'));
 fs.copyFileSync('tests/fixtures/record-agent-schema-v1.php',path.join(tmp,'includes/record-agent-schema-v1.php'));
@@ -17,6 +22,8 @@ fs.copyFileSync('tests/fixtures/app-agent-remote-v1.php',path.join(tmp,'includes
 fs.copyFileSync('tests/fixtures/system-app-agent-schema-v1.php',path.join(tmp,'includes/system-app-agent-schema-v1.php'));
 fs.copyFileSync('tests/fixtures/app-operation-schema-v1.php',path.join(tmp,'includes/app-operation-schema-v1.php'));
 fs.writeFileSync(path.join(tmp,'setup.php'),`<?php require __DIR__.'/includes/bootstrap.php';$pdo=db();header('Content-Type: application/json');vp3_participant_updates_schema_v1($pdo);
+foreach(['display_name','email','role','avatar_path'] as $column)if(!column_exists('users',$column))$pdo->exec('ALTER TABLE users ADD COLUMN '.$column.' TEXT');
+if(table_exists('knowledge_items')&&!column_exists('knowledge_items','is_published'))$pdo->exec('ALTER TABLE knowledge_items ADD COLUMN is_published INTEGER NOT NULL DEFAULT 0');
 $pdo->exec("CREATE TABLE IF NOT EXISTS studio_participants(id INTEGER PRIMARY KEY,owner_user_id INTEGER,display_name TEXT,is_active INTEGER DEFAULT 1,recognition_consent INTEGER DEFAULT 1,cloning_consent INTEGER DEFAULT 0,linked_user_id INTEGER,relationship_scope TEXT,profile_key TEXT,recognition_scope TEXT DEFAULT 'private',local_visual_consent INTEGER DEFAULT 0,local_visual_consent_revision CHAR(32) DEFAULT '',local_voice_consent INTEGER DEFAULT 0,local_voice_consent_revision CHAR(32) DEFAULT ''); INSERT OR IGNORE INTO studio_participants(id,owner_user_id,display_name,linked_user_id,relationship_scope,profile_key) VALUES(701,1,'David',1,'self','david'),(702,1,'Alex',2,'contact','alex'),(703,2,'Foreign',2,'self','foreign'); UPDATE studio_participants SET local_visual_consent=1, local_visual_consent_revision='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', local_voice_consent=1, local_voice_consent_revision='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' WHERE id IN (701,702,703); CREATE TABLE IF NOT EXISTS studio_participant_voices(participant_id INTEGER,provider TEXT,recognition_enabled INTEGER,clone_enabled INTEGER,recognition_verified INTEGER,clone_verified INTEGER,recognition_provider_speaker_id TEXT,clone_provider_voice_id TEXT); INSERT OR IGNORE INTO agent_task_lists_v1(id,owner_user_id,agent_scope_id,name,name_key,created_at) VALUES(601,1,7,'Prep','b10b18f906fcd1ca87847667a5011cd5974171625d4173caf48507d49d5d68ee','2026-11-02'),(602,1,7,'PRIVATE owner budget','e58ba5ff2d81250ecbf1cbfecd6c237a301a2b58ab331ca54d9d053ae337bfe7','2026-11-02');INSERT OR IGNORE INTO agent_task_list_items_v1(list_id,task_id,item_key,created_at) VALUES(601,210,'pizza','2026-11-02'),(602,220,'private','2026-11-02'); UPDATE agent_memory_items SET subject='PRIVATE-only owner task' WHERE id=220;");
 echo json_encode(['ok'=>true]);`);
 fs.writeFileSync(path.join(tmp,'state.php'),`<?php require __DIR__.'/includes/bootstrap.php';header('Content-Type: application/json');echo json_encode(['prompt'=>is_file(__DIR__.'/participant-prompt.txt')?file_get_contents(__DIR__.'/participant-prompt.txt'):'','tasks'=>db()->query('SELECT id,subject,metadata_json FROM agent_memory_items')->fetchAll()]);`);
@@ -48,6 +55,24 @@ try{
   check(r.status===200&&r.data?.answer?.includes('Fixture pizza task 210')&&!r.text.includes('PRIVATE')&&r.data.sticky_notes[0].participant_id===702,endpoint+' resolves guest before owner calendar, Brain, history or Knowledge');
   r=await post(endpoint,{action:'send',message:'Show my tasks',agent_id:7,input_mode:'voice',knowledge_scope:'off',agent_context:{user_agent_id:7}},{'X-Fixture-Owner-Trap':'1'});check(r.status===200&&r.data?.answer?.includes('Who is speaking'),endpoint+' blocks unknown voice before owner retrieval');
  }
+ const cid=ownerChat.data.conversation_id;
+ const privateTurn={action:'send',conversation_id:cid,agent_id:7,knowledge_scope:'off'};
+ for(const endpoint of ['chat.php','chat-v236.php?agent=7','chat-stream-v121.php?agent=7']){
+  for(const speaker of [guest,null]){
+   const request={...privateTurn,message:'I prefer vanilla ice cream. Show my updates',input_mode:'voice',agent_context:{user_agent_id:7,voice_speaker:speaker}};
+   const result=await post(endpoint,request,{'X-Fixture-Owner-Trap':'1'});
+   check(result.status===200,endpoint+' persists a scoped guest or unresolved turn');
+  }
+ }
+ fs.rmSync(path.join(tmp,'used-planner'),{force:true});
+ const ownerHello={...privateTurn,input_mode:'text',message:'Hello',agent_context:{user_agent_id:7}};
+ const pending=await post('chat-v236.php?agent=7',ownerHello,{'X-Fixture-Participant-Owner-Plan':JSON.stringify({operation:'continue',ids:[]})});
+ check(pending.status===200&&fs.existsSync(path.join(tmp,'used-planner')),'the pending speaker setup still gets its routing check '+(pending.data?.error??''));
+ check(JSON.parse(fs.readFileSync(path.join(tmp,'owner-history.json'),'utf8')).length===0,'owner model sees neither side of guest or unassigned turns');
+ fs.rmSync(path.join(tmp,'used-planner'),{force:true});
+ const owner=await post('chat-v236.php?agent=7',ownerHello,{'X-Fixture-Model-Fail':'1'});
+ check(owner.status===200&&owner.data?.answer==='Fixture model response.'&&!fs.existsSync(path.join(tmp,'used-planner')),'greeting reaches the answer model even with discovery unavailable');
+ check(JSON.parse(fs.readFileSync(path.join(tmp,'calendar-lookup'),'utf8'))[0]===false,'greeting does not poll the HomeServer');
  const state=await (await fetch(base+'/state.php',{headers})).json();check(!state.prompt.includes('PRIVATE')&&!state.prompt.includes('SECRET'),'real interpreter prompt excludes owner private records and other Agent records');
  r=await post('chat.php',{action:'send',message:'Add sauce to prep',agent_id:7,input_mode:'voice',knowledge_scope:'off',agent_context:{user_agent_id:7,voice_speaker:guest}},{'X-Fixture-Participant-Plan':'{"operation":"add","id":601,"title":"Sauce"}'});check(r.data.tool_receipt?.changes_applied,'guest voice creates a canonical task only in editable shared list');
  r=await post('participant-updates-v1.php',{...configure,revision,grants:[]});revision=r.data.settings.revision;

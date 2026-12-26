@@ -9,7 +9,7 @@ function vp3_alert_projection_v4(array $r):array
     foreach(['kind','stage','reason'] as $field){
         if(preg_match('/^[a-z][a-z0-9_]{0,63}$/D',(string)($r[$field]??'')))$out[$field]=$r[$field];
     }
-    foreach(['created','queued','attempt','accepted','shown','opened','retry','failed'] as $field)
+    foreach(['created','queued','worker','attempt','accepted','shown','opened','retry','failed'] as $field)
         if((int)($r[$field]??0)>0)$out[$field]=(int)$r[$field];
     if(isset($r['attempts']))$out['attempts']=(int)$r['attempts'];
     if(!empty($r['provider_http_status']))$out['http']=(int)$r['provider_http_status'];
@@ -143,7 +143,18 @@ function vp3_alert_history_v4(PDO $db,int $owner,string $channel,string $id,int 
             WHERE owner_user_id=? AND channel=? AND destination=? AND created_epoch>=?$bound
             AND reason NOT IN ('outbox','canvas_inbox') ORDER BY created_epoch DESC LIMIT 6");
         $q->execute($args);
-        foreach($q as $r)$events[]=vp3_alert_projection_v4($r);
+        $missed=[];
+        foreach($q as $r){
+            if($channel==='main'&&$r['kind']==='test'&&$r['reason']==='expired_before_pickup'){
+                $missed[]=vp3_alert_projection_v4(['kind'=>'test','stage'=>$r['reason'],'created'=>$r['created'],
+                    'worker'=>$r['attempt'],'attempts'=>0]);
+            }else $events[]=vp3_alert_projection_v4($r);
+        }
+        if($missed){
+            $tests=array_merge($tests,$missed);
+            usort($tests,static fn($a,$b)=>($b['attempt']??$b['created'])<=>($a['attempt']??$a['created']));
+            $tests=array_slice($tests,0,8);
+        }
     }
     usort($events,static fn($a,$b)=>($b['attempt']??$b['created']??0)<=>($a['attempt']??$a['created']??0));
     return ['activity'=>array_slice($events,0,6),'test'=>$tests[0]??null,'tests'=>$tests];

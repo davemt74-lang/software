@@ -113,7 +113,7 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
         $body=$route['body'];$message=$route['message']??0;$destination=$route['conversation']??$destination;
         unset($route['body'],$route['message'],$route['conversation']);
     }elseif($test){
-        if((int)$row['test_at']>$now-600)$body='Your Main Feed test notification arrived.';
+        if((int)$row['test_at']>$now-VP3_MAIN_TEST_TTL_V1)$body='Your Main Feed test notification arrived.';
     }else{
         $posts=vp3_phone_sql_v1($pdo,"SELECT id,role,user_id,context_json,created_at FROM chat_messages
             WHERE conversation_id=? AND id>? ORDER BY id LIMIT 40",
@@ -139,8 +139,21 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
         }
     }
     if($body===null){
-        vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET cursor_id=?,next_at=?,test_pending=0 WHERE installation=?
-            AND cursor_id=? AND test_at=? AND next_at=?',[$cursor,0,$id,$row['cursor_id'],$row['test_at'],$row['next_at']]);
+        $cleared=vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET cursor_id=?,next_at=?,test_pending=0 WHERE installation=?
+            AND cursor_id=? AND test_at=? AND next_at=? AND test_pending=?',
+            [$cursor,0,$id,$row['cursor_id'],$row['test_at'],$row['next_at'],$row['test_pending']]);
+        // Retain the missed test after a subsequent Send test. This is a
+        // terminal diagnostic only. It cannot enqueue a send or prove display.
+        if($test&&$cleared->rowCount()===1&&$posted>0){
+            try{
+                if(schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')
+                    &&!vp3_phone_sql_v1($pdo,"SELECT 1 FROM vp3_main_receipts_v2 WHERE installation=?
+                        AND category='test' AND post_epoch=? LIMIT 1",[$id,$posted])->fetchColumn()){
+                    vp3_alert_target_v4($pdo,(int)$row['owner_user_id'],'main',$id,'','test',(string)$posted,
+                        $posted,'expired_before_pickup',$now);
+                }
+            }catch(Throwable $error){error_log('VP3 missed test history unavailable ('.get_class($error).').');}
+        }
         return 'idle';
     }
     $key=vp3_phone_push_master_v1();
@@ -256,8 +269,9 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
 function vp3_main_push_tick_v1(PDO $pdo,int $now,?callable $exchange=null):string
 {
     if(PHP_SAPI!=='cli'||vp3_phone_transaction_active_v1($pdo)||!vp3_main_push_ready_v1($pdo))return 'idle';
+    $key=vp3_main_due_key_v2($pdo);
     $rows=vp3_phone_sql_v1($pdo,'SELECT s.* FROM vp3_main_push_v1 s WHERE '.vp3_main_due_sql_v2($pdo)
-        .' ORDER BY next_at,updated_at,installation LIMIT 10',[$now])->fetchAll(PDO::FETCH_ASSOC);
+        .' ORDER BY next_at,updated_at,installation LIMIT 10',[$now,$key])->fetchAll(PDO::FETCH_ASSOC);
     foreach($rows as $row){
         try{
             $state=vp3_main_push_send_v1($pdo,$row,$now,$exchange);
@@ -266,7 +280,7 @@ function vp3_main_push_tick_v1(PDO $pdo,int $now,?callable $exchange=null):strin
             // bounded pages without waiting an entire cron interval per 40 replies.
             for($page=1;$page<5;$page++){
                 $next=vp3_phone_sql_v1($pdo,'SELECT s.* FROM vp3_main_push_v1 s WHERE s.installation=? AND '.vp3_main_due_sql_v2($pdo),
-                    [$row['installation'],$now])->fetch(PDO::FETCH_ASSOC);
+                    [$row['installation'],$now,$key])->fetch(PDO::FETCH_ASSOC);
                 if(!$next)break;
                 $state=vp3_main_push_send_v1($pdo,$next,$now,$exchange);
                 if($state!=='idle')return $state;

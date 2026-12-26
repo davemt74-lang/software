@@ -52,6 +52,11 @@
           ||grant.minimum_gap!==8||!Number.isSafeInteger(grant.expires_epoch)
           ||grant.max_decisions!==(limits.max_decisions??4)||grant.max_responses!==(limits.max_responses??2))
           throw Error('The Agent conversation permission could not be verified.');
+        const name=typeof grant.agent_name==='string'?grant.agent_name.trim():'';
+        const escaped=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+        const address='(?:vp3|agent|assistant'+(escaped?'|'+escaped:'')+')';
+        this.address=new RegExp('(?:^|[^\\p{L}\\p{N}_])'+address+'(?![\\p{L}\\p{N}_])','iu');
+        this.leave=new RegExp('^(?:hey[, ]+)?'+address+'[,.:]?\\s+(?:please\\s+)?(?:stop|leave(?:\\s+the\\s+call)?|be\\s+quiet)\\b','iu');
         this.balance(grant,true);this.controls=grant.control_revision===0;
         this.token=grant.participation_token;this.grantDeadline=grant.expires_epoch*1000;this.deadline=Math.min(this.deadline,this.grantDeadline,this.now()+120000);
         if(this.deadline<=this.now())throw Error('The Agent conversation permission expired.');
@@ -70,20 +75,33 @@
     listen(message='Agent is listening. Say Agent or VP3 to ask a question.'){
       if(!this.alive()){this.stop('Agent conversation permission ended.');return;}
       if((!this.snapshot.checks_remaining&&!this.imagePending)||!this.snapshot.responses_remaining){this.stop('Agent conversation allowance ended. The human call continues.');return;}
-      this.change('listening',message);this.options.capture('listen');this.pump();
+      if(this.missedWords)message='Agent is listening again. Please repeat the interruption.';
+      this.change('listening',message);
+      if(!this.interruptCapture)this.options.capture('listen');
+      this.interruptCapture=false;this.missedWords=false;this.pump();
     }
     observe(receipts){
       if(!this.alive()||!this.token||!Array.isArray(receipts))return;
       this.receipts=receipts.slice(-8).map(item=>({...item}));
       const seq=this.receipts.at(-1)?.seq;
-      if(this.receipts.some(item=>item.seq===seq&&typeof item.text==='string'&&/^(?:hey[, ]+)?(?:vp3|agent|assistant)[,.:]?\s+(?:please\s+)?(?:stop|leave(?:\s+the\s+call)?|be\s+quiet)\b/i.test(item.text.trim()))){
+      if(this.receipts.some(item=>item.seq===seq&&typeof item.text==='string'&&this.leave.test(item.text.trim()))){
         this.stop('Agent removed at a participant’s request. The human call and captions continue.');return;
       }
       this.pump();
     }
+    missedCaption(){
+      // Never queue private audio behind a still-busy server.
+      if(!this.interruptCapture||!this.alive())return;
+      this.missedWords=true;
+      this.change(this.phase,'Agent audio stopped. Please repeat when listening resumes.');
+    }
     activity(){
       if(!this.alive()||!this.token)return;
       this.lastActivity=this.now();this.activityVersion++;
+      if(!this.interruptCapture&&['deciding','preparing','speaking','finishing'].includes(this.phase)){
+        this.interruptCapture=true;
+        this.options.capture('interrupt');
+      }
       if(this.phase==='speaking'&&this.turn){
         // Interrupt locally before waiting for a network receipt.
         this.options.stopVoice();void this.finish(this.turn,true);
@@ -93,7 +111,7 @@
       this.cancel(this.pumpTimer);this.pumpTimer=null;
       if(!this.alive()||this.phase!=='listening'||!this.token||this.pending)return;
       const seq=this.receipts.at(-1)?.seq||0;if(seq<=this.lastSeq)return;
-      if(this.mode==='addressed'&&!this.receipts.some(item=>item.seq===seq&&/\b(?:vp3|agent|assistant)\b/i.test(item.text)))return;
+      if(this.mode==='addressed'&&!this.receipts.some(item=>item.seq===seq&&this.address.test(item.text)))return;
       const delay=Math.max(this.nextAt-this.now(),900-(this.now()-this.lastActivity));
       if(delay>0){this.pumpTimer=this.later(()=>this.pump(),delay);return;}
       void this.decide(seq);
@@ -175,6 +193,7 @@
       if(!this.alive()||!this.controls||!this.token||this.suspended()||['off','starting'].includes(this.phase))return;
       this.options.stopVoice();this.cancel(this.pumpTimer);this.cancel(this.turn?.timer);this.activityVersion++;
       this.turn?.pcm?.fill(0);this.turn=null;this.receipts=[];
+      this.interruptCapture=false;this.missedWords=false;
       this.change('pausing','Pausing Agent…');this.options.capture('watch');
       try{
         const result=await this.options.request('participation_pause',{participation_token:this.token,expected_revision:this.revision});

@@ -458,9 +458,21 @@ try {
       assert.equal(uploads().length,before);assert.equal(references().length,beforeReferences+1);
       assert.equal(await input.inputValue(),'Keep this album-cover direction while I choose the base.');
     });
-    await check('delivery failures keep the prompt and base; ordinary, blocked and malformed queue replies cannot consume it',async()=>{
-      await control({mode:'error'});await send('Rework this cover using the attached image');
-      assert.equal(await input.inputValue(),'Rework this cover using the attached image');assert.equal(await selected.count(),1);
+    await check('retry after a lost response and reload keeps the submit key; an intentional repeat gets a fresh key',async()=>{
+      const prompt='Rework this cover using the attached image';
+      await control({mode:'error'});const first=await send(prompt);
+      assert.match(first.idempotency_key,/^[A-Za-z0-9:_.-]{8,160}$/);
+      assert.equal(await input.inputValue(),prompt);assert.equal(await selected.count(),1);
+      assert.equal((await drafts())[11].submission.key,first.idempotency_key);
+      await boot();await selected.waitFor();
+      await control({mode:'ordinary'});const retry=await send(prompt);
+      assert.equal(retry.idempotency_key,first.idempotency_key);
+      assert.equal(retry.image_reference_asset_id,currentAsset);
+      const intentional=await send(prompt);
+      assert.match(intentional.idempotency_key,/^[A-Za-z0-9:_.-]{8,160}$/);
+      assert.notEqual(intentional.idempotency_key,first.idempotency_key);
+    });
+    await check('ordinary, blocked and malformed queue replies cannot consume a base photo',async()=>{
       for(const mode of ['ordinary','blocked','malformed']){
         await control({mode});const payload=await send('Discuss this cover: '+mode);
         assert.equal(payload.image_reference_asset_id,currentAsset);assert.equal(await selected.count(),1);

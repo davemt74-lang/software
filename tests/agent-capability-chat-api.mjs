@@ -21,7 +21,13 @@ function vp3_agent_runtime_preference_readonly_v420(PDO $pdo,int $owner,int $age
     return ['effective_preference'=>'vp3_cloud'];
 }
 `);
-fs.copyFileSync('tests/fixtures/capability-chat-bootstrap.php',path.join(tmp,'includes/bootstrap.php'));
+// Exercise real claims, locks and receipt storage in the isolated site.
+let bootstrap=fs.readFileSync('tests/fixtures/capability-chat-bootstrap.php','utf8');
+for(const name of ['agent_runtime_v125_idempotency_claim','agent_runtime_v125_idempotency_complete',
+    'agent_runtime_v125_trace','agent_runtime_v125_trace_id','agent_runtime_v125_span','agent_background_v125_enqueue']){
+ bootstrap=bootstrap.replace('function '+name+'(', 'function fixture_'+name+'(');
+}
+fs.writeFileSync(path.join(tmp,'includes/bootstrap.php'),bootstrap+"\nrequire_once __DIR__.'/agent-runtime-v125.php';\n");
 const gelatoConnector=path.join(tmp,'includes/connected-gelato-v1.php');
 const gelatoSource=fs.readFileSync(gelatoConnector,'utf8');
 const fixtureGelato=gelatoSource.replace(/function vp3_gelato_transport_v1\([\s\S]*?(?=\nfunction vp3_gelato_discover_v1)/,
@@ -629,6 +635,36 @@ try{
   // Deliberately disable image planning by the text model. Each direct
   // request must reach the real tool through the Chat controller itself.
   const noPlan={...imageHeaders,'X-Fixture-Participant-Owner-Plan':JSON.stringify({operation:'continue',ids:[]})};
+  for(const reply of ['Cancel','Never mind','Check my email','Wait for my approval','Add milk to my shopping list','A blue fox in snow']){
+   const before=await imageState(), first=await post(endpoint,'Generate an image',context,noPlan);
+   check(first.data?.tool_receipt?.status==='clarification_required',endpoint+' asks for a scene before starting work');
+   const args={...context,conversation_id:first.data.conversation_id};
+   const follow=await post(endpoint,reply,args,imageModelHeaders),valid=reply==='A blue fox in snow';
+   check(follow.data?.ok===true&&(follow.data.canvas_media?.generation_ids?.length||0)===(valid?1:0)
+     &&(await imageState()).generations===before.generations+(valid?1:0),
+     endpoint+' only an actual scene can complete the pending brief, even with a model requesting generation: '+reply);
+   if(valid)await cancelQueuedImage(follow.data,agent);
+  }
+  for(const message of ['Generate an image of a wolf, but show me the prompt first.',
+    'Create a logo for my shop. Wait for my approval before generating it.', 'Can you create images with text?']){
+   const before=await imageState(),result=await post(endpoint,message,context,imageModelHeaders);
+   check(result.data?.ok===true&&!result.data.canvas_media?.generation_ids?.length&&(await imageState()).generations===before.generations,
+     endpoint+' a proposed model tool call cannot override preview, deferral or capability questions: '+message);
+  }
+  for(const [message,asset] of [['Generate two 3D images of a fox',0],['Make the sky blue',1]]){
+   const args={...context,idempotency_key:'image-transport-'+endpoint.split('.')[0]+'-'+asset,
+     ...(asset?{image_reference_asset_id:asset}:{})};
+   const turn=await queuedImage(endpoint,message,args,agent,asset?1:2,asset,noPlan);
+   const after=await imageState(),counts=await state(),retry=await post(endpoint,message,args,noPlan);
+   check(retry.data?.replayed===true&&retry.data.assistant_message_id===turn.assistant_message_id
+    &&retry.data.canvas_media?.generation_ids?.[0]===turn.canvas_media.generation_ids[0]
+    &&(await imageState()).generations===after.generations&&(await state()).messages===counts.messages,
+    endpoint+' an exact transport retry reuses the saved image card with no new messages or job');
+   const changed=await post(endpoint,message+' instead',args,noPlan);
+   check(changed.data?.ok!==true&&!changed.body.includes(turn.canvas_media.generation_ids[0])
+    &&(await imageState()).generations===after.generations,endpoint+' a changed prompt cannot reuse a saved image receipt');
+   await cancelQueuedImage(turn,agent);
+  }
   for(const [message,asset] of [['Design a square album cover for Night Shift with a neon skyline',0],
     ['Use this image as a reference and generate a logo for a coffee shop',1]]){
    const turn=await queuedImage(endpoint,message,asset?{...context,image_reference_asset_id:asset}:context,agent,1,asset,noPlan);
@@ -679,7 +715,8 @@ try{
   }
   for(const prompt of ['What changes would suit this image?','Do not add a hat to the character',
    'Add headphones on both sides tomorrow','Add a hat to the character and publish it',
-   'Add milk to my prep list','Move this image into my media folder','Remove the uploaded image']){
+   'Add milk to my prep list','Move this image into my media folder','Remove the uploaded image',
+   'Add this to my notes','Change my timezone to Phoenix','Remove this from the conversation']){
    const beforeDiscussion=await imageState();
    const discussion=await post(endpoint,prompt,{...context,image_reference_asset_id:1},imageModelHeaders);
    check(!discussion.data?.canvas_media?.generation_ids?.length&&(await imageState()).generations===beforeDiscussion.generations,

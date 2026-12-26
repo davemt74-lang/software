@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/chat-owner-history-v1.php';
 
 require_once __DIR__ . '/agent-brain-soul-v1.php';
 
@@ -406,7 +407,7 @@ function agent_brain_backfill_user(array $user, int $limit = 500): int
             LIMIT {$limit}";
     $stmt = $pdo->prepare($sql);
     $stmt->execute([$userId]);
-    $rows = array_reverse($stmt->fetchAll());
+    $rows = vp3_chat_owner_history_v1(array_reverse($stmt->fetchAll()));
     $count = 0;
     foreach ($rows as $row) {
         $context = json_decode((string)($row['context_json'] ?? ''), true);

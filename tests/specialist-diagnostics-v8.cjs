@@ -53,13 +53,19 @@ assert.match(lines, /Assignment queued/);
 assert.doesNotMatch(lines, /delivered|posted|sensitive example/i);
 assert.match(render(reviews, 'video').join(), /on request only/);
 assert.match(render(reviews, 'ob1').join(), /Instruction use unverified/);
+Object.assign(reviews.decisions.ob1,{decision_validated:false,no_assignment_reason:'no_validated_decision'});
+assert.match(render(reviews,'ob1').join(),/No valid role decision was returned/);
+assert.doesNotMatch(render(reviews,'ob1').join(),/Decision validated|Work started|Posted in Chat/);
 assert.equal(render(null, 'tasks').length, 0);
 Object.assign(reviews.decisions.tasks,{
+  decision_validated:true,inspections_received:2,inspected_epoch:10,received_epoch:11,
   inspection:{fact:'occurrence',observations:2,gap:'conflict',reviewed:10,recheck:70},
   comparison:{advisor:'ob1',outcome:'dissent',effect:'venue_conflict',solo:'review',authority:'private proof'},
   next:'verify',
 });
 const detail=render(reviews,'tasks').join('\n');
+assert.match(detail,/OB1 received 2 inspection/);
+assert.match(detail,/Decision validated/);
 assert.match(detail,/occurrence · 2 checked · conflict · review after 60s/);
 assert.match(detail,/OB1 · dissent · venue conflict · solo review · next verify/);
 assert.doesNotMatch(detail,/private proof|sensitive example|posted|delivered/);

@@ -1,6 +1,18 @@
 <?php
 declare(strict_types=1);
 
+const VP3_MAIN_TEST_TTL_V1=600;
+
+/** A browser test is identified by installation and enqueue time. Its enqueue
+ * timestamp survives worker cleanup. Never invent a transport receipt for it. */
+function vp3_main_test_expiry_v1(int $created,int $now,?string $outcome):?string
+{
+    if($created<1||$created>$now-VP3_MAIN_TEST_TTL_V1)return null;
+    return match($outcome){
+        null=>'expired_before_pickup','retry'=>'retry_expired',default=>null
+    };
+}
+
 /** Only process checkpoints live here. An event wake never certifies the
  * scheduled heartbeat. Diagnostics must not be able to abort a delivery. */
 function vp3_notification_issue_v1(Throwable $error):string
@@ -73,7 +85,8 @@ function vp3_notification_queue_v1(PDO $db,int $owner,int $now):array
         GROUP BY state") as $row){
         $queue[$row['state']]=['count'=>(int)$row['quantity'],'oldest'=>(int)$row['oldest'],'due'=>(int)$row['due']];
     }
-    $queue['browser_tests']=(int)$query('SELECT COUNT(*) FROM vp3_main_push_v1 WHERE owner_user_id=? AND test_pending=1')->fetchColumn();
+    $queue['browser_tests']=(int)vp3_phone_sql_v1($db,'SELECT COUNT(*) FROM vp3_main_push_v1
+        WHERE owner_user_id=? AND test_pending=1 AND test_at>?',[$owner,$now-VP3_MAIN_TEST_TTL_V1])->fetchColumn();
     if(schema_metadata_table_exists($db,'vp3_main_pending_v2')){
         $queue['browser_items']=(int)$query('SELECT COUNT(*) FROM vp3_main_pending_v2 p JOIN vp3_main_push_v1 s
             ON s.installation=p.installation WHERE s.owner_user_id=?')->fetchColumn();

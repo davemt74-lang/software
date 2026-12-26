@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/chat-owner-history-v1.php';
 
 const VP3_AGENT_CHAT_RUNTIME_V2160='agent-chat-runtime-v2160-20260920';
 
@@ -120,13 +121,19 @@ function vp3_agent_chat_image_turn_v2160(PDO $pdo,array $user,array $principal,a
     if(vp3_marketing_canvas_request_v1($query))return null;
     $plan=vp3_agent_chat_reply_image_plan_v1($query);
     if($plan!==null)return ['plan'=>$plan];
+    if(($preview=vp3_agent_chat_image_preview_v1($query))!==null)return ['preview'=>$preview];
     if(vp3_agent_chat_image_needs_scene_v1($query))return ['needs_scene'=>true];
-    if(vp3_agent_chat_image_missing_reference_v1($query))return ['needs_reference'=>true];
+    if(vp3_agent_chat_image_missing_reference_v1($query))return ['needs_reference'=>true,'ambiguous'=>preg_match('~\b(?:above|discussed|described earlier)\b~iu',$query)===1];
     if($userMessageId<1||mb_strlen($query)>650)return null;
 
     [$previous,$anchor]=array_pad(vp3_agent_chat_image_turns_v1($pdo,$conversationId,$userMessageId),2,null);
     if(($previous['role']??null)!=='assistant'||$previous['user_id']!==null)return null;
     $ownerTurn=($anchor['role']??null)==='user'&&(int)$anchor['user_id']===(int)$user['id'];
+    if($ownerTurn&&(vp3_agent_chat_reply_image_reference_v1($query)||preg_match('~\A\s*(?:please\s+)?(?:generate|create|make|draw) it[.!]?\s*\z~iu',$query))
+        &&($preview=vp3_agent_chat_image_preview_v1((string)$anchor['message']))!==null
+        &&vp3_agent_chat_image_assistant_v1($previous)&&$previous['message']===vp3_agent_chat_image_preview_answer_v1($preview)){
+        return ['plan'=>$preview];
+    }
     $initial=$ownerTurn?vp3_agent_chat_reply_image_plan_v1((string)$anchor['message']):null;
     $context=json_decode((string)$previous['context_json'],true,32);
     $receipt=vp3_tool_receipt_normalize_v1($context['tool_receipt']??null);
@@ -136,10 +143,13 @@ function vp3_agent_chat_image_turn_v2160(PDO $pdo,array $user,array $principal,a
     $imageContext=$imageReceipt||$clarifying;
     if($imageReceipt&&$receipt['status']==='clarification_required'&&($context['chat_user_message_id']??null)===(int)$anchor['id']
         &&vp3_agent_chat_image_needs_scene_v1((string)$anchor['message'])){
+        if(vp3_agent_chat_image_paused_v1($query))return ['paused'=>true];
         $scene=vp3_agent_chat_image_scene_v1($query);
         if($scene!==null){
+            if(vp3_agent_chat_image_uses_reference_v1($scene))return ['needs_reference'=>true];
             $count=vp3_agent_chat_image_count_v1((string)$anchor['message']);
-            return ['plan'=>vp3_agent_chat_reply_image_plan_v1('Generate '.$count.' images of '.$scene)];
+            $plan=vp3_agent_chat_reply_image_plan_v1('Generate '.$count.' images of '.$scene);
+            return $plan===null?null:['plan'=>$plan];
         }
     }
     $referential=vp3_agent_chat_reply_image_reference_v1($query)
@@ -162,6 +172,14 @@ function vp3_agent_chat_image_turn_result_v2160(PDO $pdo,array $user,array $prin
     ?callable $authority=null): array
 {
     $scope=['conversation_id'=>$cid,'chat_user_message_id'=>$mid];
+    if(isset($imageTurn['preview'])){
+        vp3_capability_live_user_v1($pdo,$user,$principal,$scope,$authority);
+        return ['handled'=>true,'answer'=>vp3_agent_chat_image_preview_answer_v1($imageTurn['preview']),'actions'=>[],'sources'=>[]];
+    }
+    if(!empty($imageTurn['paused'])){
+        vp3_capability_live_user_v1($pdo,$user,$principal,$scope,$authority);
+        return ['handled'=>true,'answer'=>'I’ve set that image request aside. No image job was started.','actions'=>[],'sources'=>[]];
+    }
     if(isset($imageTurn['app_edit_clarification']))return ['handled'=>true,'actions'=>[],'sources'=>[],
         'answer'=>'Describe the change you want to make to the selected app image. A completed result will need your review before it replaces the current image.',
         'tool_receipt'=>vp3_tool_receipt_v1('images.generate','queue','clarification_required','invalid_plan')];
@@ -181,7 +199,8 @@ function vp3_agent_chat_image_turn_result_v2160(PDO $pdo,array $user,array $prin
     if(!empty($imageTurn['needs_scene'])||!empty($imageTurn['needs_reference'])){
         vp3_capability_live_user_v1($pdo,$user,$principal,$scope,$authority);
         return $result+['answer'=>!empty($imageTurn['needs_reference'])
-            ?'Attach the reference photos in this Chat and resend the image request. I haven’t started a job.'
+            ?(!empty($imageTurn['ambiguous'])?'Which scene should I use? Send the full image request with its description or attach the reference photo. I haven’t started a job.'
+                :'Attach the reference photos in this Chat and resend the image request. I haven’t started a job.')
             :'What should the image show?',
             'tool_receipt'=>vp3_tool_receipt_v1('images.generate','queue','clarification_required','invalid_plan')];
     }
@@ -669,6 +688,81 @@ function vp3_agent_chat_reply_native_playback_v2160(?array $casualTarget,?array 
         ||(($mediaTarget['native_playback']??false)===true&&($mediaTarget['intent']??null)==='play');
 }
 
+/** A replay must still point to both saved messages in the same private Chat. */
+function vp3_agent_chat_image_replay_check_v2160(PDO $pdo,array $user,array $principal,array $input,array $cached,?callable $authority=null): void
+{
+    $cid=(int)($cached['conversation_id']??0);
+    $requested=(int)($input['conversation_id']??0);
+    if($cid<1||($requested>0&&$cid!==$requested)||!empty($input['ephemeral_protocol'])||isset($input['initiative_reply'])
+        ||isset($input['working_context_ref'])||!empty($input['project_knowledge_r6']['attachments'])
+        ||!knowledge_retrieval_v162_owner_session($user,$principal)||vp3_participant_scope_v1()!==null){
+        throw new RuntimeException('The image request context changed. Send a new request.',409);
+    }
+    vp3_capability_live_user_v1($pdo,$user,$principal,['conversation_id'=>$cid],$authority);
+    $stmt=$pdo->prepare("SELECT u.message, a.context_json FROM chat_messages u
+        INNER JOIN chat_messages a ON a.conversation_id=u.conversation_id AND a.id=? AND a.role='assistant'
+        WHERE u.id=? AND u.conversation_id=? AND u.role='user' AND u.user_id=?");
+    $stmt->execute([(int)$cached['assistant_message_id'],(int)$cached['user_message_id'],$cid,(int)$user['id']]);
+    $row=$stmt->fetch(PDO::FETCH_ASSOC);
+    $context=json_decode((string)($row['context_json']??''),true,32);
+    if(!$row||$row['message']!==trim((string)($input['message']??''))
+        ||($context['canvas_media']['generation_ids']??[])!==($cached['canvas_media']['generation_ids']??[])
+        ||($context['tool_receipt']['capability']??null)!=='images.generate'){
+        throw new RuntimeException('The image request or its saved card changed. Check this Chat.',409);
+    }
+}
+
+/** Claim once before saving a typed image turn. Store only a minimal receipt,
+ * never image bytes, model history, or a cache of unrelated Chat responses. */
+function vp3_agent_chat_image_submission_v2160(PDO $pdo,array $user,array $principal,array $input,int $cid,string $query,
+    bool $direct,array $history,?array $reference,?callable $authority,?array &$pending): ?array
+{
+    $key=$input['idempotency_key']??null;
+    if(!is_string($key)||!preg_match('~\A[A-Za-z0-9:_.-]{8,160}\z~D',$key))return null;
+    if(!function_exists('agent_runtime_v125_idempotency_claim'))require_once __DIR__.'/agent-runtime-v125.php';
+    $scope='chat-image:user-'.(int)$user['id'].':agent-'.(int)($principal['agent_id']??0);
+    // An exact retry of a scene clarification no longer follows the question.
+    // Look up the submit token before interpreting that text a second time.
+    $stored=function_exists('agent_runtime_v125_root')?vp3_agent_chat_followthrough_peek_v2160($scope,$key):null;
+    if($stored===null&&!$direct&&!vp3_agent_chat_image_model_request_v1($query)){
+        if($reference!==null||mb_strlen($query)>650)return null;
+        // Use the history Chat already loaded as a cheap hint. Only an open
+        // brief or offer merits another lookup of the authoritative owner row.
+        $candidate=false;
+        foreach(array_reverse($history) as $row){
+            if(($row['role']??null)!=='assistant')continue;
+            $raw=$row['context_json']??null;
+            $context=is_string($raw)?json_decode($raw,true,32):$raw;
+            if(($context['source']??null)==='agent_initiative')continue;
+            $candidate=(($context['tool_receipt']['capability']??null)==='images.generate'
+                    &&($context['tool_receipt']['status']??null)==='clarification_required')
+                ||vp3_agent_chat_image_asked_for_details_v1($row+['user_id'=>null]);
+            break;
+        }
+        if(!$candidate)return null;
+        $turn=vp3_agent_chat_image_turn_v2160($pdo,$user,$principal,$input,$query,$cid,PHP_INT_MAX);
+        if(!isset($turn['plan']))return null;
+    }
+    if(!function_exists('agent_runtime_v125_idempotency_path'))throw new RuntimeException('Image request tracking is unavailable. No job started.',503);
+    $binding=vp3_chat_image_reference_binding_v1($principal,$input,['conversation_id'=>$cid],$reference);
+    $claim=$stored===null?agent_runtime_v125_idempotency_claim($scope,$key,86400)
+        :['claimed'=>false,'state'=>$stored['status'],'result'=>$stored['result']??null];
+    if(!empty($claim['claimed'])&&$claim['state']==='processing'){
+        $pending=[$scope,$key,vp3_agent_chat_followthrough_claim_v2160($scope,$key),$binding];
+        return null;
+    }
+    $cached=$claim['result']??null;
+    if($claim['state']!=='completed'||!is_array($cached)||empty($cached['ok'])){
+        throw new RuntimeException('The image request is awaiting confirmation. Check its Chat card before retrying.',503);
+    }
+    if(($cached['image_reference_request_v1']??null)!==$binding){
+        throw new RuntimeException('The selected photos changed. Send a new request.',409);
+    }
+    vp3_agent_chat_image_replay_check_v2160($pdo,$user,$principal,$input,$cached,$authority);
+    unset($cached['image_reference_request_v1']);
+    return $cached+['replayed'=>true];
+}
+
 /** The automatic microphone can be open when the owner starts a new image request. */
 function vp3_agent_chat_auto_voice_image_v2160(array $input): bool
 {
@@ -1021,7 +1115,7 @@ if($conversationId<1){$workspaceId=artist_workspace_v181_scope_id($user);$conver
 $participantActor=vp3_participant_chat_actor_v1($pdo,$user,$input);
 if($musicPerformanceRequest&&$participantActor!==null)throw new RuntimeException('Use your private Agent Chat to review workspace performance.',403);
 $imageReferenceContext=vp3_chat_image_reference_context_v1($pdo,$user,$principal,$input,
-    ['conversation_id'=>$conversationId,'user_agent_id'=>$activeAgentId]);
+    ['conversation_id'=>$conversationId,'user_agent_id'=>$activeAgentId],$privateImageReference);
 $initiativeStatusRead=!$ephemeralProtocol&&in_array(vp3_initiative_command_v1($query),['status','findings'],true);
 $musicSessionRequest=$allowConnectedSites&&!$ephemeralProtocol&&$participantActor===null&&vp3_music_session_chat_request_v1($query);
 $musicPreferencesRequest=$allowConnectedSites&&!$ephemeralProtocol&&$participantActor===null&&!$musicSessionRequest
@@ -1113,7 +1207,10 @@ $emailRequest=!$directImage&&$connectedSitePlan===null&&$allowConnectedSites&&!$
 $history=[];$userMessageId=0;
 if(!$directImage){
     $historyStmt=$pdo->prepare('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 12');
-    $historyStmt->execute([$conversationId]);$history=array_reverse($historyStmt->fetchAll());$historyStmt->closeCursor();
+    $historyStmt->execute([$conversationId]);$history=vp3_chat_owner_history_v1(array_reverse($historyStmt->fetchAll()));$historyStmt->closeCursor();
+    // Keep the receipt hint only until submit recovery. Model projections
+    // below intentionally discard tool context from ordinary history rows.
+    if(isset($input['idempotency_key']))$imageHistory=$history;
     $history=vp3_admin_report_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,true);
     $history=vp3_coordination_chat_history_v1($pdo,$user,$activeAgentId,$conversationId,$history);
     $history=vp3_music_performance_model_history_v1($history);
@@ -1123,6 +1220,15 @@ if(!$directImage){
     $history=vp3_chat_sources_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,true);
     $history=vp3_chat_github_watches_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,true);
 }
+$imageSubmission=null;
+if(isset($input['idempotency_key'])&&!$ephemeralProtocol&&!$archiveRecall&&!$initiativeStatusRead&&$gmailCapture===null
+    &&$initiativeProgress===null&&!isset($input['working_context_ref'])&&empty($r6Input['attachments'])
+    &&knowledge_retrieval_v162_owner_session($user,$principal)&&vp3_participant_scope_v1()===null){
+    $replayedImage=vp3_agent_chat_image_submission_v2160($pdo,$user,$principal,$input,$conversationId,$query,
+        $directImage,$imageHistory??[],$privateImageReference,$currentAuthority,$imageSubmission);
+    if($replayedImage!==null)return $replayedImage;
+}
+unset($privateImageReference,$imageHistory);
 if(!$ephemeralProtocol){
     if($gmailCapture!==null){
         if($currentAuthority)$currentAuthority();
@@ -1264,7 +1370,16 @@ if($capabilityTool===null&&!$ephemeralProtocol&&(vp3_catch_up_chat_scope_v1($que
         $input['knowledge_scope']??null,$history,null,$currentAuthority);
 }
 if($capabilityTool===null){
-    $rawAgentContext['conversation_id']=$conversationId;$rawAgentContext['user_agent_id']=$activeAgentId;$calendarAwareness=calendar_schedule_awareness_snapshot_v1330($pdo,$user);$calendarContextEvents=vp3_agent_chat_runtime_calendar_events_v2160($calendarAwareness);$clientEvents=is_array($rawAgentContext['events']??null)?$rawAgentContext['events']:[];$rawAgentContext['events']=array_merge($calendarContextEvents,$clientEvents);$meetingMemory=video_meeting_memory_agent_context_v18120($pdo,$userId,$query);$meetingMemory=video_meeting_commitment_command_enrich_v18230($pdo,$userId,$query,$meetingMemory);if(!empty($meetingMemory['relevant']))$rawAgentContext['meeting_memory']=$meetingMemory;$agentContext=agent_surface_v131_enrich($user,'chat',$rawAgentContext);if(!empty($meetingMemory['relevant']))$agentContext['meeting_memory']=$meetingMemory;$agentContext['calendar_awareness']=$calendarAwareness;
+    $rawAgentContext['conversation_id']=$conversationId;$rawAgentContext['user_agent_id']=$activeAgentId;
+    // Do not serialize other tabs or voice cancellation behind a HomeServer relay.
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    if(vp3_plain_conversation_v1($query,$principal,$rawAgentContext)){
+        $calendarAwareness=calendar_schedule_awareness_snapshot_v1330($pdo,$user,null,7,false);
+    }else{
+        $calendarAwareness=calendar_schedule_awareness_snapshot_v1330($pdo,$user);
+        if($currentAuthority)$currentAuthority();
+    }
+    $calendarContextEvents=vp3_agent_chat_runtime_calendar_events_v2160($calendarAwareness);$clientEvents=is_array($rawAgentContext['events']??null)?$rawAgentContext['events']:[];$rawAgentContext['events']=array_merge($calendarContextEvents,$clientEvents);$meetingMemory=video_meeting_memory_agent_context_v18120($pdo,$userId,$query);$meetingMemory=video_meeting_commitment_command_enrich_v18230($pdo,$userId,$query,$meetingMemory);if(!empty($meetingMemory['relevant']))$rawAgentContext['meeting_memory']=$meetingMemory;$agentContext=agent_surface_v131_enrich($user,'chat',$rawAgentContext);if(!empty($meetingMemory['relevant']))$agentContext['meeting_memory']=$meetingMemory;$agentContext['calendar_awareness']=$calendarAwareness;
     vp3_capability_begin_v1($pdo,$user,$principal,$agentContext,!empty($r6Packet['active'])?$r6Packet['state']['scope']:($input['knowledge_scope']??null));
 }else{
     // Direct reads already have their source data and need no linked HomeServer calendar refresh.
@@ -1587,6 +1702,16 @@ if(function_exists('vp3_live_session_note_action_v2370')){
 $connectedPlayback=($toolResult['connected_site_context_v1']['provider']??null)==='stoneward'
     ?vp3_stoneward_chat_live_playback_v1($pdo,$user,$principal,$conversationId,$assistantMessageId,
         $toolResult['connected_site_context_v1']['connectionId'],$toolResult):[];
+if($imageSubmission!==null&&($toolReceipt['capability']??null)==='images.generate'){
+    [$scope,$key,$claimToken,$imageBinding]=$imageSubmission;
+    $savedImage=['ok'=>true,'conversation_id'=>$conversationId,'user_message_id'=>$userMessageId,'assistant_message_id'=>$assistantMessageId,
+        'agent_id'=>(int)$principal['agent_id'],'agent_name'=>(string)$principal['display_name'],'answer'=>$answer,'input_mode'=>$inputMode,
+        'canvas_media'=>$messageContext['canvas_media'],'tool_receipt'=>$toolReceipt,'actions'=>[],'sources'=>[],'media'=>[],'stem_media'=>[],
+        'image_reference_request_v1'=>$imageBinding];
+    if(!vp3_agent_chat_followthrough_complete_v2160($scope,$key,$claimToken,$savedImage)){
+        throw new RuntimeException('Check the saved Chat image card before retrying.',503);
+    }
+}
 if(isset($toolResult['music_performance_choices_v1']))
     $answer=vp3_music_performance_chat_choices_release_v1($pdo,$user,(int)$principal['agent_id'],$conversationId,$toolResult);
 return ($youtubeResults!==null?['youtube_results'=>$youtubeResults]:[])

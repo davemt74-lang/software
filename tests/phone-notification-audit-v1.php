@@ -164,6 +164,11 @@ try{
     $pending=['id'=>$session['session_id'],'device_id'=>$id,'device_name'=>'Camera','state'=>'stopped','started_at'=>$now,'announced_start'=>0,'announced_stop'=>0];
     $events=vp3_phone_camera_receipts_due_v1($pending);
     ppd_check(array_column($events,'event')===['started','stopped']&&!$events[0]['live'],'short streams awaiting recovery retain both transitions without a stale preview');
+    if(in_array('--recovery',$argv,true)){
+        require __DIR__.'/fixtures/alert-recovery-audit-v4.php';
+        echo 'PASS Alert recovery audit: '.$GLOBALS['ppd_checks'].' checks; driver='.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)."\n";
+        return;
+    }
     require __DIR__.'/fixtures/owner-alerts-v3.php';
     // Information responses use their committed version, preserving the original Chat projection.
     $profile=bin2hex(random_bytes(16));$exchange=bin2hex(random_bytes(16));

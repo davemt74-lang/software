@@ -41,6 +41,7 @@
     deferred:'Activity goes to the briefing or Chat.',key_changed:'The server key changed. Reconnect notifications.',
     agent_unavailable:'Select an available agent.',expired:'Subscription expired. Reconnect notifications.'};
   const stages={queued:'Waiting for delivery',claimed:'Worker picked up',sending:'Sending',retry:'Retry scheduled',
+    expired_before_pickup:'Expired before pickup',retry_expired:'Retry window expired',
     accepted:'Push service accepted · device unconfirmed',shown:'Browser accepted for display',opened:'Opened',
     not_displayed:'Display failed',uncertain:'Delivery unknown',expired:'Expired',cancelled:'Cancelled',
     failed:'Delivery failed',skipped:'Skipped'};
@@ -56,7 +57,7 @@
   const cleanCode=value=>typeof value==='string'&&/^[a-z][a-z0-9_]{0,63}$/.test(value)?value:'';
   function eventLine(e){
     const kind=cleanCode(e.kind),stage=cleanCode(e.stage),reason=cleanCode(e.reason),times=[];
-    for(const k of ['created','attempt','accepted','shown','failed','opened','retry']){
+    for(const k of ['created','worker','attempt','accepted','shown','failed','opened','retry']){
       if(Number.isSafeInteger(e[k])&&e[k]>0)times.push(k+' '+new Date(e[k]*1000).toLocaleTimeString());
     }
     const title=eventKinds[kind]||kind.replaceAll('_',' ')||'Activity';
@@ -143,6 +144,7 @@
   }
   const store=id=>'vp3-main-receipts:'+app.pathname+':'+id;
   const testStages={queued:'Waiting for the worker.',accepted:'Push service accepted. Waiting for the browser.',
+    expired_before_pickup:'Expired before pickup. No delivery attempt was made.',retry_expired:'The retry window expired.',
     shown:'Browser accepted. Tap the test notification to verify opening.',opened:'Main Feed test opened on this device.',
     not_displayed:'Browser reported a display failure. Check notification permissions.',
     failed:'Delivery failed.',expired:'Reconnect notifications.',retry:'Delivery retry pending.',unconfirmed:'No opening confirmed.'};
@@ -180,6 +182,9 @@
       lines.push(['Transport',last?(w.transport?'Ready at last check':'Unavailable at last check'):'Not checked',
         /^[0-9]+\.[0-9]+(?:\.[0-9]+)?$/.test(w.runtime)?'PHP '+w.runtime:'',readable(w.code)].filter(Boolean).join(' · '));
       lines.push('On-demand launch · '+(wakeLabels[cleanCode(w.wake)]||'Unknown'));
+      const test=latestTest();
+      if(test&&integer(test.created))lines.push('Last browser test · '+when(test.created)+' · '+testStages[test.stage]+
+        ' · '+integer(test.attempts)+' attempts · Last scheduled worker check '+(integer(test.worker_at)?when(test.worker_at):'not recorded'));
       for(const r of (w.checkpoints||[]).slice(0,7)){
         const duration=Math.max(0,integer(r.at)-integer(r.started));
         lines.push(['Worker',readable(r.mode),readable(r.stage),readable(r.issue),when(r.at),
@@ -207,7 +212,7 @@
       const title=(eventKinds[kind]||readable(kind)||'Activity')+(/^[a-f0-9]{10}$/.test(e.trace)?' #'+e.trace:'');
       const state=stage==='shown'&&!/browser/i.test(label)?'Phone accepted for display':stages[stage]||readable(stage)||'No result';
       const steps=[],parts=[];
-      const times={created,queued:e.queued,attempt:e.attempt,accepted:e.accepted,shown:e.shown,failed:e.failed,opened:e.opened,retry:e.retry};
+      const times={created,queued:e.queued,worker:e.worker,attempt:e.attempt,accepted:e.accepted,shown:e.shown,failed:e.failed,opened:e.opened,retry:e.retry};
       for(const [key,time] of Object.entries(times)){
         const at=integer(time);
         if(!at)continue;
@@ -501,6 +506,7 @@
     const issue=Notification.permission==='denied'?'Allow notifications for VP3 in device settings.'
       :stateLabels[data.state]||(data.expanded===false||data.audit_ready===false?'Run Database Upgrade for all owner alerts.'
       :data.result==='expired'?'Reconnect notifications on this device.'
+      :data.result==='key_changed'?routingReasons.key_changed
       :!on?ownerPhones().length?'Browser alerts are off.':'Main Feed alerts are off here. Connected Phone has separate settings.':'');
     hint(ownerPhones().some(p=>p.enabled)&&!on?'':issue);
     if(!host)return;

@@ -411,6 +411,15 @@ scope_check($resetPage['limited']&&$advance($changedPool,$resetPage)['limited']
 $scopeChanged=vp3_brainstorm_review_page_v5($many,$middlePage['positions'],$middlePage['scan'],hash('sha256','new epoch'));
 $missingPosition=$middlePage;unset($missingPosition['positions']['tasks']);
 $expired=$middlePage;$expired['scan']['at']-=361;
+$atGap=static function(int $gap)use($middlePage):array{
+    $page=$middlePage;
+    $page['scan']['at']-=$gap;
+    $page['scan']['seal']=vp3_role_hash_v3([$page['signature'],$page['positions'],$page['scan']['counts'],$page['scan']['at']]);
+    return $page;
+};
+scope_check(!$advance($many,$atGap(900))['limited']&&$advance($many,$atGap(VP3_INSPECTION_TTL_V7))['limited']
+    &&$advance($changedPool,$atGap(900))['limited'],
+    'a slow Brainstorm turn rechecks all revisions and cannot use expired or edited proof');
 $modified=$middlePage;$modified['scan']['counts']['tasks']=5;
 scope_check($scopeChanged['limited']&&$advance($many,$missingPosition)['limited']&&$advance($many,$expired)['limited']
     &&$advance($many,$modified)['limited'],'a changed authority, cursor, age or saved count cannot complete a brief rotation');

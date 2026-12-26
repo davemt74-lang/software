@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+const cloudMissionCommand=execFileSync(process.env.VP3_PHP_BINARY||'php',['-r',"require 'includes/cloud-mission-routing-v1.php';echo VP3_CLOUD_MISSION_COMMAND_V1;"],{encoding:'utf8'});
 import {chromium} from 'playwright';
 const native=false;
 const source=await fs.readFile(new URL('../chat-agent-teams-a3.js',import.meta.url),'utf8');
@@ -9,7 +11,7 @@ const mid='11111111-1111-4111-8111-111111111111',tid='22222222-2222-4222-8222-22
 const draft={max_parallel:1,assignments:[{task_id:tid,tools:['contacts.search'],max_calls:1,actions:[],max_actions:0,output:'analysis',browser_url:''}]};
 const reason='Investigation <img src=x onerror=alert(1)> benefits from specialists';
 const mission={id:mid,objective:'Review contacts',status:'planned',tools_enabled:false,tools_configured:false,authority_current:true,tasks:[{id:tid,title:'Contact specialist',role:'investigator',status:'queued'}],chat_task:{draft,provider_key:'openai',model:'fixture',prepared_at:'2030-01-01 00:00:00',automatic_reason:reason,decided_at:'2030-01-01 00:00:01'}};
-let failure=false,invalid=false,routeGate=null,toolsGate=null;
+let failure=false,invalid=false,routeGate=null,toolsGate=null,listGate=null;
 const html='<div id="chatComposerShell"><form id="chatForm"><textarea id="chatInput"></textarea><button type="submit">Send</button></form></div><div id="chatMessages"></div><div id="conversationList"></div>';
 await page.route('http://a5c7.test/',r=>r.fulfill({contentType:'text/html',body:html}));
 await page.route('**/api/**',async r=>{
@@ -22,7 +24,7 @@ await page.route('**/api/**',async r=>{
  }
  if(b.action==='task.prepare')return ok({mission});
  if(b.action==='tools.get'){if(toolsGate)await toolsGate;return ok({tools:{revision:0,configured:false,active:false,capabilities:['contacts.search'],action_capabilities:[],max_calls_per_worker:3,max_actions_per_worker:3,assignments:{}}});}
- if(b.action==='list')return ok({items:[]});
+ if(b.action==='list'){if(listGate)await listGate;return ok({items:[]});}
  if(b.action==='schedule.list')return ok({schedules:[]});
  if(b.action==='decisions')return ok({items:[]});
  return ok({items:[]});
@@ -71,5 +73,19 @@ try{
   await boot(true);await page.evaluate(()=>window.currentContext=null);const count=calls.length;await send('Hello');await settled();
   assert.equal(calls.slice(count).filter(c=>c.realChat).length,1);assert.deepEqual(await page.evaluate(()=>turns.map(t=>t.status)),['started','completed']);
  }
+ // Apply the same policy as chat.php. Hold the list indefinitely until
+ // ordinary Chat has already received the submit. Keep mission-only retry.
+ await boot();await page.evaluate(pattern=>window.VP3_AGENT_TEAMS_A3.cloudMissionCommand=pattern,cloudMissionCommand);
+ const routeCount=commandCalls();
+ listGate=new Promise(resolve=>release=resolve);
+ await Promise.all([page.waitForRequest(req=>req.url().includes('missions')&&req.postDataJSON().action==='list'),
+    page.evaluate(()=>{document.querySelector('.vp3-agent-teams-a3').open=true;})]);
+ await send('Hello');assert.equal(await page.evaluate(()=>ordinary),1);
+ assert.equal(commandCalls(),routeCount);release();listGate=null;
+ await page.waitForTimeout(150);failure=true;
+ await send('Start a cloud mission to review contacts');await settled();
+ assert.equal(commandCalls(),routeCount+1);assert.equal(calls.filter(c=>c.action==='task.route').at(-1).action,'task.route');
+ assert.match(await page.locator('#chatInput').inputValue(),/Start a cloud mission/);
+ await send('Hello again');assert.equal(await page.evaluate(()=>ordinary),2);
  assert.deepEqual(errors,[]);console.log('A5C7 browser PASS: '+(native?'HomeServer':'Cloud')+' automatic/direct/specialist routing, unchanged approval gates, safe reasons, durable retry, context fences, storage and turn ownership');
 }finally{await browser.close();}

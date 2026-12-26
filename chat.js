@@ -260,10 +260,13 @@
     if (gmailReviewActionLabel(text)) return;
     const value = recoveryDrafts();
     const target=replyTarget && replyTarget.conversation_id===Number(id) && initiativeIdentityMatchesV1() ? replyTarget : null;
+    const recovery=pendingSend?.conversationId===id&&pendingSend.message===String(text).trim()
+      ?pendingSend.submission:value[id]?.text===text?value[id].submission:null;
     const pendingFirstSend = id === 0 && ((pendingSend?.conversationId === 0 && pendingSend.message === text)
       || (value[0]?.pendingFirstSend === true && value[0].text === text));
     if (String(text || '').trim() || target) value[id] = {text:String(text || '').slice(0,32000), at:Date.now(),
       ...(pendingFirstSend ? {pendingFirstSend:true} : {}),
+      ...(recovery ? {submission:recovery} : {}),
       ...(target ? {initiative_reply:{message_id:target.message_id,reply_ref:target.reply_ref,revision:target.revision},
         initiative_binding:initiativePage.binding,initiative_stale:target.stale===true,
         initiative_retry:target.retry_message===String(text || '').trim()} : {})};
@@ -6539,7 +6542,17 @@
     initiativeVisualRetry=null;
     const turn=window.VP3ChatConnectionDiagnosticsV1?.startTurn?.(submittedAt,voiceSubmission);
     const request={controller:new AbortController(),revision:++chatRevision,conversationId,message:message.trim(),initiativeReply,visualTurn,
-      composerDraftRevision,historyAuthority,voiceSubmission,gmailCaptureRequest,sourceRequest};
+      composerDraftRevision,historyAuthority,voiceSubmission,gmailCaptureRequest,sourceRequest,turn};
+    // Bind transport recovery to this draft, Chat and exact photo selection.
+    // Success clears the draft, so an intentional repeat gets a fresh key.
+    if(!voiceSubmission&&!sourceRequest&&!gmailCaptureRequest&&!initiativeReply){
+      const binding=JSON.stringify([imageReference?.assetIds??imageReference?.assetId??null,
+        imageReference?.referenceRevisions??null,imageReference?.canvasTarget??null]);
+      const draft=recoveryDrafts()[conversationId];
+      const previous=draft?.text?.trim()===request.message?draft.submission:null;
+      request.submission=previous?.binding===binding&&/^[A-Za-z0-9:_.-]{8,160}$/.test(previous.key)
+        ?previous:{binding,key:globalThis.crypto?.randomUUID?.()||('chat:'+Date.now().toString(36)+Math.random().toString(36).slice(2))};
+    }
     // A voice failure or reload must never restore a submitted utterance to
     // the active composer. Persist it at the exact post until delivery is confirmed.
     request.parkedReply=voiceReplyId?rememberParkedInitiativeReplyV1(conversationId,initiativeReply,request.message,true)
@@ -6584,8 +6597,9 @@
         music_performance_request_id:window.VP3_MUSIC_PERFORMANCE_V1?.requestId(message,conversationId),
         conversation_id:conversationId,
         message:message.trim(),
-        input_mode:inputMode === 'voice' ? 'voice' : 'text'
+        input_mode:voiceSubmission ? 'voice' : 'text'
       };
+      if(request.submission)payload.idempotency_key=request.submission.key;
       const modelChoice=window.VP3ChatModelV1?.selection();
       if(modelChoice)payload.chat_model_v1=modelChoice;
       if(gmailCaptureRequest)payload.gmail_capture_v1=gmailCaptureRequest;
@@ -6694,6 +6708,7 @@
       if(voiceReplyId)window.VP3VoiceDiagnostics?.record('reply',detachedImageReply?'closed':returnedFollowthrough?'received':'failed',
         detachedImageReply?'reply_cancelled':returnedFollowthrough?'reply_received':'reply_send_failed',voiceReplyId);
       if(initiativeReply)clearInitiativeReplyV1();
+      request.submission=null;
       if(!imageConflict||request.voiceSubmission||request.parkedReply)keepDraft('',request.conversationId);
       if(request.parkedReply)removeParkedInitiativeReplyV1(request.parkedReply);
       if(!sourceRequest){window.VP3ProjectKnowledgeR6?.consume(data.project_knowledge_r6);window.VP3KnowledgeRevisionsR11?.consume();}
@@ -6822,6 +6837,7 @@
           Number(error.status)===403 ? 'reply_owner_unverified' : 'reply_send_failed';
         window.VP3VoiceDiagnostics?.record('reply','failed',code,voiceReplyId);
       }
+      if(error.status>=400&&error.status<500)request.submission=null;
       const parked=showParkedReplyAfterSend(request,[403,409].includes(Number(error.status)));
       if(!parked){
         if(!input.value&&!gmailAction){input.value=message;autoSize();}
@@ -7832,6 +7848,22 @@
     isReady:() => contextReady && restoringConversation === 0,
     historyLanding:()=>({conversation_id:conversationId,focus_unread:historyFocusUnread}),
     isBusy:() => busy || emailInstructionTurn !== null || initialRestorePending || restoringConversation > 0,
+    retireInterruptedVoiceTurn:() => {
+      const request=pendingSend;
+      if(!request?.voiceSubmission||request.parkedReply||request.revision!==chatRevision||
+        request.gmailCaptureRequest||request.sourceRequest)return false;
+      clearTimeout(request.timer);
+      request.turn?.('cancelled');
+      request.typing?.remove();
+      pendingSend=null;
+      chatRevision++;
+      busy=false;
+      send.disabled=false;
+      input.disabled=false;
+      showStop();
+      if(request.conversationId===conversationId)keepDraft(input.value,conversationId);
+      return true;
+    },
     chatCanvasStatus,
     proactiveVoiceStatus,
     composerDraftOrigin:() => composerDraftOrigin?.text===input.value ? composerDraftOrigin.kind : null,

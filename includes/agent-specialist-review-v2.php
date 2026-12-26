@@ -179,6 +179,8 @@ function vp3_review_claim_v2(array &$row,int $now):?string
 {
     $at=vp3_review_eligible_at_v2($row);
     if(!$at||$at>$now||in_array($row['outcome'],['on_request','paused'],true))return null;
+    // A missed commit breaks continuity. Keep the cursor for fairness only.
+    if(isset($row['lease']))unset($row['scan_v7'],$row['brief_scan']);
     $row['attempt_due_epoch']=$row['next_review_epoch'];
     $row['eligible_delay_seconds']=$now-$at;
     if($row['attempt_epoch'])$row['attempt_gap_seconds']=max(0,$now-$row['attempt_epoch']);
@@ -427,20 +429,27 @@ function vp3_review_scan_v7(array $row,array $result,string $epoch,int $now):arr
     if($offset!==($same?($row['review_offset']??0):0))return [$result,null];
     $prior=$same?($row['scan_v7']??null):null;
     if(!is_array($prior)||!is_int($prior['at']??null)||$prior['at']>$now
-        ||$now-$prior['at']>VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1+60)$prior=null;
+        ||$now-$prior['at']>=VP3_INSPECTION_TTL_V7)$prior=null;
+    // Bound the age of the first page of each traversal, not just the
+    // most recent page. Advancing a cursor never refreshes an old digest.
+    $started=$offset?($prior['started']??$prior['at']??null):$now;
+    if(!is_int($started)||$started>$now||$now-$started>=VP3_INSPECTION_TTL_V7)return [$result,null];
     $reference=$prior['reference']??null;
+    $referenceAt=$prior['reference_at']??$prior['at']??null;
+    if(!is_int($referenceAt)||$referenceAt>$started||$now-$referenceAt>=VP3_INSPECTION_TTL_V7)$reference=null;
     if(!$offset)$hash=vp3_role_hash_v3([$epoch,$result['role']]);
     elseif(($prior['next']??null)===$offset&&is_string($prior['hash']??null))$hash=$prior['hash'];
     else return [$result,null];
     $hash=vp3_role_hash_v3([$hash,$offset,$next,$result['evidence'],$result['found']]);
-    if($next)return [$result,['hash'=>$hash,'next'=>$next,'reference'=>$reference,'at'=>$now]];
+    if($next)return [$result,['hash'=>$hash,'next'=>$next,'reference'=>$reference,
+        'reference_at'=>$referenceAt,'started'=>$started,'at'=>$now]];
     if($reference===$hash){
         $result['coverage']='ready';
         $result['evidence']=$hash;
     }else{
         $result['coverage_detail']['pages']='confirming';
     }
-    return [$result,['reference'=>$hash,'next'=>0,'at'=>$now]];
+    return [$result,['reference'=>$hash,'reference_at'=>$started,'next'=>0,'at'=>$now]];
 }
 
 /** A short, fenced commit. A replaced, revoked or expired claim has no authority to advance a clock. */

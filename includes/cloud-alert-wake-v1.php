@@ -13,11 +13,20 @@ function vp3_cloud_alert_release_v1(): ?string
     return null;
 }
 
+/** Match only installations enrolled with the active public key, before
+ * limiting a worker batch. A stale enrollment must not keep event wakes busy. */
+function vp3_main_due_key_v2(PDO $pdo):string
+{
+    if(!schema_metadata_table_exists($pdo,'vp3_phone_push_config_v1'))return '';
+    $public=$pdo->query('SELECT public_key FROM vp3_phone_push_config_v1 WHERE id=1')->fetchColumn();
+    return $public?hash('sha256',$public):'';
+}
+
 function vp3_main_due_sql_v2(PDO $pdo):string
 {
     $pending=schema_metadata_table_exists($pdo,'vp3_main_pending_v2')
         ?' OR EXISTS(SELECT 1 FROM vp3_main_pending_v2 p WHERE p.installation=s.installation)':'';
-    return "s.next_at<=? AND s.last_result<>'expired' AND (s.test_pending=1 $pending OR EXISTS(
+    return "s.next_at<=? AND s.key_id=? AND s.last_result<>'expired' AND (s.test_pending=1 $pending OR EXISTS(
         SELECT 1 FROM chat_messages m WHERE m.conversation_id=s.conversation_id AND m.id>s.cursor_id))";
 }
 
@@ -42,7 +51,7 @@ function vp3_cloud_alert_due_v1(PDO $pdo,int $now): bool
     }
     if (!schema_metadata_table_exists($pdo,'vp3_main_push_v1')) return false;
     $q=$pdo->prepare('SELECT 1 FROM vp3_main_push_v1 s WHERE '.vp3_main_due_sql_v2($pdo).' LIMIT 1');
-    $q->execute([$now]);
+    $q->execute([$now,vp3_main_due_key_v2($pdo)]);
     return (bool)$q->fetchColumn();
 }
 

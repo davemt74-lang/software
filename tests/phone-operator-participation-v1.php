@@ -103,6 +103,16 @@ c(readcall($ctx['public'])['state']==='answered'&&vp3_operator_live_row_v1($pdo,
 denies(fn()=>part_request($ctx,['action'=>'voice_claim','source_seq'=>2,'turn_token'=>$voice2['turn_token']],22),409,'removal fences late automatic playback');
 denies(fn()=>part_grant($ctx),409,'removal cannot reset the call grant');
 
+$ctx=part_fixture();
+$originalName=$pdo->query("SELECT display_name FROM user_agents WHERE id=7")->fetchColumn();
+$pdo->exec("UPDATE user_agents SET display_name='Longfellow' WHERE id=7");
+c(part_grant($ctx)['agent_name']==='Longfellow','the assigned agent name is bound to the approved call');
+$assist=vp3_operator_live_assist_row_v1($pdo,$ctx['id']);
+$pdo->prepare('UPDATE phone_operator_live_sessions_v1 SET next_seq=2 WHERE call_id=?')->execute([$ctx['id']]);
+$namedStop=vp3_operator_live_caption_receipt_v1($assist,$ctx['public'],1,'remote_audio','Longfellow, stop.');
+c(part_decide($ctx,[$namedStop])['state']==='stopped'&&$GLOBALS['partModelCalls']===0,'named stop from caller skips inference');
+c(readcall($ctx['public'])['state']==='answered','named stop preserves the call');
+$pdo->prepare('UPDATE user_agents SET display_name=? WHERE id=7')->execute([$originalName]);
 $ctx=part_fixture();part_grant($ctx,'helpful');$receipts=part_captions($ctx);
 $GLOBALS['partModel']=static function()use($ctx):string{$GLOBALS['partModelCalls']++;return '{"action":"wait"}';};
 c(part_decide($ctx,$receipts)['state']==='wait'&&$GLOBALS['partSpeechCalls']===0,'a wait decision does not synthesize audio');

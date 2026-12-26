@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/chat-owner-history-v1.php';
 
 require_once __DIR__.'/agent-specialist-runtime-v1.php';
 
@@ -587,6 +588,7 @@ function ai_system_prompt_base_v1(array $context, ?array $user = null, ?array $t
 
 function ai_history_messages(array $history): array
 {
+    $history=vp3_chat_owner_history_v1($history);
     $messages=[];$remaining=32000;
     foreach(array_reverse(array_slice($history,-12)) as $message){
         $role=(string)($message['role']??'');

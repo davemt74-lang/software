@@ -140,7 +140,7 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
         }
         if($action==='test'){
             vp3_phone_push_need_v1($active&&$row['installation']===($input['installation']??null)&&vp3_main_test_available_v1($delivery,$now),409);
-            if(!$row['test_pending']){
+            if(!$row['test_pending']||(int)$row['test_at']<=$now-VP3_MAIN_TEST_TTL_V1){
                 vp3_phone_push_need_v1((int)$row['test_at']<=$now-60,429);
                 vp3_cloud_alert_wake_v1($pdo);
                 vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET test_pending=1,test_at=?,next_at=0 WHERE installation=?",[$now,$row['installation']]);
@@ -152,11 +152,16 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
         $test=null;
         if($active&&$expanded&&(int)$row['test_at']>0&&(int)$row['test_at']>=$now-86400
             &&schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','opened_epoch')){
-            $attempt=vp3_phone_sql_v1($pdo,"SELECT outcome,opened_epoch,observed_epoch,accepted_epoch FROM vp3_main_receipts_v2
+            $attempts=vp3_phone_sql_v1($pdo,"SELECT outcome,opened_epoch,observed_epoch,accepted_epoch FROM vp3_main_receipts_v2
                 WHERE installation=? AND category='test' AND post_epoch=? AND attempt_epoch>=?
-                ORDER BY attempt_epoch DESC LIMIT 1",[$row['installation'],$row['test_at'],$row['test_at']])->fetch(PDO::FETCH_ASSOC);
-            $test=['age'=>max(0,$now-(int)$row['test_at']),'stage'=>match(true){
+                ORDER BY attempt_epoch DESC LIMIT 5",[$row['installation'],$row['test_at'],$row['test_at']])->fetchAll(PDO::FETCH_ASSOC);
+            $attempt=$attempts[0]??null;
+            $created=(int)$row['test_at'];
+            $expiry=vp3_main_test_expiry_v1($created,$now,$attempt['outcome']??null);
+            $test=['created'=>$created,'attempts'=>count($attempts),'worker_at'=>(int)$delivery['worker']['last_observed_epoch'],
+                'age'=>max(0,$now-$created),'stage'=>match(true){
                 !empty($attempt['opened_epoch'])=>'opened',
+                $expiry!==null=>$expiry,
                 !empty($row['test_pending'])=>'queued',
                 !$attempt=>'unconfirmed',
                 $attempt['outcome']==='not_displayed'=>'not_displayed',
@@ -177,7 +182,8 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now,boo
             'display_seconds'=>$row&&!empty($row['post_epoch'])&&(int)$row['observed_at']>=(int)$row['post_epoch']
                 ?(int)$row['observed_at']-(int)$row['post_epoch']:null,
             'application_server_key'=>$canEnroll?$push['public_key']:null,'key_id'=>$keyId,
-            'result'=>!$row?null:(!empty($row['test_pending'])?'queued':$row['last_result']),
+            'result'=>!$row?null:($valid&&$row['key_id']!==$keyId?'key_changed':
+                (!empty($row['test_pending'])?($expiry??'queued'):$row['last_result'])),
             'observed'=>(int)($row['observed_at']??0),'worker_at'=>(int)$delivery['worker']['last_observed_epoch']];
     };
     $result=request_performance_poll_transaction_v1($pdo,static fn()=>vp3_phone_transaction_v1($pdo,$control));

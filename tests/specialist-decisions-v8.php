@@ -142,7 +142,8 @@ $save=static function(string $name,array $results,bool $interrupt=false)use($pdo
         if(($restored[$id]['inspection']??null)!==$row['inspection']||$restored[$id]['next']!==$row['next']
             ||$restored[$id]['comparison']['outcome']!==$row['comparison']['outcome'])throw new RuntimeException("$name lost $id");
     }
-    scope_check(count($restored)===count($results)&&!str_contains(json_encode($restored),'PRIVATE')
+    scope_check(count($restored)===count($results)&&count(array_filter(array_column($restored,'decision_validated')))===count($results)
+        &&!str_contains(json_encode($restored),'PRIVATE')
         &&!str_contains(json_encode($restored),'authority')&&!str_contains(json_encode($restored),'review:')
         &&!$latest(['id'=>2],$binding,$access)&&!$latest($one,['conversation_id'=>180]+$binding,$access),
         "$name restored in the original Chat only");

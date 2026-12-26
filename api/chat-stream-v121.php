@@ -168,6 +168,10 @@ if($idempotencyKey!==''){
         }else{
         if(($claim['state']??'')!=='completed'||!is_array($claim['result']??null))throw new RuntimeException('That voice turn is already processing.',503);
         $replay=$claim['result'];$failedBinding=$replay['initiative_reply_failure']??null;
+        if(($replay['tool_receipt']['capability']??null)==='images.generate'&&$initiativeReply===null&&$participantActor===null){
+            vp3_agent_chat_image_replay_check_v2160($pdo,$user,$principal,$input,$replay);
+            if($conversationId<1)$conversationId=(int)$replay['conversation_id'];
+        }
         if($imageReferenceId>0||isset($replay['image_reference_request_v1'])){
             $expectedReference=vp3_chat_image_reference_request_v1($pdo,$user,$principal,$input,['conversation_id'=>$conversationId]);
             if(($replay['image_reference_request_v1']??null)!==$expectedReference){
@@ -526,7 +530,7 @@ unset($rawAgentContext['chat_github_watches_v1'],$rawAgentContext['chat_github_w
 unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference_asset_ids'],$rawAgentContext['image_reference_revisions'],$rawAgentContext['image_reference'],$rawAgentContext['canvas_image_target']);
 unset($rawAgentContext['music_performance_context_v1'],$rawAgentContext['music_performance_v1'],$rawAgentContext['music_performance_review_v1']);
 $historyStmt=$pdo->prepare('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 12');
-$historyStmt->execute([$conversationId]);$history=array_reverse($historyStmt->fetchAll());$historyStmt->closeCursor();
+$historyStmt->execute([$conversationId]);$history=vp3_chat_owner_history_v1(array_reverse($historyStmt->fetchAll()));$historyStmt->closeCursor();
 $history=vp3_admin_report_history_v1($pdo,$user,$agentScopeId,$conversationId,$history,true);
 $history=vp3_coordination_chat_history_v1($pdo,$user,$agentScopeId,$conversationId,$history);
 $history=vp3_music_performance_model_history_v1($history);

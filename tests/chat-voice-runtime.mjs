@@ -42,7 +42,7 @@ const navigator={userActivation:{isActive:true}};
 const location={href:'https://stonefellow.com/chat.php',origin:'https://stonefellow.com',pathname:'/chat.php',search:''};
 const sandbox={window,document,navigator,localStorage,location,CustomEvent,Event,URL,URLSearchParams,Response,AbortController,console,setTimeout,clearTimeout,setInterval,clearInterval,queueMicrotask};
 Object.assign(window,{window,document,navigator,localStorage,location,CustomEvent,Event,URL,URLSearchParams,Response,AbortController});
-elements.chatForm.requestSubmit=()=>{void window.fetch('/api/chat.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'send',conversation_id:0,message:elements.chatInput.value,input_mode:'text',csrf_token:'csrf'})});};
+elements.chatForm.requestSubmit=()=>{void window.fetch('/api/chat.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'send',conversation_id:window.STONEFELLOW_CHAT_CONTINUITY.conversationId(),message:elements.chatInput.value,input_mode:'text',csrf_token:'csrf'})});};
 
 vm.runInNewContext(source,sandbox,{filename:'chat-voice.js'});
 
@@ -102,6 +102,8 @@ assert(window.STONEFELLOW_CHAT_VOICE.interruptions===1,'barge speech records one
 barge.onresult({resultIndex:0,results:[{0:{transcript:'stop I need to change that'},isFinal:true}]});
 await sleep(35);
 assert(nativeFetchCalls.length===2,'completed interruption becomes the second Chat turn');
+
+assert(nativeFetchCalls[1].payload.conversation_id===42,'the interrupted turn stays in the newly created Chat');
 assert(nativeFetchCalls[1].payload.message==='stop I need to change that','second turn contains the interruption phrase');
 assert(window.STONEFELLOW_CHAT_VOICE.bargeSubmits===1,'barge capture is finalized exactly once');
 

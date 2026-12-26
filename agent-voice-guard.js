@@ -280,7 +280,8 @@
       }
     }
     async function evaluateVoice(text,isCurrent=()=>true){
-      const ownerChat=adapter.isMainChat?.()===true,historyBinding=ownerChat?adapter.liveSensoryContext?.():null;
+      const ownerChat=adapter.isMainChat?.()===true,scope=ownerChat?adapter.liveSensoryContext?.():null;
+      const historyBinding=scope?{...scope}:null;
       if(voiceCheck)return {allowed:false,reason:'recognition-check'};
       if(guidedSession||Date.now()<guidedMuteUntil)return {allowed:false,learning:true,reason:'guided-enrollment'};
       if(/^(?:that['’]s not me|that is not me|you have the wrong person)[.!]?$/i.test(String(text).trim())){pendingContext=null;return {allowed:true,reason:'participant-correction'};}
@@ -338,14 +339,31 @@
       const attribution=window.VP3ParticipantContinuity?.assessVoice(person);
       if(attribution&&!attribution.accepted){say('Speaker attribution is uncertain. No participant assigned.');return {allowed:!knownOnly,reason:attribution.reason};}
       if(window.VP3ParticipantContinuity?.confirmedVoice)window.VP3ParticipantContinuity.confirmedVoice({participant_id:String(fresh.id),display_name:fresh.name});else window.VP3ParticipantUpdates?.heard({participant_id:String(fresh.id)});
-      pendingContext={text:String(text),at:Date.now(),value:{conversation_note:String(note).slice(0,1000),participant_id:String(fresh.id),display_name:String(fresh.name).slice(0,120),source:'local_voice_similarity',confidence:match.similarity,authentication_authority:false}};
+      pendingContext={text:String(text),at:Date.now(),historyBinding,trained,revision:fresh.consentRevision,value:{conversation_note:String(note).slice(0,1000),participant_id:String(fresh.id),display_name:String(fresh.name).slice(0,120),source:'local_voice_similarity',confidence:match.similarity,authentication_authority:false}};
       void Promise.resolve(adapter.recordEyes?.({event_id:crypto.randomUUID(),session_id:voiceSession,track_id:crypto.randomUUID(),event_type:'voice_turn',participant_id:String(fresh.id),display_name:fresh.name,identity_source:'local_voice_similarity',authentication_authority:false,...(historyBinding?{conversation_id:historyBinding.conversation_id}:{})})).catch(()=>{});say(`Last voice match: ${fresh.name} · provisional ${trained?'trained':'local'} match.`);return {allowed:true,participant:pendingContext.value};
     }
     async function check(text,isCurrent=()=>true){const task=evaluateVoice(text,isCurrent),record=lastChecked;try{return await task;}finally{if(lastChecked===record&&record)record.at=Date.now();}}
+    // Routing can outlive the local match. Check the same profile, consent
+    // revision, tab and conversation before consuming that one-use context.
+    async function takeVerifiedContext(text){
+      const pending=pendingContext;
+      if(!pending||pending.text!==String(text)||Date.now()-pending.at>=5000)return null;
+      const id=pending.value.participant_id;
+      const rows=await profiles().catch(()=>[]);
+      if(pending!==pendingContext)return null;
+      const current=rows.find(row=>String(row.id)===id);
+      if(!enabled||revokingVoice.has(id)||!current||current.consentRevision!==pending.revision
+        ||(pending.trained?!window.VP3TrainedVoice?.readyProfile(current):!current.voiceRecognitionEnabled||!current.voiceProfileReady)
+        ||(pending.historyBinding&&JSON.stringify(pending.historyBinding)!==JSON.stringify(adapter.liveSensoryContext?.()))){
+        pendingContext=null;
+        return null;
+      }
+      return takeContext(text);
+    }
     function takeContext(text){const p=pendingContext;pendingContext=null;if(!p||Date.now()-p.at>=5000||p.text!==String(text))return null;return window.VP3ParticipantContinuity&&!window.VP3ParticipantContinuity.assessVoice(p.value,{notify:false}).accepted?null:p.value;}
     function reset(){clear();if(learning)learning.epoch=epoch;}
     function canInterrupt(){if(voiceCheck)return false;if(!enabled||!knownOnly)return true;if(Date.now()-cachedAt>3000&&!refreshing){refreshing=true;void profiles().catch(()=>{}).finally(()=>refreshing=false);}if(!featureApi||Date.now()-cachedAt>5000||performance.now()-lastAudio>700)return false;const clean=chunks.filter(c=>c.rms>=Math.max(.008,noise*2.5)),size=clean.reduce((n,c)=>n+c.data.length,0);if(size<(window.VP3TrainedVoice?.enabled()?rate*1.5:rate*.45))return false;const pcm=new Float32Array(size);let at=0;for(const c of clean){pcm.set(c.data,at);at+=c.data.length;}if(window.VP3TrainedVoice?.enabled()){const token=epoch;return window.VP3TrainedVoice.canInterrupt(pcm,rate,cachedProfiles,()=>token===epoch&&performance.now()-lastAudio<700);}const match=featureApi.bestVoiceParticipantMatch(featureApi.voiceEmbeddingFromPcm(pcm,rate),cachedProfiles);return match.matched&&(!window.VP3ParticipantContinuity||window.VP3ParticipantContinuity.assessVoice({participant_id:match.participant.id,display_name:match.participant.name},{notify:false}).accepted);}
-    window.VP3VoiceGuard={beginGuidedSession:session=>{voiceCheck?.abort.abort();cancelEnrollment();enabled=true;q('[data-voice-filter]').checked=true;persist();guidedSession=String(session);guidedSerial++;},endGuidedSession:session=>{if(guidedSession===session){guidedSession='';guidedSerial++;guidedCapture?.abort.abort();guidedCapture?.finish?.();guidedMuteUntil=0;window.VP3ConversationControls?.endEnrollmentSession?.();chunks=[];length=0;window.VP3TrainedVoice?.clear();}},captureGuidedSample,testRecognition,enrolling:()=>!!learning,attach,detach,check,takeContext,hasRecognizedTurn:text=>!!pendingContext&&pendingContext.text===String(text)&&Date.now()-pendingContext.at<5000&&(!window.VP3ParticipantContinuity||window.VP3ParticipantContinuity.assessVoice(pendingContext.value,{notify:false}).accepted),wasVoiceTurn:text=>!!lastChecked&&lastChecked.text===String(text)&&Date.now()-lastChecked.at<5000,clear,beginEnrollment,canInterrupt,inviteIntroduction:mode=>{invitation=['name','visual-consent'].includes(mode)?mode:'';invitationUntil=Date.now()+90000;},cancelEnrollment,reset,isKnownOnly:()=>knownOnly,isEnabled:()=>enabled};
+    window.VP3VoiceGuard={beginGuidedSession:session=>{voiceCheck?.abort.abort();cancelEnrollment();enabled=true;q('[data-voice-filter]').checked=true;persist();guidedSession=String(session);guidedSerial++;},endGuidedSession:session=>{if(guidedSession===session){guidedSession='';guidedSerial++;guidedCapture?.abort.abort();guidedCapture?.finish?.();guidedMuteUntil=0;window.VP3ConversationControls?.endEnrollmentSession?.();chunks=[];length=0;window.VP3TrainedVoice?.clear();}},captureGuidedSample,testRecognition,enrolling:()=>!!learning,attach,detach,check,takeContext,takeVerifiedContext,hasRecognizedTurn:text=>!!pendingContext&&pendingContext.text===String(text)&&Date.now()-pendingContext.at<5000&&(!window.VP3ParticipantContinuity||window.VP3ParticipantContinuity.assessVoice(pendingContext.value,{notify:false}).accepted),wasVoiceTurn:text=>!!lastChecked&&lastChecked.text===String(text)&&Date.now()-lastChecked.at<5000,clear,beginEnrollment,canInterrupt,inviteIntroduction:mode=>{invitation=['name','visual-consent'].includes(mode)?mode:'';invitationUntil=Date.now()+90000;},cancelEnrollment,reset,isKnownOnly:()=>knownOnly,isEnabled:()=>enabled};
     window.addEventListener('homeserver:voice-playback',event=>{if(event.detail?.active===false)reset();});
     window.addEventListener('stonefellow:agent-proactive-speech',event=>{if(event.detail?.state==='end')reset();});
     window.dispatchEvent(new Event('vp3:voice-guard-ready'));

@@ -3668,7 +3668,10 @@
         if(!captionCurrent(entry,session)||session.phase!=='listening')return;
         if(message.data?.activity===true){session.participation?.activity();return;}
         const phase=session.participation?.snapshot.phase;
-        if(phase&&!['listening','closed','paused'].includes(phase))return;
+        if(phase&&!['listening','closed','paused'].includes(phase)){
+          session.participation?.missedCaption?.();
+          return;
+        }
         if(phase==='paused'&&session.participation.snapshot.pending)return;
         void sendRemoteCaption(entry,session,message.data);
       };

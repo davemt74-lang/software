@@ -868,8 +868,11 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
             return vp3_role_stage_v3($pdo,$current,$policy,$reportAuthority,time());
         });
         $receiptBatch=array_slice($reportKeys,0,2);
+        // This cheap prefilter must include fresh inspections. Under the owner
+        // lock, review_handoffs rechecks authority and distinguishes an urgent
+        // change from a routine inspection still inside the batching interval.
         if($recent&&!$receiptBatch&&(!$discoverSpecialists||
-            !vp3_role_due_v7($pdo,vp3_role_scope_v3($live,$policy),time())))return;
+            !vp3_role_due_v7($pdo,vp3_role_scope_v3($live,$policy),time(),includeFresh:true)))return;
     }
     if(table_exists('artist_transcript_sessions_v172')&&table_exists('artist_transcript_segments_v172')){
         require_once __DIR__.'/agent-initiative-tools-v1.php';

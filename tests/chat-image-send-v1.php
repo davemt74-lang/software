@@ -73,6 +73,8 @@ try{
         ['Make a cinematic poster of two astronauts',[],[],1],
         ['Can you design a t-shirt graphic featuring a cat?',[],[],1],
         ['Make the background blue',['image_reference_asset_id'=>$ids[0]],[$photos[1]],1],
+        ['Make the sky blue',['image_reference_asset_id'=>$ids[0]],[$photos[1]],1],
+        ['Generate three 4K images of a fox',[],[],3],
         ['Use this image as a reference and generate an album cover for Moonrise',['image_reference_asset_id'=>$ids[1]],[$photos[0]],1],
         ['Generate an image using the reference images. Keep the same face.',$multi,array_reverse($photos),1],
         ['Using these two photos, create three landscape posters for Night Shift',$multi,array_reverse($photos),3],
@@ -100,9 +102,65 @@ try{
     }
     $before=count($calls);
     $jobs=static fn()=>(int)db()->query('SELECT COUNT(*) FROM agent_image_generations_v1')->fetchColumn();
+    $messages=static fn()=>(int)db()->query('SELECT COUNT(*) FROM chat_messages WHERE conversation_id=11')->fetchColumn();
+    $total=$jobs();
+    $preview=$send('Generate two landscape images of a wolf, but show me the prompt first.');
+    verify_image(str_contains($preview['answer'],'a wolf')&&$jobs()===$total&&count($calls)===$before,
+        'A preview shows the literal brief, with no job or provider invocation');
+    $approved=$send('Generate it',['idempotency_key'=>'approved-preview']);
+    $approvedId=$approved['canvas_media']['generation_ids'][0];
+    vp3_image_tick_v1($pdo,$owner,vp3_image_row_v1($pdo,$owner,$approvedId),'chat_image_provider');
+    $again=$send('Generate it',['idempotency_key'=>'approved-preview']);
+    verify_image(($again['replayed']??false)&&$jobs()===$total+1&&count($calls)===$before+1&&$calls[$before][1]['n']===2
+        &&$calls[$before][1]['size']==='1536x1024'&&str_contains($calls[$before][1]['prompt'],'a wolf'),
+        'Explicit approval preserves the original quantity, format and prompt exactly once');
+    foreach([
+        ['Generate two 3D images of a fox in landscape format',[],2,'1536x1024','opaque'],
+        ['Make the background transparent and keep the subject unchanged',['image_reference_asset_id'=>$ids[0]],1,'1024x1024','transparent'],
+        ['Using these two photos, create a poster for Moonrise',$multi,1,'1024x1024','opaque'],
+        ['A blue fox in snow',['input_mode'=>'voice'],1,'1024x1024','opaque'],
+    ] as $index=>[$query,$options,$n,$size,$background]){
+        if($index===3)$send('Generate an image');
+        $request=$options+['idempotency_key'=>'image-lost-response-'.$index];
+        $before=count($calls);$total=$jobs();$count=$messages();
+        $first=$send($query,$request);
+        $id=$first['canvas_media']['generation_ids'][0];
+        $pending=$send($query,$request);
+        verify_image(($pending['replayed']??false)&&$pending['assistant_message_id']===$first['assistant_message_id']
+            &&$pending['canvas_media']['generation_ids']===[$id]&&$jobs()===$total+1&&$messages()===$count+2,
+            'A lost initial response resolves to the saved pending card for '.$query);
+        $job=vp3_image_row_v1($pdo,$owner,$id);
+        vp3_image_tick_v1($pdo,$owner,$job,'chat_image_provider');
+        $again=$send($query,$request);
+        vp3_image_tick_v1($pdo,$owner,vp3_image_row_v1($pdo,$owner,$again['canvas_media']['generation_ids'][0]),'chat_image_provider');
+        $body=$calls[$before][1];
+        verify_image(($again['replayed']??false)&&$count+2===$messages()&&$jobs()===$total+1&&count($calls)===$before+1
+            &&$body['n']===$n&&$body['size']===$size&&$body['background']===$background,
+            'Retry after completion preserves provider settings and never calls the provider twice');
+        $changed=$request;
+        if($index===1)$changed['image_reference_asset_id']=$ids[1];
+        elseif($index===2){$changed['image_reference_asset_ids']=array_reverse($ids);$changed['image_reference_revisions']=array_reverse($revisions);}
+        try{
+            $send($index===1||$index===2?$query:$query.' instead',$changed);
+            throw new RuntimeException('Changed submission reused the saved receipt');
+        }catch(RuntimeException $e){
+            verify_image($e->getCode()===409&&$jobs()===$total+1&&$messages()===$count+2,'Changed prompt or source order cannot reuse a submit key');
+        }
+        if($index===0){
+            $variant=$send($query,['idempotency_key'=>'same-prompt-new-intent']);
+            $otherId=$variant['canvas_media']['generation_ids'][0];
+            verify_image($otherId!==$id&&$jobs()===$total+2,'A deliberate second send gets a fresh image job');
+            vp3_image_tick_v1($pdo,$owner,vp3_image_row_v1($pdo,$owner,$otherId),'chat_image_provider');
+        }
+    }
+    $before=count($calls);
     $total=$jobs();
     $missing=$send('Using these photos, generate a logo for a coffee shop');
     verify_image(($missing['tool_receipt']['status']??'')==='clarification_required'&&str_contains($missing['answer'],'Attach'),'Missing photos are requested explicitly');
+    foreach(['Make an image of the above','Create an image of the dog in my photo'] as $query){
+        $missing=$send($query);
+        verify_image(($missing['tool_receipt']['status']??'')==='clarification_required'&&$jobs()===$total,'No fabricated source for '.$query);
+    }
     try{
         $send('Create an image based on the attached photos',['image_reference_revisions'=>array_fill(0,2,str_repeat('0',64))]+$multi);
         throw new RuntimeException('Invalid reference revision accepted');

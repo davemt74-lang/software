@@ -10,6 +10,29 @@ try{const page=await browser.newPage();const errors=[];page.on('pageerror',e=>er
 await test('voice enrollment requires participant consent',async()=>{await page.locator('[data-voice-learn]').click();assert.match(await page.locator('[data-voice-status]').innerText(),/allow/);assert.equal(await page.evaluate(()=>saved),0);});
 await test('three clean phrases create a local profile and survive audio reattachment',async()=>{await page.locator('[data-voice-consent]').check();await page.waitForFunction(()=>VP3VoiceGuard.enrolling());for(let n=0;n<3;n++){await page.waitForTimeout(20);const decision=await page.evaluate(async()=>{VP3VoiceGuard.attach({},audioContext);feed();return await VP3VoiceGuard.check('a clean sample phrase');});assert.equal(decision.allowed,false,'Training phrases must not be submitted as Chat messages');assert.equal(decision.learning,true);}assert.equal(await page.evaluate(()=>saved),3);assert.equal(await page.evaluate(()=>people[0].voiceProfileReady),true);assert.equal(await page.locator('[data-voice-consent]').isChecked(),false);});
 await test('recognized voice exposes only one-use conversation context and bounded history',async()=>{const result=await page.evaluate(async()=>{feed();const decision=await VP3VoiceGuard.check('Hello agent');return {decision,recognized:VP3VoiceGuard.hasRecognizedTurn('Hello agent'),wrong:VP3VoiceGuard.hasRecognizedTurn('different text'),context:VP3VoiceGuard.takeContext('Hello agent'),again:VP3VoiceGuard.takeContext('Hello agent'),event:events.at(-1)};});assert.equal(result.decision.participant.display_name,'David');assert.equal(result.recognized,true);assert.equal(result.wrong,false);assert.equal(result.context.authentication_authority,false);assert.equal(result.again,null);assert.equal(result.event.event_type,'voice_turn');assert.equal('embedding' in result.event,false);assert.equal('audio' in result.event,false);});
+await test('delayed Chat only consumes the same fresh match, with current consent and conversation',async()=>{
+ const results=await page.evaluate(async()=>{
+   const original=Date.now;
+   const results=[];
+   const adapter=VP3_ORB_ADAPTER;
+   adapter.isMainChat=()=>true;
+   const scope={owner_user_id:1,agent_id:7,conversation_id:42};
+   adapter.liveSensoryContext=()=>scope;
+   try{
+     for(const scenario of ['immediate','5300','20000','revoked','changed-chat']){
+       feed();const decision=await VP3VoiceGuard.check('My request');
+       const before=original();Date.now=()=>before+(Number(scenario)||0);
+       if(scenario==='revoked')people[0].voiceRecognitionEnabled=false;
+       if(scenario==='changed-chat')scope.conversation_id=43;
+       const speaker=await VP3VoiceGuard.takeVerifiedContext('My request');
+       results.push([scenario,decision.participant?.participant_id,speaker?.participant_id||null]);
+       people[0].voiceRecognitionEnabled=true;Date.now=original;
+     }
+   }finally{adapter.isMainChat=()=>false;Date.now=original;}
+   return results;
+ });
+ assert.deepEqual(results,[['immediate','p1','p1'],['5300','p1',null],['20000','p1',null],['revoked','p1',null],['changed-chat','p1',null]]);
+});
 await test('owner Chat voice history binds to its exact conversation instead of the System namespace',async()=>{
  const result=await page.evaluate(async()=>{window.voiceBinding={owner_user_id:1,agent_id:7,conversation_id:42};VP3_ORB_ADAPTER.isMainChat=()=>true;VP3_ORB_ADAPTER.liveSensoryContext=()=>voiceBinding;feed();const decision=await VP3VoiceGuard.check('A bound voice turn');return {decision,event:events.at(-1)};});
  assert.equal(result.decision.allowed,true);assert.equal(result.event.conversation_id,42);

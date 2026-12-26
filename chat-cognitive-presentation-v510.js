@@ -1432,6 +1432,7 @@
         if(r.last)lines.push('Last non-test push on this browser · '+r.last);
       }
       const states={queued:'Queued',accepted:'Accepted by push service',shown:'Browser accepted, opening unconfirmed',
+        expired_before_pickup:'Expired before pickup · 0 attempts',retry_expired:'Retry window expired',
         opened:'Opened on this device',not_displayed:'Display failed',failed:'Delivery failed',expired:'Expired',
         retry:'Retry pending',unconfirmed:'Opening unconfirmed'};
       lines.push('Main Feed push on this browser · '+(push.subscribed?'Subscribed':'Not subscribed'));
@@ -1713,10 +1714,15 @@
       return lines;
     }
     const count=value=>Number.isSafeInteger(value)&&value>=0?String(value):'unknown';
+    if(record.inspections_received>0){
+      const at=epoch=>Number.isSafeInteger(epoch)&&epoch>0&&epoch<1e11?new Date(epoch*1000).toLocaleString():'unknown';
+      lines.push('Inspected '+at(record.inspected_epoch)+' · OB1 received '+count(record.inspections_received)+
+        (record.inspections_received===1?' inspection at ':' inspections at ')+at(record.received_epoch));
+    }
     lines.push('Last assessment · '+count(record.evidence_count)+' sources · '+count(record.report_count)+
       ' reports · '+count(record.assigned_count)+' prior assignments · '+count(record.tools_ready)+' ready tools');
     if(record.depth){
-      lines.push('Planner reported · '+words(record.depth)+' · '+words(record.basis)+' · preference '+words(record.preference)+
+      lines.push((record.decision_validated===true?'Decision validated':'Planner reported')+' · '+words(record.depth)+' · '+words(record.basis)+' · preference '+words(record.preference)+
         ' · alternative '+words(record.alternative)+' · next '+words(record.next));
       const inspection=record.inspection;
       if(inspection){
@@ -1736,7 +1742,11 @@
         lines.push([record.source_bound?'Source matched':'',record.peer_input?'Peer input cited':''].filter(Boolean).join(' · '));
       }
     }else lines.push('Instruction use unverified');
-    lines.push(record.outcome==='queued'?'Assignment queued':'No new assignment for this role');
+    const why={no_validated_decision:'No valid role decision was returned',hold:'Held for review',verify:'Verification needed',
+      idle:'No further action recommended',existing_work:'Continuing an existing assignment',
+      no_new_assignment:'No new job was admitted. No further reason was recorded.'};
+    lines.push(record.outcome==='queued'?'Assignment queued':'No new assignment for this role'+
+      (Object.hasOwn(why,record.no_assignment_reason)?' · '+why[record.no_assignment_reason]:''));
     return lines;
   }
 
@@ -2770,8 +2780,12 @@
             /^(workflow|execution):[1-9][0-9]*$/.test(t?.id)&&/^[a-z_]{2,32}$/.test(t?.state));
           parts.push('Recent tasks · '+h.state+(entries.length?' · '+entries.map(t=>t.id+' '+t.state.replaceAll('_',' ')).join(' · '):'')
             +(/^[a-f0-9]{12}$/.test(h.trace)?' · reference '+h.trace:''));
+          const started=entries.filter(t=>Number.isSafeInteger(t.attempt)&&t.attempt>0);
+          if(started.length)parts.push('Work started · '+started.map(t=>t.id+' attempt '+t.attempt).join(' · '));
         }
       }
+      const posted=debugVerifiedPosts(current.snapshot?.engagement).find(post=>post.specialist===id);
+      if(posted)parts.push('Posted in Chat · '+debugPostIdentity(posted));
       if(role&&Object.hasOwn(ownerReviewLabels,role.state)){
         parts.push(ownerReviewLabels[role.state][1]);
         for(const [field,title] of [['attempt','Attempt'],['checked','Completed'],['next','Next review'],['reviewed_by_ob1','OB1 read']]){

@@ -187,6 +187,15 @@ export async function testMainPanel(browser,scenario="normal"){
     Object.assign(state,{result:'accepted',last_test:{stage:'opened',age:75}});await open();
     await page.getByText(/Last test · 1 min ago · Main Feed test opened on this device/).waitFor();
     assert.deepEqual(await page.evaluate(()=>window.VP3MainPushHealthV1()),{checked:true,subscribed:true,stage:'opened',seconds:75});
+    Object.assign(state,{result:'expired_before_pickup',push_debug:{at:1700000600,worker_at:1699999999},
+      last_test:{stage:'expired_before_pickup',age:600,created:1700000000,worker_at:1699999999,attempts:0}});
+    await open();
+    await page.getByText(/Expired before pickup. No delivery attempt was made/).waitFor();
+    const summary=await page.evaluate(()=>window.VP3MainPushDiagnosticsV1().summary);
+    assert.match(summary.join('\n'),/Expired before pickup.*0 attempts.*Last scheduled worker check/);
+    assert.equal(await page.getByText('Send test',{exact:true}).isDisabled(),false);
+    delete state.push_debug;
+    Object.assign(state,{result:'accepted',last_test:{stage:'opened',age:75}});
     assert.equal(actions.filter(value=>value==='test').length,1);
     state.routes={available:true,agent:'Longfellow',phones:1,registered:1,authorized:0,off:0,renew:0,wrong_agent:0,browsers:1,
       last:{kind:'image_ready',age:11,outcome:'shown'}};

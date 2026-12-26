@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/alert-history-v4.php';
 require_once __DIR__.'/phone-alert-routing-v1.php';
+require_once __DIR__.'/notification-diagnostics-v1.php';
 
 /** Show the signed-in owner which route is missing without exposing endpoints or grants. */
 function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $password,string $key,?string $installation,int $now):array
@@ -38,9 +39,15 @@ function vp3_main_alert_health_v3(PDO $db,int $owner,array $feed,string $passwor
             $browser['key_id']!==$key||$key===''=>'key_changed',
             default=>'ready'};
         $history=vp3_alert_history_v4($db,$owner,'main',$id,$now,(int)$browser['next_at'],'',(int)$feed['conversation_id']);
-        if($browser['test_pending']){
-            $history['test']=['kind'=>'test','stage'=>'queued','created'=>(int)$browser['test_at']];
-            array_unshift($history['tests'],$history['test']);
+        $created=(int)$browser['test_at'];
+        if($created>0&&$created>=$now-86400){
+            $same=array_filter($history['tests'],static fn($event)=>($event['created']??0)===$created);
+            $last=reset($same);
+            $expiry=vp3_main_test_expiry_v1($created,$now,$last['stage']??null);
+            if($expiry||$browser['test_pending']){
+                $history['test']=['kind'=>'test','stage'=>$expiry??'queued','created'=>$created,'attempts'=>count($same)];
+                array_unshift($history['tests'],$history['test']);
+            }
         }
         $state['devices'][]=['channel'=>'main','label'=>$id===$installation?'This browser':'Main Feed browser '.($i+1),
             'here'=>$id===$installation,'reason'=>$reason,'registered'=>$reason==='ready','agent'=>$state['agent']]+$history;

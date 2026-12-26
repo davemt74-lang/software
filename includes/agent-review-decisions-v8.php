@@ -228,6 +228,17 @@ function vp3_review_latest_v8(PDO $db,array $user,array $policy,array $access,st
     if(($goal['binding']??null)!==$policy)return [];
     $result=json_decode($row['result_json'],true,32);
     if(!is_array($result['role_reviews_v8']??null))return [];
+    // A successful planner run may contain only role summaries. Count only
+    // inspection acknowledgments from this exact assessment and authority.
+    $received=[];
+    if(vp3_role_ready_v3($db)){
+        $q=$db->prepare("SELECT role_id,authority,COUNT(*) AS receipts,MAX(observed_epoch) AS inspected,
+            MAX(ob1_epoch) AS received FROM vp3_role_journal_v3 WHERE ".VP3_ROLE_WHERE_V3."
+            AND kind='inspection' AND run_id=? AND ob1_epoch>0 AND mind_epoch>0 AND expiry_epoch>?
+            GROUP BY role_id,authority");
+        $q->execute([...vp3_role_scope_v3($user,$policy),$proof['run'],time()]);
+        foreach($q as $entry)$received[$entry['role_id']][$entry['authority']]=$entry;
+    }
     $out=[];
     foreach(vp3_review_safe_v8($result['role_reviews_v8']) as $id=>$review){
         if($id!=='ob1'&&(empty($access[$id]['allowed'])||$access[$id]['activity_mode']!=='proactive'))continue;
@@ -243,6 +254,21 @@ function vp3_review_latest_v8(PDO $db,array $user,array $policy,array $access,st
             unset($review['comparison']['authority'],$review['comparison']['origins']);
         }
         unset($review['fence']);
+        $ack=$received[$id][$epoch]??null;
+        $review['inspections_received']=(int)($ack['receipts']??0);
+        if($ack){
+            $review['inspected_epoch']=(int)$ack['inspected'];
+            $review['received_epoch']=(int)$ack['received'];
+        }
+        $review['decision_validated']=isset($review['depth'],$review['inspection'],$review['comparison']);
+        if($review['outcome']==='no_assignment'){
+            $review['no_assignment_reason']=match(true){
+                !$review['decision_validated']=>'no_validated_decision',
+                in_array($review['next'],['hold','verify','idle'],true)=>$review['next'],
+                $review['next']==='continue'&&$review['assigned_count']>0=>'existing_work',
+                default=>'no_new_assignment'
+            };
+        }
         $out[$id]=$review;
     }
     return $out;

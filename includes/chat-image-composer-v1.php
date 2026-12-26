@@ -73,6 +73,11 @@ function vp3_chat_image_reference_context_v1(PDO $pdo,array $user,array $princip
 function vp3_chat_image_reference_request_v1(PDO $pdo,array $user,array $principal,array $input,array $context): ?array
 {
     vp3_chat_image_reference_context_v1($pdo,$user,$principal,$input,$context,$reference);
+    return vp3_chat_image_reference_binding_v1($principal,$input,$context,$reference);
+}
+
+function vp3_chat_image_reference_binding_v1(array $principal,array $input,array $context,?array $reference): ?array
+{
     if($reference===null)return null;
     if(isset($input['image_reference_asset_ids']))return ['references'=>array_map(static fn(array $source):array=>
         array_intersect_key($source,array_flip(['asset_id','sha256','revision'])),$reference),
@@ -98,18 +103,26 @@ function vp3_chat_image_reference_plan_v1(string $query): ?array
     $reference='(?:it|(?:this|that|these|those|the|my|attached|uploaded|base|reference)\s+(?:(?:attached|uploaded|base|reference)\s+)?(?:images?|pictures?|photo(?:graph)?s?))';
     $edit=preg_match('~\A'.$command.'(?:transform|turn|make)\s+(?:this|these)\s+into\s+.{3,}\z~isu',$text)===1
         ||preg_match('~\A'.$command.'(?:edit|modify|transform|restyle|remix|rework|change|turn|make)\s+'.$reference.'\s+.{3,}\z~isu',$text)===1;
-    $visualPart='(?:background|foreground|text|watermark|border|shadow|colou?r|palette|lighting|contrast|brightness|saturation|texture|style|font|typeface|typography)s?';
+    $visualPart='(?:background|foreground|sky|subject|text|watermark|border|shadow|colou?r|palette|lighting|contrast|brightness|saturation|texture|style|font|typeface|typography)s?';
     $visualEdit=preg_match('~\A'.$command.'(?:remove|erase)\s+(?:(?:the|its)\s+)?'.$visualPart.'\s*[.!]?\z~iu',$text)===1
+        ||preg_match('~\A'.$command.'take (?:the )?background out\b~iu',$text)===1
+        ||preg_match('~\A'.$command.'make\s+(?:the|its|my)\s+(?:[\p{L}-]+\s+){1,4}(?:red|blue|green|black|white|yellow|orange|purple|pink|gold|silver|gr[ae]y|brown|teal|bigger|smaller|larger|brighter|darker|lighter|sharper|wider|taller|transparent|opaque)\b~iu',$text)===1
         ||preg_match('~\A'.$command.'(?:replace|change|make|blur|brighten|darken|recolor)\s+(?:(?:the|its)\s+)?'.$visualPart.'\s+.{3,}\z~isu',$text)===1;
     // With an explicit base, "remove the hat" and "add headphones on both sides"
     // are complete edit instructions. Keep ordinary record/file commands and
     // removal of the attachment itself with their existing Chat tools.
     $objectAction='(?:add|put|place|move|position|reposition|arrange|remove|erase|replace|change|recolor|blur|brighten|darken|resize|rotate|crop|flip|mirror|center|centre|align)';
-    $otherTarget='(?:lists?|tasks?|reminders?|events?|calendars?|schedules?|files?|folders?|library|libraries|collections?|gallery|galleries|accounts?|websites?|sites?|homepages?|profiles?|projects?|boards?|meetings?|emails?|messages?|chats?|documents?|apps?|posts?|drafts?|passwords?|permissions?|settings?|subscriptions?|connections?|API keys?)';
-    $objectEdit=preg_match('~\A'.$command.$objectAction.'\s+.{3,}\z~isu',$text)===1
-        &&preg_match('~\A'.$command.$objectAction.'\s+(?:(?:my|the|a|an|this|that|our|your)\s+)?(?:(?!(?:of|with|to|from|in|on|at|as|for)\b)[\p{L}-]+\s+){0,3}'.$otherTarget.'\b~iu',$text)===0
-        &&preg_match('~\A'.$command.'(?:remove|erase)\s+(?:it|(?:(?:the|this|that|my)\s+)?(?:(?:attached|uploaded|base|reference)\s+)?(?:image|picture|photo(?:graph)?|attachment))\s*[.!]?\z~iu',$text)===0
-        &&preg_match('~\b(?:to|from|into|in|on)\s+(?:(?:my|the|a|an|this|that|our|your)\s+)?(?:[\p{L}-]+\s+){0,3}'.$otherTarget.'\b~iu',$text)===0;
+    $otherTarget='(?:lists?|tasks?|reminders?|events?|calendars?|schedules?|files?|folders?|library|libraries|collections?|gallery|galleries|accounts?|websites?|sites?|homepages?|profiles?|projects?|boards?|meetings?|emails?|messages?|chats?|documents?|apps?|posts?|drafts?|passwords?|permissions?|settings?|subscriptions?|connections?|API keys?|notes?|memor(?:y|ies)|favou?rites?|carts?|inbox|time[ -]?zones?|names?|conversations?|attachments?|contacts?|bookmarks?|notifications?|alarms?)';
+    // Require an object to change inside the picture. "Add this to ..." and
+    // "remove this from ..." operate on the attachment, not on its contents.
+    if(preg_match('~\A'.$command.'(?:'.$objectAction.'|make|edit|modify)\s+(?:(?:my|the|a|an|this|that|our|your)\s+)?(?:(?!(?:of|with|to|from|in|on|at|as|for)\b)[\p{L}-]+\s+){0,3}'.$otherTarget.'\b~iu',$text)
+        ||preg_match('~\A'.$command.'(?:add|put|place|move|remove|erase)\s+(?:it|this|these|that|those|(?:(?:the|this|that|my)\s+)?(?:(?:attached|uploaded|base|reference)\s+)?(?:images?|pictures?|photo(?:graph)?s?|attachments?))\s*(?:[.!]?\z|(?:to|in|into|on|from)\b)~iu',$text)
+        ||preg_match('~\A'.$command.'(?:'.$objectAction.'|make|edit|modify)\b.*\b(?:to|from|into|in|on)\s+(?:(?:my|the|a|an|this|that|our|your)\s+)?(?:[\p{L}-]+\s+){0,3}'.$otherTarget.'\b~iu',$text))return null;
+    $objectEdit=preg_match('~\A'.$command.'(?:recolor|blur|brighten|darken|resize|rotate|crop|flip|mirror|center|centre|align|position|reposition|arrange)\s+.{3,}\z~isu',$text)===1
+        ||preg_match('~\A'.$command.'(?:add|put|place|move|remove|erase|replace|change)\s+(?:(?:the|a|an|its)\s+)?(?!(?:my|our|your|this|it|that|these|those|to|from)\b)[\p{L}\p{N}-]+(?:\s+[\p{L}\p{N}-]+){0,4}(?:[.!?]?\s*\z|\s+(?:to|from|with|on|in|at|behind|above|below|beside|around|between|under|over|and)\s+.{2,}\z)~isu',$text)===1;
+    if($objectEdit&&preg_match('~\A'.$command.'(?:change|move|put|place)\s+~iu',$text)){
+        $objectEdit=preg_match('~\b(?:'.$visualPart.'|image|picture|photo|logo|icon|character|design|face|hair|eyes|shirt|dress|hat|red|blue|green|black|white|yellow|orange|purple|pink|gold|silver|gr[ae]y|brown|teal|left|right|top|bottom|upper|lower|cent(?:er|re)|sides?|corner|above|behind|below|under|over|beside|degrees?|pixels?)\b~iu',$text)===1;
+    }
     $variation=preg_match('~\A'.$command.'(?:generate|create|make|draw|render)\s+(?:me\s+)?(?:(?:an?|one|two|three|four|[1-9][0-9]?)\s+)?(?:(?:new|different|distinct)\s+)?(?:image|picture|photo(?:graph)?|illustration|render|version|variation)s?(?:\s+(?:of|with|showing|depicting|from|using|based on|for)\s+|\s*:\s*)[\p{L}\p{N}].{2,}\z~isu',$text)===1;
     $referenceCreation=preg_match('~\A'.$command.'use\s+(?:these|the|my|selected|attached)\s+(?:photos|images|pictures)(?:\s+as\s+(?:references|inspiration))?\s+(?:to\s+(?:create|generate|make)\s+|(?:as\s+)?(?:references|inspiration)\s+for\s+|for\s+)(?:an?\s+)?new\s+.{3,}\z~isu',$text)===1
         &&preg_match('~\bnew\s+[^.!?\r\n]{0,120}\b(?:image|picture|photo|illustration|render|design|scene|space|poster|logo|cover|drawing)s?\b~iu',$text)===1
@@ -117,10 +130,9 @@ function vp3_chat_image_reference_plan_v1(string $query): ?array
     $clearBackground=preg_match('~\A'.$command.'(?:(?:remove|erase)\s+(?:(?:the|its)\s+)?background|(?:change|make)\s+(?:(?:the|its)\s+)?background\s+(?:to\s+)?transparent)\s*[.!]?\z~iu',$text)===1;
     if(!$edit&&!$visualEdit&&!$objectEdit&&!$variation&&!$referenceCreation&&!$clearBackground&&vp3_agent_chat_image_brief_v1($output,true)===null)return null;
     $count=vp3_agent_chat_image_count_v1($output);
-    $transparent=$clearBackground||(preg_match('~\btransparent background\b~iu',$text)===1
-        &&preg_match('~\b(?:without|no|not)\s+(?:an?\s+)?transparent background\b~iu',$text)===0);
-    $size=preg_match('~\A'.$command.VP3_IMAGE_VERB_V1.'\s+(?:me\s+)?(?:(?:an?|one|two|three|four|[1-4])\s+)?(?:new\s+)?(landscape|portrait|square)\s+~iu',$output,$match)
-        ?vp3_agent_chat_image_size_v1($match[1]):'1024x1024';
+    $transparent=vp3_agent_chat_image_transparent_v1($text);
+    $size=vp3_agent_chat_image_output_size_v1($output,
+        preg_match('~\A'.$command.VP3_IMAGE_VERB_V1.'\s+(?:me\s+)?(?:(?:an?|one|two|three|four|[1-4])\s+)?(?:new\s+)?(landscape|portrait|square)\s+~iu',$output,$match)?$match[1]:'');
     return vp3_image_text_plan_v1(['prompt'=>$text,'count'=>$count,'size'=>$size,'background'=>$transparent?'transparent':'opaque']);
 }
 

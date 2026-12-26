@@ -62,6 +62,9 @@ function vp3_owner_roles_v6(PDO $db,array $user,array $policy,array $access,int 
             $next=(int)($row['retry_epoch']?:$row['next_review_epoch']);
             $state=match(true){
                 ($row['lease_until']??0)>$now=>'reviewing',
+                // The scheduled continuation of a healthy scan is progress.
+                $row['coverage']==='limited'&&empty($row['reader_fault'])
+                    &&in_array($row['coverage_detail']['pages']??null,['scanning','confirming'],true)=>'limited',
                 $row['failures']>0||$row['retry_epoch']>0=>'retrying',
                 $row['coverage']==='unavailable'=>'unavailable',
                 $row['coverage']==='limited'=>'limited',

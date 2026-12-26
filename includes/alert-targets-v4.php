@@ -89,15 +89,20 @@ function vp3_alert_resolve_v4(PDO $db,array $row,int $now):string
     if(in_array($kind,['phone_stream','phone_location'],true)){
         $q=$db->prepare('SELECT notice_ref FROM vp3_phone_owner_notices_v1 WHERE owner_user_id=? AND kind=? AND id=?');
         $q->execute([$owner,substr($kind,6),$ref]);
+        $id=$q->fetchColumn();
     }elseif(in_array($kind,['opportunity','listening','youtube_play','playlist_play'],true)){
         $q=$db->prepare('SELECT notice_ref FROM vp3_phone_owner_notices_v1 WHERE owner_user_id=? AND device_id=? AND kind=? AND source_key=?');
         $q->execute([$owner,$device,$kind,hash('sha256',$agent.':'.$ref)]);
-        if(!$q->fetchColumn()){
+        // Capacity can fail after the notice was stored. Keep the first read:
+        // a second fetch on the same cursor would discard the saved notice.
+        $id=$q->fetchColumn();
+        if(!$id){
             vp3_owner_activity_phone_v3($db,$owner,$kind,$ref,$created,$device,$e['grant_id']);
             $q->execute([$owner,$device,$kind,hash('sha256',$agent.':'.$ref)]);
+            $id=$q->fetchColumn();
         }
     }else return 'not_eligible';
-    if(!($id=$q->fetchColumn()))return 'source_unavailable';
+    if(!$id)return 'source_unavailable';
     $source=['type'=>'owner_notice','id'=>$id,'revision'=>1,'grant_id'=>$e['grant_id'],'expires_epoch'=>$created+3600];
     if(!vp3_phone_push_source_current_v1($db,$ctx['device'],$source,$now))return 'source_unavailable';
     $event=vp3_phone_push_event_enqueue_v1($db,$ctx['device'],$source,$now);

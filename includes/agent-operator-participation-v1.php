@@ -63,6 +63,15 @@ function vp3_operator_participation_balance_v1(PDO $pdo,array $grant,int $now):a
         'decisions_used'=>$decisions,'responses_used'=>$responses,'hour_decisions_remaining'=>max(0,8-$hourDecisions),
         'hour_responses_remaining'=>max(0,8-$hourResponses),'control_revision'=>(int)$grant['control_revision']];
 }
+// Bind the wake name to the assigned agent on this verified, active call.
+// The workspace itself may be the owner's default Chat (agent_id = 0).
+function vp3_operator_participation_name_v1(PDO $pdo,array $call):string
+{
+    $q=$pdo->prepare('SELECT display_name FROM user_agents WHERE id=? AND owner_user_id=? AND is_active=1');
+    $q->execute([(int)$call['agent_id'],(int)$call['owner_user_id']]);
+    $name=trim((string)$q->fetchColumn());
+    return mb_strlen($name)<=100&&!preg_match('/[\p{Cc}\p{Cf}]/u',$name)?$name:'';
+}
 function vp3_operator_participation_start_v1(PDO $pdo,array $scope,string $public,string $token,bool $consent,string $mode,int $now,int $decisions=4,int $responses=2):array
 {
     if(!$consent)vp3_phone_workspace_error_v1('operator_participation_consent',422,'Confirm everyone agrees to automatic AI replies for this conversation.');
@@ -83,7 +92,7 @@ function vp3_operator_participation_start_v1(PDO $pdo,array $scope,string $publi
         $pdo->prepare("INSERT INTO phone_operator_participation_v1(call_id,owner_user_id,token_hash,state,mode,consent_epoch,expires_epoch,decision_limit,response_limit) VALUES(?,?,?,'active',?,?,?,?,?)")
             ->execute([$id,$fresh['owner_user_id'],hash('sha256',$grant),$mode,$now,$expires,$decisions,$responses]);
         return ['call_id'=>$public,'participation_token'=>$grant,'expires_epoch'=>$expires,'mode'=>$mode,
-            'minimum_gap'=>8,'state'=>'listening']+$balance;
+            'minimum_gap'=>8,'state'=>'listening','agent_name'=>vp3_operator_participation_name_v1($pdo,$call)]+$balance;
     });
 }
 function vp3_operator_participation_proof_v1(array $assist,string $public,int $seq,string $text,string $grantHash):string
@@ -131,13 +140,15 @@ function vp3_operator_participation_decide_v1(PDO $pdo,array $scope,string $publ
         if($spoken>=(int)$grant['response_limit']||$spokenHour>=8)vp3_phone_workspace_error_v1('operator_live_budget',429,'The Agent speech allowance is already used.');
         $source=vp3_operator_live_suggestion_evidence_v1($assist,$session,$public,$receipts,false);
         if($source['last_seq']<=(int)$grant['resume_seq'])vp3_phone_workspace_error_v1('operator_live_evidence_changed',409,'Use new captions after resuming the Agent.');
+        $name=vp3_operator_participation_name_v1($pdo,$call);
+        $address='(?:vp3|agent|assistant'.($name!==''?'|'.preg_quote($name,'/'):'').')';
         $addressed=false;
         foreach($source['turns'] as $turn)if($turn['seq']===$source['last_seq']){
-            if(preg_match('/^(?:hey[, ]+)?(?:vp3|agent|assistant)[,.:]?\s+(?:please\s+)?(?:stop|leave(?:\s+the\s+call)?|be\s+quiet)\b/iu',trim($turn['caption']))){
+            if(preg_match('/^(?:hey[, ]+)?'.$address.'[,.:]?\s+(?:please\s+)?(?:stop|leave(?:\s+the\s+call)?|be\s+quiet)\b/iu',trim($turn['caption']))){
                 vp3_operator_participation_close_v1($pdo,$id);vp3_operator_voice_close_call_v1($pdo,$id);
                 return [$id,$fresh['user'],['withdrawn'=>true],$source['last_seq'],$grant['mode'],(int)$grant['control_revision']];
             }
-            if(preg_match('/\b(?:vp3|agent|assistant)\b/iu',$turn['caption']))$addressed=true;
+            if(preg_match('/(?<![\pL\pN_])'.$address.'(?![\pL\pN_])/iu',$turn['caption']))$addressed=true;
         }
         if($grant['mode']==='addressed'&&!$addressed)
             return [$id,$fresh['user'],null,$source['last_seq'],$grant['mode'],(int)$grant['control_revision']];
