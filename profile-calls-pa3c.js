@@ -50,7 +50,15 @@
   let activeMedia=null,mediaGeneration=0;
   const speechSurfaces=new Set();let lastSpeechBusy=null;
   // Read-only coordination: announcements never take capture from a call.
-  function speechBusy(){return Boolean(activeMedia&&!activeMedia.closed)||[...speechSurfaces].some(surface=>[...surface.records.values()].some(record=>record.call.cleanup_pending||['preparing','ready','active','ending'].includes(record.call.state)));}
+  function speechBusy(){
+    if(activeMedia&&!activeMedia.closed)return true;
+    for(const surface of speechSurfaces){
+      for(const record of surface.records.values()){
+        if(surface.sameContext(record.snapshot)&&(record.call.cleanup_pending||['preparing','ready','active','ending'].includes(record.call.state)))return true;
+      }
+    }
+    return false;
+  }
   function speechState(){const busy=speechBusy();if(busy===lastSpeechBusy)return;lastSpeechBusy=busy;window.dispatchEvent(new CustomEvent('vp3:profile-call-state',{detail:{busy,source:'profile-calls-pa3c'}}));}
   const clientInstance=random();
   class MediaSession {
@@ -348,9 +356,49 @@
         this.canOffer=result.can_offer;
         if(this.role==='visitor'&&this.visitorOffers)this.setOffers(this.visitorOffers,result);
         if(this.role==='owner'&&this.activity&&!result.calls.some(raw=>projection(raw,this.role)?.assistance?.id===this.activity.id))this.clearActivity();
-        for(const raw of result.calls){const call=projection(raw,this.role);if(!call)continue;let record=this.records.get(call.call_id);
+        const calls=result.calls.map(raw=>projection(raw,this.role));
+        // A successful, unfiltered owner read includes every open call unless
+        // it reached the server limit. Do not retire calls on a failed or
+        // partial read, during a mutation, or while local media still owns one.
+        if(this.role==='owner'&&!result.conversation_id&&calls.length<20&&calls.every(Boolean)){
+          const returned=new Set(calls.map(call=>call.call_id));
+          for(const [id,record] of this.records){
+            if(returned.has(id)||record.media||record.pending)continue;
+            record.snapshot={...record.snapshot,epoch:-1};
+            record.node.hidden=true;
+            const text=record.node.parentNode?.querySelector('.message-text');
+            if(text){text.textContent='Review this call in Profile Activity.';text.hidden=false;}
+            record.node.remove();
+            this.records.delete(id);
+            this.lastDispatch.delete(id);
+          }
+          speechState();
+        }
+        for(const call of calls){
+          if(!call)continue;
+          let record=this.records.get(call.call_id);
           if(this.role==='owner'){
-            if(!record?.node.isConnected){const delivered=await this.request('delivery',{...snapshot.binding,conversation_id:call.conversation_id,call_id:call.call_id,revision:call.revision});if(!this.current(snapshot))return;const next=projection(delivered.call,this.role);if(!next||next.call_id!==call.call_id||delivered.chat_conversation_id!==snapshot.binding.chat_conversation_id||delivered.chat_agent_id!==snapshot.binding.chat_agent_id||!positive(delivered.chat_message_id)||!token(delivered.delivery_id))continue;const element=this.options.mount(delivered);if(!element)continue;const host=element.querySelector('.message-body')||element;const text=element.querySelector('.message-text');if(text)text.hidden=true;record=this.apply(next,host,{delivery_id:delivered.delivery_id,chat_message_id:delivered.chat_message_id});}
+            if(!record?.node.isConnected){
+              let delivered;
+              try{
+                delivered=await this.request('delivery',{...snapshot.binding,conversation_id:call.conversation_id,call_id:call.call_id,revision:call.revision});
+              }catch(error){
+                if(!this.current(snapshot))return;
+                // A single withdrawn or revised offer must not starve the
+                // other cards in this Chat. Keep session errors fail closed.
+                if([404,409,410].includes(error.status)&&error.code!=='PROFILE_SESSION_CHANGED')continue;
+                throw error;
+              }
+              if(!this.current(snapshot)||mutations!==this.mutationGeneration||this.pendingMutations)return;
+              const next=projection(delivered.call,this.role);
+              if(!next||next.call_id!==call.call_id||next.conversation_id!==call.conversation_id||next.revision<call.revision||
+                delivered.chat_conversation_id!==snapshot.binding.chat_conversation_id||delivered.chat_agent_id!==snapshot.binding.chat_agent_id||
+                !positive(delivered.chat_message_id)||!token(delivered.delivery_id))continue;
+              const element=this.options.mount(delivered);if(!element)continue;
+              const host=element.querySelector('.message-body')||element;
+              const text=element.querySelector('.message-text');if(text)text.hidden=true;
+              record=this.apply(next,host,{delivery_id:delivered.delivery_id,chat_message_id:delivered.chat_message_id});
+            }
             else record=this.apply(call);
           }else record=this.apply(call,this.options.host);
           if(record){record.snapshot=this.capture();this.render(record);void this.dispatch(record);}
@@ -364,7 +412,7 @@
       this.epoch++;this.clearActivity();for(const record of this.records.values()){record.node.hidden=true;this.render(record);}for(const control of this.scopeControls){control.last=0;this.setOffers(control,null,'');}
     }
     start(){this.pollTimer=setInterval(()=>void this.refresh(),3000);void this.refresh();return this;}
-    stop(reason='Call view closed.'){this.invalidate(reason);this.alive=false;clearInterval(this.pollTimer);}
+    stop(reason='Call view closed.'){this.invalidate(reason);this.alive=false;clearInterval(this.pollTimer);speechSurfaces.delete(this);speechState();}
   }
   let ownerSurface=null;
   function mountVisitor(options){const surface=new Surface({...options,role:'visitor'});surface.visitorOffers=surface.offers(options.offerHost||options.host,()=>({...options.context().binding}));return surface.start();}

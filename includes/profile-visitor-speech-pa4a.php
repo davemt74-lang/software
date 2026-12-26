@@ -145,7 +145,12 @@ function vp3_profile_speech_arrival_pa4a(PDO $pdo,array $ctx,string $arrivalCont
                 $pdo->prepare("UPDATE profile_speech_attempts_pa4a SET provider_state='blocked',delivery_state='blocked',last_reason='source_changed',updated_at_ms=? WHERE item_id=? AND provider_state='reserved'")->execute([$now,(int)$item['id']]);
             }
         }
-        vp3_profile_speech_native_pa4a($pdo,$ctx,true);return vp3_profile_speech_item_pa4a($pdo,(int)$item['id'],true);
+        vp3_profile_speech_native_pa4a($pdo,$ctx,true);
+        if($arrivalContext==='page'&&$item['arrival_context']==='page'&&(int)$item['chat_message_id']===0){
+            require_once __DIR__.'/profile-main-feed-v1.php';
+            vp3_profile_main_feed_post_v1($pdo,'speech',$item);
+        }
+        return vp3_profile_speech_item_pa4a($pdo,(int)$item['id'],true);
     });
 }
 function vp3_profile_speech_page_entry_pa4a(PDO $pdo,array $profile,?array $visitor,array $session): ?array
@@ -300,6 +305,14 @@ function vp3_profile_speech_automatic_delivery_pa4a(PDO $pdo,array $item,array $
             $native=vp3_profile_speech_native_destination_pa4a($pdo,$item,$scope,$lock);
             return $native>0?['allowed'=>true,'reason'=>'','native_chat_message_id'=>$native]:$deny('awaiting_native_card');
         }
+        // A first message already represented by a card does not need a second
+        // "started chatting" announcement, even after the Agent has replied.
+        $q=$pdo->prepare("SELECT id FROM profile_speech_items_pa4a WHERE owner_user_id=? AND public_conversation_id=? AND kind='visitor_message' AND chat_message_id>0 LIMIT 1");
+        $q->execute([$owner,$cid]);
+        if($q->fetchColumn())return $deny('native_handoff_presentation');
+        $q=$pdo->prepare("SELECT d.delivery_id FROM profile_agent_handoff_deliveries_pa3 d JOIN profile_agent_handoff_turns_pa3 t ON t.id=d.turn_id AND t.owner_user_id=d.owner_user_id WHERE d.owner_user_id=? AND t.conversation_id=? AND d.tab_id='' LIMIT 1");
+        $q->execute([$owner,$cid]);
+        if($q->fetchColumn())return $deny('native_handoff_presentation');
         $thread=vp3_profile_handoff_thread_pa3($pdo,$owner,$cid,$lock);
         $q=$pdo->prepare('SELECT * FROM profile_agent_handoff_turns_pa3 WHERE owner_user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 1'.$suffix);$q->execute([$owner,$cid]);$turn=$q->fetch(PDO::FETCH_ASSOC);
         if($turn&&in_array($turn['state'],['awaiting_delivery','awaiting_owner','owner_requested','owner_claimed','agent_ready','agent_running'],true)){
@@ -358,6 +371,10 @@ function vp3_profile_speech_delivery_pa4a(PDO $pdo,array $user,array $input): ar
         if($item['tab_id']!==$scope['tab_id']||$item['client_hash']!==$scope['client_hash']||$item['delivery_id']===''){
             $busy=$pdo->prepare("SELECT id FROM profile_speech_attempts_pa4a WHERE item_id=? AND ((provider_state IN ('reserved','sending') AND lease_until_ms>?) OR (playback_state IN ('granted','playing') AND play_lease_until_ms>?)) LIMIT 1");$busy->execute([$id,$now,$now]);if($busy->fetchColumn())vp3_profile_speech_error_pa4a('PROFILE_SPEECH_BUSY',409);
             $pdo->prepare('UPDATE profile_speech_items_pa4a SET delivery_id=?,chat_conversation_id=?,chat_agent_id=?,chat_message_id=?,tab_id=?,client_hash=?,revision=revision+1,updated_at_ms=? WHERE id=?')->execute([bin2hex(random_bytes(16)),$scope['chat_conversation_id'],$scope['chat_agent_id'],$messageId,$scope['tab_id'],$scope['client_hash'],$now,$id]);
+        }
+        if($newBinding&&$native<1&&$mode==='automatic'){
+            require_once __DIR__.'/profile-main-feed-alert-v1.php';
+            vp3_profile_main_feed_alert_v1($pdo,(int)$user['id'],$scope['chat_agent_id'],$scope['chat_conversation_id'],$messageId);
         }
         $item=vp3_profile_speech_item_pa4a($pdo,$id,true);$bound=$scope+['chat_message_id'=>$messageId,'delivery_id'=>$item['delivery_id']];vp3_profile_speech_delivery_check_pa4a($pdo,$item,$bound);$source=vp3_profile_speech_source_pa4a($pdo,$item,true);vp3_profile_speech_owner_pa4a($pdo,$user,$scope);
         if(function_exists('vp3_profile_projection_schema_ready_pa4b')&&vp3_profile_projection_schema_ready_pa4b($pdo)){

@@ -246,9 +246,9 @@ function vp3_profile_call_owner_card_pa3c(PDO $pdo,array $row,array $input,bool 
 {
     $out=vp3_profile_call_projection_pa3c($row,'owner',$authorized);
     $out['can_return_to_agent']=$authorized&&vp3_profile_call_can_return_pa3c($pdo,$row);
-    $q=$pdo->prepare('SELECT s.identity_disclosed,s.visitor_user_id,u.display_name FROM profile_visit_sessions s LEFT JOIN users u ON u.id=? WHERE s.id=? AND s.owner_user_id=?');$q->execute([(int)$row['visitor_user_id'],(int)$row['profile_session_id'],(int)$row['owner_user_id']]);$session=$q->fetch(PDO::FETCH_ASSOC);
     $q=$pdo->prepare('SELECT display_name FROM user_agents WHERE id=? AND owner_user_id=?');$q->execute([(int)$row['profile_agent_id'],(int)$row['owner_user_id']]);$agent=$q->fetchColumn();
-    $out['visitor_label']=(int)$row['visitor_user_id']>0&&(int)($session['visitor_user_id']??0)===(int)$row['visitor_user_id']&&!empty($session['identity_disclosed'])&&is_string($session['display_name']??null)?mb_substr(trim($session['display_name']),0,100):'Visitor';if($out['visitor_label']==='')$out['visitor_label']='Visitor';$out['agent_name']=is_string($agent)?mb_substr($agent,0,100):'Profile Agent';
+    $out['visitor_label']=$authorized?vp3_profile_handoff_visitor_label_pa3($pdo,$row):'Visitor';
+    $out['agent_name']=is_string($agent)?mb_substr($agent,0,100):'Profile Agent';
     $out['chat_conversation_id']=(int)($input['chat_conversation_id']??0);$out['chat_agent_id']=(int)($input['chat_agent_id']??0);$out['chat_message_id']=0;$out['delivery_id']='';
     $q=$pdo->prepare('SELECT * FROM profile_call_deliveries_pa3c WHERE owner_user_id=? AND call_id=? AND chat_conversation_id=? AND chat_agent_id=?');$q->execute([(int)$row['owner_user_id'],(int)$row['id'],$out['chat_conversation_id'],$out['chat_agent_id']]);if($d=$q->fetch(PDO::FETCH_ASSOC)){$out['chat_message_id']=(int)$d['chat_message_id'];$out['delivery_id']=(string)$d['delivery_id'];}
     return $out;
@@ -287,7 +287,12 @@ function vp3_profile_call_owner_delivery_pa3c(PDO $pdo,array $user,array $input)
         vp3_profile_call_slot_pa3c($pdo,$owner,true);$row=vp3_profile_call_row_pa3c($pdo,$id);if(!$row||(int)$row['owner_user_id']!==$owner)vp3_profile_call_error_pa3c('PROFILE_CALL_NOT_FOUND',404);
         vp3_profile_handoff_conversation_pa3($pdo,$owner,(int)$row['conversation_id'],true);$row=vp3_profile_call_row_pa3c($pdo,$id,true);if((int)$row['revision']!==$revision)vp3_profile_call_error_pa3c();
         $q=$pdo->prepare('SELECT * FROM profile_call_deliveries_pa3c WHERE call_id=? AND owner_user_id=? AND chat_conversation_id=? AND chat_agent_id=?');$q->execute([$id,$owner,$chat,$aid]);$delivery=$q->fetch(PDO::FETCH_ASSOC);
-        if(!$delivery){$marker=['sources'=>[],'profile_call'=>['contract'=>VP3_PROFILE_CALL_PA3C,'call_id'=>$id,'revision'=>$revision,'conversation_id'=>(int)$row['conversation_id']]];$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant','Profile visitor call.',?,?)")->execute([$chat,json_encode($marker,JSON_THROW_ON_ERROR),vp3_profile_handoff_date_pa3()]);$message=(int)$pdo->lastInsertId();$deliveryId=bin2hex(random_bytes(16));$pdo->prepare('INSERT INTO profile_call_deliveries_pa3c(delivery_id,owner_user_id,call_id,chat_conversation_id,chat_agent_id,chat_message_id,created_at_ms) VALUES(?,?,?,?,?,?,?)')->execute([$deliveryId,$owner,$id,$chat,$aid,$message,vp3_profile_call_now_pa3c()]);$pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([vp3_profile_handoff_date_pa3(),$chat,$owner]);$delivery=['delivery_id'=>$deliveryId,'chat_message_id'=>$message];}
+        if(!$delivery){$marker=['sources'=>[],'profile_call'=>['contract'=>VP3_PROFILE_CALL_PA3C,'call_id'=>$id,'revision'=>$revision,'conversation_id'=>(int)$row['conversation_id']]];$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant','Profile visitor call.',?,?)")->execute([$chat,json_encode($marker,JSON_THROW_ON_ERROR),vp3_profile_handoff_date_pa3()]);$message=(int)$pdo->lastInsertId();$deliveryId=bin2hex(random_bytes(16));$pdo->prepare('INSERT INTO profile_call_deliveries_pa3c(delivery_id,owner_user_id,call_id,chat_conversation_id,chat_agent_id,chat_message_id,created_at_ms) VALUES(?,?,?,?,?,?,?)')->execute([$deliveryId,$owner,$id,$chat,$aid,$message,vp3_profile_call_now_pa3c()]);$pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([vp3_profile_handoff_date_pa3(),$chat,$owner]);$delivery=['delivery_id'=>$deliveryId,'chat_message_id'=>$message];
+            if($row['offered_by']==='visitor'){
+                require_once __DIR__.'/profile-main-feed-alert-v1.php';
+                vp3_profile_main_feed_alert_v1($pdo,$owner,$aid,$chat,$message);
+            }
+        }
         vp3_profile_call_delivery_check_pa3c($pdo,$row,$input+['delivery_id'=>$delivery['delivery_id']]);$result=vp3_profile_call_reply_pa3c($pdo,$row,'owner',$input);$result+=['delivery_id'=>(string)$delivery['delivery_id'],'chat_conversation_id'=>$chat,'chat_agent_id'=>$aid,'chat_message_id'=>(int)$delivery['chat_message_id'],'message_id'=>(int)$delivery['chat_message_id']];vp3_profile_handoff_owner_pa3($pdo,$live,$chat,$aid);return $result;
     });
 }
@@ -359,6 +364,10 @@ function vp3_profile_call_action_pa3c(PDO $pdo,string $role,array $auth,array $i
                 $row=vp3_profile_call_row_pa3c($pdo,(int)$row['id'],true);
             }
             $pdo->prepare('UPDATE profile_calls_pa3c SET binding_hash=? WHERE id=?')->execute([vp3_profile_call_binding_hash_pa3c($row),(int)$row['id']]);$row=vp3_profile_call_row_pa3c($pdo,(int)$row['id'],true);
+            if($row['offered_by']==='visitor'){
+                require_once __DIR__.'/profile-main-feed-v1.php';
+                vp3_profile_main_feed_post_v1($pdo,'call',$row);
+            }
         }else{
             $row=vp3_profile_call_row_pa3c($pdo,$id,true);if(!$row||(int)$row['owner_user_id']!==$owner||(int)$row['conversation_id']!==$cid)vp3_profile_call_error_pa3c('PROFILE_CALL_NOT_FOUND',404);
             vp3_profile_call_integrity_pa3c($row);

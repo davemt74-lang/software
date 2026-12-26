@@ -4370,11 +4370,19 @@
   function mountProfileHandoffPa3(delivery) {
     const marker=delivery?.turn;
     const id=Number(delivery?.chat_message_id || delivery?.message_id);
-    if(!contextReady || restoringConversation || Number(delivery?.chat_conversation_id)!==conversationId ||
+    if(!contextReady || restoringConversation || thread.dataset.view!=='chat' || conversationId<1 ||
+      Number(delivery?.chat_conversation_id)!==conversationId ||
       Number(marker?.chat_agent_id)!==Number(cfg.agentId||0) || marker?.contract!=='vp3.profile-handoff.v1' ||
+      !['turn_id','revision','conversation_id'].every(key=>Number.isSafeInteger(marker[key])&&marker[key]>0)||
       !Number.isSafeInteger(id)||id<1)return null;
     const existing=thread.querySelector('[data-chat-message-id="'+id+'"]');
-    if(existing)return existing;
+    if(existing){
+      // History can arrive before the live card. Reuse only its exact visitor
+      // turn within this private Chat, never another row with the same ID.
+      if(existing.dataset.chatMessageRole!=='assistant'||Number(existing.dataset.chatConversationId)!==conversationId||
+        Number(existing.dataset.profileHandoffTurn)!==marker.turn_id||Number(existing.dataset.profileHandoffConversation)!==marker.conversation_id)return null;
+      return existing;
+    }
     const previousScroll=thread.scrollTop, nearBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<100;
     const element=addMessage('assistant','A Profile visitor sent you a message.');
     bindStoredMessagePa3(element,id,marker);

@@ -39,8 +39,8 @@ function installBoundaries({gestureRequired=false,playFailure=''}={}){
   HTMLMediaElement.prototype.pause=function(){state(this).paused=true;};HTMLMediaElement.prototype.load=function(){};
   window.__speakFixture=text=>{const result=[{transcript:text,confidence:.98}];result.isFinal=true;window.__recognitions.at(-1).onresult({resultIndex:0,results:[result]});};
 }
-async function fixture({visitor=false,nativeSpeech=false,playFailure='',gestureRequired=false,permitMs=30000}={}){
-  const context=await browser.newContext({viewport:{width:390,height:844}}),requests=[],errors=[],holds=[],messages=[],items=new Map([[81,speechItem(nativeSpeech?{delivery_kind:'handoff',native_chat_message_id:701,automatic_allowed:true}:{})]]),turn=ownerCard(101,{state:'owner_claimed',responder:'owner'}),calls=[],attempts=new Map(),claimRequests=new Map(),failures=new Map();
+async function fixture({visitor=false,nativeSpeech=false,arrival=false,playFailure='',gestureRequired=false,permitMs=30000}={}){
+  const context=await browser.newContext({viewport:{width:390,height:844}}),requests=[],errors=[],holds=[],messages=[],items=new Map([[81,speechItem(arrival?{kind:'arrival',public_conversation_id:0,turn_id:0,visitor_message_id:0,visitor_label:'A visitor',display_text:'A visitor visited your profile.',automatic_allowed:false}:nativeSpeech?{delivery_kind:'handoff',native_chat_message_id:701,automatic_allowed:true}:{})]]),turn=ownerCard(101,{state:'owner_claimed',responder:'owner'}),calls=[],attempts=new Map(),claimRequests=new Map(),failures=new Map();
   const audioBytes=speechAudio;
   let present=false,sequence=0,attemptId=0,providerCalls=0,style='preset',presetKey='',preferenceRevision=1;
   const projected=item=>{
@@ -111,6 +111,46 @@ async function fixture({visitor=false,nativeSpeech=false,playFailure='',gestureR
 try{
   browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
   {
+    const f=await fixture({arrival:true}),play=f.speech().locator('[data-speech-action=play]');
+    await f.page.evaluate(async()=>{
+      const preview=document.createElement('video');preview.muted=true;preview.id='silent-camera';document.body.append(preview);await preview.play();
+    });
+    await f.page.locator('#chatInput').fill('Private unsent draft');
+    await play.click();
+    await f.page.waitForFunction(()=>document.querySelector('.profile-speech-audio')?.paused===false);
+    check(f.providerCalls===1&&await f.page.locator('.profile-speech-audio').count()===1,'a silent camera preview and an unsent draft with the microphone off do not block requested announcement playback');
+    check(await f.page.locator('#chatInput').inputValue()==='Private unsent draft'&&!f.requests.some(r=>JSON.stringify(r).includes('Private unsent draft')),'manual playback never sends or modifies a private draft');
+    await f.page.evaluate(async()=>{
+      const preview=document.getElementById('silent-camera');await preview.play();
+    });
+    await f.page.waitForTimeout(220);
+    check(await f.page.evaluate(()=>document.querySelector('.profile-speech-audio')?.paused===false),'another muted play event leaves speech alone');
+    await f.page.evaluate(()=>{document.getElementById('silent-camera').muted=false;});
+    await f.page.waitForFunction(()=>!document.querySelector('.profile-speech-audio'));
+    check((await f.speech().innerText()).includes('video')&&await play.textContent()==='Play announcement','unmuting a video interrupts playback and identifies the actual source');
+    await f.close();
+  }
+  {
+    const f=await fixture({arrival:true}),play=f.speech().getByRole('button',{name:'Play announcement',exact:true});
+    Object.assign(f.items.get(81),{can_play:false,reason:'muted_or_unavailable'});
+    await f.page.evaluate(()=>VP3ProfileSpeechPa4a.refresh());
+    await f.speech().getByText('Check your profile availability and Agent Voice settings to listen.',{exact:true}).waitFor();
+    check(await play.isDisabled()&&f.providerCalls===0,'disabled speech explains the profile voice settings without claiming a call is active');
+    Object.assign(f.items.get(81),{can_play:true,reason:''});
+    await f.page.evaluate(()=>VP3ProfileSpeechPa4a.refresh());
+    await f.page.waitForFunction(()=>!document.querySelector('.profile-speech-notice')?.textContent);
+    await f.page.evaluate(()=>localStorage.setItem(StonefellowVoiceLeaseV122.proof.key,JSON.stringify({owner:'other-tab',expiresAt:Date.now()+20000})));
+    await play.click();
+    check((await f.speech().innerText()).includes('another tab')&&f.providerCalls===0,'another microphone owner is identified before any paid request');
+    await f.page.evaluate(()=>localStorage.removeItem(StonefellowVoiceLeaseV122.proof.key));
+    await f.page.waitForFunction(()=>!document.querySelector('.profile-speech-notice')?.textContent.includes('another tab'));
+    f.calls.push(callCard('owner',{state:'ready',conversation_id:1101,can_accept:false,can_decline:false,can_end:true,can_join:true,dispatch_due:false}));await f.page.evaluate(()=>VP3ProfileCallsPa3c.refresh());
+    await f.page.waitForFunction(()=>VP3ProfileCallsPa3c.speechBusy());
+    await play.click();
+    check((await f.speech().innerText()).includes('profile call')&&f.providerCalls===0,'a real profile call blocks manual playback without synthesizing audio');
+    await f.close();
+  }
+  {
     const f=await fixture({nativeSpeech:true});await f.page.waitForFunction(()=>__speechMedia.players.length===1&&__speechMedia.players[0].paused===false);
     check(f.providerCalls===1&&f.messages.length===1&&f.messages[0].id===701&&await f.page.locator('[data-chat-message-id="701"]').count()===1&&await f.page.locator('[data-chat-message-id="981"]').count()===0,'visible native visitor card autoplays exact speech without a second saved or rendered Chat message');
     check(await f.card().locator('.profile-speech-embedded').count()===1&&await f.speech().locator('.profile-speech-text').isHidden()&&!f.requests.some(r=>r.action==='doorbell_ack'||r.action==='doorbell_reply'),'embedded speech retains native card ownership and makes no pickup ACK or public reply');
@@ -178,7 +218,7 @@ try{
     await f.page.getByText('Playback permission expired. Choose Play to authorize the saved audio again.',{exact:true}).waitFor();
     check(await f.page.evaluate(()=>__speechMedia.attempts.length===1&&__speechMedia.players.length===0&&__speechMedia.echo.length===0&&!document.querySelector('.profile-speech-audio'))&&!f.requests.some(r=>r.action==='owner_report'&&r.status==='playing'),'the full waiting interval expires without playback, echo or renewal and discards its prepared element');
     check(f.requests.filter(r=>r.action==='owner_claim').length===1&&f.providerCalls===1,'expired browser permission never automatically authorizes or synthesizes a replacement');
-    f.setPermitMs(30000);await f.speech().getByRole('button',{name:'Play',exact:true}).click();await f.speech().getByRole('button',{name:'Tap to play',exact:true}).waitFor();
+    f.setPermitMs(30000);await f.speech().getByRole('button',{name:'Play visitor message',exact:true}).click();await f.speech().getByRole('button',{name:'Tap to play',exact:true}).waitFor();
     check(f.providerCalls===1&&f.requests.filter(r=>r.action==='owner_claim').length===2&&await f.page.evaluate(id=>__speechMedia.attempts.filter(attempt=>attempt.id===id).length===1&&__speechMedia.players.length===0,originalId),'Play after expiry prepares a new cached authorization but cannot play the expired element');
     await f.speech().getByRole('button',{name:'Tap to play',exact:true}).click();await f.page.getByText('Playing visitor speech.',{exact:true}).waitFor();
     check(f.providerCalls===1&&await f.page.evaluate(id=>__speechMedia.gestureRequired&&__speechMedia.attempts.length===3&&__speechMedia.attempts[2].id!==id&&__speechMedia.attempts[2].id===__speechMedia.attempts[1].id&&__speechMedia.attempts[2].gestureId>0,originalId),'only a fresh direct tap on the new current element plays after expiry, with no additional synthesis');await f.close();

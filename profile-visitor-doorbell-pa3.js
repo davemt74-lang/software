@@ -412,6 +412,8 @@
   function updateCard(record,data,binding){
     if(data.revision<record.data.revision)return record;
     if(data.conversation_id!==record.data.conversation_id||data.visitor_message_id!==record.data.visitor_message_id)return record;
+    const placeholder=record.element.querySelector('.message-text');
+    if(placeholder&&!record.superseded)placeholder.hidden=true;
     record.data=data;record.binding=binding;record.epoch=epoch;record.blocked=false;record.node.hidden=record.superseded;record.clockServer=data.server_now_ms;record.clockLocal=now();renderQuestion(record);
     renderImageUses(record);renderHistory(record);refreshControls(record);return record;
   }
@@ -427,9 +429,11 @@
     }
     for(const record of earlier){saveDraft(record);record.superseded=true;clearImageUses(record);record.node.hidden=true;const text=record.element.querySelector('.message-text');if(text){text.hidden=false;text.textContent='An earlier message from this visitor. The current conversation card is below.';}refreshControls(record);}
     if(!element)element=thread.querySelector('[data-profile-handoff-turn="'+data.turn_id+'"]');
-    if(!element||Number(element.dataset.chatConversationId)!==current().chat_conversation_id)return null;
+    if(!element||Number(element.dataset.chatConversationId)!==current().chat_conversation_id||
+      Number(element.dataset.profileHandoffTurn)!==data.turn_id)return null;
     const identity=binding||{chat_conversation_id:Number(element.dataset.chatConversationId),chat_message_id:Number(element.dataset.chatMessageId),chat_agent_id:current().chat_agent_id,delivery_id:typeof data.delivery_id==='string'?data.delivery_id:''};
-    if(!positive(identity.chat_message_id)||identity.chat_conversation_id!==current().chat_conversation_id||identity.chat_agent_id!==current().chat_agent_id||Number(element.dataset.profileHandoffConversation)!==data.conversation_id)return null;
+    if(!positive(identity.chat_message_id)||identity.chat_message_id!==Number(element.dataset.chatMessageId)||
+      identity.chat_conversation_id!==current().chat_conversation_id||identity.chat_agent_id!==current().chat_agent_id||Number(element.dataset.profileHandoffConversation)!==data.conversation_id)return null;
     let record=cards.get(data.turn_id);
     if(record&&!record.node.isConnected){record.followthrough?.destroy();record=null;cards.delete(data.turn_id);}
     if(record&&record.element!==element){saveDraft(record);for(const entry of record.historyItems?.values()||[])entry.knowledge?.destroy();record.followthrough?.destroy();clearImageUses(record);record.node.remove();const old=record.element.querySelector('.message-text');if(old){old.hidden=false;old.textContent='The visitor conversation is shown in its current card.';}cards.delete(data.turn_id);record=null;}
@@ -559,6 +563,8 @@
       const returned=new Set();
       for(const value of result.turns){const data=normalize(value);if(!data)continue;returned.add(data.turn_id);projections.set(data.turn_id,data);try{await deliver(data,snapshot,isCurrent);}catch(_){if(isCurrent())errorText='Visitor cards are reconnecting. Your drafts are kept.';}if(!isCurrent())return;}
       settingsPending=false;
+      // A later saved-history marker must not revive an omitted visitor.
+      for(const id of projections.keys())if(!returned.has(id))projections.delete(id);
       for(const record of cards.values())if(record.node.isConnected&&!returned.has(record.data.turn_id)){saveDraft(record);clearImageUses(record);record.blocked=true;record.node.hidden=true;const text=record.element.querySelector('.message-text');if(text){text.hidden=false;text.textContent='Review this visitor conversation in Profile Activity.';}}
       for(const record of cards.values())refreshControls(record);
       refreshReminderSummary();

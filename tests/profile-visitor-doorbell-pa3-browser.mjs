@@ -123,6 +123,28 @@ async function fixture(viewport={width:1200,height:1000}){
 try{
  browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
  {
+  const f=await fixture({width:390,height:844});
+  const turn=f.turns.get(101);
+  f.messages.get(42).push({id:699,role:'assistant',message:'Profile visitor conversation.',
+    context_json:JSON.stringify({profile_handoff:{contract,turn_id:101,conversation_id:turn.conversation_id,revision:turn.revision}})});
+  f.deliveries.set('101:42',{delivery_id:'9'.repeat(32),chat_message_id:699});
+  await f.boot();
+  const saved=f.page.locator('[data-chat-message-id="699"]'),fallback=saved.locator('.message-text');
+  await f.card(101).locator('.profile-doorbell-countdown').waitFor();
+  check(await saved.locator('[data-profile-doorbell-turn]').count()===1&&await fallback.isHidden()&&f.messages.get(42).length===1,'a visitor post saved before Chat opened becomes one interactive card on its original message');
+  await f.card(101).locator('textarea').fill('Draft for this visitor');
+  f.turns.delete(101);await f.refresh();await fallback.waitFor();
+  check(await f.card(101).isHidden(),'an omitted visitor has no usable reply controls');
+  f.turns.set(101,turn);await f.refresh();await f.card(101).waitFor();
+  check(await fallback.isHidden()&&await f.card(101).locator('textarea').inputValue()==='Draft for this visitor'&&f.messages.get(42).length===1,'restoring the same visitor hides the fallback, keeps the draft and creates no second post');
+  await f.page.goto('about:blank');
+  const acknowledgements=f.calls.filter(c=>c.action==='doorbell_ack').length;
+  Object.assign(turn,{state:'replied',responder:'agent',revision:turn.revision+1,can_claim:false,can_delegate:false});
+  await f.boot();
+  check(await saved.locator('[data-profile-doorbell-turn]').count()===1&&(await f.card(101).innerText()).includes('Your Profile Agent replied.')&&await f.card(101).locator('.profile-doorbell-countdown').isHidden()&&f.calls.filter(c=>c.action==='doorbell_ack').length===acknowledgements,'a visitor handled while Chat was closed reopens with the outcome on the same post and never restarts pickup');
+  await f.close();
+ }
+ {
   const f=await fixture({width:390,height:900}),timingContract='vp3.profile-response-followthrough.v1';
   const item={contract:timingContract,request_id:51,conversation_id:1101,visitor_message_id:2101,request_revision:1,revision:1,status:'waiting',target_seconds:3600,
    waiting_since_ms:f.clock-7200000,due_at_ms:f.clock-3600000,remind_at_ms:null,last_reminded_at_ms:f.clock,overdue:true,reminder_due:false,reminder_fired:true,reminder_delivery_needed:true,editable:true,server_now_ms:f.clock,question_excerpt:'Please ask the owner about delivery.'};

@@ -34,11 +34,18 @@
     if(bottom-top<Math.min(32,rect.height)||right<=left)return false;
     const hit=document.elementFromPoint?.((left+right)/2,(top+bottom)/2);return !document.elementFromPoint||Boolean(hit&&element.contains(hit));
   }
-  function captureBusy(allowChat=false){
-    const lease=window.StonefellowVoiceLeaseV122;
-    if(!lease?.proof?.key)return true;
-    if(allowChat&&lease.owns?.()===true)return false;
-    try{const raw=localStorage.getItem(lease.proof.key);if(!raw)return false;const saved=JSON.parse(raw);return !saved||typeof saved.owner!=='string'||!Number.isFinite(saved.expiresAt)||saved.expiresAt>Date.now();}catch(_){return true;}
+  function captureBlock(coordinated){
+    const lease=window.StonefellowVoiceLeaseV122,unverified='Chat could not verify microphone access. Reopen Chat and try again.';
+    if(!lease?.proof?.key)return unverified;
+    try{
+      const raw=localStorage.getItem(lease.proof.key);
+      if(!raw)return '';
+      const saved=JSON.parse(raw);
+      if(!saved||typeof saved.owner!=='string'||!Number.isFinite(saved.expiresAt))return unverified;
+      if(saved.expiresAt<=Date.now())return '';
+      if(lease.owns?.()!==true)return 'The microphone is in use in another tab. Finish there, then try again.';
+      return coordinated?'':'The microphone is in use here. Finish recording, then try again.';
+    }catch(_){return unverified;}
   }
   function idleChatListening(){
     const proof=window.STONEFELLOW_CHAT_VOICE,voice=window.VP3ConversationControls;
@@ -51,15 +58,55 @@
     return Boolean(session?.started&&session.echoAttached&&session.chatListening&&window.VP3ConversationControls?.isEnabled?.()===true&&window.VP3ConversationControls?.state?.().state==='speaking'&&window.StonefellowVoiceLeaseV122?.owns?.()===true&&
       window.STONEFELLOW_CHAT_CONTINUITY?.conversationId?.()===session.snapshot.chat_conversation_id&&['submits','apiTurns','interruptions'].every(key=>proof?.[key]===session.voiceProof[key]));
   }
-  function mediaBusy(){
-    const coordinated=idleChatListening()||ownEchoActive();
-    return window.VP3ProfileCallsPa3c?.speechBusy?.()===true||otherSpeech||canonical().isBusy?.()===true||Boolean(String(privateInput?.value||'').trim())||window.STONEFELLOW_CHAT_CONTINUITY?.pendingVoiceSubmit?.()===true||
-      (window.VP3ConversationControls?.isEnabled?.()===true&&!coordinated)||(window.STONEFELLOW_CHAT_CONTINUITY?.isBusy?.()===true&&!ownEchoActive())||captureBusy(coordinated)||[...document.querySelectorAll('audio,video')].some(media=>media!==player?.audio&&!media.paused&&!media.ended);
+  // Camera previews often play continuously with their sound off. Check
+  // calls and the microphone independently, even when their media is muted.
+  const hasSound=media=>media!==player?.audio&&!media.muted&&media.volume!==0;
+  const mediaNotice=media=>media.tagName==='VIDEO'?'Pause the other video or mute it to listen.':'Pause the other audio to listen.';
+  function mediaBlock(automatic=true){
+    if(window.VP3ProfileCallsPa3c?.speechBusy?.()===true)return 'Finish the profile call before playing this message.';
+    if(otherSpeech||window.speechSynthesis?.speaking)return 'Wait for the current speech to finish.';
+    const voice=window.VP3ConversationControls,chat=window.STONEFELLOW_CHAT_CONTINUITY;
+    if(chat?.pendingVoiceSubmit?.()||voice?.isReplyCapturePending?.())return 'Finish your voice reply before playing this message.';
+    if(canonical().isBusy?.()===true)return 'Speech is paused while Chat finishes your request.';
+    // A manual playback request with no microphone or pending voice turn
+    // leaves an existing draft untouched. Never autoplay over a draft.
+    if((automatic||voice?.isEnabled?.())&&String(privateInput?.value||'').trim())return 'Finish your draft or switch off listening before playing this message.';
+    const echoing=ownEchoActive(),coordinated=echoing||idleChatListening();
+    const capture=captureBlock(coordinated);
+    if(capture)return capture;
+    if((voice?.isEnabled?.()===true&&!coordinated)||(chat?.isBusy?.()===true&&!echoing))return 'Wait for Chat to finish listening or responding.';
+    const other=[...document.querySelectorAll('audio,video')].find(media=>hasSound(media)&&!media.paused&&!media.ended);
+    return other?mediaNotice(other):'';
   }
   function selectedSource(record){const control=record.manualControl,source=control?.options.source();return Boolean(control?.host.isConnected&&source&&source.turn_id===record.item.turn_id&&source.public_conversation_id===record.item.public_conversation_id&&source.visitor_message_id===record.item.visitor_message_id);}
   function presented(record){if(record.item.delivery_kind==='handoff')return selectedSource(record)&&nativeControl(record.item)===record.manualControl;return painted(record.node)||(selectedSource(record)&&painted(record.manualControl.host));}
-  function eligible(record,automatic=false,retry=false){const ctx=context();return current(record.snapshot)&&(retry?record.item.can_retry===true||record.retryAllowed:record.item.can_play)&&presented(record)&&!mediaBusy()&&(!automatic||(voiceMaster&&ctx.availability==='available'&&ctx.reachable&&record.item.automatic_allowed));}
+  function itemBlock(item){
+    if(!voiceMaster)return 'Turn on Agent Voice to listen.';
+    if(item.reason==='call_or_voice_busy')return 'Wait for the profile call to finish.';
+    if(item.reason==='not_ready'||item.reason==='voice_unavailable')return 'The reading voice is unavailable. Check the profile voice settings.';
+    if(item.reason==='muted_or_unavailable')return 'Check your profile availability and Agent Voice settings to listen.';
+    if(item.state==='pending')return 'Speech is still being prepared.';
+    if(['granted','playing'].includes(item.state))return 'Playback is already authorized. Wait for it to finish.';
+    if(item.state==='expired')return 'The saved audio expired.';
+    return 'Playback is unavailable for this message.';
+  }
+  function playbackBlock(record,automatic=false,retry=false){
+    if(!current(record.snapshot))return 'Reopen this Chat to listen.';
+    if(armed)return 'Finish or cancel the spoken visitor reply first.';
+    if(player)return 'Stop the other visitor message before playing this one.';
+    if(record.awaitingReport)return 'Waiting for playback to finish saving.';
+    const allowed=retry?record.item.can_retry===true||record.retryAllowed:record.item.can_play;
+    if(!voiceMaster||!allowed)return itemBlock(record.item);
+    if(!presented(record))return 'Keep this message in view and close any panel covering it.';
+    if(automatic){
+      const ctx=context();
+      if(ctx.availability!=='available'||!ctx.reachable||!record.item.automatic_allowed)return 'Automatic playback is off.';
+    }
+    return mediaBlock(automatic);
+  }
   function safeError(error){
+    if(error?.code==='PROFILE_SPEECH_BUSY')return 'Your account has another playback request or call in progress. Try again shortly.';
+    if(error?.code==='PROFILE_SPEECH_MUTED')return 'Check your profile availability and Agent Voice settings to listen.';
     if(error?.code==='PROFILE_SPEECH_AUTOMATIC_UNAVAILABLE')return 'Automatic playback is no longer available for this visitor item. Review its current Profile conversation.';
     if(/AUDIO_EXPIRED$/.test(error?.code||''))return 'This saved audio expired. Generating it again may use additional voice credits.';
     if(error?.code==='PROFILE_SPEECH_OUTCOME_UNVERIFIED'||error?.status===202)return 'The speech result is not confirmed. Your visitor text remains available. Check the status before retrying.';
@@ -83,10 +130,27 @@
     })();
     try{return await Promise.race([run,new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('Speech request timed out.'));},options.audio?65000:12000);})]);}finally{clearTimeout(timer);}
   }
-  function show(record,message){if(record?.node?.isConnected)record.notice.textContent=message;}
+  function show(record,message){if(record?.node?.isConnected){record.blocked=null;record.notice.textContent=message;}}
+  function explainBlock(record,message,retry=false){
+    show(record,message);record.blocked={retry};
+  }
+  function refreshBlocks(){
+    for(const record of items.values()){
+      if(!record.blocked||!record.node.isConnected||!current(record.snapshot))continue;
+      const message=playbackBlock(record,false,record.blocked.retry);
+      if(!message)show(record,'');
+      else if(message!==record.notice.textContent)record.notice.textContent=message;
+    }
+  }
   function render(record){
     record.text.textContent=record.item.display_text;record.label.textContent=(record.item.visitor_label||'Profile visitor')+' · '+(record.item.kind==='arrival'?'Agent announcement':'Visitor reading voice');
-    const busy=player?.record===record,tapReady=busy&&player.awaitingGesture===true;record.play.textContent=tapReady?'Tap to play':busy?(player.started?'Playing':'Preparing speech…'):'Play';record.play.disabled=(busy&&!tapReady)||record.awaitingReport||(!busy&&!record.item.can_play)||!current(record.snapshot);record.stop.hidden=!busy;
+    const busy=player?.record===record,tapReady=busy&&player.awaitingGesture===true;
+    const arrival=record.item.kind==='arrival';
+    record.play.textContent=tapReady?'Tap to play':busy?(player.started?'Playing':'Preparing speech…'):arrival?'Play announcement':'Play visitor message';
+    record.play.title=arrival?'Hear this visit announcement in your agent’s voice.':'Hear the visitor message read aloud.';
+    record.play.disabled=(busy&&!tapReady)||record.awaitingReport||(!busy&&!record.item.can_play)||!current(record.snapshot);
+    record.stop.hidden=!busy;
+    if(!busy&&!record.item.can_play&&!record.notice.textContent)explainBlock(record,itemBlock(record.item));
     record.retry.hidden=record.item.can_retry!==true&&!record.retryAllowed;
     record.retry.disabled=busy||!current(record.snapshot);
   }
@@ -115,12 +179,16 @@
     if(session.started)echo('end',session);
     if(session.playToken){session.record.awaitingReport=true;void report(session,status);}show(session.record,reason);render(session.record);updateControls();
   }
-  function validSession(session){return player===session&&!session.closed&&current(session.snapshot)&&session.record.item.id===session.bound.item_id&&session.record.item.revision===session.bound.revision&&session.record.item.voice_revision===session.voiceRevision&&session.record.item.display_text===session.sourceText&&session.record.item.visitor_label===session.sourceLabel&&presented(session.record)&&!mediaBusy()&&(!session.deadline||time()<session.deadline)&&(!session.authorityDeadline||time()<session.authorityDeadline);}
+  function validSession(session){return player===session&&!session.closed&&current(session.snapshot)&&session.record.item.id===session.bound.item_id&&session.record.item.revision===session.bound.revision&&session.record.item.voice_revision===session.voiceRevision&&session.record.item.display_text===session.sourceText&&session.record.item.visitor_label===session.sourceLabel&&presented(session.record)&&!mediaBlock(session.automatic)&&(!session.deadline||time()<session.deadline)&&(!session.authorityDeadline||time()<session.authorityDeadline);}
   function invalidPlayback(session){
     if(player!==session)return;
     const expired=(session.deadline&&time()>=session.deadline)||(session.authorityDeadline&&time()>=session.authorityDeadline);
     if(expired&&!session.started)session.record.claim=null;
-    stop(expired&&!session.started?'Playback permission expired. Choose Play to authorize the saved audio again.':'Visitor speech stopped because the current context or voice surface changed.',session.started?'interrupted':'blocked');
+    const reason=expired?(session.started?'Playback permission expired.':'Playback permission expired. Choose Play to authorize the saved audio again.')
+      :!current(session.snapshot)?'This Chat changed. Reopen the message to listen.'
+      :!presented(session.record)?'Playback stopped because the message is no longer in view.'
+      :mediaBlock(session.automatic)||'The visitor message changed. Open the latest version to listen.';
+    stop(reason,session.started?'interrupted':'blocked');
   }
   function startAudio(session){
     if(player!==session||session.playPending)return Promise.resolve();
@@ -141,10 +209,11 @@
     void play(record);
   }
   async function play(record,automatic=false,retry=false){
-    if(player||armed||record.awaitingReport||!eligible(record,automatic,retry)){show(record,'Speech is paused while another voice surface or call is active. You can read and reply in text.');return;}
+    const blocked=playbackBlock(record,automatic,retry);
+    if(blocked){if(!automatic)explainBlock(record,blocked,retry);return;}
     if(retry&&!window.confirm('Generate this visitor speech again? The previous request may already have used voice credits, and this request may use additional credits.'))return;
     const proof=window.STONEFELLOW_CHAT_VOICE||{};
-    const session={record,snapshot:capture(),bound:binding(record),voiceRevision:record.item.voice_revision,sourceText:record.item.display_text,sourceLabel:record.item.visitor_label,openedSequence:requestSequence,controller:new AbortController(),closed:false,started:false,deadline:0,attempt:null,playToken:null,audio:null,url:null,
+    const session={record,automatic,snapshot:capture(),bound:binding(record),voiceRevision:record.item.voice_revision,sourceText:record.item.display_text,sourceLabel:record.item.visitor_label,openedSequence:requestSequence,controller:new AbortController(),closed:false,started:false,deadline:0,attempt:null,playToken:null,audio:null,url:null,
       chatListening:idleChatListening(),voiceProof:{submits:proof.submits,apiTurns:proof.apiTurns,interruptions:proof.interruptions}};
     player=session;render(record);show(record,'Preparing visitor speech…');
     // Exact request identity remains in memory for a pending/uncertain response;
@@ -173,7 +242,7 @@
       if(!Number.isSafeInteger(absolute)||absolute<=0||absolute>600000)throw new Error('Playback limit was not confirmed.');
       session.deadline=sentAt+remaining;session.absoluteDeadline=sentAt+absolute;session.authorityDeadline=sentAt+Math.min(10000,remaining);session.playToken=permit.play_token;session.permitReadSequence=requestSequence;
       if(remaining<=0||remaining>30000||!validSession(session))throw new Error('Playback permission expired.');
-      session.audio.onplaying=()=>{if(!validSession(session)){stop();return;}session.started=true;show(record,'Playing visitor speech.');render(record);session.echoAttached=true;session.emittingEcho=true;try{echo('start',session);}finally{session.emittingEcho=false;}void report(session,'playing');};
+      session.audio.onplaying=()=>{if(!validSession(session)){invalidPlayback(session);return;}session.started=true;show(record,'Playing visitor speech.');render(record);session.echoAttached=true;session.emittingEcho=true;try{echo('start',session);}finally{session.emittingEcho=false;}void report(session,'playing');};
       session.audio.onended=()=>stop('Visitor speech finished.','ended');session.audio.onerror=()=>stop('Audio playback failed. The visitor text remains available.','blocked');
       await startAudio(session);
     }catch(error){
@@ -234,13 +303,17 @@
   }
   function autoPlay(){
     if(player||armed)return;
-    for(const record of items.values())if(record.fresh&&!record.autoTried&&record.item.state==='available'&&eligible(record,true)){record.autoTried=true;void play(record,true);break;}
+    for(const record of items.values())if(record.fresh&&!record.autoTried&&record.item.state==='available'&&!playbackBlock(record,true)){record.autoTried=true;void play(record,true);break;}
   }
   function sourceRecord(source){return source?[...items.values()].find(record=>record.item.kind==='visitor_message'&&record.item.turn_id===source.turn_id&&record.item.public_conversation_id===source.public_conversation_id&&record.item.visitor_message_id===source.visitor_message_id&&current(record.snapshot)):null;}
   function updateControls(){for(const control of controls){if(!control.host.isConnected)continue;const target=control.options.target(),source=control.options.source(),record=sourceRecord(source),tapReady=player?.record===record&&player?.awaitingGesture===true;control.speak.disabled=!target||!target.draft_empty;control.speak.textContent=armed?.control===control?'Cancel spoken draft':'Speak reply';control.play.textContent=tapReady?'Tap to play visitor message':'Play visitor message';control.play.disabled=!source||control.loading||Boolean(player&&!tapReady);control.stop.hidden=!player||player.record!==record;}}
   async function playSelected(control){
     const source=control.options.source(),snapshot=capture();
-    if(!source||control.loading||player||armed||!current(snapshot)||!painted(control.host))return;
+    if(!source||control.loading)return;
+    if(armed||player||!current(snapshot)||!painted(control.host)){
+      control.options.notice(armed?'Finish or cancel the spoken visitor reply first.':player?'Stop the other visitor message before playing this one.':'Keep this visitor card in view to listen.');
+      return;
+    }
     control.loading=true;updateControls();
     const sameSource=()=>{const next=control.options.source();return current(snapshot)&&painted(control.host)&&next&&['turn_id','public_conversation_id','visitor_message_id'].every(key=>next[key]===source[key]);};
     try{
@@ -276,7 +349,7 @@
   }
   function arm(control){
     const target=control.options.target(),proof=window.STONEFELLOW_CHAT_VOICE,voice=window.VP3ConversationControls;
-    if(!target?.draft_empty||!privateInput||!privateForm||privateInput.value.trim()||!current(capture())||player||mediaBusy()||!proof||!nonnegative(proof.submits)||!nonnegative(proof.results)||!nonnegative(proof.finals)||typeof voice?.responseWindow!=='function'||voice.isEnabled?.()!==false||voice.isBusy?.()!==false){control.options.notice('Leave the private Chat draft empty and finish other voice activity before speaking a visitor reply. You can type directly in this visitor card.');return;}
+    if(!target?.draft_empty||!privateInput||!privateForm||privateInput.value.trim()||!current(capture())||player||mediaBlock()||!proof||!nonnegative(proof.submits)||!nonnegative(proof.results)||!nonnegative(proof.finals)||typeof voice?.responseWindow!=='function'||voice.isEnabled?.()!==false||voice.isBusy?.()!==false){control.options.notice('Leave the private Chat draft empty and finish other voice activity before speaking a visitor reply. You can type directly in this visitor card.');return;}
     cancelArm();const snapshot=capture();armed={target,control,snapshot,submits:proof.submits,results:proof.results,finals:proof.finals,seenSubmits:proof.submits,lastVoiceText:'',candidate:null,timer:0};
     if(!voice.responseWindow()){cancelArm('Voice capture is unavailable. Type your reply in this visitor card.');return;}
     armed.timer=setTimeout(()=>cancelArm('The spoken draft window ended. You can type your reply in this visitor card.'),17000);
@@ -331,8 +404,14 @@
   window.addEventListener('stonefellow:agent-stop',()=>stop('Visitor speech stopped.'));
   window.addEventListener('stonefellow:voice-lease-lost',()=>{stop('Visitor speech paused because voice capture changed.');cancelArm();});
   window.addEventListener('stonefellow:agent-proactive-speech',event=>{if(event.detail?.source==='profile-speech-pa4a')return;otherSpeech=event.detail?.state==='start';if(otherSpeech)stop('Visitor speech paused for other audio.');});
-  document.addEventListener('play',event=>{if(event.target!==player?.audio){stop('Visitor speech paused for other media.');cancelArm('Spoken draft cancelled for other media.');}},true);
-  window.addEventListener('storage',()=>{if(player&&mediaBusy())stop('Visitor speech paused for voice capture.');});
-  setInterval(()=>{if(!alive)return;if(armed&&(!current(armed.snapshot)||!targetCurrent(armed.target)||window.VP3ProfileCallsPa3c?.speechBusy?.()===true))cancelArm();updateControls();autoPlay();},500);
+  function mediaChanged(event){
+    const media=event.target;
+    if(!hasSound(media)||(event.type==='volumechange'&&(media.paused||media.ended)))return;
+    stop(mediaNotice(media));cancelArm('Spoken draft cancelled for other media.');
+  }
+  document.addEventListener('play',mediaChanged,true);
+  document.addEventListener('volumechange',mediaChanged,true);
+  window.addEventListener('storage',()=>{if(player){const blocked=mediaBlock(player.automatic);if(blocked)stop(blocked);}});
+  setInterval(()=>{if(!alive)return;if(armed&&(!current(armed.snapshot)||!targetCurrent(armed.target)||window.VP3ProfileCallsPa3c?.speechBusy?.()===true))cancelArm();refreshBlocks();updateControls();autoPlay();},500);
   setInterval(()=>void refresh(),3000);void refresh();
 })();

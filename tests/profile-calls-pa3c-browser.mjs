@@ -236,5 +236,46 @@ try{
       'changing Chat context clears the drawer synchronously');
     await f.close();
   }
+  {
+    const f=await fixture();
+    await f.ready();
+    check(await f.page.evaluate(()=>VP3ProfileCallsPa3c.speechBusy()),'an accepted call protects its voice channel before local Join');
+    const rejectState=route=>route.fulfill({status:503,json:{ok:false}});
+    await f.page.route('**/api/profile-calls-pa3c.php?*',rejectState);
+    await f.refresh();
+    check(await f.page.evaluate(()=>VP3ProfileCallsPa3c.speechBusy()),'a failed state read cannot clear the call guard');
+    await f.page.unroute('**/api/profile-calls-pa3c.php?*',rejectState);
+    const original=f.calls.get(41);
+    f.calls.clear();
+    await f.refresh();
+    await f.page.waitForFunction(()=>!VP3ProfileCallsPa3c.speechBusy());
+    check(await f.card().count()===0&&await f.page.getByText('Review this call in Profile Activity.',{exact:true}).isVisible(),'only a complete fresh owner state retires removed controls and releases stale speech locks');
+    f.calls.set(41,original);
+    await f.refresh();await f.card().waitFor();
+    check(await f.card().count()===1&&f.chatMessages.get(42).length===1&&!await f.card().locator('input[type=checkbox]').first().isChecked(),'the same saved message can recover its call card once without restoring consent');
+    await f.page.goto('about:blank');
+    Object.assign(original,{state:'ended',revision:original.revision+1,can_join:false,can_end:false});
+    const reopened=await f.newPage();
+    await f.card(reopened).getByRole('button',{name:'View outcome'}).waitFor();
+    check(await f.card(reopened).count()===1&&f.chatMessages.get(42).length===1&&await reopened.evaluate(()=>!VP3ProfileCallsPa3c.speechBusy()&&__callMediaFixture.microphones===0),'a call that ended with Chat closed reopens as one saved outcome without capturing audio or blocking speech');
+    await f.close();
+  }
+  {
+    const f=await fixture();
+    f.calls.set(42,callCard('owner',{call_id:42,conversation_id:32}));
+    f.calls.set(43,callCard('owner',{call_id:43,conversation_id:33}));
+    await f.page.route('**/api/profile-calls-pa3c.php',route=>{
+      const data=route.request().postDataJSON();
+      return data.action==='owner_delivery'&&data.call_id===42
+        ?route.fulfill({status:409,json:{ok:false,code:'PROFILE_CALL_CHANGED'}}):route.fallback();
+    });
+    await f.refresh();
+    await f.page.locator('.profile-call-card[data-profile-call-id="43"]').waitFor();
+    check(await f.card().count()===2&&f.chatMessages.get(42).length===2,'one changed offer does not prevent later valid call cards from reaching the owner');
+    await f.page.reload();
+    await f.page.locator('.profile-call-card[data-profile-call-id="43"]').waitFor();
+    check(await f.card().count()===2&&f.chatMessages.get(42).length===2,'saved owner call cards survive a reload exactly once alongside a stale offer');
+    await f.close();
+  }
   console.log('PROFILE_CALLS_PA3C_BROWSER=PASS ('+checks+' assertions)');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

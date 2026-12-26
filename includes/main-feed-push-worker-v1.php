@@ -41,6 +41,14 @@ function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,i
             $scene['device_name'],$preview);
     }
     if($post['user_id']!==null)return null;
+    if(isset($context['profile_speech'])||isset($context['profile_handoff'])||isset($context['profile_call'])){
+        require_once __DIR__.'/profile-main-feed-alert-v1.php';
+        return vp3_profile_main_feed_caption_v1($pdo,(int)$user['id'],$feed,(int)$post['id'],$preview);
+    }
+    if(($context['phone_v1']['profile_incoming']??false)===true){
+        require_once __DIR__.'/profile-main-feed-alert-v1.php';
+        return vp3_profile_line_caption_v1($pdo,(int)$user['id'],$feed,(int)$post['id'],(string)($context['phone_v1']['call_id']??''));
+    }
     if(($context['source']??'')==='agent_connection_gmail_inbox_update'){
         require_once __DIR__.'/phone-agent-workspace-sources-v1.php';
         $mail=vp3_phone_agent_source_resolve_v1($pdo,$user,$feed['agent_id'],'gmail_arrival',(string)$post['id'],$now,$preview);
