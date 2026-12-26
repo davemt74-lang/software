@@ -153,7 +153,11 @@ function vp3_loop_send_v1(array &$state,string $from,string $to,string $kind,str
     }
     unset($old);
     ++$state['roles'][$from]['sent'];
-    $state['exchanges'][$id]=compact('id','from','to','kind','reason','at','count','baseline')+
+    // A private revision key survives retries. It is never sent to the
+    // model, browser or delivery channels as raw evidence.
+    $revision=$kind==='report'?$version:($state['roles'][$from]['proof']??'');
+    $origin=$kind!=='request'&&$revision!==''?vp3_role_hash_v3([$state['scope'],$from,$revision]):'';
+    $state['exchanges'][$id]=compact('id','from','to','kind','reason','at','count','baseline','origin')+
         ['received'=>0,'completed'=>0,'outcome'=>'pending'];
 }
 
@@ -330,7 +334,7 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
     $journal=vp3_loop_journal_v1($db,$scope,$epochs,$now);
     $presence=vp3_loop_presence_v1($db,$live,$scope[2]);
     $next=vp3_loop_reduce_v1($prior,$scope,$epochs,$rows,$jobs,$journal,$presence,$now,$origin);
-    return vp3_initiative_followthrough_transaction_v1($db,static function()use(
+    $result=vp3_initiative_followthrough_transaction_v1($db,static function()use(
         $db,$live,$policy,$epochs,$scope,$prior,$next,$accepted
     ){
         vp3_initiative_owner_lock_v1($db,$live);
@@ -343,6 +347,18 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
             'Private specialist activity and handoffs.',$next)<1)throw new RuntimeException('Loop checkpoint write failed.');
         return ['state'=>'complete','cycles'=>$next['cycles'],'roles'=>count($active),'inspected'=>count($accepted)];
     });
+    // Telemetry runs after the work commit. A slow or failed collector cannot
+    // roll back a completed inspection or hold the Chat transaction open.
+    if($result['state']==='complete'){
+        try{
+            require_once __DIR__.'/ddd-productivity-v1.php';
+            $result['productivity']=vp3_prod_capture_v1($db,$live,$policy,$scope,$grants,$epochs,$prior,$next);
+        }catch(Throwable $fault){
+            $result['productivity']='unavailable';
+            error_log('DDD productivity capture failed ('.($fault instanceof PDOException?'database':'checkpoint').').');
+        }
+    }
+    return $result;
 }
 
 /** Read only. Regenerate descriptions from packaged codes. Never return the
@@ -401,8 +417,9 @@ function vp3_agent_loop_diagnostics_v1(PDO $db,array $user,int $agent,int $cid,i
  * comparisons. No extra planner job, private content, inherited sources or
  * command. OB1 still needs two independently authorized items and the normal
  * decision validator. A peer check is not evidence that a link exists. */
-function vp3_loop_comparisons_v1(PDO $db,array $scope,array $epochs,array $catalog,array $inputs,int $now):array
+function vp3_loop_comparisons_v1(PDO $db,array $scope,array $epochs,array $catalog,array $inputs,int $now,?array &$links=null):array
 {
+    $links=[];
     $state=vp3_loop_load_v1($db,$scope,$epochs);
     if(!$state||!isset($state['roles']['ob1']))return [];
     $candidates=[];
@@ -415,12 +432,14 @@ function vp3_loop_comparisons_v1(PDO $db,array $scope,array $epochs,array $catal
             if(($catalog[$id]['review_access']['review']??'')!=='eligible'
                 ||($inputs[$id]['evidence_count']??0)+($inputs[$id]['report_count']??0)<1)continue 2;
         }
-        $candidates[]=[$link['outcome']==='changed'?0:1,-$link['completed'],$from,$to];
+        $candidates[]=[$link['outcome']==='changed'?0:1,-$link['completed'],$from,$to,$link['id']];
     }
     sort($candidates);
     $out=[];$used=[];
-    foreach($candidates as [,,$from,$to]){
+    foreach($candidates as [,,$from,$to,$id]){
         if(isset($used[$from])||isset($used[$to]))continue;
+        require_once __DIR__.'/ddd-productivity-v1.php';
+        $links[$to][$from]=vp3_prod_id_v1($scope,'handoff',(string)$id);
         $out[]=['from'=>$from,'to'=>$to,'check'=>vp3_loop_purpose_v1($from,$to)];
         $used[$from]=$used[$to]=true;
         if(count($out)===2)break;

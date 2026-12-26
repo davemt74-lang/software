@@ -139,6 +139,7 @@ function vp3_review_receipts_v8(array $inputs,array $checks,array $admitted,arra
             $item+=array_intersect_key($r,VP3_ROLE_REVIEW_CODES_V8);
             $item['source_bound']=$r['source']!==null;
             $item['peer_input']=$r['peer']!==null;
+            if($item['source_bound'])$item+=array_intersect_key($r,['review_source'=>true,'review_project'=>true]);
             if(isset($r['inspection'],$r['comparison'])){
                 $item['inspection']=$r['inspection'];
                 $item['comparison']=$r['comparison'];
@@ -179,6 +180,9 @@ function vp3_review_safe_v8(array $rows):array
             foreach(['source_bound','peer_input'] as $key){
                 if(!is_bool($row[$key]??null))continue 2;
                 $safe[$key]=$row[$key];
+            }
+            if($safe['source_bound'])foreach(['review_source','review_project'] as $key){
+                if(is_string($row[$key]??null)&&preg_match('/^[a-f0-9]{24}$/D',$row[$key]))$safe[$key]=$row[$key];
             }
         }
         if(isset($row['inspection'])||isset($row['comparison'])){
@@ -253,7 +257,7 @@ function vp3_review_latest_v8(PDO $db,array $user,array $policy,array $access,st
             if(!hash_equals($review['comparison']['authority'],hash('sha256',$peerEpoch.':'.$revision)))continue;
             unset($review['comparison']['authority'],$review['comparison']['origins']);
         }
-        unset($review['fence']);
+        unset($review['fence'],$review['review_source'],$review['review_project'],$review['comparison']['link']);
         $ack=$received[$id][$epoch]??null;
         $review['inspections_received']=(int)($ack['receipts']??0);
         if($ack){

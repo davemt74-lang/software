@@ -605,13 +605,14 @@
   .ddd .ddd-notification-controls select {font-size:16px}
 }
 
-/* Conversation timing shares the existing latency slot on every screen. */
-.ddd .ddd-metrics button[data-do=conversation] {
+/* Keep both reports reachable from the status row in expanded view. */
+.ddd .ddd-metrics [data-do=productivity][aria-busy] {cursor:progress;opacity:.66}
+.ddd .ddd-metrics button:is([data-do=conversation],[data-do=productivity]) {
   display:grid;grid-template-columns:auto minmax(0,max-content);
   align-content:center;gap:0 .38em;text-align:left;line-height:1.15;
 }
-.ddd .ddd-metrics [data-do=conversation] .ddd-icon {grid-row:span 2}
-.ddd .ddd-metrics [data-do=conversation] small {grid-row:2;grid-column:2;font-size:.86em;color:#52617a;font-weight:550}
+.ddd .ddd-metrics :is([data-do=conversation],[data-do=productivity]) .ddd-icon {grid-row:span 2}
+.ddd .ddd-metrics :is([data-do=conversation],[data-do=productivity]) small {grid-row:2;grid-column:2;font-size:.86em;color:#52617a;font-weight:550}
 .ddd .ddd-inspect.ddd-conversation {width:min(890px,96vw);max-height:88dvh;font-size:14px;line-height:1.45;letter-spacing:normal;scroll-padding-top:78px}
 .ddd .ddd-conversation .ddd-turn-controls {display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);gap:8px}
 .ddd .ddd-inspect .ddd-turn-controls :is(button,select) {
@@ -644,8 +645,8 @@
 .ddd .ddd-turn-scale i {position:absolute;border-radius:8px;top:-1px;height:8px;min-width:6px;background:var(--timing)}
 .ddd .ddd-turn-scale i:not([style*="width"]) {width:8px;transform:translateX(-50%)}
 @media(max-width:700px){
-  .ddd .ddd-metrics button[data-do=conversation] {display:flex;flex-direction:column;text-align:center;gap:2px}
-  .ddd .ddd-metrics [data-do=conversation] small {order:2;font-size:10px}
+  .ddd .ddd-metrics button:is([data-do=conversation],[data-do=productivity]) {display:flex;flex-direction:column;text-align:center;gap:2px}
+  .ddd .ddd-metrics :is([data-do=conversation],[data-do=productivity]) small {order:2;font-size:10px}
   .ddd .ddd-inspect.ddd-conversation {padding:12px}
   .ddd .ddd-inspect.ddd-conversation > .ddd-row {top:-12px}
   .ddd .ddd-conversation .ddd-turn-controls {grid-template-columns:auto 1fr 1fr;gap:5px}

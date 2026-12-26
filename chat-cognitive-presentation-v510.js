@@ -3154,6 +3154,26 @@
           const info=debugSpecialistStatus(current,id,[],signal);
           return (info.pairs||[]).filter(([k,v])=>v&&!/^(workflow|execution):/.test(k));
         },
+        async productivity(hours,signal) {
+          if(!live()||participantContext()||!canRefreshInitiativeDebug(current))throw new Error('stale');
+          const chat=current.conversationId,url=endpoint('initiative_diagnostics');
+          url.searchParams.set('scope','productivity');
+          url.searchParams.set('conversation_id',String(chat));
+          url.searchParams.set('hours',String(hours));
+          const res=await fetch(url,{cache:'no-store',credentials:'same-origin',signal,priority:'low',
+            headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
+          if(!live()||signal.aborted||participantContext()||current.conversationId!==chat)throw new Error('stale');
+          if([401,403,404].includes(res.status)){closeInitiativeDebug();throw new Error('access');}
+          if(!res.ok)throw new Error(res.status===409?'changed':'failed');
+          const data=await res.json(),result=data?.productivity;
+          if(!live()||participantContext()||signal.aborted||!canRefreshInitiativeDebug(current)||current.conversationId!==chat||
+            !data?.ok||result?.agent_id!==pageAgent||result.conversation_id!==chat||result.hours!==hours||
+            !/^[a-f0-9]{24,64}$/.test(result.stamp)||!result.coverage||!Number.isSafeInteger(result.now)||
+            !result.team||!result.ob1||!result.roles||!result.growth||!Array.isArray(result.warnings)||
+            !Array.isArray(result.events)||!Array.isArray(result.brief)||!Array.isArray(result.journeys))
+              throw new Error('unavailable');
+          return result;
+        },
         async reportPage(role,cursor,signal) {
           if(!live()||participantContext()||!canRefreshInitiativeDebug(current))throw new Error('stale');
           const chat=current.conversationId, url=endpoint('initiative_diagnostics');

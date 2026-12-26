@@ -208,6 +208,7 @@ function vp3_review_detail_safe_v8(string $id,array $record):?array
         $origins=$c['origins']??null;
         if(!is_array($origins)||!array_is_list($origins)||count($origins)!==2||$origins[0]===$origins[1])return null;
         foreach($origins as $value)if(!is_string($value)||!preg_match('/^[a-f0-9]{64}$/D',$value))return null;
+        if(is_string($c['link']??null)&&preg_match('/^[a-f0-9]{24}$/D',$c['link']))$clean['comparison']['link']=$c['link'];
         $clean['comparison']+=['advisor'=>$peer,'authority'=>$c['authority'],'effect'=>$c['effect'],'origins'=>$origins];
     }
     return $clean;

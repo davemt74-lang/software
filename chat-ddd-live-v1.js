@@ -796,7 +796,7 @@ function showProfile(root, frame, cid, links) {
   metrics.toggleAttribute('data-worker-warning',!!frame.worker);
   metrics.toggleAttribute('data-issues',!!frame.incidentCount);
   metricData(frame,links).forEach(([symbol,title,tooltip,connection,state],index)=>{
-    const key=connection||(index===0?'worker':index===1?'conversation':index===8?'recovery':'');
+    const key=connection||(index===0?'worker':index===1?'conversation':index===2?'productivity':index===8?'recovery':'');
     const label=metrics.children[index]||el(key?'button':'span','');
     if (key) {
       label.type='button';label.dataset.do=key;label.setAttribute('aria-haspopup','dialog');
@@ -805,12 +805,14 @@ function showProfile(root, frame, cid, links) {
     label.title=tooltip;
     // A live update can run during pointerdown. Keep each equipment button's
     // icon and status mounted so the browser can finish the same click.
-    if(key==='conversation'){
-      label.setAttribute('aria-label','Conversation timeline · '+title);
-      label.title='Conversation timeline · '+tooltip;
+    if(key==='conversation'||key==='productivity'){
+      const productivity=key==='productivity';
+      const heading=productivity?'Productivity':'Conversation timeline';
+      label.setAttribute('aria-label',heading+' · '+title);
+      label.title=heading+' · '+(productivity?'Team results, warnings and OB1 decisions':tooltip);
       if(!label.parentNode){
         label.innerHTML=icon(symbol);
-        label.append(el('small','',title),el('b','','Timeline'));
+        label.append(el('small','',title),el('b','',productivity?heading:'Timeline'));
       }
       const value=label.querySelector('small');
       if(value.textContent!==title)value.textContent=title;
@@ -1630,6 +1632,29 @@ export function mount(panel,options) {
     (firstRow.includes(a.id)?firstRow.indexOf(a.id):99)-(firstRow.includes(b.id)?firstRow.indexOf(b.id):99))
     .map((row,index)=>({...row,index}));
   const reports=roleInspector(panel,options,roster,signal,diagnostics);
+  let productivity=null, loadingProductivity=false;
+  async function showProductivity(button){
+    if(loadingProductivity||signal.aborted||!options.live())return;
+    stopPlayback();
+    loadingProductivity=true;
+    button.setAttribute('aria-busy','true');
+    try{
+      if(!productivity){
+        const module=await import(asset('chat-ddd-productivity-v1.js'));
+        if(signal.aborted||!options.live())return;
+        productivity=module.createDashboard(panel,options,roster,signal,icon,id=>{
+          const latest=frames.at(-1);
+          if(options.live()&&latest?.roles?.has(id))reports.open(id,latest,false,button);
+        });
+      }
+      if(!panel.querySelector('dialog[open]'))productivity.open(button);
+    }catch{
+      if(!signal.aborted&&options.live()&&!panel.querySelector('dialog[open]'))
+        inspect({type:'ob1',title:'Productivity unavailable',detail:'Could not load the dashboard. Close this message and try again.'});
+    }finally{
+      button.removeAttribute('aria-busy');loadingProductivity=false;
+    }
+  }
   let current=null, paused=null, playing=false, timer=0, raf=0, animate=true;
   let frames=[], events=[], known=new Set(), filter='', seq=0;
   let lastSignature='', logItems=[];
@@ -1713,6 +1738,11 @@ export function mount(panel,options) {
       for(const row of frames)row.loop=null;
       if(paused){paused.loop=null;paintConnections(root,paused);}
       reports.clearReplayLoop();
+      productivity?.invalidate();
+    }else if(productivity&&prior?.roles&&roster.some(({id})=>
+      prior.roles.get(id)?.scope!==frame.roles?.get(id)?.scope)){
+      // A permission change can also occur before the very first loop snapshot.
+      productivity.invalidate();
     }
     const incoming=frame.updates.filter(item=>!known.has(item.key));
     delete frame.updates;
@@ -2024,6 +2054,7 @@ export function mount(panel,options) {
     }
     if (btn.dataset.event) { inspect(current.events.find(row=>row.key===btn.dataset.event));return; }
     switch (btn.dataset.do) {
+      case 'productivity': void showProductivity(btn);break;
       case 'recovery': recoveryList();break;
       case 'worker': inspect(current.workerInfo);break;
       case 'conversation':

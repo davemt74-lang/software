@@ -74,6 +74,8 @@ $cognitivePresentationAssetBuild .= '-' . substr(hash('sha256',
     . hash_file('sha256', __DIR__ . '/chat-cognitive-presentation-v510.css')
     . hash_file('sha256', __DIR__ . '/chat-ddd-live-v1.js')
     . hash_file('sha256', __DIR__ . '/chat-ddd-live-v1.css')
+    . (is_file(__DIR__ . '/chat-ddd-productivity-v1.js') ? hash_file('sha256', __DIR__ . '/chat-ddd-productivity-v1.js') : '')
+    . (is_file(__DIR__ . '/chat-ddd-productivity-v1.css') ? hash_file('sha256', __DIR__ . '/chat-ddd-productivity-v1.css') : '')
     . hash_file('sha256', __DIR__ . '/chat-ddd-icons-v1.js')
     . (is_file(__DIR__ . '/modules/ddd-wire-v1.js') ? hash_file('sha256', __DIR__ . '/modules/ddd-wire-v1.js') : '')
     . (is_file(__DIR__ . '/modules/ddd-editor-v1.js') ? hash_file('sha256', __DIR__ . '/modules/ddd-editor-v1.js') : '')

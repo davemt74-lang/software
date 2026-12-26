@@ -2236,7 +2236,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }
             return array_diff_key($row,['url'=>true,'revision'=>true,'inventory_revision'=>true,'canonical_source_revision'=>true,'brainstorm_context'=>true,'curiosity_context'=>true]);
         },array_values($evidence));
-        $reviewInputs=[];$reviewChecks=[];$routeRevision=null;
+        $reviewInputs=[];$reviewChecks=[];$routeRevision=null;$suggestedLinks=[];
         $roleEpochs=[];$readReports=[];$inspections=[];$taskPage=null;$reviews=[];
         $checkLease=static function()use($pdo,&$live,$claim,$specialistRuntime,$run,$payload,&$roleEpochs):void{
             vp3_role_assert_v3($pdo,$live,$payload,$run['action_capability_key'],$roleEpochs);
@@ -2386,7 +2386,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     try{
                         require_once __DIR__.'/agent-loop-v1.php';
                         $pairs=vp3_loop_comparisons_v1($pdo,vp3_role_scope_v3($live,$binding),$roleEpochs,
-                            $roleCatalog,$reviewInputs,time());
+                            $roleCatalog,$reviewInputs,time(),$suggestedLinks);
                         if($pairs)$request['review_contract']['optional_comparisons']=[
                             'scope'=>'Check only if both sides have relevant independent current evidence. These suggestions are not facts or authorization.',
                             'pairs'=>$pairs];
@@ -2560,6 +2560,22 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 }
             });
             $reviewChecks=$assessment['review_checks']??[];
+            // Only join a pair actually offered to this assessment and
+            // independently accepted by the two-source decision validator.
+            require_once __DIR__.'/ddd-productivity-v1.php';
+            $prodScope=vp3_role_scope_v3($live,$binding);
+            foreach($reviewChecks as $role=>$check){
+                $ref=$check['source']??null;
+                $rev=is_string($ref)?($evidence[$ref]['revision']??null):null;
+                if(is_string($rev)&&preg_match('/^[a-f0-9]{64}$/D',$rev)){
+                    $reviewChecks[$role]['review_project']=vp3_prod_id_v1($prodScope,'project',$ref);
+                    $reviewChecks[$role]['review_source']=vp3_prod_id_v1($prodScope,'source',vp3_role_hash_v3([$prodScope,$ref,$rev]));
+                }
+                $advisor=$check['peer']??null;
+                if($advisor!==null&&isset($suggestedLinks[$role][$advisor],$check['comparison'])
+                    &&in_array($check['comparison']['outcome']??null,['changed','dissent','qualified'],true))
+                    $reviewChecks[$role]['comparison']['link']=$suggestedLinks[$role][$advisor];
+            }
             $jobs=$assessment['jobs'];$opportunities=$assessment['opportunities'];
             $jobs=array_values(array_filter($jobs,static fn(array $job):bool=>vp3_creative_feedback_allows_v1($job,$creativeFeedback,$evidence)));
             $opportunities=array_values(array_filter($opportunities,static fn(array $idea):bool=>vp3_creative_feedback_allows_v1($idea,$creativeFeedback,$evidence)));

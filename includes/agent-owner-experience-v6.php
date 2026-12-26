@@ -94,8 +94,9 @@ function vp3_owner_roles_v6(PDO $db,array $user,array $policy,array $access,int 
 
 /** Join to the exact revision. A superseded, unacknowledged or withdrawn
  * result is not a live opportunity. A read must never start a new inspection. */
-function vp3_owner_rows_v6(PDO $db,array $scope,int $now,?string $key=null):array
+function vp3_owner_rows_v6(PDO $db,array $scope,int $now,?string $key=null,int $limit=64):array
 {
+    $limit=max(1,min(513,$limit));
     $where='d.owner_id=? AND d.agent_id=? AND d.chat_id=? AND d.policy_revision=?';
     $params=$scope;
     if($key!==null){$where.=' AND d.decision_id=?';$params[]=$key;}
@@ -118,7 +119,7 @@ function vp3_owner_rows_v6(PDO $db,array $scope,int $now,?string $key=null):arra
         WHERE $where AND d.expiry_epoch>?
             AND (d.kind<>'report' OR j.entry_key IS NOT NULL)
             AND (d.kind<>'ob1_adjustment' ".($schedule?"OR b.disposition IN ('pending','held','posted')":"").")
-        ORDER BY d.changed_epoch DESC,d.decision_id DESC LIMIT 64");
+        ORDER BY d.changed_epoch DESC,d.decision_id DESC LIMIT $limit");
     $q->execute($params);
     return $q->fetchAll(PDO::FETCH_ASSOC);
 }

@@ -76,6 +76,20 @@ try{
         }
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         require_once dirname(__DIR__).'/includes/agent-initiative-runtime-v1.php';
+        if(($input['scope']??'')==='productivity'){
+            $hours=$input['hours']??'24';
+            if(!in_array($hours,['1','24','168','720'],true))
+                vp3_cognitive_presentation_api_json_v510(422,['ok'=>false,'error'=>'invalid_period']);
+            try{
+                require_once dirname(__DIR__).'/includes/ddd-productivity-v1.php';
+                $report=vp3_initiative_in_scope_v1($user,$agentId,static fn()=>vp3_prod_report_v1(
+                    $pdo,$user,$agentId,$liveConversationId,(int)$hours,time()));
+            }catch(Throwable $error){
+                $status=in_array($error->getCode(),[403,404,409],true)?$error->getCode():503;
+                vp3_cognitive_presentation_api_json_v510($status,['ok'=>false,'error'=>'productivity_unavailable']);
+            }
+            vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'productivity'=>$report]);
+        }
         if(($input['scope']??'')==='role_report'){
             require_once dirname(__DIR__).'/includes/ddd-role-report-v1.php';
             if(!is_string($input['role']??null))vp3_cognitive_presentation_api_json_v510(422,['ok'=>false,'error'=>'invalid_role']);

@@ -357,4 +357,23 @@ cycle_mysql_check($portraits()===[false,false,false],'Neither Photoshoot nor Try
 $consent->execute([$visual,0]);
 cycle_mysql_check($portraits()===[false,false,false],'Revocation immediately hides both types of portrait');
 cycle_mysql_check(!$eyesPage()[1],'Agent Eyes excludes a revoked reference even when revisions match');
+// Use native time boundaries, correlated receipts and mixed-collation image joins.
+require_once dirname(__DIR__).'/includes/ddd-productivity-v1.php';
+require_once dirname(__DIR__).'/includes/ddd-productivity-sources-v1.php';
+$pdo->exec("ALTER TABLE agent_image_generations_v1 ADD COLUMN asset_id BIGINT NULL");
+$prodScope=[1,7,42,'fixture'];$prodIssues=[];
+$nativeRuns=vp3_prod_run_rows_v1($pdo,$prodScope,$now-3600,[],$prodIssues);
+cycle_mysql_check(!$prodIssues&&in_array($image,array_map('intval',array_column($nativeRuns,'id')),true)
+    &&in_array($coding,array_map('intval',array_column($nativeRuns,'id')),true),'DDD joins real workflow rows, receipt attempts and scoped image records');
+$slot=intdiv($now,VP3_PROD_SLOT_V1);
+$epochs=['ob1'=>str_repeat('c',64)];
+vp3_initiative_in_scope_v1($user,7,static function()use($user,$slot,$epochs,$prodScope,$now):void{
+    $payload=['at'=>$now,'began'=>$now,'events'=>[],'epochs'=>$epochs,'minutes'=>[$now=>['ob1'=>[$now,1,0]]],'issues'=>[]];
+    agent_brain_v122_upsert_system_memory($user,'initiative_sweep',vp3_prod_key_v1($slot),'Native test.',
+        ['slot'=>$slot,'scope'=>$prodScope,'conversation_id'=>42,'history'=>vp3_prod_pack_v1($payload)]);
+});
+$historyBlocks=iterator_to_array(vp3_prod_blocks_v1($pdo,$prodScope,$epochs,$slot-1,$slot,$prodIssues));
+cycle_mysql_check(!$prodIssues&&($historyBlocks[$slot]['minutes'][$now]['ob1']??null)===[$now,1,0]
+    &&!iterator_to_array(vp3_prod_blocks_v1($pdo,[1,7,43,'fixture'],$epochs,$slot-1,$slot,$prodIssues)),
+    'Compressed history round-trips through the native database and checks the complete policy scope');
 echo "SPECIALIST_WORK_CYCLE_MYSQL_V1=PASS ($checks cases)\n";

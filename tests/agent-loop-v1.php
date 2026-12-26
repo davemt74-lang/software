@@ -26,6 +26,10 @@ $stream=in_array('--stream',$argv,true);
 $open=$stream||in_array('--open',$argv,true);
 if($open)$pdo->prepare("INSERT INTO agent_activity_state VALUES(1,'chat','chat:170','paused',NOW(),NULL,?)")
     ->execute([json_encode(['visible'=>true,'conversation_id'=>170,'chat_focused'=>true,'chat_busy'=>false])]);
+require_once dirname(__DIR__).'/includes/ddd-productivity-v1.php';
+$pdo->exec("CREATE TABLE ai_execution_ledger(id INTEGER PRIMARY KEY,user_id INTEGER,agent_id INTEGER,conversation_id INTEGER,
+    run_id INTEGER,specialist_key TEXT,service_key TEXT,service_job_key TEXT,source TEXT,service_status TEXT,usage_known INTEGER,
+    total_tokens INTEGER,cost_currency TEXT,estimated_cost_micros INTEGER,created_at TEXT)");
 $pass=static fn()=>vp3_agent_loop_pass_v1($pdo,$one,$binding,time(),'timer');
 $view=static fn()=>vp3_agent_loop_diagnostics_v1($pdo,$one,17,$binding['conversation_id'],time());
 scope_check($view()['status']==='pending','Opening diagnostics does not start a pass');
@@ -59,6 +63,11 @@ if($stream){
             scope_check(array_sum(array_column($d['roles'],'inspections'))>array_sum(array_column($prior['roles'],'inspections')),
                 'Native service continued while Chromium was closed');
         }
+        $d['productivity']=vp3_prod_report_v1($pdo,$one,17,$binding['conversation_id'],24,time());
+        $team=$d['productivity']['team'];
+        scope_check(!$d['productivity']['coverage']['partial']&&count($d['productivity']['roles'])===29&&$team['checks']===array_sum(array_column($d['roles'],'cycles'))
+            &&$team['inspections']===array_sum(array_column($d['roles'],'inspections')),
+            'Productivity matches the saved open or browser-away counters');
         echo 'LOOP='.json_encode($d,JSON_THROW_ON_ERROR).PHP_EOL;
         fflush(STDOUT);
     }
@@ -104,6 +113,13 @@ $verified=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$run),
 $journal=vp3_loop_journal_v1($pdo,$scope,$epochs,time());
 scope_check(count($seen)===28&&!empty($verified['ok'])&&count(array_filter($journal,fn($row)=>$row['reviewed']>0))===29,
     'All 28 native inspection histories reached one OB1 assessment, with scoped receipts');
+$pdo->exec("UPDATE agent_workflow_runs SET created_at=COALESCE(NULLIF(created_at,''),CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP");
+require_once dirname(__DIR__).'/includes/ddd-productivity-sources-v1.php';
+$issues=[];
+$events=vp3_prod_sources_v1($pdo,$live,$scope,$grants,$epochs,time()-3600,time(),$issues);
+require_once dirname(__DIR__).'/includes/ddd-productivity-metrics-v1.php';
+$summary=vp3_prod_metrics_v1($events,vp3_prod_roles_v1(),time()-3600,time(),['eligible'=>array_keys($epochs),'partial'=>false,'issues'=>[],'since'=>time()-3600,'last'=>time()]);
+scope_check(!$issues&&$summary['ob1']['reviewed']===28&&$summary['team']['outputs']===0,'OB1 reviewed the team without inventing a deliverable');
 scope_check($before===scope_messages(),'Delivery remains independent');
 
 

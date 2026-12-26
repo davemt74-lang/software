@@ -8,7 +8,7 @@ const origin = 'https://ddd.test';
 const source = path => fs.readFile(new URL('../'+path,import.meta.url));
 const assets = ['chat.css','chat-cognitive-presentation-v510.js','chat-cognitive-presentation-v510.css','chat-connection-diagnostics-v1.js',
   'chat-model-picker-v1.js','coding-canvas-sidebar-v1.css',
-  'chat-ddd-live-v1.js','chat-ddd-live-v1.css','chat-ddd-icons-v1.js','assets/ddd-agent-v1.webp',
+  'chat-ddd-productivity-v1.js','chat-ddd-productivity-v1.css','chat-ddd-live-v1.js','chat-ddd-live-v1.css','chat-ddd-icons-v1.js','assets/ddd-agent-v1.webp',
   'assets/ddd-human-v1.glb','modules/ddd-body-v1.js','modules/ddd-rig-v1.js','modules/ddd-editor-v1.js',
   'modules/ddd-wire-v1.js','modules/ddd-editor-v1.css',
   'modules/ddd-room-v1.js','modules/ddd-room-view-v1.js','modules/ddd-room-mesh-v1.js',
@@ -38,6 +38,8 @@ let browser,page;
 const errors=[], reads=[], mutations=[];
 let names=['tasks','research','education'], phase='Prepare morning briefing', expiry=47000, percent=75;
 let fault=0, wrong=false, failAsset=false;
+let productivityResponse;
+const productReads=[];
 let adjustSnapshot = value => value;
 // Keep the prior deadline and next planned read distinct across live dashboard refreshes.
 const checkedAt=Date.now()-3000;
@@ -93,6 +95,7 @@ const refresh=async()=>{
   await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]')?.disabled);
   assert.ok(reads.length>n);
 };
+const draws=async()=>{await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));};
 const settle=async n=>page.waitForTimeout(n);
 async function measure() {
   return page.evaluate(()=>{
@@ -133,6 +136,16 @@ async function launch(){
     if(request.method()==='POST') mutations.push(url.pathname);
     if(url.pathname==='/api/cognitive-presentation-v510.php'){
       if(url.searchParams.get('action')==='initiative_diagnostics'){
+        if(url.searchParams.get('scope')==='productivity'){
+          assert.equal(request.method(),'GET');
+          assert.equal(request.headers()['x-vp3-working-attention'],'SECRET_BINDING');
+          assert.equal(url.searchParams.get('agent_id'),'2');
+          assert.equal(url.searchParams.get('conversation_id'),'59');
+          const hours=Number(url.searchParams.get('hours'));
+          assert.ok([1,24,168,720].includes(hours));
+          productReads.push(hours);
+          return route.fulfill({json:{ok:true,productivity:productivityResponse(hours)}});
+        }
         if(url.searchParams.get('scope')==='role_report'){
           assert.equal(request.method(),'GET');
           const more=url.searchParams.has('runs'),role=url.searchParams.get('role');
@@ -195,6 +208,30 @@ async function runNativeLoop(){
       for(const k of ['cycles','away_cycles','received','sent','inspections'])assert.equal(saved.roles[role][k],row[k]);
     }
     await report.locator('[data-r=close]').click();
+    // The worker has an isolated test owner. Remap just this fixture's scope to the Chat shell.
+    const payload=loop.productivity;
+    assert.equal(payload.hours,24);
+    productivityResponse=()=>({...payload,agent_id:2,conversation_id:59});
+    await click('productivity');
+    const dash=locator('.ddd-productivity');
+    await dash.locator('.dp-stat').first().waitFor();
+    for(const k of ['completed','collaborations','checks','shared','received','findings']){
+      assert.equal(await dash.locator('.dp-stat[data-key="'+k+'"] strong').textContent(),payload.team[k].toLocaleString('en-US'));
+    }
+    const tab=i=>dash.locator('.dp-nav button').nth(i).click();
+    await tab(3);
+    const rows=await dash.locator('.dp-table tbody tr').evaluateAll(trs=>trs.map(tr=>[tr.dataset.role,
+      tr.querySelector('[data-key=shared]')?.textContent,tr.querySelector('[data-key=contributions]')?.textContent]));
+    assert.equal(rows.length,29);
+    for(const [id,shared,assists] of rows){
+      assert.equal(shared,String(payload.roles[id].shared));
+      assert.equal(assists,String(payload.roles[id].contributions));
+    }
+    await tab(4);
+    await dash.locator('.dp-map').waitFor();
+    assert.ok(await dash.locator('.dp-edge').count());
+    await dash.locator('.dp-close').click();
+    console.log('PASS native productivity · '+presence+' · '+payload.team.checks+' checks · '+rows.length+' roles · '+payload.journeys.length+' trails');
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
     console.log('PASS native DDD · '+presence+' · '+loop.cycles+' cycles · 29 roles · '+loop.exchanges.length+' handoffs');
   };
@@ -241,6 +278,7 @@ async function runNativeLoop(){
 try{
   await launch();
   if(process.argv.includes('--native-loop'))await runNativeLoop();
+  else if(process.argv.includes('--productivity'))await runProductivity();
   else await runStandard();
 }finally{await browser?.close();}
 
@@ -491,7 +529,6 @@ async function runStandard(){
   const wires=()=>locator('.ddd-flow').count();
   const wireIds=()=>locator('.ddd-flow').evaluateAll(nodes=>nodes.map(n=>n.dataset.wire.slice(7)));
   const text=sel=>locator(sel).innerText();
-  const draws=async()=>{await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));};
   const correct=stats=>stats.wires.every(w=>w.attached && w.aligned && w.visible);
 
   await suite('Data and objective',async check=>{
@@ -1700,4 +1737,96 @@ async function runStandard(){
   });
   assert.deepEqual(errors,[]);
   console.log('DDD_LIVE=PASS ('+sections.length+' sections, '+sections.reduce((n,s)=>n+s[1],0)+' checks)');
+}
+
+async function runProductivity(){
+  const now=Math.floor(Date.now()/1000);
+  const ids=['a','b','c','d'].map(s=>s.repeat(24));
+  const team={completed:1,checks:341,collaborations:1,advanced:1,changed:1,calls:8,measured:8,tokens:73000,
+    cost_micros:367000,cost_per_result_micros:367000,ids:{completed:[ids[3]],collaborations:[ids[3]]}};
+  const roles=Object.fromEntries([...new Set([...Object.keys(labels),'ob1'])].map(role=>[role,
+    {eligible:role!=='research',last:now-75,completed:Number(role==='tasks'),contributions:Number(role==='gmail')}]));
+  const warnings=['High activity, low productivity','Isolated specialist','Circular collaboration','Unproductive spending','Neglected opportunity','Stalled project']
+    .map((title,i)=>({role:i%2?'tasks':'gmail',title,why:'Work needs attention.',next:'Inspect the latest comparison.',ids,level:i%2?'medium':'high',at:now-45-i}));
+  const result=hours=>({
+    hours,agent_id:2,conversation_id:59,now,since:now-3600*hours,stamp:'a'.repeat(24),
+    coverage:{since:now-3600*hours,last:now-30,partial:false,issues:[]},team,roles,warnings,
+    thresholds:{checks:120,watch_seconds:1800,findings:3,unused_seconds:3600,legs:3,calls:5,tokens:20000,cost_micros:500000,opportunity_seconds:3600,reviews:3,stalled_seconds:3600},
+    ob1:{eligible:27,reviewed:25,waiting:2,coverage_pct:93,assigned:1,followed:1,follow_pct:100},
+    growth:{new_sources:9,reused_sources:2,connections:6,decisions_changed:1,ids:{decisions_changed:[ids[1]]}},
+    brief:[{title:'Resolved one task',text:'A finding informed a task.',ids}],
+    events:[
+      {kind:'outcome',role:'tasks',contributors:['gmail'],parent:ids[2],title:'A verified result <img src=x onerror=window.unsafe()>',at:now-50,id:ids[3]},
+      {kind:'assignment',role:'tasks',parent:ids[1],at:now-60,id:ids[2]},
+      {kind:'comparison',role:'tasks',from:'gmail',original:'review',next:'assign',parent:ids[0],status:'changed',at:now-70,id:ids[1]},
+      {kind:'handoff',role:'gmail',from:'tasks',at:now-80,id:ids[0]}
+    ],
+    journeys:[{id:ids[0],roles:['gmail','tasks'],ids,at:now-50,outcome:true}]
+  });
+  productivityResponse=result;
+  await page.goto(origin);await open();await locator('.ddd-viz').waitFor();
+  assert.equal(productReads.length,0);
+  const view=locator('.ddd-productivity');
+  const press=i=>view.locator('.dp-nav button').nth(i).click();
+  const fits=async()=>assert.ok(await view.evaluate(box=>
+    [box,box.querySelector('.dp-body')].every(n=>n.scrollWidth<=n.clientWidth+1)&&box.clientHeight<=innerHeight+1&&box.clientWidth>=innerWidth-1));
+  const capture=async key=>{
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/'+key+'.png'});
+  };
+  await click('productivity');
+  await view.locator('.dp-stat').first().waitFor();
+  await fits();await capture('team');
+  assert.equal(await view.locator('.dp-stat[data-key=completed] strong').innerText(),'1');
+  await view.locator('.dp-stat[data-key=completed]').click();
+  assert.match(await view.innerText(),/<img src/);assert.equal(await view.locator('img').count(),0);
+  assert.match(await view.locator('.dp-refs').innerText(),/Record #dddddddddd · Linked record #cccccccccc/);
+  await press(1);assert.equal(await view.locator('.dp-warning').count(),6);
+  await view.locator('summary').click();
+  assert.match(await view.innerText(),/120 rule checks/);
+  await view.locator('.dp-warning').first().click();
+  assert.equal(await view.locator('.dp-event').count(),4);
+  await press(2);assert.match(await view.innerText(),/25 \/ 27/);
+  await press(3);assert.equal(await view.locator('.dp-table tbody tr').count(),29);
+  assert.equal(await view.locator('tr[data-role=research] button').count(),0);
+  await view.locator('thead button').first().click();
+  assert.equal(await view.locator('[aria-sort]').getAttribute('aria-sort'),'ascending');
+  await view.locator('tr[data-role=gmail] .dp-name').click();
+  assert.match(await view.innerText(),/Contributors/);
+  await press(4);assert.equal(await view.locator('.dp-edge').count(),3);
+  await capture('map');
+  await view.locator('.dp-replay').click();assert.equal(await view.locator('.dp-event').count(),1);
+  await view.locator('input[type=range]').press('End');
+  assert.equal(await view.locator('.dp-event').count(),4);
+  await view.locator('.dp-arrow').last().click();assert.equal(await view.locator('.dp-event').count(),1);
+  await press(4);await view.locator('.dp-filters select').first().selectOption('profile');
+  assert.match(await view.innerText(),/No linked records/);
+  await press(5);await view.locator('[data-key=decisions_changed]').click();
+  assert.equal(await view.locator('.dp-event').count(),1);
+  await press(6);await view.locator('.dp-brief').first().click();
+  assert.match(await view.innerText(),/A finding informed a task/);
+  await page.keyboard.press('Escape');await view.waitFor({state:'hidden'});
+  assert.equal(await view.locator('.dp-event').count(),0);
+  await page.setViewportSize({width:390,height:844});await draws();await click('expand');
+  await click('productivity');await view.locator('.dp-stat').first().waitFor();
+  await capture('mobile');await fits();
+  await page.setViewportSize({width:320,height:620});
+  for(let i=0;i<7;i++){await press(i);await fits();}
+  for(const hours of [1,168,720]){
+    await view.locator('.dp-tools select').selectOption(String(hours));
+    await view.locator('.dp-brief').first().waitFor();assert.equal(productReads.at(-1),hours);
+  }
+  await press(1);
+  productivityResponse=h=>({...result(h),conversation_id:900});
+  await view.locator('.dp-tools button').first().click();
+  await view.getByText('History unavailable',{exact:true}).waitFor();
+  assert.equal(await view.locator('.dp-warning').count(),0);
+  productivityResponse=h=>({...result(h),coverage:{partial:true,last:now,issues:['model_history']}});
+  await view.locator('.dp-tools button').first().click();await view.locator('.dp-warning').first().waitFor();
+  assert.match(await view.innerText(),/Partial history/);
+  await view.locator('.dp-warning').first().click();
+  await view.locator('.dp-body .dp-link').first().click();
+  await locator('.ddd-role[open]').waitFor();
+  await view.waitFor({state:'hidden'});
+  assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+  console.log('PASS DDD productivity · all 7 sections · 29 roles · 6 warnings · four periods · scope change · replay · 320px to 1536px');
 }
