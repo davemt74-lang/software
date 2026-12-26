@@ -88,12 +88,20 @@ try {
   // measured 657 ms to first byte, 48 ms download, and 621 ms to open history.
   // Hold independent styles and media scripts until the first send.
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,Math.max(0,ms)));
+  // This SQLite fixture has no subscription tables. Supply an authorized
+  // roster through the normal API boundary, using every real catalog id.
+  const catalog=JSON.parse(execFileSync(php,['-r',"require 'includes/agent-specialist-catalog-v1.php';echo json_encode(array_values(vp3_specialist_catalog_v1()));"],{cwd:repo,encoding:'utf8'}));
+  assert.equal(catalog.length,28);
+  const roster={contract:'vp3.specialist-management.v1',ready:true,version:1,revision:'1',origin:'configured',
+    package:{name:'Test plan'},slots:{limit:28,used:28,remaining:0},usage:{unit:'tokens',allowance:5000,used:0,remaining:5000},
+    specialists:catalog.map(item=>({...item,display_name:item.label,custom_name:'',enabled:true,available:true,
+      active:true,rail_visible:true,activity_mode:'proactive',reason:null}))};
   const trials=Number(process.env.VP3_SPEED_TRIALS||2);
   for(const width of [1280,390])for(let trial=1;trial<=trials;trial++){
     const context=await browser.newContext({viewport:{width,height:844}});
     await context.addCookies([{name:'PHPSESSID',value:owner.session,url:origin,httpOnly:true,sameSite:'Lax'}]);
     const page=await context.newPage();
-    const errors=[],held=[],traces=[];
+    const errors=[],held=[],traces=[],blocked=[];
     let release,loads=0,sent=0,briefs=0,specialists=0;
     const barrier=new Promise(resolve=>release=resolve);
     page.on('pageerror',e=>errors.push(e.message));
@@ -101,6 +109,16 @@ try {
       const request=route.request(),url=new URL(request.url());
       if(url.origin!==origin)return route.abort();
       const name=url.pathname;
+      // Reproduce the stalled deployment. All of these requests are held
+      // until the page is complete. The shell must require none of them.
+      if(['/chat.js','/chat.css','/agent-ui-v034.css','/chat-modules-v1.php'].includes(name)){
+        blocked.push(name);await barrier;return route.abort().catch(()=>{});
+      }
+      if(name==='/api/specialist-management-v1.php'&&request.method()==='GET'){
+        const ownerBinding=request.headers()['x-vp3-owner-binding'];
+        assert.ok(ownerBinding);
+        return route.fulfill({json:{ok:true,ownerBinding,state:roster}});
+      }
       if (name.startsWith('/chat-ddd-'))return route.abort();
       if (url.searchParams.get('action')==='initiative_diagnostics') {
         await barrier;
@@ -140,17 +158,17 @@ try {
         }
         if(!action){
           const html=await response.text();
-          assert.ok(html.indexOf('data-main-feed-start')>0&&html.indexOf('data-main-feed-start')<html.indexOf('/chat.js?v='));
+          const core='data-chat-embedded="chat.js"';
+          assert.ok(html.indexOf('data-main-feed-start')>0&&html.indexOf('data-main-feed-start')<html.indexOf(core));
           assert.ok(html.includes('data-chat-embedded="chat-startup-requests-v1.js"'));
-          assert.ok(html.indexOf('/chat.js?v=')<html.indexOf('/chat-youtube-v1.js?v='));
-          assert.ok(!html.includes('data-chat-embedded="chat.js"'));
-          const assets=[...html.matchAll(/<(?:script[^<>]+src|link rel="stylesheet"[^<>]* href)="([^"]+)"/g)].flatMap(m=>{
-            const url=new URL(m[1].replaceAll('&amp;','&'),origin);
-            if(url.pathname!=='/chat-modules-v1.php')return [url.pathname];
-            assert.ok(m[0].includes(' defer '));
-            return groups[url.searchParams.get('group')].map(file=>'/'+file);
-          });
-          assert.ok(html.includes('/chat-modules-v1.php?group=')&&assets.includes('/chat-coding-canvas-v1.js'));
+          assert.ok(html.indexOf(core)<html.indexOf('<script data-chat-later-loader>'));
+          assert.ok(html.lastIndexOf('/chat-youtube-v1.js?v=')>html.indexOf('<script data-chat-later-loader>'));
+          assert.equal(html.split(core).length,2,'one local core in the original slot');
+          for(const name of ['chat.css','agent-ui-v034.css'])assert.ok(html.includes('data-chat-style="'+name+'"'));
+          const assets=[...html.matchAll(/<(?:script[^<>]+src|link rel="stylesheet"[^<>]* href)="([^"]+)"/g)]
+            .map(m=>new URL(m[1].replaceAll('&amp;','&'),origin).pathname);
+          assert.ok(assets.includes('/chat-coding-canvas-v1.js')&&assets.includes('/agent-orb.js'));
+          assert.ok(!assets.includes('/chat-modules-v1.php'),'static modules work without a free PHP worker');
           assert.deepEqual(assets.filter((a,i)=>assets.indexOf(a)!==i),[],'no duplicate script or stylesheet tags');
         }
         await wait((action?621:705)-(Date.now()-at));
@@ -185,6 +203,11 @@ try {
       assert.equal(briefs,1,'exactly one independent verification');
       await page.locator('[data-history-finding="99"]').waitFor({state:'attached',timeout:2200});
       assert.equal(await page.locator('[data-chat-message-id="99"]').count(),0);
+      if(width>820){
+        await page.waitForFunction(()=>document.querySelectorAll('#sfOnlineRailV109 [data-chat-specialist]:not([hidden])').length>=28,null,{timeout:5000});
+        const shown=await page.locator('#sfOnlineRailV109 [data-chat-specialist]:visible').evaluateAll(buttons=>buttons.map(b=>b.dataset.chatSpecialistType));
+        assert.equal(catalog.filter(item=>shown.includes(item.id)).length,28,'all authorized specialists have visible launchers');
+      }
       // The core diagnostics must work before optional media, the CSS and the first
       // server snapshot arrive. The owner and conversation do not change here.
       await page.waitForFunction(()=>!!window.VP3BundledDDD && !!window.VP3_COGNITIVE_PRESENTATION,null,{timeout:6800});
@@ -209,6 +232,18 @@ try {
       const loaded=await page.evaluate(()=>Math.round(performance.getEntriesByType('navigation')[0].loadEventEnd));
       assert.ok(loaded>0&&loaded<5000,'Browser load should finish within five seconds, even with pending verification');
       console.log(JSON.stringify({width,trial,loadEventEnd:loaded}));
+      assert.deepEqual(blocked,[]);
+      assert.ok(await page.evaluate(()=>!!window.VP3ChatSpecialists&&!!document.querySelector('.vp3-orb-root')
+        &&!!document.querySelector('.chat-topbar-actions')&&!document.querySelector('#chatStartupProgress')),
+        'the orb, specialist rail and header start before pending verification');
+      assert.equal(await page.evaluate(()=>Number(window.STONEFELLOW_CHAT?.agentId)),7,'owner Main Feed identity');
+      if(width>820){
+        const profileButton=page.locator('.chat-topbar-actions #chatProfileButton');
+        await profileButton.click({timeout:2400});
+        await page.locator('#chatProfileDropdown').waitFor({state:'visible',timeout:2400});
+        await profileButton.click({timeout:2400});
+        console.log('PASS profile menu opens and closes, orb rendered and all 28 specialist launchers visible');
+      }
       assert.equal(specialists,1,'one independent specialist batch after first paint');
       release();
       await page.waitForFunction(()=>typeof window.VP3_CHAT_YOUTUBE_V1?.command==='function',null,{timeout:6500});

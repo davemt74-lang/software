@@ -200,10 +200,10 @@
 
   let conversationId = 0;
   let historyAuthority = 0, historyParticipant = 0;
-  window.addEventListener('vp3:participant-selection-changed',() => { historyAuthority++; });
+  window.addEventListener('vp3:participant-selection-changed',() => { historyAuthority++; cancelHistorySourceReads(); });
   window.addEventListener('vp3:participant-task-context',event => {
     const participant = Math.max(0, Number(event.detail?.participant_id) || 0);
-    if (participant !== historyParticipant) historyAuthority++;
+    if (participant !== historyParticipant) { historyAuthority++; cancelHistorySourceReads(); }
     historyParticipant = participant;
   });
   let lastLoadedMessageId = 0;
@@ -367,7 +367,7 @@
     historyView++;
     conversationHistoryRead?.abort();
     conversationHistoryRead = null;
-    for(const read of historySourceReads)read.abort();historySourceReads.clear();
+    cancelHistorySourceReads();
     earlierHistoryRead?.abort();earlierHistoryRead=null;historyPaging=null;historyPager?.remove();historyPager=null;historyNewerPager?.remove();historyNewerPager=null;historyFocusUnread=false;
     conversationMessageSync?.controller.abort();
     cancelYoutubeLocalTurn();
@@ -468,6 +468,32 @@
   let historyListRequest = null;
   let conversationHistoryRead = null;
   const historySourceReads=new Set();
+  const backgroundHistoryQueue=[];
+  let backgroundHistoryActive=0;
+  function cancelHistorySourceReads(){
+    for(const read of historySourceReads)read.abort();
+    historySourceReads.clear();
+    for(const resume of backgroundHistoryQueue.splice(0))resume(false);
+  }
+  window.addEventListener('pagehide',cancelHistorySourceReads);
+  // Only automatic card checks and recent-page reads share these two slots.
+  // Opening Chat, manual paging and Send never wait for a background slot.
+  async function backgroundHistoryRead(payload,control,current,ms){
+    if(backgroundHistoryActive>=2){
+      if(!await new Promise(resolve=>backgroundHistoryQueue.push(resolve)))return null;
+    }else backgroundHistoryActive++;
+    let timeout;
+    try{
+      if(control.signal.aborted||!current())return null;
+      timeout=setTimeout(()=>control.abort(),ms);
+      return await readChat(payload,control.signal);
+    }finally{
+      clearTimeout(timeout);
+      const resume=backgroundHistoryQueue.shift();
+      if(resume)resume(true); // Transfer the slot before the next callback runs.
+      else backgroundHistoryActive--;
+    }
+  }
   let earlierHistoryRead=null,historyPaging=null,historyPager=null,historyNewerPager=null,historyFocusUnread=false;
   let canvasMessageStatus = null;
   let canvasActivityStatus = null;
@@ -5671,12 +5697,11 @@
       for(const slot of pending)show(slot,'Checking '+label+'…');
       const controller=new AbortController();
       historySourceReads.add(controller);
-      const timeout=setTimeout(()=>controller.abort(),25000);
       try{
-        const data=await readChat({action:'history_findings',conversation_id:cid,...request,
+        const data=await backgroundHistoryRead({action:'history_findings',conversation_id:cid,...request,
           message_ids:pending.map(slot=>Number(slot.dataset.historyFinding)),
-          agent_context:{user_agent_id:initiativePage.agent}},controller.signal);
-        if(!current())return;
+          agent_context:{user_agent_id:initiativePage.agent}},controller,current,25000);
+        if(!data||!current())return;
         if(data.conversation_id!==cid||data.agent_id!==initiativePage.agent||!Array.isArray(data.messages)){
           throw new Error('Saved card scope changed.');
         }
@@ -5707,7 +5732,7 @@
           remaining[0].lastChild.append(retry);
         }
       }finally{
-        clearTimeout(timeout);historySourceReads.delete(controller);
+        historySourceReads.delete(controller);
       }
     }
     // Give the rest of the Feed a paint before starting this one bounded read.
@@ -5781,7 +5806,6 @@
       ||!Number.isSafeInteger(cursor)||cursor<1||through<=cursor||!initiativeIdentityMatchesV1())return;
     const control=new AbortController();
     historySourceReads.add(control);
-    const timeout=setTimeout(()=>control.abort(),9000);
     const current=()=>!control.signal.aborted&&stillCurrent()&&contextReady&&cid===conversationId
       &&initiativeIdentityMatchesV1()&&historyPaging===page&&!earlierHistoryRead;
     page.tailReading=true;
@@ -5795,9 +5819,9 @@
       }else page.retryTailAt=Date.now()+30000;
     };
     try{
-      const data=await readChat({action:'load',conversation_id:cid,before_message_id:through+1,
-        through_message_id:through},control.signal);
-      if(!current()||Number(data.conversation?.id)!==cid)return;
+      const data=await backgroundHistoryRead({action:'load',conversation_id:cid,before_message_id:through+1,
+        through_message_id:through},control,current,9000);
+      if(!data||!current()||Number(data.conversation?.id)!==cid)return;
       const latest=historyPage(data),rows=data.messages;
       if(!latest||!Array.isArray(rows)||!rows.length||rows.length>15||
           latest.latest_message_id!==through||latest.after_message_id!==through||
@@ -5825,7 +5849,7 @@
       markChatCanvasSync(cid,chatRevision,'failed',control.signal.aborted?'timeout':error?.status?'server':'network');
       if(!error?.status||[408,429].includes(error.status)||error.status>=500)retry();
       else page.retryTailAt=0;
-    }finally{page.tailReading=false;clearTimeout(timeout);historySourceReads.delete(control);}
+    }finally{page.tailReading=false;historySourceReads.delete(control);}
   }
   async function loadNewerHistory() {
     if(earlierHistoryRead||!historyPaging?.has_newer||!contextReady)return;

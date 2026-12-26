@@ -56,7 +56,9 @@ JS;
  */
 function vp3_chat_fast_open_v1(string $html):string
 {
-    $scripts=['member-agent-voice-menu.js','agent-image-concept-controls.js','assets/js/music-listening-v1.js','phone-chat-owner-reply-v1.js',
+    // Preserve the parser position of Chat and its two initial styles. No
+    // separate download may hold the composer, header and rail behind it.
+    $scripts=['chat.js','member-agent-voice-menu.js','agent-image-concept-controls.js','assets/js/music-listening-v1.js','phone-chat-owner-reply-v1.js',
         'phone-media-review-owner-v1.js','ad-offer-chat.js','page-navigation-v1.js',
         'chat-connection-diagnostics-v1.js','chat-startup-requests-v1.js','chat-voice-diagnostics-v1.js'];
     $styles=['chat-media-v86.css','chat-media-v91.css','chat-media-v93.css','agent-proactive-v93.css',
@@ -100,7 +102,7 @@ function vp3_chat_fast_open_v1(string $html):string
         $last[$path]=strrpos($html,'href="'.url('/'.$file).'?');
     }
     $critical=[];
-    foreach(['chat-sidebar-unread-v1.css','agent-composer-v1.css','chat-rail-controls-v132.css',
+    foreach(['chat.css','agent-ui-v034.css','chat-sidebar-unread-v1.css','agent-composer-v1.css','chat-rail-controls-v132.css',
         'chat-message-unread-v1.css','chat-browser-context-v2130.css','profile-owner-reply-status-v1.css',
         'phone-camera-chat-preview-v1.css','chat-browser-research-v1.css','call-image-followups-v1.css'] as $file){
         $critical[parse_url(url('/'.$file),PHP_URL_PATH)]=$file;
@@ -117,12 +119,11 @@ function vp3_chat_fast_open_v1(string $html):string
         'chat-email-v1.js','email-writing-preferences-v1.js','chat-agent-development-v1.js',
         'production-video-v1.js','production-shot-match.js','production-specialist-v1.js'] as $file)
         $secondary[parse_url(url('/'.$file),PHP_URL_PATH)]=true;
-    $main=parse_url(url('/chat.js'),PHP_URL_PATH);
     $youtube=parse_url(url('/chat-youtube-v1.js'),PHP_URL_PATH);
     $hasChatYoutube=str_contains($html,'<script src="'.url('/chat-youtube-v1.js').'?');
     $lateStyles=[];$latePlayer='';
     $out=preg_replace_callback('~<script\b([^<>]*?) src="([^"]+)"([^<>]*)></script>|<link rel="stylesheet"[^<>]*? href="([^"]+)">~i',
-        static function(array $m)use($sources,$optional,$critical,$secondary,$main,&$seen,$last,$youtube,$hasChatYoutube,&$lateStyles,&$latePlayer):string{
+        static function(array $m)use($sources,$optional,$critical,$secondary,&$seen,$last,$youtube,$hasChatYoutube,&$lateStyles,&$latePlayer):string{
             $end=$m[0][1]+strlen($m[0][0]);
             $m=array_column($m,0);
             if(isset($m[4])){
@@ -147,7 +148,6 @@ function vp3_chat_fast_open_v1(string $html):string
                 if($seen[$path])return '';
                 $seen[$path]=true;
             }
-            if($path===$main)return '<script fetchpriority="high" '.substr($m[0],8);
             if(isset($secondary[$path])&&str_contains($m[0],' defer')&&!str_contains($m[0],'fetchpriority'))
                 return '<script fetchpriority="low" '.substr($m[0],8);
             if(!isset($sources[$path])||preg_match('/\b(?:async|defer|type)\b/i',$m[1].$m[3]))return $m[0];
@@ -157,7 +157,9 @@ function vp3_chat_fast_open_v1(string $html):string
             return '<script'.$m[1].' data-chat-embedded="'.$sources[$path].'"'.$m[3].'>'.$body."\n</script>";
         },$html,-1,$count,PREG_OFFSET_CAPTURE);
     if($out===null)return $html;
-    $out=vp3_chat_group_modules_v1($out);
+    // Keep deferred modules in their original static tags. Routing them
+    // through the PHP pool put DOMContentLoaded and the orb behind busy
+    // database workers, even when the server had already sent the page.
     // Album art is cosmetic. Native lazy images cannot delay window.load.
     $out=preg_replace_callback('~<img\b[^<>]*\bsrc="[^"<>]*/media[.]php[?][^"<>]*"[^<>]*>~i',
         static fn($tag)=>preg_match('~\bloading=~i',$tag[0])?$tag[0]:'<img loading="lazy" decoding="async" '.substr($tag[0],5),
@@ -227,41 +229,4 @@ window.VP3BundledDDD=Object.freeze({
 });
 </script>
 JS;
-}
-
-/**
- * Group only exact, contiguous sequences in the deferred execution order.
- * A changed permission set, custom tag, or missing file keeps its original
- * tags. The browser still executes these before DOMContentLoaded.
- */
-function vp3_chat_group_modules_v1(string $html):string
-{
-    if(!is_file(__DIR__.'/chat-module-groups-v1.php')||!is_file(dirname(__DIR__).'/chat-modules-v1.php'))return $html;
-    $groups=require __DIR__.'/chat-module-groups-v1.php';
-    $pattern='~<script\b[^<>]*\b(?:defer|type="module")[^<>]*></script>~i';
-    if(!preg_match_all($pattern,$html,$tags))return $html;
-    $prefix=url('/');
-    $names=[];
-    foreach($tags[0] as $tag){
-        $names[]=preg_match('~^<script (?:fetchpriority="low" )?(?:defer src="([^"]+)"|src="([^"]+)" defer)></script>$~D',$tag,$m)
-            ?explode('?',($m[1]?:$m[2]),2)[0]:'';
-    }
-    $replace=[];
-    foreach($groups as $group=>$files){
-        $i=array_search($prefix.$files[0],$names,true);
-        if($i===false)continue;
-        $key='';
-        foreach($files as $n=>$file){
-            $path=dirname(__DIR__).'/'.$file;
-            if(($names[$i+$n]??null)!==$prefix.$file||!is_file($path)||is_link($path))continue 2;
-            $key.=$tags[0][$i+$n].'|'.filemtime($path).'|'.filesize($path);
-        }
-        $src=url('/chat-modules-v1.php?group='.$group.'&v='.substr(hash('sha256',$key),0,16));
-        $replace[$i]='<script defer fetchpriority="low" src="'.htmlspecialchars($src,ENT_QUOTES,'UTF-8').'"></script>';
-        for($k=1;$k<count($files);$k++)$replace[$i+$k]='';
-    }
-    $idx=0;
-    return preg_replace_callback($pattern,static function($match)use(&$idx,$replace){
-        return $replace[$idx++]??$match[0];
-    },$html)??$html;
 }
