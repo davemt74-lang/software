@@ -154,6 +154,13 @@ try{
         $diagnostics=['agent_id'=>$agentId,'conversation_id'=>$liveConversationId,'release'=>$build];
         if($part!=='extras'){
             $health=vp3_initiative_worker_health_v1($pdo,$user,$agentId,$liveConversationId,includeProgress:true);
+            try{
+                require_once dirname(__DIR__).'/includes/agent-loop-v1.php';
+                $diagnostics['loop']=vp3_initiative_in_scope_v1($user,$agentId,
+                    static fn()=>vp3_agent_loop_diagnostics_v1($pdo,$user,$agentId,$liveConversationId,time()));
+            }catch(Throwable $error){
+                $diagnostics['loop']=['status'=>'unavailable','fault'=>$error instanceof PDOException?'database':'scope_or_checkpoint'];
+            }
             if(class_exists('Vp3CloudProcessV1',false)){
                 Vp3CloudProcessV1::stage('diagnostic_core');
                 if(Vp3CloudProcessV1::canView()&&isset($health['minute_schedule'])&&function_exists('vp3_runner_readiness_v1')){

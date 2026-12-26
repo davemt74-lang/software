@@ -59,7 +59,7 @@
   --strip:calc(154 * var(--u));--replay:calc(77 * var(--u));--stats:calc(52 * var(--u));
   --objective:calc(112 * var(--u));--slots:8;
   position:relative;isolation:isolate;display:grid;box-sizing:border-box;
-  grid-template-rows:var(--strip) minmax(calc(644 * var(--u) - 2px),1fr) var(--replay) var(--stats);
+  grid-template-rows:calc(var(--strip) + var(--handoff-row,0px)) minmax(calc(644 * var(--u) - 2px),1fr) var(--replay) var(--stats);
   min-height:calc(100dvh - var(--header) - env(safe-area-inset-top));
   background-color:#e7f3ff;
   background-image:radial-gradient(circle,rgba(42,128,226,.52) .68px,transparent .94px),
@@ -317,7 +317,7 @@
 @media (max-width:960px) {
   .ddd .ddd-viz {--u:.8px;--slots:5;--objective:98px;display:flex;flex-direction:column;min-height:100%;--strip:124px}
   .ddd .ddd-board {display:contents}
-  .ddd .ddd-strip {height:var(--strip)}
+  .ddd .ddd-strip {height:calc(var(--strip) + var(--handoff-row,0px))}
   .ddd .ddd-stage {order:1;height:min(74vw,605px);margin:0 var(--pad)}
   .ddd .ddd-person {height:min(100%,90cqw)}
   .ddd .ddd-replay {order:2;min-height:68px}
@@ -488,7 +488,7 @@
   min-height:100dvh;
   padding-block-start:env(safe-area-inset-top);
   --strip:clamp(32px,36 * var(--u),44px);
-  grid-template-rows:var(--strip) minmax(calc(644 * var(--u) - 2px),1fr) var(--stats);
+  grid-template-rows:calc(var(--strip) + var(--handoff-row,0px)) minmax(calc(644 * var(--u) - 2px),1fr) var(--stats);
 }
 .ddd .ddd-expanded .ddd-board {grid-template-columns:minmax(0,1fr);padding-inline:10%}
 .ddd .ddd-expanded :is(.ddd-info,.ddd-events,.ddd-replay,.ddd-wave),
@@ -732,4 +732,37 @@
   .ddd dialog.ddd-role[open] {display:block;overflow:auto}
   .ddd .ddd-role header {padding-top:4px}
   .ddd .dr-content {overflow:visible}
+}
+
+/* The separate row remains accessible when a sender is outside the visible
+   specialist rail. Only recorded exchanges appear here. */
+.ddd .ddd-viz[data-loop] {--handoff-row:46px}
+.ddd .ddd-connections,.ddd .ddd-handoffs,.ddd .ddd-connections button {
+  display:flex;align-items:center;gap:.65em;white-space:nowrap;min-width:0;
+}
+.ddd .ddd-connections {
+  position:relative;z-index:2;padding:0 var(--pad);height:var(--handoff-row);
+  background:#edf7fff0;border-block:1px solid #c7dbed;font-size:var(--sub);
+}
+.ddd .ddd-handoffs {overflow-x:auto;scrollbar-width:thin;overscroll-behavior-x:contain;color:#446482;min-height:40px}
+.ddd .ddd-connections button {padding:3px 9px;min-height:36px;flex:none;border-radius:7px}
+.ddd .ddd-connections [data-do=loops] {background:#123f63;color:white;font-weight:650}
+.ddd .ddd-connections [data-do=loops]:hover {background:#235779}
+.ddd .ddd-connections [data-do=loops]:focus-visible {outline-color:white}
+.ddd .ddd-connections small {font:inherit;color:#92f1dc}
+.ddd .ddd-connections:not([data-health=running]) small {color:#ffdb9a}
+.ddd .ddd-handoffs .ddd-handoff {font-size:13px;background:white;border:1px solid #b2cbe0}
+.ddd .ddd-handoff b {color:#123f63}
+.ddd .ddd-handoff::before {content:'';width:7px;height:7px;border-radius:50%;background:#ba7622}
+.ddd .ddd-handoff[data-state=received]::before {background:#2270ba}
+.ddd .ddd-handoff[data-state=complete]::before {background:#0c8277}
+.ddd .dr-loop-grid {display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+.ddd .dr-loop-grid button {display:grid;gap:4px;text-align:left;padding:12px;background:white}
+.ddd .dr-loop-grid button span {color:#075c67}
+@media(max-width:720px){
+  .ddd .ddd-connections {gap:5px;padding:0 6px}
+  .ddd .ddd-connections button {min-height:38px;font-size:12px;padding:2px 6px;gap:2px;flex-direction:column;justify-content:center}
+  .ddd .ddd-connections svg {display:none}
+  .ddd .ddd-handoffs .ddd-handoff {font-size:12px}
+  .ddd .ddd-handoff::before {display:none}
 }

@@ -670,6 +670,17 @@ do{
         }catch(Throwable $error){
             agent_runtime_v125_trace('phone.scene.deferred',['error_class'=>get_class($error)]);
         }
+        // Recovery on the existing scheduled command only. Chat, delivery and
+        // other scheduled work have finished and the runner lock is free.
+        if($executor==='minute'&&!defined('VP3_TIMER_PASS_V1')&&is_file(__DIR__.'/includes/agent-loop-runner-v1.php')){
+            try{
+                require_once __DIR__.'/includes/agent-loop-v1.php';
+                require_once __DIR__.'/includes/agent-loop-runner-v1.php';
+                vp3_agent_loop_run_v1($pdo,'cron',$vp3RunnerDir,$ownerLimit);
+            }catch(Throwable){
+                agent_runtime_v125_trace('agent.loop.recovery_unavailable',[]);
+            }
+        }
     }
     if($loop){
         if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::finish();

@@ -419,7 +419,7 @@ function project(input, options, roster, previous) {
       row.reason === 'pending' ? 'waiting' : ['complete','aborted'].includes(row.reason) ? '' : 'error',
       [row.method === 'POST' ? 'POST' : 'GET',endpoint,action].join(' '));
   }
-  return {now,observed:snapshot?.observed_at,status,name,conversation,mode:modeLabel(health),roles:roleFrame(input,options,lanes,fresh),
+  return {now,observed:snapshot?.observed_at,status,name,conversation,mode:modeLabel(health),loop:fresh?loopFrame(snapshot.loop,byId):null,roles:roleFrame(input,options,lanes,fresh),
     uptime: Math.floor(performance.now()/1000),latency,latencySource:last?.endpoint || 'Chat history',cost,
     active,lanes,byId,waiting:waiting.length,errors:errors.length,runtime,objective,worker,workerInfo,issues,incidentCount,assessmentInfo,processLines:conn?.processLines,
     canvasKey:[canvas?.view,canvas?.ready,rendered,post?.message_id,canvas?.lastSync?.at].join('|'),
@@ -432,7 +432,9 @@ function layout() {
     '<div class="ddd-controls">' + control('prev','ChevronLeft','Previous specialists') +
     control('next','ChevronRight','Next specialists') + control('follow','Crosshair','Follow active specialists') +
     '<button type="button" data-do="motion" aria-pressed="true" aria-label="Animate waveforms"><span>Animate waveforms</span><i></i></button></div></div>' +
-    '<div class="ddd-rail" role="region" aria-label="Specialist activity slider"><div class="ddd-track"></div></div></div>' +
+    '<div class="ddd-rail" role="region" aria-label="Specialist activity slider"><div class="ddd-track"></div></div>' +
+    '<div class="ddd-connections" hidden>'+control('loops','Activity','Open continuous activity for all roles','Connections<small></small>')+
+    '<div class="ddd-handoffs" role="group" aria-label="Recent recorded handoffs"></div></div></div>' +
     '<svg class="ddd-wires" aria-hidden="true"></svg>' +
     '<div class="ddd-board"><aside class="ddd-info"><h3>Agent info</h3>' +
     '<div class="ddd-profile"><div class="ddd-avatar"><img alt=""></div><div><strong></strong><small></small></div></div>' +
@@ -1002,6 +1004,91 @@ function mountConversationTimeline(detail,options){
 const reportCode=v=>typeof v==='string'&&/^[a-z0-9_:-]{1,64}$/.test(v)?v:'';
 const reportNumber=v=>Number.isSafeInteger(v)&&v>=0?v:null;
 const reportArray=v=>Array.isArray(v)?v:[];
+// Keep only the scoped counters and directed handoffs in each replay frame.
+// A busy waveform, an OB1 decision or a queue entry is never a receipt.
+function loopFrame(raw,byId){
+  if(!raw||!['running','late','off','pending','unavailable'].includes(raw.status))return null;
+  const number=reportNumber;
+  const roles={}, exchanges=[], labels={}, seen=new Set();
+  const code=v=>{
+    const k=reportCode(v);
+    if(k&&Object.hasOwn(raw.labels||{},k))labels[k]=clean(raw.labels[k],160);
+    return k;
+  };
+  const loop={status:raw.status,origin:['timer','cron'].includes(raw.origin)?raw.origin:'',
+    presence:['recent','away'].includes(raw.presence)?raw.presence:'unknown',
+    at:number(raw.at),began:number(raw.began),cycles:number(raw.cycles),fault:reportCode(raw.fault),roles,exchanges,labels};
+  if(!['running','late'].includes(raw.status))return loop;
+  for(const id of byId.keys()){
+    const item=raw.roles?.[id];
+    if(!item||typeof item!=='object'||Array.isArray(item))continue;
+    const r=roles[id]={action:code(item.action),reason:code(item.reason),coverage:reportCode(item.coverage)};
+    for(const k of ['at','next','cycles','waiting','running','expired','paused','found','inbox','sent','received',
+      'inspections','blocked','changes','away_cycles','last_change','last_inspection','last_ob1','model_calls','tokens'])r[k]=number(item[k]);
+  }
+  for(const x of reportArray(raw.exchanges)){
+    if(!x||typeof x.id!=='string'||!/^[a-f0-9]{12}$/.test(x.id)||seen.has(x.id)||!number(x.at)||
+      typeof x.from!=='string'||typeof x.to!=='string'||!Object.hasOwn(roles,x.from)||!Object.hasOwn(roles,x.to)||x.from===x.to||
+      !['finding','report','progress','request','review'].includes(x.kind))continue;
+    seen.add(x.id);
+    exchanges.push({id:x.id,from:x.from,to:x.to,kind:x.kind,at:x.at,reason:code(x.reason),purpose:clean(x.purpose,220),
+      received:number(x.received),outcome:code(x.outcome),completed:number(x.completed),count:number(x.count),run_id:number(x.run_id)});
+    if(exchanges.length===192)break;
+  }
+  exchanges.sort((a,b)=>handoffUpdated(b)-handoffUpdated(a));
+  return loop;
+}
+function loopExport(loop,id='ob1'){
+  if(!loop)return null;
+  const {labels,roles,exchanges,...worker}=loop;
+  return {...worker,roles:id==='ob1'?roles:roles[id]?{[id]:roles[id]}:{},
+    exchanges:exchanges.filter(x=>id==='ob1'||x.from===id||x.to===id).map(({purpose,...item})=>item)};
+}
+function loopText(loop){
+  const data=loopExport(loop);
+  if(!data)return 'Continuous activity · No verified snapshot';
+  const {roles,exchanges,...worker}=data;
+  const fields=row=>Object.entries(row).filter(([,v])=>v!==null&&v!=='').map(([k,v])=>k+'='+v).join(' ');
+  return ['Continuous activity · Server counters and recorded handoffs · Unix seconds',
+    'OB1 handoff receipt = local rule. last_ob1 = latest model receipt for the role.',fields(worker),
+    ...Object.entries(roles).map(([id,r])=>id+' · '+fields(r)),...exchanges.map(fields)].join('\n');
+}
+const handoffUpdated=x=>Math.max(x.at,x.received||0,x.completed||0);
+function handoffResult(x,loop){
+  if(x.to==='ob1'&&x.received)return 'Local rule · '+(loop.labels[x.outcome]||nice(x.outcome));
+  return nice(x.outcome);
+}
+function handoffRoute(x,names){
+  return names.get(x.from)+' → '+names.get(x.to);
+}
+function paintConnections(root,frame){
+  const band=root.querySelector('.ddd-connections'),loop=frame.loop;
+  root.toggleAttribute('data-loop',!!loop);
+  band.hidden=!loop;
+  const list=band.querySelector('.ddd-handoffs');
+  if(!loop){list.replaceChildren();return;}
+  band.querySelector('small').textContent=nice(loop.status);
+  band.dataset.health=loop.status;
+  const names=new Map(frame.lanes.map(x=>[x.id,x.name]));
+  const kept=new Set();
+  for(const [i,x] of loop.exchanges.slice(0,8).entries()){
+    let b=list.querySelector('[data-exchange="'+x.id+'"]');
+    if(!b){
+      b=el('button','ddd-handoff');b.type='button';b.dataset.exchange=x.id;
+      b.append(el('b','',handoffRoute(x,names)),el('span',''));
+    }
+    b.lastChild.textContent=[nice(x.kind),handoffResult(x,loop),stamp(handoffUpdated(x)*1000)].filter(Boolean).join(' · ');
+    b.title=handoffRoute(x,names)+' · '+b.lastChild.textContent+' · Open handoff details';
+    b.setAttribute('aria-label',b.title);
+    b.dataset.state=['withdrawn','unavailable','partial'].includes(x.outcome)?'incomplete':
+      x.completed?'complete':x.received?'received':'sent';
+    if(list.children[i]!==b)list.insertBefore(b,list.children[i]||null);
+    kept.add(b);
+  }
+  for(const b of [...list.children])if(!kept.has(b))b.remove();
+  if(!kept.size)list.append(el('span','',loop.status==='running'?'No handoffs recorded in this window':'No current handoffs available'));
+}
+
 function roleFrame(input,options,lanes,fresh) {
   if(!fresh)return null;
   const e=input.snapshot?.engagement||{}, owner=e.owner_review||{}, reviews=e.role_reviews||{};
@@ -1108,7 +1195,7 @@ function roleInspector(panel,options,roster,signal,showDetails){
     '<button type="button" data-r="refresh">Refresh</button><button type="button" data-r="export">Export</button></div>'+
     '<div class="dr-note" role="status"></div><div class="dr-content" tabindex="0"></div>';
   const q=s=>modal.querySelector(s), role=q('select'), search=q('input'), range=q('.dr-controls select'), body=q('.dr-content');
-  const pages=['Overview','Activity','Tasks','Reports & outputs','OB1 decisions','Errors & recovery','Analytics','Evidence','Delivery'];
+  const pages=['Overview','Activity','Tasks','Reports & outputs','OB1 decisions','Errors & recovery','Analytics','Evidence','Delivery','Continuous activity'];
   const button=(label,key)=>{const b=el('button','',label);b.type='button';b.dataset.r=key;return b;};
   const when=t=>t>0&&t<8640000000000000?new Date(t).toLocaleString():'Unknown time';
   const sec=n=>n===null||n===undefined?'—':(n>=60?Math.floor(n/60)+'m ':'')+n%60+'s';
@@ -1132,15 +1219,15 @@ function roleInspector(panel,options,roster,signal,showDetails){
   }
   const label=k=>nice(k)||'Unknown';
   const tabs=pages.map((p,i)=>button(p,'tab'+i));
-  q('nav').append(tabs[0],tabs[8],...tabs.slice(1,8));
+  q('nav').append(tabs[0],tabs[8],tabs[9],...tabs.slice(1,8));
   for(const {name,id} of roster)role.add(new Option(name,id));
   panel.append(modal);
-  let frame,origin,tab=0,delivery=null,request,older=[],records=[],cursor=null,stamp='',last=0,mode='',status='',blocked=false;
+  let frame,origin,tab=0,selectedExchange='',delivery=null,request,older=[],records=[],cursor=null,stamp='',last=0,mode='',status='',blocked=false;
   const names=new Map(roster.map(x=>[x.id,x.name]));
-  const reset=()=>{request?.abort();request=null;delivery=null;cursor=null;records=[];older=[];stamp='';last=0;status='';blocked=false;};
+  const reset=()=>{request?.abort();request=null;selectedExchange='';delivery=null;cursor=null;records=[];older=[];stamp='';last=0;status='';blocked=false;};
   function note(){
-    q('.dr-note').textContent=line([mode==='Replay'?'Recorded frame only':status, cursor?'More history available':'',
-      last?'History checked '+when(last):'', 'Times shown in '+Intl.DateTimeFormat().resolvedOptions().timeZone]);
+    q('.dr-note').textContent=line([mode==='Replay'?'Recorded frame only':status, tab!==9&&cursor?'More history available':'',
+      tab!==9&&last?'History checked '+when(last):'', 'Times shown in '+Intl.DateTimeFormat().resolvedOptions().timeZone]);
   }
   function draw(){
     const id=role.value,lane=frame?.byId.get(id),data=frame?.roles?.get(id);
@@ -1150,7 +1237,9 @@ function roleInspector(panel,options,roster,signal,showDetails){
     q('.dr-status').textContent=line([mode,lane.label,when(frame.now),'Chat '+options.conversationId]);
     q('[data-r=refresh]').disabled=mode==='Replay';
     tabs[8].hidden=id!=='profile';
+    search.placeholder=tab===9?'Find a role, handoff or outcome':'Find a run, decision or issue';
     tabs.forEach((b,i)=>b.setAttribute('aria-pressed',String(tab===i)));
+    const focused=body.contains(document.activeElement)?document.activeElement.dataset.role:null;
     body.replaceChildren();note();
     if(!data||blocked){
       body.append(el('p','dr-warning',blocked?'Report access changed. Refresh the current Chat.':'Waiting for a verified Chat snapshot.'));return;
@@ -1193,6 +1282,57 @@ function roleInspector(panel,options,roster,signal,showDetails){
       const c=card(i.title+' · '+i.state,when(i.at),i.detail,i.recovered?'':'dr-alert');
       facts(c,[...i.facts,['Impact',i.impact],['Next',i.next]]);
     };
+    if(tab===9){
+      const loop=frame.loop;
+      if(!loop){card('Continuous activity unavailable','No verified worker snapshot for this Chat.');return;}
+      const time=n=>n?when(n*1000):'';
+      const describe=k=>Object.hasOwn(loop.labels,k)?loop.labels[k]:nice(k);
+      const timing=(n,start)=>!n?'':line([time(n),start&&n>=start?sec(n-start)+' after send':'']);
+      const r=loop.roles[id];
+      const results=loop.exchanges.filter(x=>(!selectedExchange||x.id===selectedExchange)&&(all||id===x.from||id===x.to)&&matches([x,handoffRoute(x,names),describe(x.reason),handoffResult(x,loop)],handoffUpdated(x)*1000));
+      const handoffs=()=>{
+        if(selectedExchange)body.append(button('Show all handoffs','clear-exchange'));
+        else section('Recorded handoffs · '+results.length,all?'All visible roles, latest updates first.':'Incoming and outgoing, latest updates first.');
+        if(!results.length)body.append(el('p','dr-empty','No matching handoffs in this snapshot.'));
+        for(const x of results){
+          const c=card(handoffRoute(x,names),line([nice(x.kind),handoffResult(x,loop),x.id]),x.purpose);
+          facts(c,[['Why',describe(x.reason)],['Items',x.count],['Sent',time(x.at)],[x.to==='ob1'?'Rule receipt':'Received',timing(x.received,x.at)||'No receipt recorded'],
+            ['Completed',timing(x.completed,x.at)||'No completion recorded'],['Run',x.run_id||'']]);
+        }
+      };
+      if(text||selectedExchange)handoffs();
+      const worker=card('Continuous activity · '+nice(loop.status),
+        line([loop.origin?'Worker · '+nice(loop.origin):'',loop.at?'Last check '+time(loop.at):'No worker check recorded']),
+        'Arrows show recorded handoffs. Lines from waveforms show active work. Rule checks run independently of model calls.',
+        loop.fault||['late','unavailable'].includes(loop.status)?'dr-alert':'');
+      facts(worker,[['Started',time(loop.began)],['Cycles',loop.cycles],['Chat presence',loop.presence==='away'?'No recent Chat presence':
+        loop.presence==='recent'?'Recent Chat presence':'Unknown'],['Worker issue',nice(loop.fault)]]);
+      if(r){
+        section(name+' · Latest rule check',time(r.at)||'No check recorded');
+        const c=card(describe(r.action)||'No action recorded',describe(r.reason),'',r.action==='blocked'?'dr-alert':'');
+        facts(c,[['Next check',time(r.next)||'No time recorded'],['Coverage',nice(r.coverage)],['Findings',r.found],['Pending inputs',r.inbox],
+          ['Work',line([val('Queued',r.waiting),val('Running',r.running),val('Expired',r.expired),val('Paused',r.paused)])],
+          ['Last change',time(r.last_change)],['Last inspection',time(r.last_inspection)],['Latest OB1 model receipt',time(r.last_ob1)||'No receipt recorded']]);
+        section('Totals since joining the loop','Away cycles had no recent Chat presence. See Analytics for model usage by task.');
+        metrics([['Rule cycles',r.cycles],['Away cycles',r.away_cycles],['Inspections',r.inspections],['Changes',r.changes],
+          ['Blocked cycles',r.blocked],['Sent',r.sent],['Received',r.received],...(r.model_calls!==null?[['Model calls',r.model_calls],['Tokens',r.tokens]]:[])]);
+      }else body.append(el('p','dr-empty','No current loop record for '+name+'.'));
+      if(all&&!selectedExchange){
+        const items=[...names].filter(([key,title])=>loop.roles[key]&&matches([key,title,loop.roles[key]],loop.roles[key].at*1000));
+        section('Role checks · '+items.length,'Select a role to see its reasons, timings and handoffs.');
+        const grid=el('div','dr-loop-grid');
+        for(const [key,title] of items){
+          const row=loop.roles[key],b=button('','loop-role');b.dataset.role=key;
+          b.append(el('strong','',title),el('span','',describe(row.action)||'No action recorded'),
+            el('small','',line([row.at?time(row.at):'',val('Sent',row.sent),val('Received',row.received)])));
+          grid.append(b);
+        }
+        body.append(grid);
+        if(focused)[...grid.children].find(b=>b.dataset.role===focused)?.focus({preventScroll:true});
+      }
+      if(!text&&!selectedExchange)handoffs();
+      return;
+    }
     if(tab===8&&id==='profile'){
       section('Profile delivery timeline','Up to 25 recent events in the saved Main Feed. Refresh to check for new receipts.');
       if(mode==='Replay'){card('Live evidence only','Exit replay to check delivery.');return;}
@@ -1370,10 +1510,10 @@ function roleInspector(panel,options,roster,signal,showDetails){
       delivery=null;older=[];records=[];cursor=null;last=0;draw();
     }finally{clearTimeout(timer);if(request===mine)request=null;}
   }
-  function select(id,first=false){
-    reset();role.value=id;search.value='';range.value='0';
-    tab=first&&frame.byId.get(id)?.state==='error'?5:0;
-    body.scrollTop=0;draw();void read();
+  function select(id,first=false,loop=false,exchange=''){
+    reset();role.value=id;selectedExchange=exchange;search.value='';range.value='0';
+    tab=loop?9:first&&frame.byId.get(id)?.state==='error'?5:0;
+    body.scrollTop=0;draw();if(tab!==9)void read();
   }
   function close(){if(modal.open)modal.close();reset();body.replaceChildren();frame=null;}
   modal.addEventListener('cancel',event=>{event.preventDefault();event.stopPropagation();close();});
@@ -1382,19 +1522,27 @@ function roleInspector(panel,options,roster,signal,showDetails){
     close();if(origin?.isConnected)origin.focus({preventScroll:true});origin=null;
   });
   modal.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}});
-  role.addEventListener('change',()=>select(role.value));
-  search.addEventListener('input',()=>{body.scrollTop=0;draw();});
+  role.addEventListener('change',()=>select(role.value,false,tab===9));
+  search.addEventListener('input',()=>{selectedExchange='';body.scrollTop=0;draw();});
   range.addEventListener('change',()=>{body.scrollTop=0;draw();});
   modal.addEventListener('click',e=>{
     const b=e.target.closest('button[data-r]');if(!b||!frame)return;
     const k=b.dataset.r;
     if(k==='close')close();
-    if(k==='refresh')void read();
+    if(k==='refresh'){
+      if(tab===9)options.refreshLoop?.();
+      else void read();
+    }
+    if(k==='loop-role')select(b.dataset.role,false,true);
+    if(k==='clear-exchange'){selectedExchange='';body.scrollTop=0;draw();body.focus();}
     if(k==='older'&&!request)void read(true);
     if(k==='role')select(b.dataset.role);
     if(k==='classic'){const id=role.value;origin=null;close();showDetails(id);}
     if(k==='filter'){search.value=b.dataset.filter;tab=2;draw();body.scrollTop=0;}
-    if(k.startsWith('tab')){tab=Number(k.slice(3));draw();body.scrollTop=0;}
+    if(k.startsWith('tab')){
+      selectedExchange='';tab=Number(k.slice(3));draw();body.scrollTop=0;
+      if(tab!==9&&!last&&!request&&!blocked)void read();
+    }
     if(k==='export'){
       // Export a closed set of numeric and categorical fields; no human text, URLs, tokens or IDs of people.
       const d=frame.roles?.get(role.value);if(!d||blocked)return;
@@ -1405,6 +1553,7 @@ function roleInspector(panel,options,roster,signal,showDetails){
         tasks:mergedTasks(d.tasks,older).map(({title,...r})=>r),
         incidents:frame.issues.filter(i=>i.type===role.value).map(i=>({run:i.run,at:i.at,state:i.state,successor:i.recovered||null}))};
       if(role.value==='profile'&&delivery)file.profile=delivery;
+      if(frame.loop)file.loop=loopExport(frame.loop,role.value);
       const a=el('a','');a.href=URL.createObjectURL(new Blob([JSON.stringify(file,null,2)],{type:'application/json'}));
       a.download='DDD-'+role.value+'-'+frame.now+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
       status='Exported loaded records without private text. Display filters do not limit this export.';note();
@@ -1412,17 +1561,21 @@ function roleInspector(panel,options,roster,signal,showDetails){
   });
   signal.addEventListener('abort',()=>{origin=null;close();modal.remove();},{once:true});
   return {
-    open(id,current,replay,from){
-      origin=from;frame=current;mode=replay?'Replay':'Live';modal.showModal();select(id,true);q('[data-r=close]').focus();
+    open(id,current,replay,from,loop=false,exchange=''){
+      origin=from;frame=current;mode=replay?'Replay':'Live';modal.showModal();select(id,true,loop,exchange);q('[data-r=close]').focus();
+    },
+    clearReplayLoop(){
+      if(!modal.open||mode!=='Replay')return;
+      frame.loop=null;selectedExchange='';if(tab===9)draw();
     },
     refresh(snapshot){
       if(!modal.open||mode==='Replay')return;
       const id=role.value;
       if(!snapshot.roles||frame?.roles?.get(id)?.scope!==snapshot.roles?.get(id)?.scope)reset();
       frame=snapshot;
-      if(body.contains(document.activeElement)&&snapshot.roles&&!blocked&&older.length){status='New observations available. Refresh to update this view.';note();return;}
+      if(tab!==9&&body.contains(document.activeElement)&&snapshot.roles&&!blocked&&older.length){status='New observations available. Refresh to update this view.';note();return;}
       const y=body.scrollTop;draw();body.scrollTop=y;
-      if(!last&&!request&&!blocked)void read();
+      if(tab!==9&&!last&&!request&&!blocked)void read();
     }
   };
 }
@@ -1538,6 +1691,7 @@ export function mount(panel,options) {
         if (!frame.active.some(s=>wire.dataset.wire==='energy-'+s.id)) wire.remove();
       }
     }
+    paintConnections(root,frame);
     strip.update(frame,seek);
     showProfile(root,frame,options.conversationId,links);
     if (seek || frame.events!==before?.events) {
@@ -1553,6 +1707,13 @@ export function mount(panel,options) {
     if (signal.aborted || !options.live()) return;
     const prior=frames.at(-1);
     const frame=project(input,options,roster,prior);
+    // A removed role or a new access scope invalidates past directed edges too.
+    if(prior?.loop&&(!frame.loop||Object.keys(prior.loop.roles).some(id=>
+      !frame.loop.roles[id]||prior.roles?.get(id)?.scope!==frame.roles?.get(id)?.scope))){
+      for(const row of frames)row.loop=null;
+      if(paused){paused.loop=null;paintConnections(root,paused);}
+      reports.clearReplayLoop();
+    }
     const incoming=frame.updates.filter(item=>!known.has(item.key));
     delete frame.updates;
     for (const item of incoming) { known.add(item.key); item.seq=++seq; }
@@ -1561,7 +1722,7 @@ export function mount(panel,options) {
       events=incoming.concat(events).sort((a,b)=>b.at-a.at || b.seq-a.seq).slice(0,160);
       frame.marker=events[0];
     }
-    const signature=JSON.stringify([frame.name,frame.status,frame.conversation,frame.mode,frame.observed,frame.objective,
+    const signature=JSON.stringify([frame.name,frame.status,frame.conversation,frame.mode,frame.observed,frame.objective,frame.loop,
       frame.runtime,frame.assessmentInfo,frame.issues,frame.workerInfo,frame.latency,frame.cost,frame.lanes.map(x=>[x.key,x.intensity])]);
     if (prior && !incoming.length && signature===lastSignature) return;
     lastSignature=signature;
@@ -1849,6 +2010,13 @@ export function mount(panel,options) {
   on(root,'click',e=>{
     const btn=e.target.closest('button');
     if (!btn || !current) return;
+    if(btn.dataset.do==='loops'||btn.dataset.exchange){
+      const exchange=current.loop?.exchanges.find(x=>x.id===btn.dataset.exchange);
+      if(!current.loop||btn.dataset.exchange&&!exchange)return;
+      stopPlayback();
+      reports.open(exchange?.from||'ob1',current,!!paused,btn,true,exchange?.id);
+      return;
+    }
     if (btn.dataset.id) {
       stopPlayback();
       reports.open(btn.dataset.id,current,!!paused,btn);
@@ -2020,5 +2188,5 @@ export function mount(panel,options) {
     old.hidden=false; panel.classList.remove('ddd','ddd-details');
     frames=[]; events=[];current=paused=null;known.clear();
   }
-  return {update,destroy,diagnostics,connectionReport};
+  return {update,destroy,diagnostics,connectionReport,loopReport:()=>loopText(frames.at(-1)?.loop)};
 }

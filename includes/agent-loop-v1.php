@@ -1,0 +1,456 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/agent-initiative-v1.php';
+require_once __DIR__.'/agent-initiative-followthrough-v1.php';
+require_once __DIR__.'/agent-role-continuity-v3.php';
+require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
+require_once __DIR__.'/private-owner-chat-v1.php';
+require_once __DIR__.'/agent-loop-rules-v1.php';
+
+const VP3_LOOP_SUBJECT_V1='continuous-agent-loop-v1';
+const VP3_LOOP_WINDOW_V1=86400;
+const VP3_LOOP_COVERAGE_V1=['ready','limited','queue_only','unconfigured','unavailable','unknown'];
+
+/** A checkpoint is private telemetry and work hints. Neither it nor a link confers a grant. */
+function vp3_loop_scope_v1(PDO $db,array $user,array $policy):array
+{
+    $live=vp3_initiative_access_v1($db,$user,$policy);
+    $scope=vp3_role_scope_v3($live,$policy);
+    if($db!==db()||vp3_agent_memory_scope_current_v410($live)!==$scope[1])
+        throw new RuntimeException('Invalid loop owner.',403);
+    vp3_private_owner_chat_scope_v1($db,$live,$scope[1],$scope[2],false,true);
+    $grants=array_filter(vp3_specialist_cycle_access_v1($db,$live),static fn($g)=>!empty($g['allowed']));
+    $epochs=['ob1'=>vp3_role_epoch_v3($live,'ob1')];
+    foreach($grants as $id=>$g){
+        try{$epochs[$id]=vp3_role_epoch_v3($live,$id,$g);}
+        catch(RuntimeException $e){unset($grants[$id]);}
+    }
+    return [$live,$scope,$grants,$epochs];
+}
+
+function vp3_loop_load_v1(PDO $db,array $scope,array $epochs):array
+{
+    $q=$db->prepare("SELECT metadata_json FROM agent_memory_items WHERE user_id=?
+        AND CAST(COALESCE(user_agent_id,0) AS CHAR)=? AND memory_type='initiative_sweep'
+        AND subject=? AND is_active=1 ORDER BY id DESC LIMIT 1");
+    $q->execute([$scope[0],(string)$scope[1],VP3_LOOP_SUBJECT_V1]);
+    $raw=$q->fetchColumn();
+    if($raw===false)return [];
+    $state=json_decode((string)$raw,true,16,JSON_THROW_ON_ERROR);
+    if(($state['scope']??null)!==$scope)return [];
+    if(!is_array($state['roles']??null)||!is_array($state['exchanges']??null))
+        throw new RuntimeException('Invalid continuous activity checkpoint.');
+    foreach($state['roles'] as $id=>$r){
+        if(!isset($epochs[$id])||($r['authority']??null)!==$epochs[$id])unset($state['roles'][$id]);
+    }
+    foreach($state['exchanges'] as $key=>$link){
+        if(!isset($state['roles'][$link['from']],$state['roles'][$link['to']]))unset($state['exchanges'][$key]);
+    }
+    return $state;
+}
+
+/** Use the native team journal. A check, a claim or an OB1 queue slot is never an acknowledgment. */
+function vp3_loop_journal_v1(PDO $db,array $scope,array $epochs,int $now):array
+{
+    if(!vp3_role_ready_v3($db))throw new RuntimeException('Team journal unavailable.');
+    $q=$db->prepare("SELECT role_id,authority,
+        MAX(CASE WHEN kind='report' THEN id ELSE 0 END) AS latest,
+        SUM(CASE WHEN kind='report' AND ob1_epoch=0 THEN 1 ELSE 0 END) AS waiting,
+        MAX(CASE WHEN kind='assessment' THEN observed_epoch ELSE ob1_epoch END) AS reviewed FROM vp3_role_journal_v3 WHERE ".VP3_ROLE_WHERE_V3."
+        AND expiry_epoch>? AND (
+            (kind='report' AND status='verified' AND mind_epoch>0 AND superseded_by IS NULL)
+            OR (kind='inspection' AND ob1_epoch>0) OR (kind='assessment' AND status='verified'))
+        GROUP BY role_id,authority");
+    $q->execute([...$scope,$now]);
+    $out=[];
+    foreach($q as $row){
+        $id=$row['role_id'];
+        if(($epochs[$id]??null)!==$row['authority'])continue;
+        $out[$id]=array_map('intval',array_intersect_key($row,array_flip(['latest','waiting','reviewed'])));
+    }
+    return $out;
+}
+
+function vp3_loop_observations_v1(PDO $db,array $scope,array $grants,array $epochs):array
+{
+    $cycle=vp3_review_load_v2($db,$scope[0],$scope[1]);
+    $rows=[];
+    foreach($grants as $id=>$grant){
+        if(isset($cycle['invalid'][$id]))continue;
+        $row=($cycle['binding_revision']??null)===$scope[3]?($cycle['specialists'][$id]??[]):[];
+        $stamp=vp3_specialist_runtime_stamp_v1($grant);
+        if(($row['stamp']??null)!==$stamp)$row=vp3_review_initial_v2($stamp,0);
+        if(($row['role_epoch']??null)!==$epochs[$id]){
+            $row=array_intersect_key($row,array_flip(['stamp','attempt_epoch','lease_until','retry_epoch']));
+            $row['next_review_epoch']=0;
+        }
+        $rows[$id]=$row;
+    }
+    return $rows;
+}
+
+/** Decide which native adapters need service. Preserve part of each batch
+ * for the oldest deadlines even when a busy peer is constantly changing. */
+function vp3_loop_targets_v1(array $state,array $rows,array $epochs,array $work,int $now):array
+{
+    $inbox=[];
+    foreach($state['exchanges']??[] as $e){
+        if(!$e['completed']&&$e['at']>$now-VP3_LOOP_WINDOW_V1)$inbox[$e['to']]=true;
+    }
+    $order=$urgent=$targets=[];
+    foreach($rows as $id=>$row){
+        $prior=$state['roles'][$id]??[];
+        $attempt=$row['attempt_epoch'];
+        if(max($attempt+30,$row['retry_epoch']??0,$row['lease_until']??0)>$now)continue;
+        $counts=vp3_review_workload_v1($work[$id]['workload']??[]);
+        $active=$counts['waiting']+$counts['running'];
+        $coverage=$row['coverage']??'unknown';
+        $freshWork=$active>($prior['waiting']??0)+($prior['running']??0);
+        $nativeDue=$row['next_review_epoch']<=$now;
+        $early=$coverage==='ready'&&empty($row['scan_v7'])&&empty($row['review_offset']);
+        $due=$nativeDue||($early&&$attempt+($active?60:180)<=$now);
+        $facts=$counts+['coverage'=>$coverage,'due'=>$due,'inbox'=>(int)isset($inbox[$id]),
+            'finished'=>!empty($prior['running'])&&!$counts['running']];
+        $rule=vp3_loop_rule_v1($id,$facts);
+        if(!$nativeDue&&(!$early||(!$rule['inspect']&&!$freshWork)))continue;
+        $targets[$id]=['stamp'=>$row['stamp'],'epoch'=>$epochs[$id],'attempt'=>$attempt];
+        $order[$id]=[$attempt,$id];
+        if(isset($inbox[$id])||$freshWork||$counts['expired']||$facts['finished'])$urgent[$id]=$order[$id];
+    }
+    asort($order);asort($urgent);
+    $limit=min(VP3_REVIEW_BATCH_V2,2+min(2,count($urgent))+(count($order)>12?2:0));
+    $picks=array_slice($urgent,0,intdiv($limit,2),true)+$order;
+    $out=[];
+    foreach(array_slice($picks,0,$limit,true) as $id=>$_)$out[$id]=$targets[$id];
+    return $out;
+}
+
+function vp3_loop_presence_v1(PDO $db,array $live,int $cid):string
+{
+    try{
+        return match(vp3_initiative_presence_v1($db,$live,$cid,true)){
+            'no_heartbeat','stale'=>'away',
+            'busy','quiet','not_focused','not_visible'=>'recent',
+            default=>'unknown',
+        };
+    }catch(Throwable $e){return 'unknown';}
+}
+
+/** One outstanding request per cause and direction. A later revision supersedes
+ * the old request, and a replay of an unchanged observation cannot start a chain. */
+function vp3_loop_send_v1(array &$state,string $from,string $to,string $kind,string $reason,int $at,int $count,
+    string $version,int $baseline=0):void
+{
+    if(!isset($state['roles'][$from],$state['roles'][$to])||vp3_loop_purpose_v1($from,$to)==='')return;
+    $id=substr(vp3_role_hash_v3([$state['scope'],$from,$to,$kind,$state['roles'][$from]['authority'],
+        $state['roles'][$to]['authority'],$version]),0,12);
+    if(isset($state['exchanges'][$id]))return;
+    foreach($state['exchanges'] as &$old){
+        if($old['from']===$from&&$old['to']===$to&&$old['kind']===$kind&&!$old['completed']){
+            $old['completed']=$at;$old['outcome']='withdrawn';
+        }
+    }
+    unset($old);
+    ++$state['roles'][$from]['sent'];
+    $state['exchanges'][$id]=compact('id','from','to','kind','reason','at','count','baseline')+
+        ['received'=>0,'completed'=>0,'outcome'=>'pending'];
+}
+
+function vp3_loop_role_v1(string $epoch):array
+{
+    return ['authority'=>$epoch,'action'=>'watch','reason'=>'no_change','coverage'=>'unknown']+
+        array_fill_keys(['at','next','cycles','waiting','running','expired','paused','found','inbox','sent',
+            'received','inspections','blocked','changes','away_cycles','last_change','last_inspection','last_ob1',
+            'last_report','last_work'],0);
+}
+
+/** Reduce an actual observation. Quiet roles have a slower rule clock. A
+ * changed queue, a new report or a message bypasses that clock immediately. */
+function vp3_loop_decide_v1(array &$r,array $facts,string $presence,int $now,bool $force):array
+{
+    $rule=vp3_loop_rule_v1($facts['id'],$facts);
+    foreach(['waiting','running','expired','paused','coverage','found','inbox'] as $k){
+        if($r[$k]!==$facts[$k])$force=true;
+        $r[$k]=$facts[$k];
+    }
+    if($force||$r['next']<=$now){
+        $r['at']=$now;$r['next']=$now+$rule['interval'];$r['cycles']++;
+        $r['action']=$rule['action'];$r['reason']=$rule['reason'];
+        if($rule['action']==='blocked')$r['blocked']++;
+        if($presence==='away')$r['away_cycles']++;
+    }
+    return $rule;
+}
+
+function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,array $jobs,array $journal,
+    string $presence,int $now,string $origin):array
+{
+    $state=['scope'=>$scope,'conversation_id'=>$scope[2],'began'=>$state['began']??$now,'presence'=>$presence,
+        'at'=>$now,'origin'=>$origin,'cycles'=>1+($state['cycles']??0),'roles'=>$state['roles']??[],
+        'exchanges'=>$state['exchanges']??[]];
+    $roles=&$state['roles'];
+    foreach($epochs as $id=>$epoch)$roles[$id]??=vp3_loop_role_v1($epoch);
+    $team=vp3_review_workload_v1([])+['reports'=>0,'found'=>0,'changed'=>false,'due'=>false,'finished'=>false];
+    $pending=[];
+    foreach($state['exchanges'] as $key=>$x){
+        if($x['at']<=$now-VP3_LOOP_WINDOW_V1){unset($state['exchanges'][$key]);continue;}
+        if(!$x['completed'])$pending[$x['to']]=($pending[$x['to']]??0)+1;
+    }
+    $changedSources=[];
+    foreach($epochs as $id=>$epoch){
+        if($id==='ob1')continue;
+        $r=&$roles[$id];
+        $row=$rows[$id]??[];
+        $coverage=$row['coverage']??(isset($rows[$id])?'unknown':'unavailable');
+        if(!in_array($coverage,VP3_LOOP_COVERAGE_V1,true))$coverage='unknown';
+        $counts=vp3_review_workload_v1($jobs[$id]['workload']??[]);
+        foreach($counts as $key=>$value)$team[$key]+=$value;
+        $report=$journal[$id]??[];
+        $latest=$report['latest']??0;
+        $newReport=$latest>$r['last_report']&&in_array($coverage,['ready','limited','queue_only'],true);
+        $lastReview=$report['reviewed']??0;
+        $ack=$lastReview>$r['last_ob1'];
+        $reports=max((int)$newReport,$report['waiting']??0);
+        $lastWork=(int)($row['last_work_epoch']??0);
+        $finished=$lastWork>$r['last_work']&&$r['at']>0&&$lastWork>=$r['at']&&!$counts['running'];
+        $checked=(int)($row['recent_checks'][0]['at']??$row['checked_epoch']??0);
+        $inspected=$checked>$r['last_inspection'];
+        $found=(int)($row['found']??0);
+        $proof=$row['evidence']??'';
+        $ready=$coverage==='ready'&&$proof!==''&&$checked>$now-VP3_LOOP_WINDOW_V1;
+        $changed=$ready&&$proof!==($r['proof']??'')&&($found>0||isset($r['proof']));
+        $changedSources[$id]=$changed;
+        $due=isset($rows[$id])&&max($row['next_review_epoch'],$row['retry_epoch']??0,$row['lease_until']??0)<=$now;
+        $facts=$counts+compact('id','coverage','found','reports','changed','finished','due')+
+            ['inbox'=>$pending[$id]??0,'verified_report_changed'=>$newReport,'eligible_peers'=>array_keys($rows)];
+        $decision=vp3_loop_decide_v1($r,$facts,$presence,$now,$inspected||$changed||$newReport||$ack||$finished);
+        if($inspected){$r['inspections']++;$r['last_inspection']=$checked;}
+        if($ready)$r['proof']=$proof;
+        if($newReport)$r['last_report']=$latest;
+        $r['last_work']=max($r['last_work'],$lastWork);
+        $r['last_ob1']=max($r['last_ob1'],$lastReview);
+        if($changed||$newReport){
+            $r['changes']++;$r['last_change']=$now;
+            $kind=$newReport?'report':'finding';
+            $why=$newReport?'new_report':($found?'changed_source':'cleared_source');
+            // A → B → A is a real transition. Identical consecutive A checks
+            // keep their sequence number and cannot produce another request.
+            $version=$newReport?'report:'.$latest:'source:'.$proof.':'.$r['changes'];
+            if($changed&&!$found){
+                foreach($state['exchanges'] as &$shared){
+                    if($shared['from']===$id&&$shared['kind']==='finding'&&!$shared['completed']){
+                        $shared['completed']=$now;$shared['outcome']='withdrawn';
+                    }
+                }
+                unset($shared);
+            }
+            $count=$newReport?1:$found;
+            vp3_loop_send_v1($state,$id,'ob1',$kind,$why,$now,$count,$version);
+            foreach($decision['peers'] as $peer){
+                vp3_loop_send_v1($state,$id,$peer,$kind,$why,$now,$count,$version,
+                    (int)($rows[$peer]['attempt_epoch']??0));
+            }
+        }
+        // OB1 checks the entire team's workload independently of whether a
+        // model is available. Coalesce a blocked queue into one recheck.
+        $pressure=$counts['expired']?'expired_work':($counts['waiting']>0&&!$counts['running']?'queued_work':'');
+        if($pressure!==''&&($r['pressure']??'')!==$pressure&&isset($rows[$id])){
+            vp3_loop_send_v1($state,'ob1',$id,'request',$pressure,$now,$counts['expired']?:$counts['waiting'],
+                'work:'.$state['cycles'],(int)$row['attempt_epoch']);
+        }
+        $r['pressure']=$pressure;
+        $team['reports']+=$reports;
+        $team['found']+=$found;
+        $team['changed']=$team['changed']||$changed;
+        $team['finished']=$team['finished']||$finished;
+        $team['due']=$team['due']||$due;
+        unset($r);
+    }
+    $ob=&$roles['ob1'];
+    $last=$journal['ob1']['reviewed']??0;
+    $inbox=0;
+    foreach($state['exchanges'] as $x)if(!$x['completed']&&$x['to']==='ob1')$inbox++;
+    vp3_loop_decide_v1($ob,$team+['id'=>'ob1','inbox'=>$inbox,'coverage'=>'ready'],$presence,$now,
+        $inbox>0||$last>$ob['last_ob1']||$team['finished']);
+    $ob['last_ob1']=max($ob['last_ob1'],$last);
+    if($inbox){$ob['changes']+=$inbox;$ob['last_change']=$now;}
+    foreach($roles as &$r)$r['inbox']=0;
+    unset($r);
+    foreach($state['exchanges'] as &$x){
+        if($x['completed'])continue;
+        $to=$x['to'];$from=$x['from'];
+        if($to==='ob1'){
+            // A routing decision is a local receipt, never a model read.
+            $x['received']=$x['completed']=$now;$x['outcome']=$ob['action'];$ob['received']++;
+            continue;
+        }
+        if(!isset($rows[$to])||($from!=='ob1'&&!isset($rows[$from]))){
+            $x['completed']=$now;$x['outcome']='withdrawn';continue;
+        }
+        if(!$x['received']&&isset($pending[$to])&&$x['at']<$now){
+            $x['received']=$now;$x['outcome']='received';$roles[$to]['received']++;
+        }
+        $read=$roles[$to]['last_inspection'];
+        $attempt=(int)$rows[$to]['attempt_epoch'];
+        if($x['received']&&$attempt>$x['baseline']&&$attempt>=$x['at']&&$read>=$attempt&&empty($rows[$to]['lease'])){
+            $x['outcome']=match($roles[$to]['coverage']){
+                'ready'=>$changedSources[$to]?'changed':'unchanged',
+                'limited','queue_only'=>'partial',default=>'unavailable',
+            };
+            $x['completed']=$now;
+        }else $roles[$to]['inbox']++;
+    }
+    unset($x);
+    // Retain outstanding requests before completed history. The graph has
+    // at most 28 x (2 directions x 2 causes + 1 coordinator request) pending.
+    uasort($state['exchanges'],static fn($a,$b)=>[(int)!!$a['completed'],-$a['at'],$a['id']]
+        <=>[(int)!!$b['completed'],-$b['at'],$b['id']]);
+    $state['exchanges']=array_slice($state['exchanges'],0,192,true);
+    return $state;
+}
+
+/** CLI only. The timer and scheduled worker share the same lease and reducer.
+ * Source IO is outside the owner transaction. Native discovery performs its
+ * own permission, lease and evidence checks before publishing the observation. */
+function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,string $origin):array
+{
+    if(PHP_SAPI!=='cli'||!in_array($origin,['timer','cron'],true)||$db->inTransaction())
+        throw new LogicException('Server loop requires an independent worker.');
+    [$live,$scope,$grants,$epochs]=vp3_loop_scope_v1($db,$user,$policy);
+    $prior=vp3_loop_load_v1($db,$scope,$epochs);
+    if(($prior['at']??0)>$now-8)return ['state'=>'recent'];
+    $rows=vp3_loop_observations_v1($db,$scope,$grants,$epochs);
+    $jobs=vp3_specialist_task_activity_v1($db,$scope[0],$scope[1],$grants,$policy,true);
+    $targets=vp3_loop_targets_v1($prior,$rows,$epochs,$jobs,$now);
+    $claims=$targets?vp3_review_reserve_v2($db,$live,$policy,[],[],false,$targets):[];
+    $accepted=vp3_review_discover_v2($db,$live,$policy,$claims,[]);
+    if($claims)$rows=vp3_loop_observations_v1($db,$scope,$grants,$epochs);
+    $now=time();
+    $journal=vp3_loop_journal_v1($db,$scope,$epochs,$now);
+    $presence=vp3_loop_presence_v1($db,$live,$scope[2]);
+    $next=vp3_loop_reduce_v1($prior,$scope,$epochs,$rows,$jobs,$journal,$presence,$now,$origin);
+    return vp3_initiative_followthrough_transaction_v1($db,static function()use(
+        $db,$live,$policy,$epochs,$scope,$prior,$next,$accepted
+    ){
+        vp3_initiative_owner_lock_v1($db,$live);
+        [$current,,,$active]=vp3_loop_scope_v1($db,$live,$policy);
+        if($active!=$epochs)return ['state'=>'authority_changed'];
+        $stored=vp3_loop_load_v1($db,$scope,$epochs);
+        if(($stored['cycles']??0)!==($prior['cycles']??0)||($stored['at']??0)!==($prior['at']??0))
+            return ['state'=>'superseded'];
+        if(agent_brain_v122_upsert_system_memory($current,'initiative_sweep',VP3_LOOP_SUBJECT_V1,
+            'Private specialist activity and handoffs.',$next)<1)throw new RuntimeException('Loop checkpoint write failed.');
+        return ['state'=>'complete','cycles'=>$next['cycles'],'roles'=>count($active),'inspected'=>count($accepted)];
+    });
+}
+
+/** Read only. Regenerate descriptions from packaged codes. Never return the
+ * private fingerprints, permission generations, user content or work payloads. */
+function vp3_agent_loop_diagnostics_v1(PDO $db,array $user,int $agent,int $cid,int $now):array
+{
+    $policy=vp3_initiative_policy_v1($user,$agent);
+    if(empty($policy['enabled']))return ['status'=>'off'];
+    if(($policy['conversation_id']??null)!==$cid||vp3_initiative_binding_agent_v1($policy)!==$agent)
+        return ['status'=>'unavailable'];
+    [, $scope,,$epochs]=vp3_loop_scope_v1($db,$user,$policy);
+    $state=vp3_loop_load_v1($db,$scope,$epochs);
+    if(!$state)return ['status'=>'pending']+vp3_loop_worker_hint_v1($now);
+    $labels=vp3_loop_labels_v1();
+    $age=$now-(int)$state['at'];
+    $origin=$state['origin']==='timer'?'timer':'cron';
+    $interval=60;
+    if($origin==='cron'&&function_exists('agent_runtime_v125_root')){
+        require_once __DIR__.'/agent-worker-interval-v1.php';
+        $dir=agent_runtime_v125_root().'/workers';
+        $configured=vp3_worker_interval_read_v1($dir)['seconds']??null;
+        if(!$configured&&function_exists('vp3_minute_status_v1'))
+            $configured=vp3_minute_status_v1($now,$dir)['expected_seconds']??null;
+        $interval=($configured?:60)+30;
+    }
+    $status=$age<0||$age>$interval?'late':'running';
+    $out=compact('status','origin','labels')+['roles'=>[],'exchanges'=>[],
+        'presence'=>in_array($state['presence'],['recent','away'],true)?$state['presence']:'unknown'];
+    if($status==='late')$out+=vp3_loop_worker_hint_v1($now);
+    foreach(['began','at','cycles'] as $k)$out[$k]=(int)$state[$k];
+    foreach($state['roles'] as $id=>$r){
+        $role=[];
+        foreach(['action','reason'] as $k)$role[$k]=isset($labels[$r[$k]])?$r[$k]:'unknown';
+        $role['coverage']=in_array($r['coverage'],VP3_LOOP_COVERAGE_V1,true)?$r['coverage']:'unknown';
+        foreach(['at','next','cycles','waiting','running','expired','paused','found','inbox','sent','received',
+            'inspections','blocked','changes','away_cycles','last_change','last_inspection','last_ob1'] as $k)
+            $role[$k]=max(0,(int)$r[$k]);
+        $out['roles'][$id]=$role;
+    }
+    $outcomes=['pending','received','changed','unchanged','partial','unavailable','withdrawn'];
+    foreach($state['exchanges'] as $link){
+        if(!preg_match('/^[a-f0-9]{12}$/D',$link['id'])||$link['at']<=$now-VP3_LOOP_WINDOW_V1
+            ||!in_array($link['kind'],['report','finding','request'],true)||!isset($labels[$link['reason']])
+            ||(!isset($labels[$link['outcome']])&&!in_array($link['outcome'],$outcomes,true)))continue;
+        $e=array_intersect_key($link,array_flip(['id','from','to','reason','kind','outcome']));
+        $e['purpose']=vp3_loop_purpose_v1($link['from'],$link['to']);
+        foreach(['at','received','completed','count'] as $k)$e[$k]=(int)$link[$k];
+        $out['exchanges'][]=$e;
+    }
+    usort($out['exchanges'],static fn($a,$b)=>max($b['at'],$b['received'],$b['completed'])
+        <=>max($a['at'],$a['received'],$a['completed']));
+    return $out;
+}
+
+/** Enrich the next already-budgeted assessment with at most two possible
+ * comparisons. No extra planner job, private content, inherited sources or
+ * command. OB1 still needs two independently authorized items and the normal
+ * decision validator. A peer check is not evidence that a link exists. */
+function vp3_loop_comparisons_v1(PDO $db,array $scope,array $epochs,array $catalog,array $inputs,int $now):array
+{
+    $state=vp3_loop_load_v1($db,$scope,$epochs);
+    if(!$state||!isset($state['roles']['ob1']))return [];
+    $candidates=[];
+    foreach($state['exchanges'] as $link){
+        $from=$link['from'];$to=$link['to'];
+        if(!isset(VP3_LOOP_LINKS_V1[$from][$to])||!in_array($link['outcome'],['changed','unchanged'],true)
+            ||$link['completed']<=$now-600||$link['completed']>$now
+            ||$link['completed']<=($state['roles']['ob1']['last_ob1']??0))continue;
+        foreach([$from,$to] as $id){
+            if(($catalog[$id]['review_access']['review']??'')!=='eligible'
+                ||($inputs[$id]['evidence_count']??0)+($inputs[$id]['report_count']??0)<1)continue 2;
+        }
+        $candidates[]=[$link['outcome']==='changed'?0:1,-$link['completed'],$from,$to];
+    }
+    sort($candidates);
+    $out=[];$used=[];
+    foreach($candidates as [,,$from,$to]){
+        if(isset($used[$from])||isset($used[$to]))continue;
+        $out[]=['from'=>$from,'to'=>$to,'check'=>vp3_loop_purpose_v1($from,$to)];
+        $used[$from]=$used[$to]=true;
+        if(count($out)===2)break;
+    }
+    return $out;
+}
+
+/** A host pulse can help an administrator troubleshoot a missing receipt,
+ * but must never be substituted for a specific owner's successful pass. */
+function vp3_loop_worker_hint_v1(int $now):array
+{
+    if(!class_exists('Vp3CloudProcessV1',false)||!Vp3CloudProcessV1::canView()
+        ||!function_exists('agent_runtime_v125_root'))return [];
+    require_once __DIR__.'/agent-worker-timer-v1.php';
+    $dir=agent_runtime_v125_root().'/workers';
+    $config=vp3_worker_interval_read_v1($dir);
+    if($config===null)return ['fault'=>'worker_settings_unavailable'];
+    $file=$dir.'/agent-loop-v1.json';
+    if(!is_link($dir)&&!is_link($file)&&is_file($file)){
+        $host=json_decode((string)@file_get_contents($file,false,null,0,1024),true);
+        if(($host['started']??0)>$now-90){
+            if(($host['state']??null)==='schema_unavailable')return ['fault'=>'worker_schema_unavailable'];
+            if(in_array($host['issue']??'', ['database','owner_pass','selector'],true))return ['fault'=>'host_'.$host['issue']];
+            if(($host['state']??'')==='running'&&$now-$host['started']>20)return ['fault'=>'worker_interrupted'];
+        }
+    }
+    if(!$config||!($config['timer']??true))return ['fault'=>'waiting_for_scheduled_worker'];
+    $timer=vp3_timer_status_v1($dir,$now)['state']??'unavailable';
+    return ['fault'=>match($timer){
+        'running','starting'=>'waiting_for_owner_pass',
+        'stopped'=>'cloud_timer_stopped','stalled'=>'cloud_timer_stalled',default=>'check_cloud_timer',
+    }];
+}

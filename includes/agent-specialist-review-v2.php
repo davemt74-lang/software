@@ -359,15 +359,15 @@ function vp3_review_assignment_v2(array &$row,int $runId,bool $admitted):void
     unset($row['assessment_run_id']);
 }
 /** Reserve a bounded slice under the native owner lock. No source or model call runs here. */
-function vp3_review_reserve_v2(PDO $pdo,array $user,array $policy,array $omit=[],array $capture=[],bool $firstPass=false):array
+function vp3_review_reserve_v2(PDO $pdo,array $user,array $policy,array $omit=[],array $capture=[],bool $firstPass=false,?array $targets=null):array
 {
     require_once __DIR__.'/agent-initiative-followthrough-v1.php';
-    return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$omit,$capture,$firstPass){
+    return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$omit,$capture,$firstPass,$targets){
         vp3_initiative_owner_lock_v1($pdo,$user);
         $live=vp3_initiative_access_v1($pdo,$user,$policy);
         $agent=vp3_initiative_binding_agent_v1($policy);
         $now=time();
-        $cycle=vp3_specialist_cycle_tick_v1($pdo,$live,$policy,$now,false);
+        $cycle=vp3_specialist_cycle_tick_v1($pdo,$live,$policy,$now,false,$targets!==null);
         // Discovery can start on the first authorized worker pass. The
         // independent invitation policy still limits owner interruptions.
         if($firstPass)foreach($cycle['specialists'] as $id=>&$initial){
@@ -385,6 +385,20 @@ function vp3_review_reserve_v2(PDO $pdo,array $user,array $policy,array $omit=[]
             $cycle['specialists'][$capture[0]]['next_review_epoch']=$now;
             $cycle['due'][]=$capture[0];
         }
+        // Only a server loop can request an extra inspection. Compare its
+        // observed attempt and grant under lock. A lease, retry or paused
+        // reader always wins, including when a different worker got here first.
+        $early=[];
+        if($targets!==null){
+            $cycle['due']=[];
+            foreach($targets as $id=>$target){
+                $row=$cycle['specialists'][$id]??null;
+                if(!$row||!$row['next_review_epoch']||$row['stamp']!==$target['stamp']
+                    ||$row['attempt_epoch']!==$target['attempt']||($row['retry_epoch']??0)>$now
+                    ||($row['lease_until']??0)>$now||$row['attempt_epoch']>$now-30)continue;
+                $cycle['due'][]=$id;
+            }
+        }
         $claims=[];
         foreach(array_diff($cycle['due'],$omit) as $id){
             if(count($claims)>=VP3_REVIEW_BATCH_V2)break;
@@ -397,9 +411,17 @@ function vp3_review_reserve_v2(PDO $pdo,array $user,array $policy,array $omit=[]
                 $cycle['specialists'][$id]['handoff']=false;
                 continue;
             }
+            if($targets!==null){
+                if($epoch!==$targets[$id]['epoch'])continue;
+                if($cycle['specialists'][$id]['next_review_epoch']>$now){
+                    $early[$id]=$cycle['specialists'][$id]['next_review_epoch'];
+                    $cycle['specialists'][$id]['next_review_epoch']=$now;
+                }
+            }
             $token=vp3_review_claim_v2($cycle['specialists'][$id],$now);
             if($token!==null){
                 $claims[$id]=compact('token','stamp','epoch');
+                if(isset($early[$id]))$claims[$id]['original_due']=$early[$id];
                 $saved=$cycle['specialists'][$id];
                 if(in_array($id,VP3_REVIEW_PAGED_V5,true)&&($saved['role_epoch']??null)===$epoch)
                     $claims[$id]['review_offset']=$saved['review_offset']??0;
@@ -502,6 +524,10 @@ function vp3_review_commit_v2(PDO $pdo,array $user,array $policy,array $claims,a
                 unset($row['brief_positions'],$row['brief_scan'],$row['review_offset']);
             }
             [$results[$id],$scan]=vp3_review_scan_v7($row,$results[$id],$epoch,$now);
+            $unchanged=isset($claim['original_due'])&&($row['role_epoch']??'')===$epoch
+                &&$row['coverage']==='ready'&&$results[$id]['coverage']==='ready'
+                &&($row['evidence']??null)===$results[$id]['evidence']&&$row['found']===$results[$id]['found'];
+            $handoff=$row['handoff']??false;
             if(vp3_review_finish_v2($row,$claim['token'],$results[$id],$now)){
                 if($scan!==null)$row['scan_v7']=$scan;
                 else unset($row['scan_v7']);
@@ -521,7 +547,12 @@ function vp3_review_commit_v2(PDO $pdo,array $user,array $policy,array $claims,a
                 }
                 $row['role_epoch']=$epoch;
                 $accepted[$id]=$results[$id]['coverage'];
-                if(vp3_role_ready_v3($pdo))vp3_role_inspection_v3($pdo,vp3_role_scope_v3($live,$policy),$id,$claim,$results[$id],$due,$now);
+                // An unchanged early read must neither postpone the ordinary
+                // review nor manufacture another OB1 assessment request.
+                if($unchanged){
+                    $row['next_review_epoch']=min($row['next_review_epoch'],$claim['original_due']);
+                    $row['handoff']=$handoff;
+                }elseif(vp3_role_ready_v3($pdo))vp3_role_inspection_v3($pdo,vp3_role_scope_v3($live,$policy),$id,$claim,$results[$id],$due,$now);
             }
             unset($row);
         }

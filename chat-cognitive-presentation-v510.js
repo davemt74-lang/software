@@ -2856,6 +2856,7 @@
       'DDD display · '+(current.visual?'Dashboard':current.canvasLoading?'Opening':'Compact')+
         (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'',...(turns?[turns,'']:[]),...processes.phone,'','Specialists in this build',...roster,...ownerReviewLines(current.snapshot?.engagement?.owner_review),
       '',...notificationDebugLines(),...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
+    if(current.visual?.loopReport)report.current+='\n\n'+current.visual.loopReport();
     if(current.visual?.connectionReport)report.current+='\n\n'+current.visual.connectionReport();
     if(current.gmailTrace)report.current+='\n\n'+current.gmailTrace;
     if (current.report.textContent !== report.current) current.report.textContent = report.current;
@@ -3148,6 +3149,7 @@
           current.assetIssues.add(name);
           if(current.visual)updateInitiativeDebug();
         },
+        refreshLoop(){if(live())void refreshInitiativeDebug(current);},
         reportDetails(id,signal) {
           const info=debugSpecialistStatus(current,id,[],signal);
           return (info.pairs||[]).filter(([k,v])=>v&&!/^(workflow|execution):/.test(k));

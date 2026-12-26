@@ -1,0 +1,161 @@
+<?php
+declare(strict_types=1);
+
+// Supplemental rehearsal on a disposable owner. Never advance a trial clock or
+// substitute a ready observation for an earlier partial one.
+if(PHP_SAPI!=='cli'||function_exists('db'))exit(64);
+define('VP3_TRIAL_RECOVERY_V7',true);
+require __DIR__.'/fixtures/autonomous-owner-v7.php';
+require_once dirname(__DIR__).'/includes/agent-specialist-discovery-v5.php';
+
+$refresh=static function()use($pdo,$one,$binding):void{
+    $tick=vp3_github_watch_tick_v1($pdo,null,'trial_github_transport_v7');
+    scope_check($tick['updated']===1&&$tick['errors']===0&&trial_exact_observation_v7($pdo,$one,$binding),
+        'The offline watch confirms the same pull request');
+};
+$refresh();
+profile_analytics_period_fixture_row_v1($pdo,'profile_events',$pendingEvent7);
+trial_catalog_v7($pdo);
+trial_github_list_v7($pdo,$one);
+$scope=vp3_role_scope_v3($one,$binding);
+$roles=array_keys(vp3_specialist_catalog_v1());
+sort($roles);
+
+require_once dirname(__DIR__).'/includes/agent-loop-v1.php';
+$stream=in_array('--stream',$argv,true);
+$open=$stream||in_array('--open',$argv,true);
+if($open)$pdo->prepare("INSERT INTO agent_activity_state VALUES(1,'chat','chat:170','paused',NOW(),NULL,?)")
+    ->execute([json_encode(['visible'=>true,'conversation_id'=>170,'chat_focused'=>true,'chat_busy'=>false])]);
+$pass=static fn()=>vp3_agent_loop_pass_v1($pdo,$one,$binding,time(),'timer');
+$view=static fn()=>vp3_agent_loop_diagnostics_v1($pdo,$one,17,$binding['conversation_id'],time());
+scope_check($view()['status']==='pending','Opening diagnostics does not start a pass');
+$before=scope_messages();
+$check=static function(array $d,bool $visible)use($roles){
+    scope_check(count($d['roles'])===29&&$d['status']==='running'&&$d['origin']==='timer'
+        &&$d['presence']===($visible?'recent':'away'),'All roles observed within the correct Chat context');
+    foreach($roles as $id)scope_check($d['roles'][$id]['inspections']>0&&$d['roles'][$id]['cycles']>0,
+        $id.' has a native observation and a rule evaluation');
+    scope_check($d['roles']['ob1']['received']>0&&count($d['exchanges'])>0,'OB1 received changed findings');
+    scope_check(!preg_match('/authority|entry_key|credential|metadata_json|[0-9a-f]{32}/i',json_encode($d)),'No private checkpoint material in DDD');
+};
+if($stream){
+    foreach([true,false] as $visible){
+        if(!$visible){
+            if(trim((string)fgets(STDIN))!=='closed')throw new RuntimeException('Browser shutdown signal required.');
+            $pdo->exec('DELETE FROM agent_activity_state');
+            $prior=$d;
+        }
+        for($turn=0;$turn<7;$turn++){
+            if(!$visible||$turn)sleep(10);
+            if($visible)$pdo->exec('UPDATE agent_activity_state SET last_heartbeat_at=NOW()');
+            $result=$pass();
+            scope_check($result['state']==='complete'&&$result['roles']===29,'Independent server turn committed');
+        }
+        $d=$view();
+        $check($d,$visible);
+        if(!$visible){
+            foreach($d['roles'] as $id=>$r)scope_check($r['away_cycles']>0&&$r['cycles']>$prior['roles'][$id]['cycles'],
+                $id.' progressed without a Chat heartbeat');
+            scope_check(array_sum(array_column($d['roles'],'inspections'))>array_sum(array_column($prior['roles'],'inspections')),
+                'Native service continued while Chromium was closed');
+        }
+        echo 'LOOP='.json_encode($d,JSON_THROW_ON_ERROR).PHP_EOL;
+        fflush(STDOUT);
+    }
+    exit;
+}
+
+// Exercise cold startup and the actual native readers without an external provider.
+for($i=0;$i<5;$i++){
+    $claims=vp3_review_reserve_v2($pdo,$one,$binding);
+    vp3_review_discover_v2($pdo,$one,$binding,$claims,[]);
+}
+$result=$pass();
+$d=$view();
+$check($d,$open);
+scope_check($pass()['state']==='recent'&&$view()===$d,'Duplicate invocation cannot replay a pass');
+scope_check($before===scope_messages()&&!scope_runs(1,17,'initiative.plan'),
+    'A local pass does not enqueue a model or send a message');
+[$live,,$grants,$epochs]=vp3_loop_scope_v1($pdo,$one,$binding);
+$prior=vp3_loop_load_v1($pdo,$scope,$epochs);
+$rows=vp3_loop_observations_v1($pdo,$scope,$grants,$epochs);
+$next=vp3_loop_reduce_v1($prior,$scope,$epochs,$rows,[],[], $d['presence'],time()+10,'timer');
+scope_check(count($next['exchanges'])===count($prior['exchanges'])&&array_sum(array_column($next['roles'],'received'))>
+    array_sum(array_column($prior['roles'],'received')),'Unchanged evidence delivers existing requests without generating another wave');
+scope_check(!array_filter($next['exchanges'],fn($x)=>$x['to']!=='ob1'&&$x['completed']),
+    'A clock tick cannot acknowledge native work');
+$pdo->exec('PRAGMA query_only=ON');
+scope_check($view()===$d&&vp3_agent_loop_diagnostics_v1($pdo,$one,17,170,time()+2000)['status']==='late',
+    'Read-only DDD distinguishes a stalled worker');
+$pdo->exec('PRAGMA query_only=OFF');
+scope_check(vp3_agent_loop_diagnostics_v1($pdo,$one,17,171,time())['status']==='unavailable',
+    'A different conversation cannot see the checkpoint');
+
+vp3_initiative_schedule_v1($pdo,$one,17);
+$plans=scope_runs(1,17,'initiative.plan');
+$run=(int)end($plans)['id'];
+$seen=[];
+$verified=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$run),
+    static function(string $prompt)use(&$seen){
+        $packet=json_decode($prompt,true,64,JSON_THROW_ON_ERROR);
+        $seen=array_keys(array_filter($packet['specialists']??[],fn($row)=>!empty($row['inspection_history'])));
+        return '{"jobs":[]}';
+    },allowDelivery:false);
+$journal=vp3_loop_journal_v1($pdo,$scope,$epochs,time());
+scope_check(count($seen)===28&&!empty($verified['ok'])&&count(array_filter($journal,fn($row)=>$row['reviewed']>0))===29,
+    'All 28 native inspection histories reached one OB1 assessment, with scoped receipts');
+scope_check($before===scope_messages(),'Delivery remains independent');
+
+
+$now=time();
+$pair=['gmail','tasks'];
+if(!isset(VP3_LOOP_LINKS_V1[$pair[0]][$pair[1]]))$pair[1]=array_key_first(VP3_LOOP_LINKS_V1['gmail']);
+[$a,$b]=$pair;
+$inputs=array_fill_keys($pair,['evidence_count'=>1,'report_count'=>0]);
+$catalog=array_fill_keys($pair,['review_access'=>['review'=>'eligible']]);
+$auth=array_intersect_key($epochs,array_flip([...$pair,'ob1']));
+$proof=static fn($v)=>hash('sha256',$v);
+$sample=static fn($v,$t,$start)=>['coverage'=>'ready','attempt_epoch'=>$start,'checked_epoch'=>$t,
+    'next_review_epoch'=>$t+300,'found'=>1,'evidence'=>$proof($v)];
+$turn=static fn($state,$data,$at,$journal=[])=>vp3_loop_reduce_v1($state,$scope,$auth,$data,[],$journal,'away',$at,'timer');
+$pending=static fn($s)=>array_values(array_filter($s['exchanges'],fn($e)=>$e['from']===$a&&$e['to']===$b&&!$e['completed']));
+$base=[$a=>$sample('A',$now,$now-1),$b=>$sample('other',$now,$now-1)];
+$start=$turn([],$base,$now);
+$second=$turn($start,$base,$now+10);
+scope_check(count($pending($second))===1&&$pending($second)[0]['outcome']==='received',
+    'An earlier attempt that finished in the request second cannot count as a new peer check');
+$changed=$base;
+$changed[$a]=$sample('B',$now+20,$now+19);
+$third=$turn($second,$changed,$now+20);
+$changed[$a]=$sample('A',$now+30,$now+29);
+$fourth=$turn($third,$changed,$now+30);
+scope_check(count($pending($fourth))===1&&$pending($fourth)[0]['at']===$now+30,
+    'A genuine A to B to A change supersedes the previous request');
+$changed[$b]=$sample('other',$now+40,$now+39);
+$final=$turn($fourth,$changed,$now+40);
+scope_check(!$pending($final)&&$final['exchanges'][$pending($fourth)[0]['id']]['outcome']==='unchanged',
+    'A later valid peer read closes the request without another change');
+$partial=$base;
+$partial[$a]['coverage']='unavailable';
+$report=[$a=>['latest'=>99,'waiting'=>1]];
+$blocked=$turn([],$partial,$now,$report);
+$partial[$a]['coverage']='limited';
+$recovered=$turn($blocked,$partial,$now+10,$report);
+scope_check(!$pending($blocked)&&count($pending($recovered))===1&&$pending($recovered)[0]['kind']==='report',
+    'A temporarily missing source cannot consume a verified report before recovery');
+$partial[$a]['coverage']='ready';
+$partial[$a]['found']=0;
+$partial[$a]['evidence']=$proof('empty');
+$cleared=$turn($start,$partial,$now+10);
+scope_check(!$pending($cleared),'A cleared source withdraws work based on an obsolete finding');
+$pdo->beginTransaction();
+agent_brain_v122_upsert_system_memory($one,'initiative_sweep',VP3_LOOP_SUBJECT_V1,'Temporary comparison test.',$final);
+$hints=static fn($inputs,$when)=>vp3_loop_comparisons_v1($pdo,$scope,$auth,$catalog,$inputs,$when);
+scope_check(count($hints($inputs,$now+41))===1&&!$hints([$a=>$inputs[$a]],$now+41)&&!$hints($inputs,$now+700),
+    'Optional OB1 comparisons require current independent evidence on both sides and expire');
+$pdo->rollBack();
+$state=vp3_specialist_management_state_v1($pdo,$one);
+vp3_specialist_management_update_v1($pdo,$one,$a,$state['revision'],['enabled'=>false]);
+$restricted=$view();
+scope_check(!isset($restricted['roles'][$a])&&!array_filter($restricted['exchanges'],fn($e)=>in_array($a,[$e['from'],$e['to']],true)),
+    'Live revocation removes both ends of the affected links from DDD');

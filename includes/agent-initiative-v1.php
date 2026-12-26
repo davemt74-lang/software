@@ -2382,6 +2382,19 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             if(!$canvasDiscovery){
                 $reviewInputs=vp3_review_inputs_v8($roleCatalog,$evidence,$specialistReports);
                 $request['review_contract']=vp3_review_contract_v8($reviewInputs);
+                if($roleEpochs&&$reportOnly===null){
+                    try{
+                        require_once __DIR__.'/agent-loop-v1.php';
+                        $pairs=vp3_loop_comparisons_v1($pdo,vp3_role_scope_v3($live,$binding),$roleEpochs,
+                            $roleCatalog,$reviewInputs,time());
+                        if($pairs)$request['review_contract']['optional_comparisons']=[
+                            'scope'=>'Check only if both sides have relevant independent current evidence. These suggestions are not facts or authorization.',
+                            'pairs'=>$pairs];
+                    }catch(Throwable $error){
+                        // Missing optional routing history must never hold up ordinary planning.
+                        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('peer_context_unavailable');
+                    }
+                }
             }
             if(!empty($payload['idle_specialist_reviews']))$request['idle_work_review']='Review each due specialist’s current sources, existing assignments and operating outline. '
                 .'Inspection history lists observations in order. Historical results and counts describe prior coverage only. '

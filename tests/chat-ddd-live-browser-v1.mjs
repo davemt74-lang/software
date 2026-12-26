@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
 import {createRequire} from 'node:module';
 const {chromium,webkit} = createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE || 'playwright');
 const origin = 'https://ddd.test';
@@ -33,10 +34,7 @@ const html = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="v
   '<script src="/chat-connection-diagnostics-v1.js"></script><script src="/chat-cognitive-presentation-v510.js"></script></body></html>';
 
 const useWebkit=process.env.DDD_BROWSER==='webkit';
-const browser=useWebkit ? await webkit.launch({headless:true}) :
-  await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
-const page=await browser.newPage({viewport:{width:1536,height:1024},acceptDownloads:true,hasTouch:true});
-page.setDefaultTimeout(5000);
+let browser,page;
 const errors=[], reads=[], mutations=[];
 let names=['tasks','research','education'], phase='Prepare morning briefing', expiry=47000, percent=75;
 let fault=0, wrong=false, failAsset=false;
@@ -120,8 +118,12 @@ async function measure() {
       clipped:rects.some(r=>r.left<0||r.right>innerWidth||r.bottom>box(root.querySelector(expanded?'.ddd-motion':'.ddd-replay')).top)};
   });
 }
-page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
-try {
+async function launch(){
+  browser=useWebkit ? await webkit.launch({headless:true}) :
+    await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
+  page=await browser.newPage({viewport:{width:1536,height:1024},acceptDownloads:true,hasTouch:true});
+  page.setDefaultTimeout(5000);
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
   await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.report=text;}}}));
   await page.route(origin+'/**',async route=>{
     const request=route.request(), url=new URL(request.url());
@@ -163,6 +165,86 @@ try {
     }
     return route.fulfill({json:{ok:true,private:'SECRET_RESPONSE'}});
   });
+}
+
+// The browser consumes native loop snapshots inside this test's ordinary Chat
+// shell. The PHP worker uses an isolated owner, local sources and a real clock.
+async function runNativeLoop(){
+  const start=async()=>{
+    await page.goto(origin);await open();await locator('.ddd-viz').waitFor();
+    assert.equal(await locator('.ddd-tile').count(),29);
+  };
+  const inspect=async(loop,presence)=>{
+    assert.equal(loop.status,'running');
+    assert.equal(loop.presence,presence);
+    assert.equal(Object.keys(loop.roles).length,29);
+    assert.ok(loop.exchanges.length);
+    adjustSnapshot=s=>({...s,loop});
+    await refresh();
+    await click('loops');
+    const report=locator('.ddd-role');
+    assert.equal(await report.locator('[data-r=loop-role]').count(),29);
+    assert.equal(await report.locator('.dr-content .dr-card').count(),loop.exchanges.length+2);
+    assert.match(await report.innerText(),/Local rule/);
+    assert.match(await report.innerText(),/Latest OB1 model receipt/);
+    const [download]=await Promise.all([page.waitForEvent('download'),report.locator('[data-r=export]').click()]);
+    const saved=JSON.parse(await fs.readFile(await download.path(),'utf8')).loop;
+    const events=xs=>xs.map(x=>[x.id,x.from,x.to,x.received,x.completed,x.outcome]).sort();
+    assert.deepEqual(events(saved.exchanges),events(loop.exchanges));
+    for(const [role,row] of Object.entries(loop.roles)){
+      for(const k of ['cycles','away_cycles','received','sent','inspections'])assert.equal(saved.roles[role][k],row[k]);
+    }
+    await report.locator('[data-r=close]').click();
+    assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+    console.log('PASS native DDD · '+presence+' · '+loop.cycles+' cycles · 29 roles · '+loop.exchanges.length+' handoffs');
+  };
+  await start();
+  const worker=spawn(process.env.VP3_PHP_BINARY||'php',['tests/agent-loop-v1.php','--stream'],
+    {cwd:new URL('../',import.meta.url),stdio:['pipe','pipe','inherit']});
+  const done=new Promise(resolve=>{worker.once('error',resolve);worker.once('close',resolve);});
+  const timeout=setTimeout(()=>worker.kill('SIGKILL'),200000);
+  const lines=createInterface({input:worker.stdout,crlfDelay:Infinity})[Symbol.asyncIterator]();
+  const checkpoint=async()=>{
+    for(;;){
+      const {value,done}=await lines.next();
+      assert.ok(!done,'The loop worker ended before the next checkpoint.');
+      if(value.startsWith('LOOP='))return JSON.parse(value.slice(5));
+    }
+  };
+  try{
+    const first=await checkpoint();
+    await inspect(first,'recent');
+    await browser.close();assert.ok(page.isClosed()&&!browser.isConnected());
+    console.log('Browser closed. Waiting for the independent worker.');
+    worker.stdin.end('closed\n');
+    const second=await checkpoint();
+    assert.equal(await done,0);
+    assert.ok(!browser.isConnected()&&second.at>first.at&&second.cycles>first.cycles);
+    for(const [role,row] of Object.entries(first.roles)){
+      const next=second.roles[role];
+      assert.ok(next.cycles>row.cycles&&next.away_cycles>row.away_cycles,'Background checks for '+role);
+    }
+    const previous=new Set(first.exchanges.map(x=>x.id));
+    const created=second.exchanges.filter(x=>!previous.has(x.id));
+    const completed=second.exchanges.filter(x=>x.completed>first.at);
+    assert.ok(created.length||completed.length,'The worker advanced a handoff while the browser was closed.');
+    console.log('PASS closed browser · 29 roles advanced · '+created.length+' new handoffs · '+completed.length+' completed');
+    adjustSnapshot=s=>({...s,loop:second});
+    await launch();await start();await inspect(second,'away');
+    console.log('DDD_NATIVE_LOOP=PASS');
+  }finally{
+    clearTimeout(timeout);
+    if(worker.exitCode===null&&worker.signalCode===null)worker.kill();
+  }
+}
+
+try{
+  await launch();
+  if(process.argv.includes('--native-loop'))await runNativeLoop();
+  else await runStandard();
+}finally{await browser?.close();}
+
+async function runStandard(){
   // Use the actual settings and status code in the same dashboard, including
   // the state in which the owner has never opened Activity Center or Agent Eyes.
   {
@@ -776,6 +858,79 @@ try {
     check(!(await report.innerText()).includes('Chat message 454'),'old scope cleared');
     await report.locator('[data-r=close]').click();await click('expand');await draws();
   });
+
+  await suite('Continuous activity',async check=>{
+    const report=locator('.ddd-role'),dismiss=report.locator('[data-r=close]');
+    const ids=await locator('.ddd-tile').evaluateAll(nodes=>nodes.map(n=>n.dataset.id));
+    const handoffs=locator('.ddd-handoffs .ddd-handoff'),now=Math.floor(Date.now()/1000);
+    const loop={
+      status:'running',origin:'timer',presence:'away',at:now,began:now-65,cycles:7,
+      labels:{compare:'Compare evidence',peer_input:'Another role requested a fresh check.',blocked:'Check source access'},
+      roles:Object.fromEntries(ids.map(id=>[id,{action:id==='tasks'?'blocked':'compare',reason:'peer_input',coverage:'ready',
+        at:now-1,next:now+10,cycles:6,changes:1,inspections:3,away_cycles:4,blocked:0,sent:1,received:2,secret:'SECRET_DATA'}])),
+      exchanges:[
+        {id:'a'.repeat(12),from:'gmail',to:'tasks',kind:'finding',reason:'peer_input',at:now-10,received:now-8,
+          completed:now-5,outcome:'changed',count:2,run_id:431,purpose:'Check a deadline <img src=x>',body:'PRIVATE_BODY'},
+        {id:'b'.repeat(12),from:'ob1',to:'research',kind:'request',reason:'queued_work',at:now-3,received:0,completed:0,outcome:'pending'},
+        {id:'c'.repeat(12),from:'ob1',to:'unknown',kind:'review',at:now},
+        {id:'d'.repeat(12),from:'ob1',to:'ob1',kind:'request',at:now}]
+    };
+    adjustSnapshot=s=>({...s,loop});
+    await refresh();await draws();
+    check(ids.length===29&&await handoffs.count()===2,'only known endpoints with evidence');
+    check((await handoffs.last().innerText()).includes('Gmail → Tasks')&&await handoffs.first().innerText().then(v=>v.includes('OB1 → Research')),'newest directed handoffs');
+    await handoffs.last().press('Enter');
+    const trace=await report.innerText();
+    check(trace.includes('2s after send')&&trace.includes('5s after send')&&trace.includes('431')&&trace.includes('Another role requested a fresh check.'),'handoff evidence and timing');
+    check(trace.includes('<img src=x>')&&!await report.locator('img').count()&&!trace.includes('SECRET_')&&!trace.includes('PRIVATE_BODY'),'text only');
+    const [download]=await Promise.all([page.waitForEvent('download'),report.locator('[data-r=export]').click()]);
+    const saved=await fs.readFile(await download.path(),'utf8'),data=JSON.parse(saved).loop;
+    check(!/SECRET_|PRIVATE_BODY|Check a deadline/.test(saved)&&data.exchanges.length===1&&Object.keys(data.roles).join()==='gmail','scoped numeric export');
+    await dismiss.click();
+    await click('loops');
+    check(await report.locator('[data-r=loop-role]').count()===29&&(await report.innerText()).includes('No recent Chat presence'),'team view');
+    await report.locator('[data-r=loop-role][data-role=tasks]').click();
+    check((await report.innerText()).includes('Check source access')&&!(await report.innerText()).includes('OB1 → Research'),'role filter and blocker');
+    await dismiss.click();
+    const [txt]=await Promise.all([page.waitForEvent('download'),locator('[data-initiative-debug-download]').click()]);
+    const exported=await fs.readFile(await txt.path(),'utf8');
+    check(exported.includes('away_cycles=4')&&exported.includes('from=gmail to=tasks')&&!exported.includes('Check a deadline'),'redacted DDD text');
+    await page.setViewportSize({width:390,height:844});await draws();await click('expand');
+    await handoffs.first().click();
+    check((await report.innerText()).includes('No receipt recorded')&&await report.evaluate(r=>r.scrollWidth<=innerWidth&&r.querySelector('.dr-content').scrollWidth<=innerWidth),'mobile expanded view and pending receipt');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/loop-mobile.png'});
+    await dismiss.click();await click('expand');await page.setViewportSize({width:1536,height:1024});await draws();
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/loop-live.png'});
+    await click('pause');loop.exchanges=[];await refresh();
+    check(await handoffs.count()===2,'paused records retained');
+    await click('live');await draws();
+    check(await handoffs.count()===0,'no inferred handoffs from worker activity');
+    loop.exchanges=ids.map((from,i)=>({from,to:ids[(i+1)%ids.length],id:(i+1).toString(16).padStart(12,'0'),
+      at:now-i,received:now,completed:now,count:3,outcome:ids[(i+1)%ids.length]==='ob1'?'coordinate':'unchanged',kind:'report',reason:'new_report'}));
+    await refresh();await click('loops');
+    check(await report.locator('.dr-content .dr-card').count()===31,'29 directed handoffs and two worker cards');
+    check((await report.innerText()).includes('Local rule · Coordinate')&&(await report.innerText()).includes('Latest OB1 model receipt'),'local routing and model receipts are distinct');
+    const roleSelect=report.locator('select').first();
+    for(const id of ids){
+      await roleSelect.selectOption(id);
+      assert.equal(await report.locator('.dr-content .dr-card').count(),id==='ob1'?31:4,id);
+      assert.equal(await report.locator('.dr-metrics').count(),1,id);
+    }
+    check(await report.locator('[data-r=tab9]').getAttribute('aria-pressed')==='true','activity retained through 29 role changes');
+    await dismiss.click();await click('pause');
+    delete loop.roles.gmail;await refresh();
+    check(await handoffs.count()===0,'no prior links after removing a role');
+    await click('live');await click('loops');
+    check(!(await report.locator('.dr-content').innerText()).includes('Gmail'),'routes redacted when role access ends');
+    await dismiss.click();
+    loop.status='late';loop.fault='db_error';await refresh();await click('loops');
+    check((await report.innerText()).includes('Db error')&&await report.locator('.dr-card.dr-alert').count()===1,'stale worker');
+    await dismiss.click();
+    loop.status='off';await refresh();
+    check((await handoffs.count())===0,'inactive worker hides historical links');
+    adjustSnapshot=s=>s;await refresh();
+    check(!await locator('.ddd-connections').isVisible(),'unavailable evidence cleared');
+  },19);
 
   await suite('Expiry, fallback and scope',async check=>{
     names=['research'];percent=null;phase='Search <img src=x onerror=alert(1)>';expiry=1700;
@@ -1545,4 +1700,4 @@ try {
   });
   assert.deepEqual(errors,[]);
   console.log('DDD_LIVE=PASS ('+sections.length+' sections, '+sections.reduce((n,s)=>n+s[1],0)+' checks)');
-} finally { await browser.close(); }
+}

@@ -78,13 +78,13 @@ function vp3_specialist_cycle_due_v1(PDO $pdo,array $user,int $agentId,int $now)
     return !$state||$state['next_review_epoch']<=$now;
 }
 
-function vp3_specialist_cycle_tick_v1(PDO $pdo,array $user,array $binding,int $now,bool $persist=true): array
+function vp3_specialist_cycle_tick_v1(PDO $pdo,array $user,array $binding,int $now,bool $persist=true,bool $openOnly=false): array
 {
     $agentId=vp3_initiative_binding_agent_v1($binding);
     $previous=vp3_specialist_cycle_read_v1($pdo,(int)$user['id'],$agentId);
     $access=array_diff_key(vp3_specialist_cycle_access_v1($pdo,$user),$previous['invalid']??[]);
     $queueFault=null;
-    try{$work=vp3_specialist_task_activity_v1($pdo,(int)$user['id'],$agentId,$access,$binding);}
+    try{$work=vp3_specialist_task_activity_v1($pdo,(int)$user['id'],$agentId,$access,$binding,$openOnly);}
     catch(PDOException $error){
         // Activity is optional telemetry. A failed aggregate must not stop
         // all native inspections or authorize work from stale records.
@@ -97,6 +97,13 @@ function vp3_specialist_cycle_tick_v1(PDO $pdo,array $user,array $binding,int $n
     $state['binding_revision']=$binding['revision']??'';
     $state['invalid']=$previous['invalid']??[];
     foreach($state['specialists'] as &$row){
+        // An extra loop check reads open work only. Preserve the last
+        // completed attempt from the ordinary full worker pass.
+        if($openOnly&&!$expired){
+            $prior=$previous['specialists'][$row['stamp']['id']]??null;
+            if($prior&&$row['stamp']===$prior['stamp']&&!in_array($row['outcome'],['paused','on_request'],true))
+                $row['last_attempt_epoch']=max($row['last_attempt_epoch'],$prior['last_attempt_epoch']??0);
+        }
         if($queueFault){$row['queue_fault']=$queueFault;unset($row['workload']);}
         else unset($row['queue_fault']);
     }

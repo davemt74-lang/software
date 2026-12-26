@@ -109,7 +109,7 @@ function vp3_specialist_open_assignments_v1(PDO $pdo,int $owner,int $agentId,arr
 }
 
 /** Worker-only aggregate across this Agent's conversations. Unrelated owner activity is never an input. */
-function vp3_specialist_task_activity_v1(PDO $pdo,int $owner,int $agentId,array $access=[],?array $binding=null): array
+function vp3_specialist_task_activity_v1(PDO $pdo,int $owner,int $agentId,array $access=[],?array $binding=null,bool $openOnly=false): array
 {
     $native=vp3_specialist_task_native_sql_v1($pdo);$id=$native['id'];
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
@@ -126,7 +126,9 @@ function vp3_specialist_task_activity_v1(PDO $pdo,int $owner,int $agentId,array 
     if($access)foreach($fields as $field)$columns[]='CAST('.$value('_specialist_management.'.$field).' AS CHAR) AS permit_'.$field;
     $projection=$columns?implode(',',$columns).',':'';
     $groups=$columns?',permit_'.implode(',permit_',$fields):'';
-    $authorized='1=1';$params=[];
+    // The continuous pass reads current work only. Historical ledger volume
+    // must not set the cost of every short pass.
+    $authorized=$openOnly?"r.status IN ('queued','approved','executing','paused')":'1=1';$params=[];
     if($binding!==null){
         $authorized.=" AND CAST({$native['cid']} AS CHAR)=?
             AND (r.source_kind<>'agent_initiative' OR ".$value('binding.revision')."=?)";
@@ -165,6 +167,7 @@ function vp3_specialist_task_activity_v1(PDO $pdo,int $owner,int $agentId,array 
         foreach(['waiting','running','paused','expired'] as $kind)
             $out[$role]['workload'][$kind]=(int)($old['workload'][$kind]??0)+(int)$row[$kind.'_count'];
     }
+    if($openOnly)return $out;
     if(vp3_specialist_task_usage_ready_v1($pdo)){
         $conversation=$binding===null?'':' AND conversation_id=?';
         $ledgerParams=[$owner,(string)$agentId];
