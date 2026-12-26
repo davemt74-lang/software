@@ -37,7 +37,7 @@ $db->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,is_active INT);
         lease_owner TEXT,lease_expires_at TEXT,current_action_id INT,next_attempt_at TEXT,workflow_type TEXT,lease_token TEXT,
         approval_status TEXT DEFAULT 'approved',requires_approval INT,dedupe_key TEXT,heartbeat_at TEXT,progress_percent INT,
         progress_message TEXT,max_attempts INT,retry_backoff_seconds INT,timeout_seconds INT,attempt_count INT,started_at TEXT,
-        work_priority INT DEFAULT 0,pause_requested_at TEXT,paused_at TEXT,paused_from_status TEXT);
+        work_priority INT DEFAULT 0,last_error_class TEXT,pause_requested_at TEXT,paused_at TEXT,paused_from_status TEXT);
     CREATE TABLE agent_workflow_actions(id INTEGER PRIMARY KEY,run_id INT,owner_user_id INT,sequence_no INT,
         execution_target TEXT,status TEXT,available_at TEXT,capability_key TEXT,action_key TEXT,requires_approval INT,
         heartbeat_at TEXT,progress_percent INT,progress_message TEXT,max_attempts INT,timeout_seconds INT,attempt_count INT,started_at TEXT);
@@ -103,7 +103,9 @@ check($pending(),'A due retry coalesces');
 $db->exec("UPDATE agent_workflow_runs SET next_attempt_at=datetime('now','+120 seconds') WHERE id=1;
     UPDATE agent_workflow_actions SET available_at=datetime('now','+120 seconds') WHERE id=1");
 check($pending()&&!$open()&&!$claim()&&!vp3_ob1_assessment_pending_v1($db,$user,$policy),'Backoff coalesces without early dispatch');
-$db->exec("UPDATE agent_workflow_runs SET attempt_count=0 WHERE id=1");
+$db->exec("UPDATE agent_workflow_runs SET last_error_class='lease_expired' WHERE id=1");
+check(!$pending()&&!$open()&&!$claim(),'Recovery preserves backoff while leaving fresh reviews eligible');
+$db->exec("UPDATE agent_workflow_runs SET attempt_count=0,last_error_class='' WHERE id=1");
 check(!$pending(),'Future new job does not hold up routine reviews');
 $db->exec("UPDATE agent_workflow_runs SET attempt_count=2,next_attempt_at=datetime('now','+600 seconds') WHERE id=1");
 check(!$pending(),'Long backoff cannot suppress reviews indefinitely');

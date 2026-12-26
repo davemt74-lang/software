@@ -16,12 +16,15 @@ function vp3_engagement_prompt_v1(array $item,int $now):?string
         ||!empty($item['revoked'])||($item['authorized']??true)!==true||($item['verified']??true)!==true
         ||($item['expires_epoch']??PHP_INT_MAX)<=$now||!is_string($subject)||!preg_match('/^[a-f0-9]{64}$/D',$subject)
         ||!is_string($item['source_revision']??null)||!preg_match('/^[a-f0-9]{64}$/D',$item['source_revision']))return null;
+    // An amount in refund metadata and a payment-review flag are useful
+    // private observations. Only matched payment receipts can justify Chat.
+    // Give a late fulfillment one hour for routine processing to catch up.
     if($role==='commerce'&&($item['business_review']??false)===true&&($item['customer_decision']??false)===true){
         return match(true){
-            $kind==='refund_request'&&($item['request_state']??'')==='pending'&&($item['request_epoch']??0)>0
+            $kind==='refund_request'&&($item['verified_payment']??false)===true
+                &&($item['request_state']??'')==='pending'&&($item['request_epoch']??0)>0
                 &&$item['request_epoch']<=$now=>'A buyer’s refund request is pending. Can you check the request against the payment in your seller refund list?',
-            $kind==='payment_review'=>'An order has a payment review open. Can you check that review before releasing the order?',
-            $kind==='overdue_fulfillment'&&($item['due_epoch']??0)>0&&$item['due_epoch']<$now=>
+            $kind==='overdue_fulfillment'&&($item['due_epoch']??0)>0&&$item['due_epoch']<=$now-3600=>
                 'A paid order has passed its fulfillment deadline. Can you confirm the delivery plan before updating the buyer?',
             default=>null,
         };

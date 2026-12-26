@@ -44,7 +44,7 @@ foreach(vp3_specialist_catalog_v1() as $role=>$entry)
     check(vp3_engagement_prompt_v1(['specialist'=>$role,'state'=>'ready','priority'=>'critical','question'=>'PRIVATE'],$now)===null,
         'No provider-only prompt for '.$role);
 foreach([
-    ['specialist'=>'commerce','business_review'=>true,'source_kind'=>'refund_request','customer_decision'=>true,'request_state'=>'pending','request_epoch'=>$now-10],
+    ['specialist'=>'commerce','business_review'=>true,'source_kind'=>'refund_request','verified_payment'=>true,'customer_decision'=>true,'request_state'=>'pending','request_epoch'=>$now-10],
     ['specialist'=>'hardware','connected_review'=>true,'source_kind'=>'prototype_lab','observed'=>'component_conflict','component_issues'=>['private']],
     ['specialist'=>'development','delivery_review'=>true,'source_kind'=>'private_revision','permission'=>'administrator_review_only','observed'=>'stage_needs_revalidation'],
     ['specialist'=>'production','private_review'=>true,'source_kind'=>'production_capture','capture_state'=>'type_mismatch'],
@@ -53,6 +53,14 @@ foreach([
     $text=vp3_engagement_prompt_v1($case+['state'=>'ready','source_revision'=>$digest,'case_ref'=>$digest,'subject'=>'PRIVATE'],$now);
     check($text!==null&&!str_contains($text,'PRIVATE'),'Action-specific prompt for '.$case['specialist']);
 }
+$commerce=['specialist'=>'commerce','business_review'=>true,'state'=>'ready','customer_decision'=>true,
+    'source_revision'=>$digest,'case_key'=>$digest];
+$refund=['source_kind'=>'refund_request','request_state'=>'pending','request_epoch'=>$now-600]+$commerce;
+check(vp3_engagement_prompt_v1($refund,$now)===null,'No payment proof from refund metadata alone');
+check(vp3_engagement_prompt_v1(['source_kind'=>'payment_review']+$commerce,$now)===null,'A payment-review flag stays private');
+$overdue=['source_kind'=>'overdue_fulfillment','due_epoch'=>$now-600]+$commerce;
+check(vp3_engagement_prompt_v1($overdue,$now)===null,'Short processing delay stays private');
+check(vp3_engagement_prompt_v1($overdue,$now+3000)!==null,'Verified fulfillment overdue by an hour is material');
 $epoch=vp3_role_epoch_v3($user,'mission',vp3_specialist_runtime_access_v1($db,$user,'mission',true));
 $entry=vp3_role_record_v3($db,$scope,'mission','report',$digest,$epoch,$digest,'verified',1,$now,$now,$now+3600);
 $review=fn()=>vp3_owner_reviewed_v6($db,$user,$policy,[$digest=>$entry],$reports,81,$now);
@@ -183,4 +191,40 @@ check((int)$db->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===1,'
 $db->exec("UPDATE chat_messages SET context_json='{}'");
 check($summary()['posted']===0&&$summary()['last_post_epoch']===0,'No posted count without decision receipt');
 check(!in_array('posted',array_column($summary()['rows'],'status'),true),'No posted status without receipt');
+// An amount in a pending request is not a payment receipt. Check the native
+// reader under an existing transaction, then sever individual proof links.
+require_once __DIR__.'/../includes/agent-specialist-business-v5.php';
+$db->exec("CREATE TABLE agent_commerce_orders_v800(
+    id INTEGER PRIMARY KEY,owner_user_id INT,workspace_owner_user_id INT,order_status TEXT,fulfillment_type TEXT,
+    metadata_json TEXT,terms_snapshot_json TEXT,amount_paid_cents INT,amount_refunded_cents INT,amount_due_cents INT,
+    total_cents INT,payment_status TEXT,currency TEXT,connection_id INT,cancelled_at TEXT,refunded_at TEXT);
+    CREATE TABLE agent_commerce_order_items_v800(id INT,order_id INT,product_id INT,fulfillment_status TEXT,terms_snapshot_json TEXT);
+    CREATE TABLE profile_conversation_checkouts_pa5(id INT,order_id INT,review_id TEXT,conversation_id INT,owner_user_id INT,product_id INT,connection_id INT);
+    CREATE TABLE agent_commerce_payments_v800(order_id INT,amount_cents INT,status TEXT,provider TEXT,currency TEXT,external_payment_id TEXT,checkout_attempt_id INT);
+    CREATE TABLE agent_commerce_checkout_attempts_v800(id INT,order_id INT,connection_id INT,status TEXT,provider TEXT,currency TEXT,external_payment_id TEXT,amount_cents INT)");
+$metadata=['source'=>'profile_commerce_v900','profile_checkout_review_id'=>str_repeat('a',32),'profile_conversation_id'=>5,
+    'customer_refund_request'=>['request_id'=>str_repeat('c',32),'status'=>'pending','requested_at'=>gmdate('c',$now-600),
+        'requested_amount_cents'=>1000,'reason'=>'PRIVATE']];
+$db->prepare("INSERT INTO agent_commerce_orders_v800 VALUES (1,1,NULL,'processing','shipping',?,NULL,1000,0,0,1000,'paid','USD',3,NULL,NULL)")
+    ->execute([json_encode($metadata)]);
+$commerceStamp=vp3_specialist_runtime_stamp_v1(vp3_specialist_runtime_access_v1($db,$user,'commerce',true));
+$readRefund=static function()use($db,$user,$policy,$commerceStamp):array{
+    [, $rows]=vp3_business_page_v5($db,$user,$policy,'commerce',0,$commerceStamp);
+    return array_column($rows,null,'source_kind')['refund_request'];
+};
+$unconfirmed=$readRefund();
+check($unconfirmed['customer_decision']&&vp3_engagement_prompt_v1($unconfirmed,$now)===null,'Unlinked request remains a private owner decision');
+$db->exec("INSERT INTO agent_commerce_order_items_v800 VALUES(7,1,12,'processing',NULL);
+    INSERT INTO agent_commerce_payments_v800 VALUES(1,1000,'completed','shop','USD','abc',1);
+    INSERT INTO agent_commerce_checkout_attempts_v800 VALUES(1,1,3,'completed','shop','USD','abc',1000)");
+check($unconfirmed===$readRefund(),'Missing checkout lineage cannot authorize Chat');
+$db->prepare('INSERT INTO profile_conversation_checkouts_pa5 VALUES(1,1,?,5,1,12,3)')->execute([str_repeat('a',32)]);
+$db->beginTransaction();
+$confirmed=$readRefund();
+check(($confirmed['verified_payment']??false)&&vp3_engagement_prompt_v1($confirmed,$now)!==null,'Matched payment confirms a current refund request');
+check($db->inTransaction(),'Keep caller transaction open');
+$db->exec("UPDATE agent_commerce_checkout_attempts_v800 SET external_payment_id='different'");
+check($unconfirmed===$readRefund(),'A changed payment removes permission and invalidates the old report digest');
+$db->rollBack();
+check($confirmed===$readRefund()&&!$db->inTransaction(),'Autonomous verification does not leave a transaction open');
 echo "Passed $checks engagement checks (".($open?'Chat open':'no heartbeat').").\n";

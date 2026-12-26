@@ -113,6 +113,10 @@ function vp3_ob1_assessment_pending_v1(PDO $pdo,array $user,array $binding,bool 
             $ready.=" AND EXISTS (SELECT 1 FROM agent_workflow_actions a WHERE a.run_id=r.id
                 AND a.owner_user_id=r.owner_user_id AND a.sequence_no=1 AND a.status='queued'
                 AND a.capability_key='initiative.plan' AND a.execution_target='cloud')";
+            // A disconnected assessment has no verified answer. Preserve
+            // its own backoff while letting new evidence obtain a fresh review.
+            if(column_exists('agent_workflow_runs','last_error_class'))
+                $ready.=" AND (COALESCE(r.last_error_class,'')<>'lease_expired' OR r.next_attempt_at IS NULL OR r.next_attempt_at<=UTC_TIMESTAMP())";
             if(column_exists('agent_workflow_runs','approval_status'))$ready.=" AND r.approval_status IN ('approved','not_required')";
         }
         $pending.=" OR (r.status='approved' AND COALESCE(r.lease_owner,'')='' AND $ready)";
