@@ -528,13 +528,24 @@
     microphoneLastEmit=now;microphoneLastActivity=activity;
   }
 
+  // Voice profiles can finish loading after the live microphone starts.
+  // Reuse its track and audio context. These events never open a microphone.
+  let speakerFilterRevision=0;
+  function syncVoiceGuard(event){
+    speakerFilterRevision++;
+    if(event.detail?.enabled===false||!voiceOn||!inputStream||!inputContext||inputTrack?.readyState!=='live')return;
+    window.VP3VoiceGuard?.attach?.(inputStream,inputContext);
+  }
+  window.addEventListener('vp3:voice-guard-ready',syncVoiceGuard);
+  window.addEventListener('vp3:voice-filter-change',syncVoiceGuard);
+
   function startInputMonitor(stream){
     if(inputMonitorFrame||!stream||typeof (window.AudioContext||window.webkitAudioContext)!=='function')return;
     try{
       microphoneCaptureBinding=microphoneContext();
       const Context=window.AudioContext||window.webkitAudioContext;
       inputContext=new Context();
-      window.VP3VoiceGuard?.attach(stream,inputContext);
+      window.VP3VoiceGuard?.attach?.(stream,inputContext);
       const source=inputContext.createMediaStreamSource(stream);
       inputAnalyser=inputContext.createAnalyser();
       inputAnalyser.fftSize=512;inputAnalyser.smoothingTimeConstant=.18;source.connect(inputAnalyser);
@@ -565,7 +576,7 @@
   function releaseProcessedMic(reason='release',{keepVoiceEvidence=false}={}){
     clearMicrophoneActivity();
     microphoneCaptureBinding=null;
-    if(!keepVoiceEvidence)window.VP3VoiceGuard?.detach();
+    if(!keepVoiceEvidence)window.VP3VoiceGuard?.detach?.();
     micGeneration+=1;
     const stream=inputStream;inputStream=null;inputTrack=null;inputTrackMode='default';proof.processedMicReady=false;proof.micMonitorReady=false;lastNearFieldAt=0;lastQuietAt=0;quietFrames=0;
     if(inputMonitorFrame)cancelAnimationFrame(inputMonitorFrame);inputMonitorFrame=0;inputAnalyser=null;
@@ -811,13 +822,6 @@
   function cutOffForBarge(text){
     if(bargeCapturing)return;
     const seed=String(text||'').trim();
-    if(applyStopControl(seed,'barge')||applyParticipantCorrection(seed))return true;
-    if(window.VP3VoiceGuard?.canInterrupt?.()===false){
-      clearBargeCandidate();bargeLastText='';
-      log('BARGE_SPEAKER_REJECTED',{});
-      if(!bargeRecognition)recoverBarge('no-speech');
-      return true;
-    }
     clearBargeCandidate();resetPendingFinal();bargeCapturing=true;bargeLastText=seed;
     proof.interruptions+=1;log('INTERRUPT',{trigger:'speech-recognition-barge',count:proof.interruptions});
     activeSpeechEpoch=++speechEpoch;
@@ -846,11 +850,56 @@
     // Scope sound evidence to this recognizer and consume it on each final.
     // Browsers that omit speechstart/end can still deliver a delayed final.
     let evidenceSince=bargeTime()-120,onset=0,endedAt=0;
+    let pendingCheck=null,nativeClosed=false;
+    function discardCheck(){
+      if(pendingCheck)clearTimeout(pendingCheck.timer);
+      pendingCheck=null;
+    }
+    function resumeIfClosed(){
+      if(!nativeClosed||bargeRecognition!==current)return;
+      bargeRecognition=null;
+      if(canListenForBarge()){
+        clearBargeRestart();
+        bargeRestartTimer=setTimeout(()=>{bargeRestartTimer=0;startBarge();},120);
+      }
+    }
+    // A model result belongs only to the current utterance. A final replaces
+    // any pending partial. An ended recognizer may still have one check in flight.
+    function checkInterruption(text,kind=''){
+      discardCheck();clearBargeCandidate();bargeLastText='';
+      if(applyStopControl(text,'barge'))return;
+      const guard=window.VP3VoiceGuard;
+      const revision=speakerFilterRevision,epoch=activeSpeechEpoch,dispatch=voiceDispatchGeneration;
+      const conversation=activeConversationId(),agent=Number(cfg.agentId||0);
+      const check=pendingCheck={timer:0};
+      const complete=approved=>{
+        if(pendingCheck!==check||bargeRecognition!==current)return;
+        discardCheck();
+        if(approved!==true||guard!==window.VP3VoiceGuard||revision!==speakerFilterRevision
+          ||!ownsCapture()||dispatch!==voiceDispatchGeneration||epoch!==activeSpeechEpoch
+          ||conversation!==activeConversationId()||agent!==Number(window.STONEFELLOW_CHAT?.agentId||0)){
+          log('BARGE_SPEAKER_REJECTED',{});
+          resumeIfClosed();
+          return;
+        }
+        if(applyParticipantCorrection(text)){resumeIfClosed();return;}
+        proof.lastBargeTranscript=text;
+        cutOffForBarge(text);
+        if(kind||nativeClosed)finishBargeCapture(text,kind||'end');
+      };
+      let approval;
+      try{approval=guard?.canInterrupt?guard.canInterrupt():!guard?.isKnownOnly?.();}
+      catch{complete(false);return;}
+      if(typeof approval==='boolean'){complete(approval);return;}
+      check.timer=setTimeout(()=>complete(false),5000);
+      Promise.resolve(approval).then(complete,()=>complete(false));
+    }
     const ownsCapture=()=>bargeRecognition===current&&voiceOn&&voiceFocused()&&(canListenForBarge()||bargeCapturing);
     current.continuous=true;current.interimResults=true;current.lang=document.documentElement.lang||'en-US';
     current.onstart=()=>{if(bargeRecognition!==current)return;clearBargeStart();startedAt=Date.now();bargeStarting=false;bargeListening=true;resetSpeechRecovery();proof.speechConnectionState='connected';proof.bargeStarts+=1;log('BARGE_SR_STARTED',{count:proof.bargeStarts});void ensureProcessedMic();};
     current.onspeechstart=()=>{
       if(!ownsCapture())return;
+      discardCheck();clearBargeCandidate();
       onset=bargeTime();evidenceSince=Math.max(evidenceSince,onset-120);endedAt=0;
       log('BARGE_SR_SPEECHSTART',{});
     };
@@ -860,6 +909,7 @@
       bargeFailures=0;let interim='';let finalText='';const start=Math.max(0,Number(event.resultIndex||0));
       for(let i=start;i<event.results.length;i+=1){const result=event.results[i];const text=String(result?.[0]?.transcript||'');if(result?.isFinal)finalText+=text;else interim+=text;}
       const heard=String(finalText||interim||'').trim();if(!heard)return;
+      discardCheck();
       proof.bargeResults+=1;
       const immediate=isStopControl(heard)||isImmediateBargeCommand(heard);
       const semanticEcho=speaking?isLikelyStonefellowEcho(heard,currentSpokenText||lastSpokenText,{allowSingle:true}):isPostSpeechEcho(heard);
@@ -876,17 +926,43 @@
       if(echo){proof.echoRejects+=1;proof.bargeEchoRejects+=1;log('BARGE_ECHO_REJECTED',{final:!!finalText,count:proof.bargeEchoRejects});if(!bargeCapturing)clearBargeCandidate();return;}
       if(!nearField&&!bargeCapturing){proof.noiseRejects+=1;clearBargeCandidate();log('BARGE_NOISE_REJECTED',{count:proof.noiseRejects});return;}
       if(immediate&&semanticEcho&&nearField){proof.echoCommandOverrides+=1;log('BARGE_ECHO_COMMAND_OVERRIDE',{text:heard,count:proof.echoCommandOverrides});}
-      if(!bargeCapturing){const hits=recordBargeCandidate(heard);const enoughSpeech=speechTokens(heard).filter(word=>word.length>1).length>=2;const stableInterim=!finalText.trim()&&enoughSpeech&&hits>=2;const confirmed=!!finalText.trim()||immediate||stableInterim;if(!confirmed){bargeLastText=heard;log('BARGE_CANDIDATE',{text:heard,hits,enoughSpeech,reason:'await-confirmation'});return;}bargeLastText=heard;proof.lastBargeTranscript=heard;if(stableInterim){proof.bargeFastCuts+=1;log('BARGE_FAST_CUT',{text:heard,hits,count:proof.bargeFastCuts});}if(cutOffForBarge(heard))return;}else{bargeLastText=heard;proof.lastBargeTranscript=heard;updateComposer(heard);setAgentState('listening',`Listening · ${heard}`);scheduleBargeCaptureFinish();}
+      if(!bargeCapturing){
+        const hits=recordBargeCandidate(heard);
+        const enoughSpeech=speechTokens(heard).filter(word=>word.length>1).length>=2;
+        const stableInterim=!finalText.trim()&&enoughSpeech&&hits>=2;
+        if(!finalText.trim()&&!immediate&&!stableInterim){
+          log('BARGE_CANDIDATE',{hits,enoughSpeech,reason:'await-confirmation'});return;
+        }
+        if(stableInterim)proof.bargeFastCuts+=1;
+        checkInterruption(heard,finalText.trim()?'final':'');
+        return;
+      }
+      bargeLastText=heard;proof.lastBargeTranscript=heard;updateComposer(heard);
+      setAgentState('listening','Listening · '+heard);scheduleBargeCaptureFinish();
       if(finalText.trim())finishBargeCapture(finalText.trim(),'final');
     };
     current.onerror=event=>{
-      if(bargeRecognition!==current)return;clearBargeStart();bargeStarting=false;bargeListening=false;proof.bargeErrors+=1;awaitNativeEnd(current);
+      if(bargeRecognition!==current)return;
+      discardCheck();clearBargeStart();bargeStarting=false;bargeListening=false;proof.bargeErrors+=1;awaitNativeEnd(current);
       const kind=String(event?.error||'unknown');if(startedAt&&Date.now()-startedAt>10000)bargeFailures=0;
       log('BARGE_SR_ERROR',{error:kind,count:proof.bargeErrors});bargeRecognition=null;
       if(['not-allowed','service-not-allowed','audio-capture'].includes(kind)){recoverBarge(kind);return;}
       if(bargeCapturing&&bargeLastText){finishBargeCapture(bargeLastText,`error:${kind}`);return;}recoverBarge(kind);
     };
-    current.onend=()=>{nativeEnded(current);if(bargeRecognition!==current){resumeAfterRelease();return;}clearBargeStart();bargeStarting=false;bargeListening=false;bargeRecognition=null;log('BARGE_SR_ENDED',{capturing:bargeCapturing,text:bargeLastText});if(bargeCapturing&&bargeLastText){finishBargeCapture(bargeLastText,'end');return;}const candidate=bargeCandidateText;if(candidate&&speechTokens(candidate).filter(word=>word.length>1).length>=2){if(cutOffForBarge(candidate))return;finishBargeCapture(candidate,'candidate-end');return;}clearBargeCandidate();bargeLastText='';if(canListenForBarge()){clearBargeRestart();bargeRestartTimer=setTimeout(()=>{bargeRestartTimer=0;startBarge();},120);}};
+    current.onend=()=>{
+      nativeEnded(current);
+      if(bargeRecognition!==current){resumeAfterRelease();return;}
+      nativeClosed=true;
+      clearBargeStart();bargeStarting=false;bargeListening=false;
+      log('BARGE_SR_ENDED',{capturing:bargeCapturing});
+      if(pendingCheck)return;
+      if(bargeCapturing&&bargeLastText){finishBargeCapture(bargeLastText,'end');return;}
+      const candidate=bargeCandidateText;
+      if(candidate&&speechTokens(candidate).filter(word=>word.length>1).length>=2){
+        checkInterruption(candidate,'candidate-end');return;
+      }
+      clearBargeCandidate();bargeLastText='';resumeIfClosed();
+    };
     return current;
   }
 
@@ -1172,9 +1248,21 @@
     const filterGeneration=voiceDispatchGeneration;
     const current=()=>voiceOn&&filterGeneration===voiceDispatchGeneration&&!textBusy&&!processing&&!speaking;
     let decision={allowed:true};
-    if(window.VP3VoiceGuard)try{decision=await window.VP3VoiceGuard.check(transcript,current)||decision;}catch(error){decision.allowed=!window.VP3VoiceGuard?.isKnownOnly();}
+    const guard=window.VP3VoiceGuard,revision=speakerFilterRevision;
+    if(guard){
+      try{decision=await guard.check(transcript,current);}
+      catch{decision={allowed:false,reason:'speaker-check-failed'};}
+    }
     if(!voiceOn||filterGeneration!==voiceDispatchGeneration)return;
-    if(!decision.allowed){if(proactive)traceReply('blocked','reply_speech_filtered',proactive);if(input.value.trim()===transcript)updateComposer('');scheduleListening(150,'background-voice-filter');return;}
+    const rejectSpeech=()=>{
+      if(proactive)traceReply('blocked','reply_speech_filtered',proactive);
+      if(input.value.trim()===transcript)updateComposer('');
+      log('VOICE_SPEAKER_REJECTED',{});
+      scheduleListening(150,'background-voice-filter');
+    };
+    if(decision?.allowed!==true||guard!==window.VP3VoiceGuard||revision!==speakerFilterRevision){
+      rejectSpeech();return;
+    }
     // A cancelled mission route releases its form in finally, possibly after
     // a final-only interruption. Wait for that release before one submission.
     if(replacement&&(input.disabled||ChatRuntime?.isBusy?.())){
@@ -1211,6 +1299,9 @@
     }
     const musicAction = proactive?null:window.VP3_MUSIC_CHAT_V1?.command(transcript);
     const youtubeAction = musicAction || (proactive?null:window.VP3_CHAT_YOUTUBE_V1?.command(transcript));
+    if(youtubeAction&&!decision.participant&&guard?.isKnownOnly?.()){
+      rejectSpeech();return;
+    }
     const runLocalMusic = musicAction ? ChatRuntime?.runMusicLocalTurn : ChatRuntime?.runYoutubeLocalTurn;
     if (youtubeAction && runLocalMusic && !decision.participant
         && (!window.VP3VoiceGuard?.isEnabled?.() || !decision.reason)) {

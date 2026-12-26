@@ -3,11 +3,24 @@
   'use strict';
   const boot=()=>{
     const adapter=window.VP3_ORB_ADAPTER;if(!adapter||window.VP3VoiceGuard)return;
-    let processor=null,source=null,high=null,low=null,mute=null,rate=0,chunks=[],length=0,lastAudio=0,noise=.004,epoch=0,turn=0,learning=null,pendingContext=null,features=null,featureApi=null,cachedProfiles=[],cachedAt=0,attachment=null,refreshing=false,lastChecked=null;
+    let processor=null,source=null,high=null,low=null,mute=null,rate=0,chunks=[],length=0,lastAudio=0,noise=.004,epoch=0,turn=0,learning=null,pendingContext=null,features=null,cachedProfiles=[],cachedAt=0,attachment=null,lastChecked=null;
     let voiceWrite=null,voiceCheck=null;const revokingVoice=new Set();
     const voiceSession=crypto.randomUUID();const prefs=`vp3:voice-filter:${adapter.ownerKey}`;let enabled=true,knownOnly=false,invitation='',invitationUntil=0;
-    try{const p=JSON.parse(localStorage.getItem(prefs)||'{}');enabled=p.enabled!==false;knownOnly=p.knownOnly===true;}catch(_){}
-    const module=()=>features||(features=import(adapter.voiceFeatureUrl).then(lib=>featureApi=lib));
+    let policy='auto',profileRead=0,rosterKnown=false;
+    const turnContext=()=>adapter.voiceTurnContext?adapter.voiceTurnContext():adapter.liveSensoryContext?.();
+    const trainedOn=()=>window.VP3TrainedVoice?.enabled()===true;
+    const hasLocal=p=>p.voiceConsent!==false&&p.voiceRecognitionEnabled&&p.voiceProfileReady;
+    const hasTrained=p=>p.voiceConsent!==false&&p.voiceTrainedProfile?.embeddings?.length>=3;
+    function preferences(raw){
+      const p=JSON.parse(raw||'{}');
+      enabled=p.enabled!==false;
+      // Previous versions wrote knownOnly:false during enrollment, even if
+      // nobody chose to allow unknown speakers. Retain explicit Off and Strict.
+      policy=['auto','known','all'].includes(p.policy)?p.policy:p.knownOnly?'known':'auto';
+      knownOnly=enabled&&policy==='known';
+    }
+    try{preferences(localStorage.getItem(prefs));}catch(_){}
+    const module=()=>features||(features=import(adapter.voiceFeatureUrl).catch(e=>{features=null;throw e;}));
     const panel=document.createElement('section');panel.className='vp3-voice-filter vp3-eyes-group';panel.setAttribute('aria-label','Voice profiles');
     panel.innerHTML=`<h3>Voice profiles</h3>
       <label>Participant<select data-voice-person aria-label="Voice participant"></select></label>
@@ -16,7 +29,9 @@
       <p data-voice-status role="status">Agent Voice can match a speaker during listening. Voice features are saved locally.</p>
       <details data-eyes-voice-settings><summary>Voice settings</summary>
         <label><input type="checkbox" data-voice-filter> Filter background noise</label>
+        <label><input type="checkbox" data-voice-auto> Automatically filter other speakers after voice setup</label>
         <label><input type="checkbox" data-voice-known> Respond only to learned voices</label>
+        <p data-voice-policy></p>
         <div data-eyes-trained-voice></div>
       </details>`;
     const q=s=>panel.querySelector(s),say=t=>{q('[data-voice-status]').textContent=t;window.dispatchEvent(new CustomEvent('vp3:voice-filter-status',{detail:{message:t}}));};
@@ -28,8 +43,33 @@
     };mount();
     const mounting=setInterval(()=>{mount();if(panel.isConnected||new URLSearchParams(location.search).get('orb_embed')==='1')clearInterval(mounting);},100);
     window.addEventListener('vp3:voice-filter-remote-status',event=>{q('[data-voice-status]').textContent=String(event.detail?.message||'');});
-    q('[data-voice-filter]').checked=enabled;q('[data-voice-known]').checked=knownOnly;
-    function persist(){try{localStorage.setItem(prefs,JSON.stringify({enabled,knownOnly}));}catch(_){}clear();}
+    function syncPolicy(){
+      const active=cachedProfiles.filter(trainedOn()?hasTrained:hasLocal);
+      // A short-lived lookup error or revocation must never switch a protected
+      // session into open listening in the middle of a turn.
+      knownOnly=enabled&&(policy==='known'||(policy==='auto'&&(knownOnly||cachedProfiles.some(p=>hasLocal(p)||hasTrained(p)))));
+      q('[data-voice-filter]').checked=enabled;
+      q('[data-voice-auto]').checked=policy==='auto';
+      q('[data-voice-known]').checked=knownOnly;
+      const mode=trainedOn()?'Trained':'Lightweight';
+      q('[data-voice-policy]').textContent=!enabled?'Background filtering is off.':
+        !rosterKnown?'Checking local voice profiles…':
+        knownOnly&&!active.length?mode+' matching has no usable profile. Review the selected voice settings or learn a voice.':
+        mode+' matching · '+active.length+' ready on this device. '+(knownOnly?'Other speakers are ignored.':
+        policy==='auto'?'Learn a voice to filter other speakers.':'Unrecognized speakers can also speak to Chat.');
+    }
+    const strict=()=>enabled&&(knownOnly||(policy==='auto'&&!rosterKnown));
+    function changed(){
+      syncPolicy();
+      if(!enabled)detach();else clear();
+      window.dispatchEvent(new CustomEvent('vp3:voice-filter-change',{detail:{enabled}}));
+    }
+    window.addEventListener('vp3:voice-engine-changed',changed);
+    function persist(){
+      try{localStorage.setItem(prefs,JSON.stringify({enabled,knownOnly,policy}));}catch(_){}
+      changed();
+    }
+    syncPolicy();
     function showVoiceControls(){
       const id=q('[data-voice-person]').value,revoke=q('[data-voice-revoke]');
       revoke.hidden=!adapter.revokeLocalRecognition||!cachedProfiles.some(p=>String(p.id)===id&&p.voiceConsent===true);
@@ -37,8 +77,13 @@
       q('[data-voice-cancel]').hidden=!learning&&!startingId;
     }
     async function profiles(){
+      const serial=++profileRead;
       const rows=(await adapter.loadVoiceProfiles()).filter(p=>!revokingVoice.has(String(p.id)));
-      cachedProfiles=rows;cachedAt=Date.now();return rows;
+      // Only the most recently requested roster may update the display.
+      if(serial===profileRead){
+        cachedProfiles=rows;cachedAt=Date.now();rosterKnown=true;syncPolicy();
+      }
+      return rows;
     }
     async function refresh(){
       try{
@@ -54,8 +99,19 @@
     }
     window.addEventListener('vp3:eyes-tab-shown',event=>{if(event.detail?.id==='participants'&&panel.isConnected)void refresh();});
     document.addEventListener('vp3:voice-setup-progress',event=>{if(event.detail?.state==='saved'&&panel.isConnected)void refresh();});
-    q('[data-voice-filter]').addEventListener('change',()=>{enabled=q('[data-voice-filter]').checked;if(!enabled){voiceCheck?.abort.abort();knownOnly=false;q('[data-voice-known]').checked=false;window.VP3VoiceEnrollment?.cancel?.();cancelEnrollment();}persist();});
-    q('[data-voice-known]').addEventListener('change',async()=>{const rows=await profiles().catch(()=>[]);knownOnly=q('[data-voice-known]').checked;if(knownOnly&&!rows.some(p=>window.VP3TrainedVoice?.enabled()?window.VP3TrainedVoice.readyProfile(p):p.voiceRecognitionEnabled&&p.voiceProfileReady)){knownOnly=false;q('[data-voice-known]').checked=false;say('Learn a participant voice before enabling known voices only.');}if(knownOnly){enabled=true;q('[data-voice-filter]').checked=true;}persist();});
+    q('[data-voice-filter]').addEventListener('change',()=>{
+      enabled=q('[data-voice-filter]').checked;
+      if(!enabled){voiceCheck?.abort.abort();window.VP3VoiceEnrollment?.cancel?.();cancelEnrollment();}
+      persist();
+    });
+    q('[data-voice-auto]').addEventListener('change',()=>{
+      policy=q('[data-voice-auto]').checked?'auto':knownOnly?'known':'all';
+      enabled=true;knownOnly=policy==='known';persist();void refresh();
+    });
+    q('[data-voice-known]').addEventListener('change',()=>{
+      policy=q('[data-voice-known]').checked?'known':'all';
+      enabled=true;persist();void refresh();
+    });
     let enrollmentSerial=0,startingId='',enrollmentEnd=null;
     function releaseEnrollment(){const end=enrollmentEnd;enrollmentEnd=null;end?.();}
     function cancelEnrollment(){enrollmentSerial++;startingId='';learning=null;q('[data-voice-consent]').checked=false;clear();releaseEnrollment();showVoiceControls();}
@@ -110,12 +166,14 @@
       finally{revokingVoice.delete(id);await refresh();}
     });
     function clear(){
+      for(const frame of chunks)frame.data.fill(0);
       voiceWrite?.abort();chunks=[];length=0;lastAudio=0;pendingContext=null;epoch++;
       window.VP3TrainedVoice?.clear();window.VP3ParticipantContinuity?.clearSpeaker?.();
     }
     function detach(keepLearning=false){if(!keepLearning&&guidedCapture?.started)guidedSerial++;if(!keepLearning&&voiceCheck?.started&&!voiceCheck.closing)voiceCheck.abort.abort();clear();attachment=null;if(keepLearning&&learning)learning.epoch=epoch;else {learning=null;enrollmentSerial++;startingId='';releaseEnrollment();showVoiceControls();}for(const n of [processor,source,high,low,mute])try{n?.disconnect();}catch(_){}if(processor)processor.onaudioprocess=null;processor=source=high=low=mute=null;}
     function attach(stream,context){
-      detach(true);if(!enabled||!stream||!context?.createScriptProcessor)return false;
+      if(attachment?.stream===stream&&attachment?.context===context&&processor&&enabled)return true;
+      detach(true);noise=.004;if(!enabled||!stream||!context?.createScriptProcessor)return false;
       void module().catch(()=>{});void profiles().catch(()=>{});
       try{attachment={stream,context};rate=context.sampleRate;source=context.createMediaStreamSource(stream);high=context.createBiquadFilter();high.type='highpass';high.frequency.value=100;low=context.createBiquadFilter();low.type='lowpass';low.frequency.value=Math.min(7600,rate*.45);processor=context.createScriptProcessor(2048,1,1);mute=context.createGain();mute.gain.value=0;source.connect(high);high.connect(low);low.connect(processor);processor.connect(mute);mute.connect(context.destination);
         processor.onaudioprocess=event=>{const data=event.inputBuffer.getChannelData(0),copy=Float32Array.from(data);let power=0;for(const n of copy)power+=n*n;const rms=Math.sqrt(power/copy.length);if(rms<Math.max(.012,noise*1.7))noise=noise*.97+Math.max(.001,rms)*.03;const capture=guidedCapture||voiceCheck;
@@ -279,8 +337,50 @@
         try{marker.finish?.();}finally{if(voiceCheck===marker)voiceCheck=null;}
       }
     }
+    // Select the latest utterance. Quiet gaps between speakers must not
+    // splice an earlier match into a different voice's command.
+    function utterance(frames){
+      const threshold=Math.max(.008,noise*2.5);
+      let first=-1,last=-1,gap=0;
+      for(let i=frames.length-1;i>=0;i--){
+        if(frames[i].rms>=threshold){
+          if(last===-1)last=i;
+          first=i;gap=0;
+        }else if((gap+=frames[i].data.length)>rate*(last===-1?2.4:.75))break;
+      }
+      if(first<0)return [];
+      return frames.slice(Math.max(0,first-1),last+2);
+    }
+    function steadyOrClipped(pcm){
+      if(pcm.length<rate*.45)return false;
+      const step=Math.round(rate*.02),levels=[];
+      let clipped=0;
+      for(let i=0;i+step<=pcm.length;i+=step){
+        let sum=0;
+        for(let j=i;j<i+step;j++){
+          const sample=pcm[j];sum+=sample*sample;
+          if(Math.abs(sample)>=.995)clipped++;
+        }
+        levels.push(Math.sqrt(sum/step));
+      }
+      levels.sort((a,b)=>a-b);
+      return clipped>pcm.length*.01||levels[Math.floor(.85*levels.length)]<1.12*levels[Math.floor(.15*levels.length)];
+    }
+    function localMatch(lib,pcm,embedding,people){
+      const match=lib.bestVoiceParticipantMatch(embedding,people);
+      if(!match.matched||pcm.length<rate*1.2)return match;
+      // A strong aggregate match must not authorize a different person at
+      // the end of a mixed turn. Compare each half with the same references.
+      const middle=Math.floor(pcm.length/2);
+      for(const segment of [pcm.subarray(0,middle),pcm.subarray(middle)]){
+        const part=lib.bestVoiceParticipantMatch(lib.voiceEmbeddingFromPcm(segment,rate),people);
+        if(part.ambiguous||part.similarity<.78||(part.matched&&part.participant.id!==match.participant.id))
+          return {matched:false,ambiguous:true,reason:'mixed'};
+      }
+      return match;
+    }
     async function evaluateVoice(text,isCurrent=()=>true){
-      const ownerChat=adapter.isMainChat?.()===true,scope=ownerChat?adapter.liveSensoryContext?.():null;
+      const ownerChat=adapter.isMainChat?.()===true,scope=ownerChat?turnContext():null;
       const historyBinding=scope?{...scope}:null;
       if(voiceCheck)return {allowed:false,reason:'recognition-check'};
       if(guidedSession||Date.now()<guidedMuteUntil)return {allowed:false,learning:true,reason:'guided-enrollment'};
@@ -289,11 +389,15 @@
       if(window.VP3ParticipantContinuity?.beginVoiceAttribution)window.VP3ParticipantContinuity.beginVoiceAttribution();else window.VP3ParticipantContinuity?.clearSpeaker?.();
       lastChecked={text:String(text),at:Date.now()};
       if(Date.now()<invitationUntil&&((invitation==='name'&&window.VP3EyesCore?.explicitIntroductionName(text))||(invitation==='visual-consent'&&window.VP3EyesCore?.visualReply(text)))){invitation='';pendingContext=null;return {allowed:true,reason:'invited-introduction'};}
-      pendingContext=null;if(/^(?:stop|cancel|pause|stop listening|stop the microphone)[.!]?$/i.test(String(text).trim()))return {allowed:true};if(window.VP3AgentEyes?.expectingIntroduction?.()&&window.VP3EyesCore?.explicitIntroductionName(text))return {allowed:true,reason:'invited-introduction'};if(!enabled)return {allowed:true};const token=epoch;
+      pendingContext=null;
+      if(/^(?:stop|cancel|pause|stop listening|stop the microphone)[.!]?$/i.test(String(text).trim())
+        &&!window.VP3_MUSIC_CHAT_V1?.command?.(String(text)))return {allowed:true};
+      if(window.VP3AgentEyes?.expectingIntroduction?.()&&window.VP3EyesCore?.explicitIntroductionName(text))return {allowed:true,reason:'invited-introduction'};if(!enabled)return {allowed:true};const token=epoch;
       const current=()=>token===epoch&&turnSerial===turn&&isCurrent()&&(!ownerChat
-        ||historyBinding&&JSON.stringify(historyBinding)===JSON.stringify(adapter.liveSensoryContext?.()));
-      const captured=chunks;chunks=[];length=0;
-      if(!rate||!captured.length||performance.now()-lastAudio>2200){if(knownOnly)say('Speech ignored: voice matching has no current microphone evidence.');return {allowed:!knownOnly,reason:'unavailable'};}
+        ||historyBinding&&JSON.stringify(historyBinding)===JSON.stringify(turnContext()));
+      const captured=utterance(chunks),hadFrames=chunks.length>0;chunks=[];length=0;
+      if(!captured.length&&hadFrames&&lastAudio&&performance.now()-lastAudio<=2200)return {allowed:false,reason:'noise'};
+      if(!rate||!captured.length||performance.now()-lastAudio>2200){if(strict())say('No current microphone evidence. Please speak again.');return {allowed:!strict(),reason:'unavailable'};}
       const clean=speechFrames(captured);const count=clean.reduce((n,c)=>n+c.data.length,0);
       if(count<rate*.12){say('Background noise ignored. Listening continues.');return {allowed:false,reason:'noise'};}
       const trained=window.VP3TrainedVoice?.enabled()===true;
@@ -301,10 +405,11 @@
       const first=captured.indexOf(clean[0]),last=captured.indexOf(clean.at(-1));
       const rowsForMatch=trained?captured.slice(Math.max(0,first-1),last+2):clean;
       const pcm=mergePcm(rowsForMatch);
+      if(steadyOrClipped(pcm)){say('Steady or clipped audio ignored. Listening continues.');return {allowed:false,reason:'noise'};}
       const lib=await module();if(!current())return {allowed:false,reason:'cancelled'};
       const result=trained?await window.VP3TrainedVoice.extract(pcm,rate,{enrollment:!!learning}):null;
       if(!current())return {allowed:false,reason:'cancelled'};
-      if(trained&&!result.embedding){say(result.quality?.reason==='too-short'?'That phrase is too short to identify a speaker. Try “Hello Longfellow, this is my normal speaking voice.”':result.quality?.message||'No trained voice match is available.');return {allowed:!knownOnly,reason:result.quality?.reason||'unavailable'};}
+      if(trained&&!result.embedding){say(result.quality?.reason==='too-short'?'That phrase is too short to identify a speaker. Try “Hello Longfellow, this is my normal speaking voice.”':result.quality?.message||'No trained voice match is available.');return {allowed:!strict(),reason:result.quality?.reason||'unavailable'};}
       const embedding=trained?result.embedding:lib.voiceEmbeddingFromPcm(pcm,rate),rows=await profiles();if(!current())return {allowed:false,reason:'cancelled'};
       if(learning&&learning.epoch===token&&embedding&&q('[data-voice-consent]').checked){
         const selected=learning,controller=new AbortController();
@@ -327,20 +432,24 @@
         }finally{if(voiceWrite===controller)voiceWrite=null;}
         return {allowed:false,learning:true,reason:'enrollment'};
       }
-      const match=trained?await window.VP3TrainedVoice.match(embedding,rows):lib.bestVoiceParticipantMatch(embedding,rows);
-      if(!current())return {allowed:false,reason:'cancelled'};
-      if(!match.matched){say((match.ambiguous||match.reason==='ambiguous')?'Speaker is ambiguous. No participant was assigned.':knownOnly?'Unknown voice ignored. Listening continues.':'Unrecognized speaker. No participant was assigned.');return {allowed:!knownOnly,reason:match.ambiguous?'ambiguous':'unknown'};}
+      const eligible=rows.filter(p=>p.voiceConsent!==false);
+      const match=trained?await window.VP3TrainedVoice.match(embedding,eligible):localMatch(lib,pcm,embedding,eligible);
+      if(!current()||trainedOn()!==trained)return {allowed:false,reason:'cancelled'};
+      if(!match.matched){say((match.ambiguous||match.reason==='ambiguous')?'Speaker is ambiguous. No participant was assigned.':knownOnly?'Unknown voice ignored. Listening continues.':'Unrecognized speaker. No participant was assigned.');return {allowed:!strict(),reason:match.ambiguous?'ambiguous':'unknown'};}
       const note=adapter.voiceParticipantNote?await adapter.voiceParticipantNote(String(match.participant.id)).catch(()=>''):'';
       if(!current())return {allowed:false,reason:'cancelled'};
       // Check consent again after all other asynchronous work.
       const fresh=(await profiles()).find(p=>p.id===match.participant.id&&(trained?window.VP3TrainedVoice.readyProfile(p):p.voiceRecognitionEnabled&&p.voiceProfileReady));
-      if(!current()||!fresh)return {allowed:!knownOnly,reason:'revoked'};
+      if(!current()||!fresh||fresh.voiceConsent===false||fresh.consentRevision!==match.participant.consentRevision||trained!==trainedOn())return {allowed:false,reason:'revoked'};
       const person={participant_id:String(fresh.id),display_name:fresh.name};
       const attribution=window.VP3ParticipantContinuity?.assessVoice(person);
-      if(attribution&&!attribution.accepted){say('Speaker attribution is uncertain. No participant assigned.');return {allowed:!knownOnly,reason:attribution.reason};}
+      if(attribution&&!attribution.accepted){say('Speaker attribution is uncertain. No participant assigned.');return {allowed:!strict(),reason:attribution.reason};}
       if(window.VP3ParticipantContinuity?.confirmedVoice)window.VP3ParticipantContinuity.confirmedVoice({participant_id:String(fresh.id),display_name:fresh.name});else window.VP3ParticipantUpdates?.heard({participant_id:String(fresh.id)});
       pendingContext={text:String(text),at:Date.now(),historyBinding,trained,revision:fresh.consentRevision,value:{conversation_note:String(note).slice(0,1000),participant_id:String(fresh.id),display_name:String(fresh.name).slice(0,120),source:'local_voice_similarity',confidence:match.similarity,authentication_authority:false}};
-      void Promise.resolve(adapter.recordEyes?.({event_id:crypto.randomUUID(),session_id:voiceSession,track_id:crypto.randomUUID(),event_type:'voice_turn',participant_id:String(fresh.id),display_name:fresh.name,identity_source:'local_voice_similarity',authentication_authority:false,...(historyBinding?{conversation_id:historyBinding.conversation_id}:{})})).catch(()=>{});say(`Last voice match: ${fresh.name} · provisional ${trained?'trained':'local'} match.`);return {allowed:true,participant:pendingContext.value};
+      if(!ownerChat||historyBinding?.conversation_id>0){
+        void Promise.resolve(adapter.recordEyes?.({event_id:crypto.randomUUID(),session_id:voiceSession,track_id:crypto.randomUUID(),event_type:'voice_turn',participant_id:String(fresh.id),display_name:fresh.name,identity_source:'local_voice_similarity',authentication_authority:false,...(historyBinding?{conversation_id:historyBinding.conversation_id}:{})})).catch(()=>{});
+      }
+      say(`Last voice match: ${fresh.name} · provisional ${trained?'trained':'local'} match.`);return {allowed:true,participant:pendingContext.value};
     }
     async function check(text,isCurrent=()=>true){const task=evaluateVoice(text,isCurrent),record=lastChecked;try{return await task;}finally{if(lastChecked===record&&record)record.at=Date.now();}}
     // Routing can outlive the local match. Check the same profile, consent
@@ -352,9 +461,9 @@
       const rows=await profiles().catch(()=>[]);
       if(pending!==pendingContext)return null;
       const current=rows.find(row=>String(row.id)===id);
-      if(!enabled||revokingVoice.has(id)||!current||current.consentRevision!==pending.revision
+      if(!enabled||revokingVoice.has(id)||!current||current.voiceConsent===false||pending.trained!==trainedOn()||current.consentRevision!==pending.revision
         ||(pending.trained?!window.VP3TrainedVoice?.readyProfile(current):!current.voiceRecognitionEnabled||!current.voiceProfileReady)
-        ||(pending.historyBinding&&JSON.stringify(pending.historyBinding)!==JSON.stringify(adapter.liveSensoryContext?.()))){
+        ||(pending.historyBinding&&JSON.stringify(pending.historyBinding)!==JSON.stringify(turnContext()))){
         pendingContext=null;
         return null;
       }
@@ -362,12 +471,47 @@
     }
     function takeContext(text){const p=pendingContext;pendingContext=null;if(!p||Date.now()-p.at>=5000||p.text!==String(text))return null;return window.VP3ParticipantContinuity&&!window.VP3ParticipantContinuity.assessVoice(p.value,{notify:false}).accepted?null:p.value;}
     function reset(){clear();if(learning)learning.epoch=epoch;}
-    function canInterrupt(){if(voiceCheck)return false;if(!enabled||!knownOnly)return true;if(Date.now()-cachedAt>3000&&!refreshing){refreshing=true;void profiles().catch(()=>{}).finally(()=>refreshing=false);}if(!featureApi||Date.now()-cachedAt>5000||performance.now()-lastAudio>700)return false;const clean=chunks.filter(c=>c.rms>=Math.max(.008,noise*2.5)),size=clean.reduce((n,c)=>n+c.data.length,0);if(size<(window.VP3TrainedVoice?.enabled()?rate*1.5:rate*.45))return false;const pcm=new Float32Array(size);let at=0;for(const c of clean){pcm.set(c.data,at);at+=c.data.length;}if(window.VP3TrainedVoice?.enabled()){const token=epoch;return window.VP3TrainedVoice.canInterrupt(pcm,rate,cachedProfiles,()=>token===epoch&&performance.now()-lastAudio<700);}const match=featureApi.bestVoiceParticipantMatch(featureApi.voiceEmbeddingFromPcm(pcm,rate),cachedProfiles);return match.matched&&(!window.VP3ParticipantContinuity||window.VP3ParticipantContinuity.assessVoice({participant_id:match.participant.id,display_name:match.participant.name},{notify:false}).accepted);}
-    window.VP3VoiceGuard={beginGuidedSession:session=>{voiceCheck?.abort.abort();cancelEnrollment();enabled=true;q('[data-voice-filter]').checked=true;persist();guidedSession=String(session);guidedSerial++;},endGuidedSession:session=>{if(guidedSession===session){guidedSession='';guidedSerial++;guidedCapture?.abort.abort();guidedCapture?.finish?.();guidedMuteUntil=0;window.VP3ConversationControls?.endEnrollmentSession?.();chunks=[];length=0;window.VP3TrainedVoice?.clear();}},captureGuidedSample,testRecognition,enrolling:()=>!!learning,attach,detach,check,takeContext,takeVerifiedContext,hasRecognizedTurn:text=>!!pendingContext&&pendingContext.text===String(text)&&Date.now()-pendingContext.at<5000&&(!window.VP3ParticipantContinuity||window.VP3ParticipantContinuity.assessVoice(pendingContext.value,{notify:false}).accepted),wasVoiceTurn:text=>!!lastChecked&&lastChecked.text===String(text)&&Date.now()-lastChecked.at<5000,clear,beginEnrollment,canInterrupt,inviteIntroduction:mode=>{invitation=['name','visual-consent'].includes(mode)?mode:'';invitationUntil=Date.now()+90000;},cancelEnrollment,reset,isKnownOnly:()=>knownOnly,isEnabled:()=>enabled};
+    async function matchInterruption(){
+      const token=epoch,serial=turn,trained=trainedOn(),ownerChat=adapter.isMainChat?.()===true;
+      const scope=ownerChat?turnContext():null;
+      const current=()=>token===epoch&&serial===turn&&enabled&&trained===trainedOn()
+        &&(!ownerChat||scope&&JSON.stringify(scope)===JSON.stringify(turnContext()));
+      const sample=utterance(chunks),clean=speechFrames(sample);
+      if(!rate||!clean.length||performance.now()-lastAudio>700||!current())return false;
+      const pcm=mergePcm(trained?sample:clean);
+      if(pcm.length<rate*(trained?1.5:.45)||steadyOrClipped(pcm))return false;
+      try{
+        const lib=await module();
+        if(!current())return false;
+        const vector=trained?(await window.VP3TrainedVoice.extract(pcm,rate)).embedding:lib.voiceEmbeddingFromPcm(pcm,rate);
+        if(!vector||!current())return false;
+        const rows=(await profiles()).filter(p=>p.voiceConsent!==false);
+        if(!current())return false;
+        if(!strict())return true;
+        const match=trained?await window.VP3TrainedVoice.match(vector,rows):localMatch(lib,pcm,vector,rows);
+        if(!current()||!match.matched||revokingVoice.has(String(match.participant.id)))return false;
+        const person={participant_id:String(match.participant.id),display_name:match.participant.name};
+        return !window.VP3ParticipantContinuity||window.VP3ParticipantContinuity.assessVoice(person,{notify:false}).accepted;
+      }catch(_){return false;}
+      finally{pcm.fill(0);}
+    }
+    function canInterrupt(){
+      if(voiceCheck||learning||guidedSession)return false;
+      if(!enabled||policy==='all'||(!strict()&&Date.now()-cachedAt<5000))return true;
+      return matchInterruption();
+    }
+    window.VP3VoiceGuard={beginGuidedSession:session=>{voiceCheck?.abort.abort();cancelEnrollment();enabled=true;q('[data-voice-filter]').checked=true;persist();guidedSession=String(session);guidedSerial++;},endGuidedSession:session=>{if(guidedSession===session){guidedSession='';guidedSerial++;guidedCapture?.abort.abort();guidedCapture?.finish?.();guidedMuteUntil=0;window.VP3ConversationControls?.endEnrollmentSession?.();chunks=[];length=0;window.VP3TrainedVoice?.clear();}},captureGuidedSample,testRecognition,enrolling:()=>!!learning,attach,detach,check,takeContext,takeVerifiedContext,hasRecognizedTurn:text=>!!pendingContext&&pendingContext.text===String(text)&&Date.now()-pendingContext.at<5000&&(!window.VP3ParticipantContinuity||window.VP3ParticipantContinuity.assessVoice(pendingContext.value,{notify:false}).accepted),wasVoiceTurn:text=>!!lastChecked&&lastChecked.text===String(text)&&Date.now()-lastChecked.at<5000,clear,beginEnrollment,canInterrupt,inviteIntroduction:mode=>{invitation=['name','visual-consent'].includes(mode)?mode:'';invitationUntil=Date.now()+90000;},cancelEnrollment,reset,isKnownOnly:strict,isEnabled:()=>enabled};
     window.addEventListener('homeserver:voice-playback',event=>{if(event.detail?.active===false)reset();});
     window.addEventListener('stonefellow:agent-proactive-speech',event=>{if(event.detail?.state==='end')reset();});
     window.dispatchEvent(new Event('vp3:voice-guard-ready'));
-    window.addEventListener('storage',event=>{if(event.key!==prefs)return;try{const p=JSON.parse(event.newValue||'{}');enabled=p.enabled!==false;knownOnly=p.knownOnly===true;q('[data-voice-filter]').checked=enabled;q('[data-voice-known]').checked=knownOnly;if(!enabled){voiceCheck?.abort.abort();window.VP3VoiceEnrollment?.cancel?.();}clear();}catch(_){}});
+    window.addEventListener('storage',event=>{
+      if(event.key!==prefs)return;
+      try{
+        preferences(event.newValue);
+        if(!enabled){voiceCheck?.abort.abort();window.VP3VoiceEnrollment?.cancel?.();}
+        changed();
+      }catch(_){}
+    });
     window.addEventListener('pagehide',()=>{voiceCheck?.abort.abort();detach();clearInterval(mounting);},{once:true});
     document.addEventListener('visibilitychange',()=>{if(document.hidden){voiceCheck?.abort.abort();const previous=attachment;detach();attachment=previous;}else if(attachment&&attachment.context.state!=='closed'&&attachment.stream.getTracks?.().some(t=>t.readyState==='live')){const previous=attachment;attach(previous.stream,previous.context);}});
   };

@@ -40,6 +40,27 @@ try{
  await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForFunction(()=>window.VP3AgentEyes&&window.VP3ConversationControls);
  assert.deepEqual(await page.evaluate(()=>acquisitions),[]);assert.deepEqual(await page.evaluate(()=>micEvents),[]);pass('loading Chat never opens a sensor');
  assert.deepEqual(await page.evaluate(()=>VP3_ORB_ADAPTER.liveSensoryContext()),{owner_user_id:1,agent_id:7,conversation_id:42});pass('the actual Chat Agent is canonical even when the global orb default is another Agent');
+ const binding=await page.evaluate(()=>{
+  const read=()=>[VP3_ORB_ADAPTER.voiceTurnContext(),VP3_ORB_ADAPTER.liveSensoryContext()];
+  const saved=read();
+  cid=0;
+  const draft=read(),repeat=read();
+  focused=false;const unfocused=read();focused=true;
+  ready=false;const loading=read();ready=true;
+  restoring=true;const restoringChat=read();restoring=false;
+  STONEFELLOW_CHAT.userId=2;const otherOwner=read();STONEFELLOW_CHAT.userId=1;
+  agent=8;const staleAgent=read();
+  STONEFELLOW_CHAT.agentId=8;const otherAgent=read();STONEFELLOW_CHAT.agentId=agent=7;
+  const invalid=[null,undefined,false,'',-1,0.5].map(value=>{cid=value;return read();});
+  cid=42;
+  return {saved,draft,repeat,restored:read(),blocked:[unfocused,loading,restoringChat,otherOwner,staleAgent,otherAgent,...invalid]};
+ });
+ assert.deepEqual(binding.saved[0],binding.saved[1]);
+ assert.deepEqual(binding.draft,[{owner_user_id:1,agent_id:7,conversation_id:0},null]);
+ assert.deepEqual(binding.repeat,binding.draft);assert.deepEqual(binding.restored,binding.saved);
+ pass('a ready first draft binds local speech consistently while only saved Chats can export sensor observations');
+ for(const blocked of binding.blocked)assert.deepEqual(blocked,[null,null]);
+ pass('a draft voice turn cannot cross owner, Agent, focus or restoration changes or use a missing conversation ID');
  await page.evaluate(()=>{faces=[{box:[100,100,100,100]}];return VP3AgentEyes.start();});
  await page.waitForFunction(()=>presence.some(event=>event.active&&event.last_event==='arrival'));
  const arrival=await page.evaluate(()=>presence.find(event=>event.active&&event.last_event==='arrival'));

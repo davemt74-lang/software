@@ -1371,12 +1371,14 @@ if($capabilityTool===null&&!$ephemeralProtocol&&(vp3_catch_up_chat_scope_v1($que
 }
 if($capabilityTool===null){
     $rawAgentContext['conversation_id']=$conversationId;$rawAgentContext['user_agent_id']=$activeAgentId;
-    // Do not serialize other tabs or voice cancellation behind a HomeServer relay.
-    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     if(vp3_plain_conversation_v1($query,$principal,$rawAgentContext)){
         $calendarAwareness=calendar_schedule_awareness_snapshot_v1330($pdo,$user,null,7,false);
     }else{
-        $calendarAwareness=calendar_schedule_awareness_snapshot_v1330($pdo,$user);
+        require_once __DIR__.'/request-performance.php';
+        // Release only around the calendar wait. Restore and verify the
+        // authenticated session before the next routing or tool decision.
+        $calendarAwareness=request_performance_chat_route_v8($pdo,
+            static fn()=>calendar_schedule_awareness_snapshot_v1330($pdo,$user));
         if($currentAuthority)$currentAuthority();
     }
     $calendarContextEvents=vp3_agent_chat_runtime_calendar_events_v2160($calendarAwareness);$clientEvents=is_array($rawAgentContext['events']??null)?$rawAgentContext['events']:[];$rawAgentContext['events']=array_merge($calendarContextEvents,$clientEvents);$meetingMemory=video_meeting_memory_agent_context_v18120($pdo,$userId,$query);$meetingMemory=video_meeting_commitment_command_enrich_v18230($pdo,$userId,$query,$meetingMemory);if(!empty($meetingMemory['relevant']))$rawAgentContext['meeting_memory']=$meetingMemory;$agentContext=agent_surface_v131_enrich($user,'chat',$rawAgentContext);if(!empty($meetingMemory['relevant']))$agentContext['meeting_memory']=$meetingMemory;$agentContext['calendar_awareness']=$calendarAwareness;
