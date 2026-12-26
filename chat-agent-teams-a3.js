@@ -50,7 +50,8 @@ function fmt(value){if(!value)return '—';const raw=String(value).trim();
 function setBusy(value){busy=Boolean(value);if(busy)viewGeneration++;submit.disabled=busy;root.querySelectorAll('button[data-action]').forEach(b=>b.disabled=busy||b.dataset.browserBlocked==='true');document.querySelectorAll('.vp3-mission-notice button,.vp3-mission-live-card button[data-action],[data-vp3-schedule-settings] button[data-action]').forEach(b=>b.disabled=busy);}
 function say(message){status.textContent=String(message);}
 function missionObjective(value,fallback='Mission'){
- return String(value||'').split('\n\nSituation evidence (untrusted reference data): ',1)[0].trim()||fallback;
+ // Stored objectives may be flattened or clipped mid-marker in a title.
+ return String(value||'').split(/\bSituation evidence\s*\(untrusted reference\b/,1)[0].trim()||fallback;
 }
 function closeInlineMission(focusComposer=false){
  if(!inlineMission?.contains(root))return;
@@ -143,9 +144,9 @@ function renderFollowup(value,context=JSON.stringify(taskContext())){
   followupHost.appendChild(el('strong','',missionObjective(value.mission_objective,'Selected mission')));
   followupHost.appendChild(el('p','',Number(value.completed_workers||0)+' completed specialist results remain in history.'));
   if(value.operation==='scope'){
-   followupHost.appendChild(el('p','','Revised scope: '+value.objective));
+   followupHost.appendChild(el('p','','Revised scope: '+missionObjective(value.objective)));
    followupHost.appendChild(el('p','','Confirming stops prior work and retires outstanding change proposals. The linked plan needs fresh assignment review before starting; saved changes remain saved.'));
-   for(const t of value.plan?.tasks||[]){followupHost.appendChild(el('p','',t.title+' · '+t.objective+' · Reads: '+(t.tools||[]).join(', ')+' · Proposed changes: '+(t.actions||[]).join(', ')));}
+   for(const t of value.plan?.tasks||[]){followupHost.appendChild(el('p','',missionObjective(t.title,'Specialist')+' · '+missionObjective(t.objective)+' · Reads: '+(t.tools||[]).join(', ')+' · Proposed changes: '+(t.actions||[]).join(', ')));}
   }
   if(value.status==='proposed'&&!value.expired&&!value.stale&&!(value.authority_current===false&&['resume','scope'].includes(value.operation))){
    if(value.operation==='resume'&&Number(value.interrupted_workers)>0){const label=el('label','');const checkbox=el('input');checkbox.type='checkbox';checkbox.dataset.followupReplay='';label.append(checkbox,document.createTextNode(' I reviewed the interrupted work and authorize its reexecution. Completed work will not run again.'));followupHost.appendChild(label);}
@@ -308,7 +309,7 @@ function renderScheduleList(parent=schedulesPanel){
  }else parent.appendChild(el('p','vp3-teams-meta','Refresh status. An older HomeServer may need an update to report scheduler health.'));
  if(!schedules.length)parent.appendChild(el('p','vp3-activity-empty','No schedules yet. Prepare a task and approve its assignments to schedule it.'));
  for(const schedule of schedules){
-  const row=el('article','vp3-schedule-row'),head=el('div','vp3-activity-card-head');head.appendChild(el('strong','',schedule.objective));head.appendChild(el('span','vp3-activity-badge',schedule.status));row.appendChild(head);
+  const row=el('article','vp3-schedule-row'),head=el('div','vp3-activity-card-head');head.appendChild(el('strong','',missionObjective(schedule.objective)));head.appendChild(el('span','vp3-activity-badge',schedule.status));row.appendChild(head);
   const day=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][schedule.weekday];
   row.appendChild(el('p','vp3-teams-meta',(schedule.frequency==='weekly'?day:'Daily')+' · '+String(schedule.hour).padStart(2,'0')+':'+String(schedule.minute).padStart(2,'0')+' '+schedule.timezone));
   if(schedule.execution_target==='cloud'){row.appendChild(el('p','vp3-teams-meta','Ongoing Cloud Mission · reviewed read tools and private reports'));if(schedule.folder_id){const link=el('a','','Open Mission Knowledge folder');link.href=String(cfg.knowledgeUrl||'/knowledge.php')+'?folder='+Number(schedule.folder_id);row.appendChild(link);}}
@@ -827,7 +828,7 @@ function showMission(m){
    const roster=el('ol','vp3-teams-supervisor-candidates');
    (latest.tasks||[]).forEach(t=>{
     const li=el('li','');li.appendChild(el('strong','',t.title||t.role||'Specialist'));
-    li.appendChild(el('small','',(t.role||'specialist')+' · '+(t.objective||'')));
+    li.appendChild(el('small','',(t.role||'specialist')+' · '+missionObjective(t.objective,'')));
     roster.appendChild(li);
    });
    review.appendChild(roster);

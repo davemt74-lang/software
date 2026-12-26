@@ -1139,7 +1139,7 @@
     const staleSnapshot=!!error||observed&&Date.now()-observed.getTime()>10000;
     const runtime=String(document.body?.dataset.stonefellowAgentState||'');
     const localWorking=current.hasChat&&current.cid>0&&['thinking','processing','speaking'].includes(runtime);
-    let markup='<header><div><strong>Top of Mind</strong><small>Current work and verified results</small></div><span class="agent-top-of-mind-live">'+(staleSnapshot?'Last verified':snapshot?'Live':'Connecting')+'</span></header>';
+    let markup='<header><div><strong>Top of Mind</strong><small>Current work and verified results</small></div><span class="agent-top-of-mind-live">'+(snapshot?(staleSnapshot?'Last verified':'Live'):(error?'Unavailable':'Connecting'))+'</span></header>';
     if(localWorking)markup+='<div class="agent-top-of-mind-foreground"><strong>This Chat</strong><span>'+esc(runtime==='speaking'?'The main Agent is speaking.':'The main Agent is preparing a response.')+'</span></div>';
     if(error)markup+='<p class="agent-top-of-mind-error" role="status">'+esc(error)+(checked?' Last verified at '+esc(checked)+'.':'')+(closed?'':' <button type="button" data-top-of-mind-retry>Retry</button>')+'</p>';
     if(current.hasChat&&current.cid<1)markup+='<p>Work can attach after your first message saves this Chat.</p>';
@@ -1327,9 +1327,13 @@
     }catch(failure){
       if(mine!==generation||!visible()||sentKey!==key(scope()))return;
       finishRead?.(request.signal.aborted?'timed out':[401,403,419].includes(http)?'access denied':stage,http);
-      error='The latest work status is unavailable.';
+      const detail=request.signal.aborted?'The request timed out after 30 seconds.':
+        http>=400?'The server returned HTTP '+http+'.':
+        stage==='network error'?'The connection failed.':
+        stage==='display error'?'This browser could not display the response.':'The server returned an unreadable response.';
+      error='The latest work status is unavailable. '+detail;
       failures++;
-      if([401,403,419].includes(failure?.status)){clearTriage();snapshot=null;error='Your Agent session or access changed. Reload to see current work.';closed=true;}
+      if([401,403,419].includes(failure?.status)||[401,403,419].includes(http)){clearTriage();snapshot=null;error='Your Agent session or access changed. Reload to see current work.';closed=true;}
       render();
     }finally{
       finishRead?.('cancelled',http);window.clearTimeout(timeout);if(controller===request)controller=null;

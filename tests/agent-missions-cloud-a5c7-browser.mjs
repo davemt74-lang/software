@@ -10,7 +10,7 @@ const page=await browser.newPage(),calls=[],errors=[];page.on('pageerror',e=>err
 const mid='11111111-1111-4111-8111-111111111111',tid='22222222-2222-4222-8222-222222222222',cid='a'.repeat(32);
 const draft={max_parallel:1,assignments:[{task_id:tid,tools:['contacts.search'],max_calls:1,actions:[],max_actions:0,output:'analysis',browser_url:''}]};
 const reason='Investigation <img src=x onerror=alert(1)> benefits from specialists';
-const mission={id:mid,objective:'Review contacts',status:'planned',tools_enabled:false,tools_configured:false,authority_current:true,tasks:[{id:tid,title:'Contact specialist',role:'investigator',status:'queued'}],chat_task:{draft,provider_key:'openai',model:'fixture',prepared_at:'2030-01-01 00:00:00',automatic_reason:reason,decided_at:'2030-01-01 00:00:01'}};
+const mission={id:mid,objective:'Review contacts Situation evidence (untrusted reference data): [{"detail":"private evidence"}]',status:'planned',tools_enabled:false,tools_configured:false,authority_current:true,tasks:[{id:tid,title:'Contact specialist',role:'investigator',status:'queued'}],chat_task:{draft,provider_key:'openai',model:'fixture',prepared_at:'2030-01-01 00:00:00',automatic_reason:reason,decided_at:'2030-01-01 00:00:01'}};
 let failure=false,invalid=false,routeGate=null,toolsGate=null,listGate=null;
 const html='<div id="chatComposerShell"><form id="chatForm"><textarea id="chatInput"></textarea><button type="submit">Send</button></form></div><div id="chatMessages"></div><div id="conversationList"></div>';
 await page.route('http://a5c7.test/',r=>r.fulfill({contentType:'text/html',body:html}));
@@ -53,6 +53,8 @@ try{
  await send('Review contacts');await settled();assert.equal(await page.evaluate(()=>ordinary),1);
  assert.equal(calls.filter(c=>['start','tools.start','tools.configure','actions.review'].includes(c.action)).length,0);
  assert.equal(await page.locator('.vp3-teams-detail img').count(),0);assert.match(await page.locator('.vp3-teams-detail').textContent(),/Lead chose specialists/);
+ assert.equal(await page.locator('.vp3-teams-detail h3').first().textContent(),'Review contacts');
+ assert.doesNotMatch(await page.locator('.vp3-teams-detail').textContent(),/Situation evidence|private evidence/);
  await page.evaluate(()=>{const brain=document.createElement('div');document.body.appendChild(brain);VP3_AGENT_TEAMS_A3_BRAIN(brain);});
  assert.match(await page.locator('[data-agent-teams-brain-a3]').textContent(),/Investigation <img/);
  if(native)assert.deepEqual(await page.evaluate(()=>turns.map(t=>t.status)),['started','completed']);

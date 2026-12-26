@@ -201,8 +201,9 @@ function vp3_attention_revisit_v8(PDO $db,array $scope,array $live,array $native
 
 /** Reopen the native inspection at the exact grant, agent, conversation,
  * report revision and deadline. Never use the subject or the brief in Chat. */
-function vp3_attention_text_v8(PDO $db,array $event,array $user,int $now):?string
+function vp3_attention_text_v8(PDO $db,array $event,array $user,int $now,?array &$display=null):?string
 {
+    $display=null;
     if(!vp3_attention_ready_v8($db)||!in_array($event['specialist'],['production','video'],true))return null;
     require_once __DIR__.'/agent-specialist-creative-v5.php';
     require_once __DIR__.'/agent-role-continuity-v3.php';
@@ -234,6 +235,46 @@ function vp3_attention_text_v8(PDO $db,array $event,array $user,int $now):?strin
     }
     [$choice,$deadline]=vp3_attention_facts_v8($item);
     if(!$choice||$deadline!==(int)$receipt['deadline_epoch']||$deadline>$now+3600)return null;
+    $display=['deadline'=>$deadline,'authority'=>$row['authority']];
+    return vp3_attention_capture_text_v8($deadline);
+}
+
+function vp3_attention_capture_text_v8(int $deadline):string
+{
     return 'A production shot is still unassigned and is due '.gmdate('M j, H:i \U\T\C',$deadline)
         .'. Would you like to review who can take it?';
+}
+
+/** Rebuild a posted deadline for owner history only. No subject, action or live task lookup. */
+function vp3_attention_archived_text_v8(PDO $db,array $event,array $user,array $context=[]):?string
+{
+    if(($event['state']??null)!=='posted'||($event['kind']??null)!=='report_decision'
+        ||!in_array($event['specialist']??null,['production','video'],true)||(int)$event['message_id']<1
+        ||(int)$event['owner_id']!==(int)$user['id']||!vp3_attention_ready_v8($db))return null;
+    require_once __DIR__.'/agent-owner-decisions-v6.php';
+    require_once __DIR__.'/agent-role-continuity-v3.php';
+    // A new post can outlive the short-lived review and journal. The
+    // private display caller has already bound this event to its message.
+    if(array_key_exists('specialist_copy_v1',$context)){
+        $copy=vp3_specialist_read_copy_v1($event,$context);
+        $access=vp3_specialist_runtime_access_v1($db,$user,$event['specialist'],true);
+        if(!is_int($copy['deadline']??null)||$copy['deadline']<1||empty($access['allowed'])
+            ||vp3_role_epoch_v3($user,$event['specialist'],$access)!==($copy['authority']??null))return null;
+        return vp3_attention_capture_text_v8($copy['deadline']);
+    }
+    $scope=vp3_owner_event_scope_v6($event);
+    $key=vp3_owner_event_id_v6($event);
+    $row=vp3_owner_lookup_v6($db,$scope,$key);
+    if(!$row||$row['role_id']!==$event['specialist']||$row['kind']!=='report'
+        ||$row['report_id']!==$event['source_key']||(int)$row['message_id']!==(int)$event['message_id'])return null;
+    $access=vp3_specialist_runtime_access_v1($db,$user,$row['role_id'],true);
+    if(empty($access['allowed'])||vp3_role_epoch_v3($user,$row['role_id'],$access)!==$row['authority'])return null;
+    $q=$db->prepare("SELECT a.deadline_epoch,m.message FROM vp3_report_attention_v8 a
+        JOIN chat_messages m ON m.id=? AND m.conversation_id=? AND m.role='assistant' AND m.user_id IS NULL
+        WHERE a.decision_id=? AND a.disposition='posted' AND a.basis='capture_deadline'");
+    $q->execute([$event['message_id'],$scope[2],$key]);
+    $receipt=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$receipt||(int)$receipt['deadline_epoch']<1)return null;
+    $text=vp3_attention_capture_text_v8((int)$receipt['deadline_epoch']);
+    return $text===$receipt['message']?$text:null;
 }

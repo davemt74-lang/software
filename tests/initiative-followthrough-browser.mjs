@@ -91,7 +91,7 @@ async function fixture(agent=7,{mobile=false,voice=false,coordination=false,exam
       return route.fulfill({json:data});
     }
     const list=messages(cid);
-    if(body.action==='messages_after')return route.fulfill({json:{ok:true,messages:list.filter(item=>item.id>body.after_id||body.pending_message_ids?.includes(item.id))}});
+    if(body.action==='messages_after')return route.fulfill({json:{ok:true,conversation_id:cid,messages:list.filter(item=>item.id>body.after_id||body.pending_message_ids?.includes(item.id))}});
     if(body.action==='activity'){
       const json={ok:true,conversation_id:cid,latest_message_id:list.at(-1)?.id||0,latest_id:0,updates:[],unread_count:0,
       initiative_updates:(body.initiative_message_ids||[]).map(id=>{const p=posts.get(id);return !p||p.conversation_id!==cid||unavailable.has(id)?{message_id:id,available:false,coordination_source_unavailable:coordination&&id===10}
@@ -157,6 +157,45 @@ try{
     assert.equal(opportunity.sends.length,0);
     console.log('PASS verified mobile opportunity image, inline failure, exact retry and independent worker claim without consuming the draft');
   }finally{await opportunity.context.close();}
+  const retained=await fixture(7,{image:true});
+  try{
+    const page=await retained.open();
+    const post=page.locator('[data-chat-message-id="15"]');
+    await page.locator('#chatInput').fill('Unsent question');
+    await post.evaluate(row=>{window.originalRow=row;window.originalAction=row.querySelector('[data-image-opportunity]');});
+    let revision=reference(15),archived=false;
+    const reads=[];
+    await page.route('**/api/chat-v236.php',route=>{
+      const body=route.request().postDataJSON();
+      if(body.action!=='messages_after')return route.fallback();
+      reads.push(body.pending_message_ids);
+      const messages=body.pending_message_ids.includes(15)?[{
+        id:15,role:'assistant',message:archived?'The original specialist post.':'Current opportunity.',
+        context_json:JSON.stringify({source:'specialist_event_v1',specialist_history_v1:archived,
+          // Simulate a cached action accompanying a retained text projection.
+          priority_opportunity:true,image_opportunity_v1:revision})
+      }]:[];
+      return route.fulfill({json:{ok:true,conversation_id:42,messages}});
+    });
+    const refresh=()=>page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.recoverSavedPost(42,15));
+    await refresh();
+    assert.equal(await page.evaluate(()=>originalAction.isConnected),true);
+    revision=reference(10);
+    await refresh();
+    assert.equal(await page.evaluate(()=>originalAction.isConnected),false);
+    assert.equal(await post.locator('[data-image-opportunity]').count(),1);
+    archived=true;
+    await refresh();
+    assert.equal(await post.locator('[data-image-opportunity]').count(),0);
+    assert.equal(await post.locator('.message-text').textContent(),'The original specialist post.');
+    assert.equal(await post.evaluate(row=>row===originalRow),true);
+    assert.equal(await page.evaluate(()=>speechCalls),0);
+    assert.equal(await page.locator('#chatInput').inputValue(),'Unsent question');
+    await page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.syncConversation(42));
+    assert.deepEqual(reads,[[15],[15],[15],[]]);
+    assert.deepEqual(retained.errors,[]);
+    console.log('PASS existing specialist post refresh preserves text, retires stale actions in place, no speech or extra reads');
+  }finally{await retained.context.close();}
   for(const mobile of [false,true]){
     const quick=await fixture(7,{voice:true,coordination:true,mobile,quick:true});
     try{

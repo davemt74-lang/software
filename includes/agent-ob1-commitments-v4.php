@@ -165,7 +165,8 @@ function vp3_ob1_judge_v4(PDO $db,array $user,array $binding,array $candidate,ar
     $urgent=$window['late']>0;
     $reason=!$urgent?'time_remaining':(!$candidate['can_alert']?'private_rules':'setup_at_risk');
     return ['key'=>$id,'scope'=>$scope,'occurrence'=>vp3_role_hash_v3([$scope,$candidate['event'],$window['start']]),
-        'authority'=>$authority,'sources'=>$candidate['sources'],'callback'=>$call['state'],'window'=>$window,'reason'=>$reason,
+        'authority'=>$authority,'role_revision'=>vp3_role_hash_v3($epochs),
+        'sources'=>$candidate['sources'],'callback'=>$call['state'],'window'=>$window,'reason'=>$reason,
         'urgent'=>$urgent&&$candidate['can_alert']];
 }
 
@@ -349,7 +350,11 @@ function vp3_ob1_deliver_v4(PDO $db,array $event,array $scope):array
         WHERE decision_key=? AND disposition='pending'");
     $q->execute([$now,$fresh['window']['late'],$row['decision_key']]);
     if($q->rowCount()!==1)return ['superseded',0];
-    return ['posted',vp3_specialist_event_chat_v1($db,$event,'A time-sensitive schedule adjustment is available.')];
+    // Keep the display facts as delivered. An ongoing review can revise the
+    // delay estimate, and the short-lived decision record is later purged.
+    $display=['kind'=>'ob1_schedule_v1','start'=>$fresh['window']['start'],'zone'=>$fresh['window']['zone'],
+        'minutes'=>$fresh['window']['late'],'callback'=>$fresh['callback'],'role_revision'=>$fresh['role_revision']];
+    return ['posted',vp3_specialist_event_chat_v1($db,$event,'A time-sensitive schedule adjustment is available.',$display)];
 }
 
 /** Read-only presentation. Never perform a mailbox scan or a calendar sweep on Chat load. */
@@ -379,4 +384,73 @@ function vp3_ob1_advice_current_v4(PDO $db,array $event,array $user,bool $compac
         return 'Check the venue change for '.$when.'. Setup could finish '.(int)$row['late_minutes'].' min late. '.$action;
     }
     return vp3_ob1_advice_v4((int)$row['late_minutes'],$row['callback_state'],$when);
+}
+
+/**
+ * Display-only fallback after the exact posted event and private Chat have
+ * been checked. A withdrawn recommendation must never become live advice.
+ * Reconstruct only the bounded schedule template, never the source text.
+ */
+function vp3_ob1_archived_advice_v4(PDO $db,array $event,array $user):?string
+{
+    if(($event['state']??null)!=='posted'||($event['kind']??null)!=='ob1_adjustment'
+        ||($event['specialist']??null)!=='ob1'||(int)$event['message_id']<1
+        ||(int)$event['owner_id']!==(int)$user['id']||!vp3_ob1_target_v4($db,$event))return null;
+    require_once __DIR__.'/agent-owner-decisions-v6.php';
+    require_once __DIR__.'/agent-role-continuity-v3.php';
+    require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
+    $scope=vp3_owner_event_scope_v6($event);
+    $row=vp3_ob1_decision_v4($db,$scope,$event['source_key']);
+    if(!$row||!in_array($row['disposition'],['posted','withdrawn'],true)
+        ||!in_array($row['reason'],['setup_at_risk','evidence_changed'],true)
+        ||!in_array($row['callback_state'],['none','choose_time','unconfirmed'],true)
+        ||(int)$row['late_minutes']<1||(int)$row['late_minutes']>1440||(int)$row['expiry_epoch']<1)return null;
+    $sources=json_decode($row['sources_json'],true,8);
+    if(!is_array($sources)||count($sources)!==3
+        ||vp3_role_hash_v3([$scope,$sources,$row['authority']])!==$event['source_key'])return null;
+    if(vp3_owner_ready_v6($db)){
+        $receipt=vp3_owner_lookup_v6($db,$scope,vp3_owner_event_id_v6($event));
+        if(!$receipt||(int)$receipt['message_id']!==(int)$event['message_id']
+            ||$receipt['report_id']!==$event['source_key']||$receipt['authority']!==$row['authority'])return null;
+    }
+    $epochs=vp3_ob1_history_roles_v4($db,$user,$row['callback_state']);
+    if(!$epochs||($row['callback_state']==='none'&&vp3_role_hash_v3([$epochs,null])!==$row['authority']))return null;
+    try{$when=(new DateTimeImmutable('@'.$row['expiry_epoch']))->setTimezone(new DateTimeZone($row['event_timezone']))->format('D M j, g:i A T');}
+    catch(Exception){return null;}
+    return vp3_ob1_advice_v4((int)$row['late_minutes'],$row['callback_state'],$when);
+}
+
+/** Recheck each contributor, including Operator only for a callback. */
+function vp3_ob1_history_roles_v4(PDO $db,array $user,string $callback):?array
+{
+    require_once __DIR__.'/agent-role-continuity-v3.php';
+    require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
+    $access=vp3_specialist_cycle_access_v1($db,$user);
+    $epochs=['ob1'=>vp3_role_epoch_v3($user,'ob1')];
+    $ids=['tasks','planning','gmail'];
+    if($callback!=='none')$ids[]='operator';
+    foreach($ids as $id){
+        if(empty($access[$id]['allowed'])||($access[$id]['activity_mode']??null)!=='proactive')return null;
+        $epochs[$id]=vp3_role_epoch_v3($user,$id,$access[$id]);
+    }
+    return $epochs;
+}
+
+/** Chat display only. The caller checks the posted message and private policy
+ * before opening the copy. Never store or return raw email, event or call data. */
+function vp3_ob1_saved_advice_v4(PDO $db,array $event,array $user,array $context):?string
+{
+    if(($event['state']??null)!=='posted'||($event['kind']??null)!=='ob1_adjustment'
+        ||($event['specialist']??null)!=='ob1'||(int)$event['message_id']<1
+        ||(int)$event['owner_id']!==(int)$user['id']||($context['source']??null)!=='specialist_event_v1'
+        ||($context['specialist_event_id']??null)!==(int)$event['id']||!vp3_ob1_target_v4($db,$event))return null;
+    $copy=vp3_specialist_read_copy_v1($event,$context);
+    if(($copy['kind']??null)!=='ob1_schedule_v1'||!is_int($copy['minutes']??null)||$copy['minutes']<1||$copy['minutes']>1440
+        ||!is_int($copy['start']??null)||$copy['start']<1||!is_string($copy['zone']??null)
+        ||!in_array($copy['callback']??null,['none','choose_time','unconfirmed'],true))return null;
+    $epochs=vp3_ob1_history_roles_v4($db,$user,$copy['callback']);
+    if(!$epochs||($copy['role_revision']??null)!==vp3_role_hash_v3($epochs))return null;
+    try{$when=(new DateTimeImmutable('@'.$copy['start']))->setTimezone(new DateTimeZone($copy['zone']))->format('D M j, g:i A T');}
+    catch(Exception){return null;}
+    return vp3_ob1_advice_v4($copy['minutes'],$copy['callback'],$when);
 }

@@ -307,7 +307,7 @@ function vp3_brainstorm_result_current_v1(PDO $pdo,array $user,array $binding,ar
 }
 
 /** Return one receipt-verified, currently authorized creative report to OB1. */
-function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$verifiedEvidence=null,?array &$privateOptions=null): ?array
+function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$verifiedEvidence=null,?array &$privateOptions=null,?array &$published=null): ?array
 {
     if(!function_exists('agent_job_engine_schema_ready_v1900')||!agent_job_engine_schema_ready_v1900($pdo))return null;
     foreach(vp3_brainstorm_receipts_v5($pdo,$user,$binding,true) as $row){
@@ -338,13 +338,17 @@ function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$v
         // OB1's private input. A board-only revisit still allows private review.
         if($ideas){
             require_once __DIR__.'/agent-opportunity-board.php';
-            $ideas=array_values(array_filter($ideas,static function(array $idea)use($verifiedEvidence,$row,$user,$binding):bool{
+            $ideas=array_values(array_filter($ideas,static function(array $idea)use($verifiedEvidence,$row,$user,$binding,&$published):bool{
                 $card=vp3_opportunity_card($idea,$verifiedEvidence,(int)$row['id']);
                 if(!$card)return false;
                 $choice=vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),
                     static fn()=>vp3_opportunity_controls($user,$binding,$card['id'])
                         ?:vp3_opportunity_controls($user,$binding,$card['previous']['id']));
-                return empty($choice['closed'])&&($choice['until']??0)<=time();
+                $active=empty($choice['closed'])&&($choice['until']??0)<=time();
+                // Private historical display may match a previously delivered
+                // card. It never re-enters a new report or the review queue.
+                if(!$active&&$published!==null&&!$card['native'])$published[]=$card;
+                return $active;
             }));
             if(!$ideas)return null;
         }

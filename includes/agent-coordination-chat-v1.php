@@ -35,6 +35,7 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
     $principal=null;
     $origins=[];
     $reminders=[];
+    $opportunities=null;
     foreach($rows as &$row){
         $timings?->start('coordination');
         if(($row['role']??null)!=='assistant')continue;
@@ -42,8 +43,14 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
         if(($context['source']??null)==='specialist_event_v1'){
             $timings?->start('specialist_event');
             require_once __DIR__.'/specialist-events-v1.php';
-            unset($context['image_opportunity_v1']);
-            $row['message']=vp3_specialist_event_history_v1($pdo,$user,$agent,$conversation,$row,$context,$image);
+            // Only authenticated display replay opts into historical wording.
+            // Model inputs, voice, image approvals and push continue to require live proof.
+            unset($context['image_opportunity_v1'],$context['specialist_history_v1']);
+            $row['message']=vp3_specialist_event_history_v1($pdo,$user,$agent,$conversation,$row,$context,$image,$displayCallbackQuotes,$past,$opportunities);
+            unset($context['specialist_copy_v1']);
+            if($past){
+                $context=['source'=>'specialist_event_v1','skip_brain_archive'=>true,'specialist_history_v1'=>true];
+            }
             if($image!==null)$context['image_opportunity_v1']=$image['revision'];
             $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
             continue;

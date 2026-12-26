@@ -130,6 +130,23 @@ scope_check(!$accept($updated,804)&&!vp3_specialist_events_drain_v1($pdo,10)['po
 $pdo->exec("UPDATE vp3_production_tasks_v1 SET revision=revision+1,due_epoch=due_epoch+600");
 scope_check(!vp3_owner_alert_current_v6($pdo,$event,$one,time())
     &&vp3_specialist_event_history_v1($pdo,$one,17,170,$post,$context)!==$post['message'],'A changed source suppresses stale history and a late alert');
+require_once dirname(__DIR__).'/includes/agent-coordination-chat-v1.php';
+scope_check(vp3_attention_archived_text_v8($pdo,$event,$one)===$post['message']
+    &&vp3_attention_archived_text_v8($pdo,$event,$two)===null
+    &&vp3_attention_archived_text_v8($pdo,array_replace($event,['message_id'=>(int)$post['id']+1]),$one)===null,
+    'Only the original owner and linked post can recover the exact production deadline');
+$archivedPost=vp3_coordination_chat_history_v1($pdo,$one,17,170,[$post],true)[0];
+$archivedContext=json_decode($archivedPost['context_json'],true,32,JSON_THROW_ON_ERROR);
+scope_check(str_contains($archivedPost['message'],$post['message'])&&($archivedContext['specialist_history_v1']??false)===true
+    &&!isset($archivedContext['priority_opportunity'])&&!isset($archivedContext['priority_adjustment'])
+    &&!str_contains(json_encode($archivedPost),'DO NOT COPY')&&!str_contains(json_encode($archivedPost),'Opening wide shot'),
+    'The changed production deadline remains readable as history with no live priority flags or private notes');
+$pdo->beginTransaction();
+$pdo->prepare("DELETE FROM vp3_report_attention_v8 WHERE decision_id=?")->execute([$context['owner_decision_id']]);
+$copyPost=vp3_coordination_chat_history_v1($pdo,$one,17,170,[$post],true)[0];
+scope_check(isset($context['specialist_copy_v1'])&&str_contains($copyPost['message'],$post['message'])
+    &&!str_contains($copyPost['context_json'],'specialist_copy_v1'),'The saved deadline survives review cleanup without exposing the envelope');
+$pdo->rollBack();
 $refresh();
 $next=$inspect();
 scope_check(count($accept($next,805))===1,'An actual deadline change is considered again');
@@ -142,4 +159,6 @@ $pdo->exec("UPDATE vp3_specialist_events_v1 SET next_epoch=0 WHERE state='pendin
 si_edit('production',['enabled'=>false]);
 scope_check(!vp3_specialist_events_drain_v1($pdo,10)['posted']&&!vp3_owner_alert_current_v6($pdo,$event,$one,time()),
     'Revocation before dispatch suppresses the pending question');
+scope_check(vp3_attention_archived_text_v8($pdo,$event,$one)===null&&vp3_attention_archived_text_v8($pdo,$event,$one,$context)===null,
+    'Revoking Production access also blocks the archived deadline');
 echo "SPECIALIST_ATTENTION_V8=PASS (28 specialists + OB1 policy, production deadline, privacy, quiet time and revocation)\n";

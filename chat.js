@@ -1857,6 +1857,11 @@
       return {sources:raw,media:[],stem_media:[],actions:[],cards:[],system_app_action_card:null,playlist_title:''};
     }
 
+    // A retained specialist post is text only. Discard any cached action
+    // metadata even if it accompanied the refreshed historical projection.
+    if(raw.source==='specialist_event_v1'&&raw.specialist_history_v1===true){
+      raw={source:'specialist_event_v1',specialist_history_v1:true};
+    }
     return {
       source:typeof raw.source==='string' ? raw.source : '',
       gmail_capture_card_v1:raw.gmail_capture_card_v1 || null,
@@ -3942,10 +3947,17 @@
   }
 
   function bindInitiativeWorkV1(element, context) {
-    if(context.image_opportunity_v1&&element){
+    if(element&&context.source==='specialist_event_v1'){
+      const previous=element.querySelector('[data-image-opportunity]');
+      const revision=context.image_opportunity_v1;
+      // Keep a matching in-flight control intact. Detaching a replaced one
+      // also disqualifies its late async callbacks in imageSuggestionButtonV1.
+      if(previous&&previous._opportunityRevision===revision)return;
+      previous?.remove();
       const id=Number(element.dataset.chatMessageId),cid=conversationId;
-      if(!Number.isSafeInteger(id)||id<1||!cid||element.querySelector('[data-image-opportunity]'))return;
+      if(!revision||!Number.isSafeInteger(id)||id<1||!cid)return;
       const actions=document.createElement('div');
+      actions._opportunityRevision=revision;
       actions.className='chat-agent-actions';actions.dataset.imageOpportunity=String(id);
       imageSuggestionButtonV1(actions,element,cid,id,()=>({action:'generate_opportunity',
         fields:{opportunity_revision:context.image_opportunity_v1},current:()=>true}));
@@ -6118,6 +6130,14 @@
         }
         bindFoodMonsterResultIcon(stored,context.connected_site_provider_v1);
         if(message.role==='assistant'){
+          // Reconcile exact rows returned by an existing history read only.
+          // Never enqueue another poll, append a duplicate or replay speech.
+          if(context.source==='specialist_event_v1'&&gmailScopeCurrent()
+             &&Number(stored.dataset.chatConversationId)===targetId&&stored.dataset.chatMessageRole==='assistant'){
+            const body=stored.querySelector('.message-text');
+            if(body&&typeof message.message==='string'&&body.textContent!==message.message)body.textContent=message.message;
+            bindInitiativeWorkV1(stored,context);
+          }
           bindAdvertisingBrief(stored,context.advertising_summary);
           bindMorningBrief(stored,context.brief_actions,message.message);
           bindOperatorBrief(stored,context.operator_brief);

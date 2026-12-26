@@ -444,6 +444,8 @@ try{
     if(!outside)await feed.getByText('The main Agent is preparing a response.',{exact:true}).waitFor();
     const outage=route=>route.abort('failed');await page.route('**/api/agent-top-of-mind-v1.php**',outage);
     await feed.getByText('The latest work status is unavailable.',{exact:false}).waitFor();
+    assert.match(await feed.innerText(),/The connection failed/);
+    assert.equal(await feed.locator('.agent-top-of-mind-live').textContent(),'Last verified');
     await music.waitFor({state:'hidden'});
     await planning.waitFor({state:'hidden'});await tasks.waitFor({state:'hidden'});await coordination.waitFor({state:'hidden'});
     await linkedMeeting.waitFor({state:'hidden'});await linkedResult.waitFor({state:'hidden'});
@@ -551,6 +553,7 @@ try{
   assert.equal(await currentHost.evaluate(element=>element.isConnected),true,'the held read must belong to the current, settled Brain host');
   await timeoutPage.clock.fastForward(30100);
   await deadlineFeed.getByText('The latest work status is unavailable.',{exact:false}).waitFor();
+  assert.match(await deadlineFeed.innerText(),/timed out after 30 seconds/);
   assert.equal(intercepted,1,'a replacement read must not satisfy this deadline proof');
   assert.equal(await currentHost.evaluate(element=>element.isConnected),true,'the current host must report its own deadline');
   await deadlineFeed.getByRole('button',{name:'Retry',exact:true}).evaluate(button=>button.click());await deadlineFeed.locator('[data-top-of-mind-run]').getByText('Prepare the saved launch details',{exact:true}).waitFor();
@@ -560,8 +563,9 @@ try{
   await timeoutPage.route('**/api/agent-top-of-mind-v1.php**',route=>route.fulfill({json:{ok:true,state:{contract:'vp3.top-of-mind.v1',owner_user_id:2,agent_id:7,conversation_id:11,working_attention_binding:pageBinding,observed_at:new Date().toISOString(),state:'ready',items:[{run_id:999,state:'working',objective:'FOREIGN PRIVATE WORK'}]}}}));
   await timeoutPage.clock.fastForward(2600);await deadlineFeed.getByText('Your Agent session or access changed. Reload to see current work.',{exact:false}).waitFor();
   assert.equal(await deadlineFeed.getByText('Prepare the saved launch details',{exact:true}).count(),0);assert.equal(await deadlineFeed.getByText('FOREIGN PRIVATE WORK',{exact:true}).count(),0);
+  assert.equal(await deadlineFeed.locator('.agent-top-of-mind-live').textContent(),'Unavailable');
   await timeoutContext.close();
-  console.log('PASS an abort-ignoring transport hits the real8s client deadline, Retry recovers independently, late status cannot replace fresh work, and a foreign-owner response clears private content');
+  console.log('PASS an abort-ignoring transport hits the 30-second client deadline, Retry recovers independently, late status cannot replace fresh work, and a foreign-owner response clears private content');
   await fetch(base+'/expire',{method:'POST',headers:{...headers,'X-Fixture-CSRF':'fixture'}});
   const expired=await fetch(endpoint,{headers}).then(r=>r.json());assert.equal(expired.state.items.find(x=>x.run_id===runId).state,'interrupted');
   await fetch(base+'/source-change',{method:'POST',headers:{...headers,'X-Fixture-CSRF':'fixture'}});

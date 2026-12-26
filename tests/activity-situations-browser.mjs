@@ -86,6 +86,16 @@ try{
   assert.equal(await drawer.locator('[data-profile-live-controls]').count(),1);
   pass('exact source links, expanded details and existing live Profile controls survive a refresh');
 
+  state.activity_stream.complete=false;
+  state.activity_stream.coverage={notifications:'ready',brain:'limited',eyes:'ready',history:'ready'};
+  await refresh();
+  assert.equal(await stream.locator('.chat-activity-stream-status').textContent(),'Showing a selection of activity from Agent Brain.');
+  state.activity_stream.coverage.eyes='unavailable';
+  await refresh();
+  assert.equal(await stream.locator('.chat-activity-stream-status').textContent(),'Could not load activity from Agent Eyes. Showing a selection of activity from Agent Brain.');
+  state.activity_stream.complete=true;
+  delete state.activity_stream.coverage;
+  pass('bounded activity and unavailable readers are reported separately by source');
   state.activity_stream.items=[situation('unsafe','<img src=x onerror="window.unsafe=true"> Unsafe source',{source_url:'//outside.test/steal',
     summary:'<script>window.unsafe=true</script>',state:'completed',sources:[{label:'External impersonation',url:'/\\outside.test/steal'}]})];
   await refresh();

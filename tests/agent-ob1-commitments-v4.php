@@ -137,12 +137,59 @@ canvas_pipeline_check(str_contains($alert(),'MST')&&str_contains($alert(),$saved
 $view=static fn()=>vp3_specialist_event_history_v1($pdo,$owner,7,11,$post,json_decode($post['context_json'],true));
 canvas_pipeline_check(str_contains($view(),'MST')&&str_contains($view(),'Tasks & Lists, Planning & Scheduling, Gmail')&&!str_contains(json_encode($saved()),'vendor'),
     'the protected suggestion cites all three specialists without retaining the underlying correspondence');
+$postedAdvice=$view();
 coordination_fixture_gmail_observe($pdo,$owner,2,'Correction. The launch rehearsal is at its original venue.');
 $evaluate($now+5);
 $ownerWithdrawnV6();
 canvas_pipeline_check($alert()===null,'A superseded decision cannot produce a detailed alert.');
 canvas_pipeline_check($saved()[0]['disposition']==='withdrawn'&&str_contains($view(),'no longer current')
     &&count($events())===1,'the correction withdraws the conclusion in the original Chat without another announcement');
+require_once dirname(__DIR__).'/includes/agent-coordination-chat-v1.php';
+$archivedAdvice=vp3_ob1_archived_advice_v4($pdo,$events()[0],$owner);
+canvas_pipeline_check($archivedAdvice===$postedAdvice
+    &&vp3_ob1_archived_advice_v4($pdo,$events()[0],['id'=>2])===null
+    &&vp3_ob1_archived_advice_v4($pdo,array_replace($events()[0],['message_id'=>(int)$post['id']+1]),$owner)===null,
+    'OB1 reconstructs only the original private schedule advice for the posted decision');
+$archivedPost=vp3_coordination_chat_history_v1($pdo,$owner,7,11,[$post],true)[0];
+$archivedContext=json_decode($archivedPost['context_json'],true,32,JSON_THROW_ON_ERROR);
+canvas_pipeline_check(str_contains($archivedPost['message'],$postedAdvice)
+    &&($archivedContext['specialist_history_v1']??false)===true&&!isset($archivedContext['priority_adjustment'])
+    &&!str_contains($archivedPost['message'],'vendor')&&$alert()===null,
+    'The past schedule advice remains readable in Chat without a live alert or private source content');
+// Advance only the disposable audit cleanup clock. No provider, delivery
+// worker or live clock is involved in the historical Chat read.
+$pdo->beginTransaction();
+try{
+    $later=$start+8*86400;
+    vp3_ob1_review_commitments_v4($pdo,$owner,$binding,[],false,$later);
+    vp3_owner_prune_v6($pdo,$later);
+    $pastEvent=$events()[0];
+    $savedContext=json_decode($post['context_json'],true,32,JSON_THROW_ON_ERROR);
+    $copy=vp3_specialist_read_copy_v1($pastEvent,$savedContext);
+    canvas_pipeline_check(!$saved()&&!vp3_owner_lookup_v6($pdo,vp3_owner_event_scope_v6($pastEvent),vp3_owner_event_id_v6($pastEvent))
+        &&vp3_ob1_archived_advice_v4($pdo,$pastEvent,$owner)===null
+        &&($copy['kind']??null)==='ob1_schedule_v1'&&!preg_match('/vendor|rehearsal|gmail:|office:|calendar:/i',json_encode($copy)),
+        'The message retains only protected schedule facts after OB1 and owner decision cleanup');
+    $afterCleanup=vp3_coordination_chat_history_v1($pdo,$owner,7,11,[$post],true)[0];
+    canvas_pipeline_check($afterCleanup===$archivedPost&&!isset($archivedContext['specialist_copy_v1'])
+        &&str_contains($view(),'no longer current')&&$alert()===null,
+        'The original schedule wording survives eight days while model history and push still require current evidence');
+    $wrongGrant=$copy;
+    $wrongGrant['role_revision']=str_repeat('0',64);
+    $oldContext=array_replace($savedContext,['specialist_copy_v1'=>vp3_specialist_save_copy_v1($pastEvent,$wrongGrant)]);
+    canvas_pipeline_check(vp3_ob1_saved_advice_v4($pdo,$pastEvent,$owner,$oldContext)===null
+        &&vp3_ob1_saved_advice_v4($pdo,$pastEvent,['id'=>2],$savedContext)===null
+        &&vp3_ob1_saved_advice_v4($pdo,array_replace($pastEvent,['id'=>(int)$pastEvent['id']+1]),$owner,$savedContext)===null,
+        'A changed role grant, different owner or unrelated event cannot reopen an archived schedule');
+    $damaged=array_replace($post,['context_json'=>json_encode(array_replace($savedContext,['specialist_copy_v1'=>'invalid']))]);
+    $redacted=vp3_coordination_chat_history_v1($pdo,$owner,7,11,[$damaged],true)[0];
+    canvas_pipeline_check(!str_contains($redacted['message'],$postedAdvice)&&!str_contains($redacted['context_json'],'specialist_copy_v1'),
+        'A damaged historical copy fails closed and never appears in the browser response');
+}finally{$pdo->rollBack();}
+$pdo->exec('UPDATE agent_main_feeds_v1 SET conversation_id=9999 WHERE owner_user_id=1');
+canvas_pipeline_check(vp3_ob1_archived_advice_v4($pdo,$events()[0],$owner)===null,
+    'A changed Main Feed cannot receive archived schedule details from a different Chat');
+$pdo->exec('UPDATE agent_main_feeds_v1 SET conversation_id=11 WHERE owner_user_id=1');
 coordination_fixture_gmail_observe($pdo,$owner,3,'The launch rehearsal moved to a new venue.');
 $evaluate($now+10);
 canvas_pipeline_check(count($events())===2,'a later revision receives a separate pending decision');

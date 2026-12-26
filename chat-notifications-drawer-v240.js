@@ -242,6 +242,19 @@
     }
   }
 
+  // Limited readers returned a bounded sample. Only an unavailable reader
+  // failed. Leave the server's complete flag intact for evidence checks.
+  function activityCoverage(stream) {
+    if(stream.complete!==false)return '';
+    const labels={notifications:'Notifications',brain:'Agent Brain',history:'History',eyes:'Agent Eyes'};
+    const names=value=>Object.keys(labels).filter(key=>stream.coverage?.[key]===value).map(key=>labels[key]).join(', ');
+    const failed=names('unavailable'),limited=names('limited');
+    const messages=[];
+    if(failed)messages.push('Could not load activity from '+failed+'.');
+    if(limited)messages.push('Showing a selection of activity from '+limited+'.');
+    return '<p class="chat-activity-stream-status" role="status">'+(messages.join(' ')||'Some activity sources could not be checked.')+'</p>';
+  }
+
   function activityStreamView() {
     const stream = state?.activity_stream;
     if (!stream || !Array.isArray(stream.items)) {
@@ -251,7 +264,7 @@
     const items = stream.items.slice(0,12).filter(item => /^[a-f0-9]{64}$/.test(String(item.id || '')) && item.title);
     return `<section class="chat-activity-section chat-situation-stream" data-activity-stream>
       <div class="chat-activity-section-head"><div><strong>What’s happening</strong><span>Current situations and recent outcomes</span></div></div>
-      ${stream.complete === false ? '<p class="chat-activity-stream-status" role="status">Some activity sources could not be checked.</p>' : ''}
+      ${activityCoverage(stream)}
       <div class="chat-situation-list">${items.length ? items.map(item => {
         const source = activitySourceUrl(item.source_url);
         const key = 'source:' + item.id;

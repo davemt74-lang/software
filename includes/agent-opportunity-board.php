@@ -102,9 +102,9 @@ function vp3_opportunity_image_reports(PDO $pdo,array $user,int $agent,array $bi
 }
 
 /** Project only receipt-verified ideas whose evidence still belongs to this private Chat. */
-function vp3_opportunity_board(PDO $pdo,array $user,int $agent,int $chat):array
+function vp3_opportunity_board(PDO $pdo,array $user,int $agent,int $chat,?array &$published=null):array
 {
-    return vp3_initiative_in_scope_v1($user,$agent,static function()use($pdo,$user,$agent,$chat):array{
+    return vp3_initiative_in_scope_v1($user,$agent,static function()use($pdo,$user,$agent,$chat,&$published):array{
         $binding=vp3_initiative_policy_v1($user,$agent);
         if(vp3_participant_scope_v1()!==null||empty($binding['enabled'])||$chat<1||$binding['conversation_id']!==$chat)
             throw new RuntimeException('Open the private Initiative conversation.',403);
@@ -112,7 +112,7 @@ function vp3_opportunity_board(PDO $pdo,array $user,int $agent,int $chat):array
         try{$general=vp3_initiative_verified_opportunities_v1($pdo,$live,$agent);}
         catch(Vp3InitiativeSourcesChangedV1 $error){$general=[];}
         $evidence=[];
-        $creative=vp3_specialist_runtime_access_v1($pdo,$live,'brainstorm',true)['allowed']?vp3_brainstorm_report_v1($pdo,$live,$binding,$evidence):null;
+        $creative=vp3_specialist_runtime_access_v1($pdo,$live,'brainstorm',true)['allowed']?vp3_brainstorm_report_v1($pdo,$live,$binding,$evidence,published:$published):null;
         $groups=[[$general['rows']??[],$general['evidence']??[],$general['run_id']??0],
             [$creative['report']['ideas']??[],$evidence,$creative['run_id']??0],
             ...vp3_opportunity_image_reports($pdo,$live,$agent,$binding)];
@@ -123,6 +123,9 @@ function vp3_opportunity_board(PDO $pdo,array $user,int $agent,int $chat):array
                 if(!vp3_creative_feedback_allows_v1($idea,$feedback,$sources))continue;
                 $card=vp3_opportunity_card($idea,$sources,$run);
                 if(!$card)continue;
+                // A closed board item can still be read in its original private
+                // post. Collect only verified cards, before presentation filters.
+                if($published!==null&&!$card['native'])$published[]=$card;
                 $key=$card['id'];
                 if(isset($cards[$key])&&($cards[$key]['state']!=='considered'||$cards[$key]['run']>=$run))continue;
                 $control=vp3_opportunity_controls($live,$binding,$key);
@@ -239,9 +242,13 @@ function vp3_opportunity_announce(PDO $pdo,array $user,array $binding):void
 function vp3_opportunity_event_card(PDO $pdo,array $row,array $user):?array
 {
     $board=vp3_opportunity_board($pdo,$user,(int)$row['agent_id'],(int)$row['chat_id']);
-    if(!$board['alerts'])return null;
-    $counts=array_count_values(array_column(array_column($board['items'],'previous'),'id'));
-    foreach($board['items'] as $card){
+    return $board['alerts']?vp3_opportunity_match_event_v1($row,$board['items']):null;
+}
+
+function vp3_opportunity_match_event_v1(array $row,array $items):?array
+{
+    $counts=array_count_values(array_column(array_column($items,'previous'),'id'));
+    foreach($items as $card){
         require_once __DIR__.'/agent-owner-decisions-v6.php';
         $keys=[$card['id'],vp3_owner_opportunity_ref_v6($card)];
         $legacy=$card['previous'];
