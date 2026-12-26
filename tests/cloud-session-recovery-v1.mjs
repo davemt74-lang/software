@@ -112,6 +112,11 @@ try{
     const runtime='includes/agent-chat-runtime-v2160.php';
     edit('api/chat-v236.php',"$brainAllowed=personal_capability_has_v242(",
       "$pdo->sqliteCreateFunction('NOW',static fn()=>gmdate('Y-m-d H:i:s')); $brainAllowed=personal_capability_has_v242(");
+    const calendarStart='$horizonDays=max(1,min(VP3_CALENDAR_SCHEDULE_AWARENESS_MAX_HORIZON_DAYS_V1330,$horizonDays));';
+    edit('includes/calendar-schedule-awareness-v1330.php',calendarStart,
+      "if(isset($_GET['stallCalendar'])&&$includeHomeServer){"+
+      "if(session_status()===PHP_SESSION_ACTIVE||db()->inTransaction())throw new LogicException('Calendar under lock'); "+
+      gate('calendar')+"}"+calendarStart);
     const route="$out=$model?$model($prompt):ai_generate_chat_response($prompt,[],[],$user,'main_ai',['surface'=>'tool_json','protocol'=>'vp3.capability-plan.v1']);";
     edit('includes/agent-capability-chat-v1.php',route,
       "if(session_status()===PHP_SESSION_ACTIVE||db()->inTransaction())throw new LogicException('Router under lock'); "+
@@ -423,23 +428,32 @@ try{
     }
     assert.equal((await voiceStall).status,200);
     rmSync(join(temp,'voice.started'));rmSync(join(temp,'voice.release'));
-    const alternateBinding=execFileSync(php,['-d','session.save_path='+sessions,'-r',`
-      require $argv[1].'/includes/functions.php';
-      require $argv[1].'/includes/auth.php';
-      require $argv[1].'/includes/agent-catch-up-v1.php';
-      session_id($argv[2]);session_start();
-      echo vp3_catch_up_page_binding_v1(['id'=>1]);session_write_close();
-    `,root,alternate],{encoding:'utf8'});
-    const oldHeaders={...headers,Cookie:'PHPSESSID='+alternate,'X-VP3-Working-Attention':alternateBinding,'Content-Type':'application/json'};
-    const stale=request(0,'api/chat-v236.php?agent=7&stallRoute=1',{method:'POST',headers:oldHeaders,
-      body:JSON.stringify({action:'send',message:'Synthetic stale route 818',conversation_id:8,csrf_token:owner.csrf})});
-    await started('route');
-    try{
-      const switched=await request(1,'change-binding.php',{headers:oldHeaders,signal:AbortSignal.timeout(2000)});
-      assert.equal(switched.status,200);
-    }finally{release('route');}
-    assert.equal((await stale).status,403);
-    console.log('PASS stale routing result rejected after a concurrent session change');
+    // Separate sessions ensure each delayed operation starts with valid
+    // credentials and must notice its own concurrent change.
+    const calendarSession='calendar'+owner.session;
+    cpSync(join(sessions,'sess_'+owner.session),join(sessions,'sess_'+calendarSession));
+    for(const [stage,session,flag,message] of [
+      ['route',alternate,'stallRoute','Synthetic stale route 818'],
+      ['calendar',calendarSession,'stallCalendar','What is on my calendar next week?'],
+    ]){
+      const alternateBinding=execFileSync(php,['-d','session.save_path='+sessions,'-r',`
+        require $argv[1].'/includes/functions.php';
+        require $argv[1].'/includes/auth.php';
+        require $argv[1].'/includes/agent-catch-up-v1.php';
+        session_id($argv[2]);session_start();
+        echo vp3_catch_up_page_binding_v1(['id'=>1]);session_write_close();
+      `,root,session],{encoding:'utf8'});
+      const oldHeaders={...headers,Cookie:'PHPSESSID='+session,'X-VP3-Working-Attention':alternateBinding,'Content-Type':'application/json'};
+      const stale=request(0,'api/chat-v236.php?agent=7&'+flag+'=1',{method:'POST',headers:oldHeaders,
+        body:JSON.stringify({action:'send',message,conversation_id:8,csrf_token:owner.csrf})});
+      await started(stage);
+      try{
+        const switched=await request(1,'change-binding.php',{headers:oldHeaders,signal:AbortSignal.timeout(2000)});
+        assert.equal(switched.status,200);
+      }finally{release(stage);}
+      assert.equal((await stale).status,403);
+      console.log('PASS stale '+stage+' result rejected after a concurrent session change');
+    }
   }
   if(!phase2&&process.argv.includes('--phase7')){
     const {autonomousColdStarts}=await import('./fixtures/autonomous-cold-v7.mjs');

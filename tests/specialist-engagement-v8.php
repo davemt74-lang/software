@@ -75,10 +75,14 @@ for($i=0;$i<10;$i++){
         'No filler during idle check '.($i+1));
 }
 if(!$closed){
-    foreach(['typed_draft','restored_draft','voice_turn','voice_preview','chat_request'] as $busy){
+    foreach(['typed_draft','restored_draft','voice_turn','voice_playback','voice_preview','chat_request'] as $busy){
         $pdo->prepare("UPDATE agent_activity_state SET details_json=?,last_heartbeat_at=NOW() WHERE user_id=1")
             ->execute([json_encode(['conversation_id'=>170,'visible'=>true,'chat_focused'=>true,'chat_busy'=>true,'chat_busy_reason'=>$busy])]);
         scope_check($gate(22,time())==='question_spacing',"Preserve $busy");
+        if($busy==='voice_playback')scope_check(!vp3_attention_busy_v8($pdo,$one,170),'Existing deliveries keep their timing during playback');
     }
+    $pdo->prepare("UPDATE agent_activity_state SET details_json=?,last_heartbeat_at=NOW() WHERE user_id=1")
+        ->execute([json_encode(['conversation_id'=>170,'visible'=>true,'chat_focused'=>true,'chat_busy'=>false])]);
+    scope_check($gate(22,time())==='ready','Questions can resume as soon as playback ends');
 }
 echo 'SPECIALIST_ENGAGEMENT_V8=PASS '.($closed?'closed':'open')." Chat, real task delivery and controlled question boundaries\n";

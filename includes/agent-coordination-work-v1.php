@@ -887,7 +887,7 @@ function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,in
     if($user!==null){
         if((int)$user['id']!==$owner)return 'question_spacing';
         if(vp3_owner_ready_v6($pdo)&&vp3_owner_quiet_v6($pdo,vp3_role_scope_v3($user,$scope),$now)['active'])return 'question_spacing';
-        if(vp3_attention_busy_v8($pdo,$user,(int)$scope['conversation_id']))return 'question_spacing';
+        if(vp3_attention_busy_v8($pdo,$user,(int)$scope['conversation_id'],true))return 'question_spacing';
     }
     require_once __DIR__.'/agent-initiative-engagement-status-v1.php';
     $epoch=vp3_initiative_db_wall_epoch_sql_v1($pdo,'m.created_at');

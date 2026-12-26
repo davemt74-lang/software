@@ -109,11 +109,14 @@ function vp3_attention_first_v8(PDO $db,array $scope,array $keys,array $native,i
     return $first;
 }
 
-function vp3_attention_busy_v8(PDO $db,array $user,int $conversation):bool
+function vp3_attention_busy_v8(PDO $db,array $user,int $conversation,bool $askingQuestion=false):bool
 {
     if(!schema_metadata_table_exists($db,'agent_activity_state'))return false;
     $observation=null;
     vp3_initiative_presence_v1($db,$user,$conversation,true,$observation);
+    // Let the current spoken reply finish before asking a new question.
+    // Existing reports and alert deliveries keep their own timing.
+    if($askingQuestion&&($observation['busy_reason']??null)==='voice_playback')return true;
     return in_array($observation['busy_reason']??null,
         ['draft','typed_draft','restored_draft','voice_preview','voice_turn','chat_request'],true);
 }
