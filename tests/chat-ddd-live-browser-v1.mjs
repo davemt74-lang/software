@@ -218,8 +218,8 @@ async function runNativeLoop(){
     for(const k of ['completed','collaborations','checks','shared','received','findings']){
       assert.equal(await dash.locator('.dp-stat[data-key="'+k+'"] strong').textContent(),payload.team[k].toLocaleString('en-US'));
     }
-    const tab=i=>dash.locator('.dp-nav button').nth(i).click();
-    await tab(3);
+    const tab=title=>dash.locator('.dp-nav').getByRole('button',{name:title,exact:true}).click();
+    await tab('Specialists');
     const rows=await dash.locator('.dp-table tbody tr').evaluateAll(trs=>trs.map(tr=>[tr.dataset.role,
       tr.querySelector('[data-key=shared]')?.textContent,tr.querySelector('[data-key=contributions]')?.textContent]));
     assert.equal(rows.length,29);
@@ -227,9 +227,30 @@ async function runNativeLoop(){
       assert.equal(shared,String(payload.roles[id].shared));
       assert.equal(assists,String(payload.roles[id].contributions));
     }
-    await tab(4);
+    await tab('Collaboration map');
     await dash.locator('.dp-map').waitFor();
     assert.ok(await dash.locator('.dp-edge').count());
+    await tab('OB1 management');
+    const m=payload.management;
+    assert.ok(m.at>0&&m.at<=payload.now);
+    assert.deepEqual(Object.keys(m.reviews).sort(),Object.keys(loop.roles).sort());
+    const section=k=>dash.locator('.dp-manager-nav button[data-section="'+k+'"]').click();
+    await section('evaluations');
+    const roles=await dash.locator('.dp-manager-record').evaluateAll(rows=>
+      rows.map(row=>[row.dataset.role,row.querySelector('.dp-reason').textContent,row.querySelector('.dp-outcome span').textContent]));
+    assert.equal(roles.length,29);
+    for(const [role,summary,next] of roles){
+      const review=m.reviews[role];
+      assert.ok(review.at>0&&review.at<=m.at&&summary&&next);
+      assert.equal(summary,review.summary);assert.equal(next,review.next);
+    }
+    await section('impact');
+    for(const key of ['interventions','verified','failed','held','prevented']){
+      assert.equal(await dash.locator('.dp-measure[data-key="'+key+'"] strong').textContent(),m.stats[key].toLocaleString('en-US'));
+    }
+    await section('learning');
+    assert.equal(await dash.locator('.dp-manager-record').count(),m.learning.length);
+    console.log('PASS native OB1 management · '+presence+' · '+roles.length+' evaluations · '+m.timeline.length+' timeline entries');
     await dash.locator('.dp-close').click();
     console.log('PASS native productivity · '+presence+' · '+payload.team.checks+' checks · '+rows.length+' roles · '+payload.journeys.length+' trails');
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
@@ -257,6 +278,10 @@ async function runNativeLoop(){
     const second=await checkpoint();
     assert.equal(await done,0);
     assert.ok(!browser.isConnected()&&second.at>first.at&&second.cycles>first.cycles);
+    assert.ok(second.productivity.management.at>first.productivity.management.at,'Management continued after the browser exited');
+    for(const [role,review] of Object.entries(first.productivity.management.reviews)){
+      assert.ok(second.productivity.management.reviews[role].at>review.at,role+' was evaluated with no active browser');
+    }
     for(const [role,row] of Object.entries(first.roles)){
       const next=second.roles[role];
       assert.ok(next.cycles>row.cycles&&next.away_cycles>row.away_cycles,'Background checks for '+role);
@@ -1748,8 +1773,25 @@ async function runProductivity(){
     {eligible:role!=='research',last:now-75,completed:Number(role==='tasks'),contributions:Number(role==='gmail')}]));
   const warnings=['High activity, low productivity','Isolated specialist','Circular collaboration','Unproductive spending','Neglected opportunity','Stalled project']
     .map((title,i)=>({role:i%2?'tasks':'gmail',title,why:'Work needs attention.',next:'Inspect the latest comparison.',ids,level:i%2?'medium':'high',at:now-45-i}));
+  const states=['active','held','verified','failed','expired','verified'];
+  const timeline=['high_activity','isolated','circular','spending','neglected','stalled'].map((code,i)=>({
+    role:i%2?'tasks':'gmail',peer:i===2?'tasks':null,id:String(i+1).repeat(24),code,
+    action:['inspect','observe','break_cycle','limit_retry','assign','recover'][i],status:states[i],
+    at:now-60-i,until:now+320,resolved:i>1?now-10:0,ids:[ids[0]],target:ids[0],proof:i===2?[ids[3]]:[],
+    why:'Repeated activity <img src=x onerror=window.unsafe()>',next:'Check the evidence again.',
+    outcome:i===2?'Duplicate handoff prevented.':'',run:100+i
+  }));
+  const management={at:now-45,partial:false,stats:{interventions:5,active:1,held:1,failed:1,expired:1,verified:2,
+      recovered:1,assigned:0,collaborations:1,prevented:1,median_seconds:120,results:1,discovery_seconds:640,cost_saved_micros:null},
+    timeline:[...timeline,{...timeline[0],role:'research',why:'SECRET_ROLE'},{...timeline[0],peer:'research',why:'SECRET_PEER'}],
+    reviews:Object.fromEntries(Object.keys(roles).map(role=>[role,{at:now-120,role,state:'ready',
+      summary:role==='research'?'SECRET_ROLE':'Workspace checked.',next:'Inspect this assignment.',
+      peer:role==='tasks'?'gmail':null,why:'Feedback favored this peer.',ids:[ids[1]]}])),
+    learning:[{role:'tasks',peer:'gmail',action:'consult',score:75,successes:2,failures:0,ids:[ids[1]]},
+      {role:'gmail',peer:null,action:'inspect',score:50,successes:1,failures:1,ids:[]}]
+  };
   const result=hours=>({
-    hours,agent_id:2,conversation_id:59,now,since:now-3600*hours,stamp:'a'.repeat(24),
+    management,hours,agent_id:2,conversation_id:59,now,since:now-3600*hours,stamp:'a'.repeat(24),
     coverage:{since:now-3600*hours,last:now-30,partial:false,issues:[]},team,roles,warnings,
     thresholds:{checks:120,watch_seconds:1800,findings:3,unused_seconds:3600,legs:3,calls:5,tokens:20000,cost_micros:500000,opportunity_seconds:3600,reviews:3,stalled_seconds:3600},
     ob1:{eligible:27,reviewed:25,waiting:2,coverage_pct:93,assigned:1,followed:1,follow_pct:100},
@@ -1786,23 +1828,64 @@ async function runProductivity(){
   await view.locator('.dp-warning').first().click();
   assert.equal(await view.locator('.dp-event').count(),4);
   await press(2);assert.match(await view.innerText(),/25 \/ 27/);
-  await press(3);assert.equal(await view.locator('.dp-table tbody tr').count(),29);
+  await press(3);
+  const section=k=>view.locator('.dp-manager-nav button[data-section="'+k+'"]').click();
+  const role=view.getByRole('combobox',{name:'Management specialist'});
+  const decision=view.locator('.dp-manager-timeline .dp-manager-record');
+  assert.equal(await decision.count(),6);
+  assert.doesNotMatch(await view.innerText(),/SECRET_/);
+  assert.equal(await view.locator('img').count(),0);
+  assert.match(await decision.first().innerText(),/Prioritize inspection/);
+  assert.match(await decision.nth(2).innerText(),/Duplicate handoff prevented/);
+  await decision.nth(2).locator('summary').click();
+  assert.match(await decision.nth(2).innerText(),/Proof #dddddddddd/);
+  await fits();await capture('management');
+  await decision.nth(2).getByRole('button',{name:/View evidence/}).click();
+  assert.equal(await view.locator('.dp-event').count(),2);
+  await view.getByRole('button',{name:/Back to OB1 management/}).click();
+  await role.selectOption('tasks');
+  assert.equal(await decision.count(),3);
+  await view.getByRole('combobox',{name:'Intervention status'}).selectOption('held');
+  assert.equal(await decision.count(),1);
+  await section('evaluations');
+  assert.equal(await view.locator('.dp-manager-record').count(),1);
+  assert.match(await view.innerText(),/Feedback favored this peer/);
+  await role.selectOption('');
+  assert.equal(await view.locator('.dp-manager-record').count(),28);
+  assert.doesNotMatch(await view.innerText(),/SECRET_/);
+  await capture('evaluations');
+  await section('impact');
+  assert.equal(await view.locator('.dp-measure').count(),14);
+  assert.match(await view.locator('[data-key=discovery_seconds]').innerText(),/640 s/);
+  assert.match(await view.locator('[data-key=cost_saved_micros]').innerText(),/Unmeasured/);
+  assert.match(await view.locator('[data-key=median_seconds]').innerText(),/120 s/);
+  await capture('impact');
+  await view.locator('[data-key=verified] button').click();
+  assert.equal(await decision.count(),2);
+  await section('learning');
+  assert.match(await view.innerText(),/75 \/ 100/);
+  assert.equal(await view.locator('.dp-manager-record progress').count(),2);
+  await role.selectOption('tasks');assert.equal(await view.locator('.dp-manager-record').count(),1);
+  await capture('adaptation');
+  await press(0);await view.locator('.dp-open-manager').click();
+  assert.equal(await decision.count(),6);
+  await press(4);assert.equal(await view.locator('.dp-table tbody tr').count(),29);
   assert.equal(await view.locator('tr[data-role=research] button').count(),0);
   await view.locator('thead button').first().click();
   assert.equal(await view.locator('[aria-sort]').getAttribute('aria-sort'),'ascending');
   await view.locator('tr[data-role=gmail] .dp-name').click();
   assert.match(await view.innerText(),/Contributors/);
-  await press(4);assert.equal(await view.locator('.dp-edge').count(),3);
+  await press(5);assert.equal(await view.locator('.dp-edge').count(),3);
   await capture('map');
   await view.locator('.dp-replay').click();assert.equal(await view.locator('.dp-event').count(),1);
   await view.locator('input[type=range]').press('End');
   assert.equal(await view.locator('.dp-event').count(),4);
   await view.locator('.dp-arrow').last().click();assert.equal(await view.locator('.dp-event').count(),1);
-  await press(4);await view.locator('.dp-filters select').first().selectOption('profile');
+  await press(5);await view.locator('.dp-filters select').first().selectOption('profile');
   assert.match(await view.innerText(),/No linked records/);
-  await press(5);await view.locator('[data-key=decisions_changed]').click();
+  await press(6);await view.locator('[data-key=decisions_changed]').click();
   assert.equal(await view.locator('.dp-event').count(),1);
-  await press(6);await view.locator('.dp-brief').first().click();
+  await press(7);await view.locator('.dp-brief').first().click();
   assert.match(await view.innerText(),/A finding informed a task/);
   await page.keyboard.press('Escape');await view.waitFor({state:'hidden'});
   assert.equal(await view.locator('.dp-event').count(),0);
@@ -1810,7 +1893,26 @@ async function runProductivity(){
   await click('productivity');await view.locator('.dp-stat').first().waitFor();
   await capture('mobile');await fits();
   await page.setViewportSize({width:320,height:620});
-  for(let i=0;i<7;i++){await press(i);await fits();}
+  for(let i=0;i<8;i++){await press(i);await fits();}
+  await press(3);
+  for(const key of ['timeline','impact','learning','evaluations']){
+    await section(key);await fits();await capture('management-mobile-'+key);
+  }
+  const reload=async response=>{
+    productivityResponse=response;
+    await view.locator('.dp-tools button').first().click();
+    await page.waitForFunction(()=>!document.querySelector('.ddd-productivity .dp-tools button').disabled);
+  };
+  await reload(h=>({...result(h),management:null}));
+  assert.match(await view.innerText(),/No management report/);
+  assert.equal(await view.locator('.dp-manager-record').count(),0);
+  await reload(h=>({...result(h),management:{...management,timeline:[],partial:true}}));
+  assert.match(await view.innerText(),/Management evidence is incomplete/);
+  await section('timeline');
+  assert.match(await view.innerText(),/No interventions or holds/);
+  await view.locator('.dp-open-manager').click();
+  assert.equal(await view.locator('.dp-manager-record').count(),28);
+  await reload(result);await press(7);
   for(const hours of [1,168,720]){
     await view.locator('.dp-tools select').selectOption(String(hours));
     await view.locator('.dp-brief').first().waitFor();assert.equal(productReads.at(-1),hours);
@@ -1828,5 +1930,5 @@ async function runProductivity(){
   await locator('.ddd-role[open]').waitFor();
   await view.waitFor({state:'hidden'});
   assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
-  console.log('PASS DDD productivity · all 7 sections · 29 roles · 6 warnings · four periods · scope change · replay · 320px to 1536px');
+  console.log('PASS DDD productivity · 8 sections including OB1 management · 29 roles · 6 warnings · four periods · scope change · replay · 320px to 1536px');
 }

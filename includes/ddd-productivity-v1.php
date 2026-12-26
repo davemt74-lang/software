@@ -148,6 +148,7 @@ function vp3_prod_handoffs_v1(array $scope,array $epochs,array $state,int $after
             if($x['at']>$after)$events[$parent]=['id'=>$parent,'kind'=>'finding','role'=>$from,'at'=>$x['at'],
                 'source'=>$revision,'status'=>$x['kind']==='report'?'verified_report':'observed','reason'=>$x['reason']];
         }
+        if(isset($x['management_source']))$edge['source']=$x['management_source'];
         $events[$key]=$edge;
     }
     return $events;
@@ -341,6 +342,25 @@ function vp3_prod_report_v1(PDO $db,array $user,int $agent,int $cid,int $hours,i
     [$live,$scope,$grants,$epochs]=vp3_loop_scope_v1($db,$user,$policy);
     $loop=vp3_loop_load_v1($db,$scope,$epochs);
     $since=$now-3600*$hours;
+    [$events,$coverage,$metrics]=vp3_prod_context_v1($db,$live,$scope,$grants,$epochs,$loop,$since,$now);
+    try{
+        require_once __DIR__.'/ob1-management-v1.php';
+        $metrics['management']=vp3_mgmt_read_v1($db,$scope,$epochs,$since,$now);
+    }catch(Throwable $error){
+        // Keep the productivity report readable if the independent journal is missing or damaged.
+        $coverage['issues'][]='management_history';
+        $coverage['partial']=true;
+    }
+    [, ,,$active]=vp3_loop_scope_v1($db,$user,$policy);
+    if($active!=$epochs)throw new RuntimeException('Productivity access changed.',409);
+    $stamp=vp3_prod_id_v1($scope,'report',vp3_role_hash_v3($epochs));
+    return ['agent_id'=>$agent,'conversation_id'=>$cid]+compact('stamp','now','since','hours','coverage')+$metrics;
+}
+
+/** The worker and the read-only dashboard must agree on evidence and coverage.
+ * Decisions require the full scoped set, never the 300 display examples. */
+function vp3_prod_context_v1(PDO $db,array $live,array $scope,array $grants,array $epochs,array $loop,int $since,int $now):array
+{
     [$events,$coverage]=vp3_prod_window_v1($db,$scope,$epochs,$loop,$since,$now);
     // Recheck owner feedback and open opportunities at read time. A forgotten
     // decision, withdrawn post or newly private topic leaves no cached copy.
@@ -368,8 +388,5 @@ function vp3_prod_report_v1(PDO $db,array $user,int $agent,int $cid,int $hours,i
     $events=array_values($index);
     require_once __DIR__.'/ddd-productivity-metrics-v1.php';
     $metrics=vp3_prod_metrics_v1($events,vp3_prod_roles_v1(),$since,$now,$coverage);
-    [, ,,$active]=vp3_loop_scope_v1($db,$user,$policy);
-    if($active!=$epochs)throw new RuntimeException('Productivity access changed.',409);
-    $stamp=vp3_prod_id_v1($scope,'report',vp3_role_hash_v3($epochs));
-    return ['agent_id'=>$agent,'conversation_id'=>$cid]+compact('stamp','now','since','hours','coverage')+$metrics;
+    return [$events,$coverage,$metrics];
 }

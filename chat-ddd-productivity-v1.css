@@ -20,7 +20,7 @@
 .ddd .ddd-productivity small {display:block;font-size:13px;line-height:1.5;color:var(--sub);font-weight:520}
 .ddd .dp-top {position:static;display:block;padding:calc(19px + env(safe-area-inset-top)) var(--pad) 0;background:#132f46;color:white}
 .ddd .dp-bar,.ddd .dp-tools,.ddd .dp-filters,.ddd .dp-controls {display:flex;align-items:center;justify-content:space-between;gap:10px}
-.ddd .dp-bar small {color:#a2dedb;font-size:11px;font-weight:720;letter-spacing:.12em}
+.ddd .dp-top .dp-bar small {color:#a2dedb;font-size:11px;font-weight:720;letter-spacing:.12em}
 .ddd .dp-top h2 {font-size:clamp(22px,3vw,32px);letter-spacing:-.03em;font-weight:720;line-height:1.25}
 .ddd .dp-tools button,.ddd .dp-tools select {background:#223f58;color:#fff;border-color:#567386}
 .ddd .dp-tools button:not(:disabled):hover {background:#315977}
@@ -129,3 +129,53 @@
  .ddd .dp-body {overflow:visible}
 }
 .ddd .ddd-productivity .dp-refs {font:bold 11px/1.6 ui-monospace,monospace;color:#507083;margin-top:7px}
+
+/* The owner can inspect OB1 decisions without triggering additional work. */
+.ddd .dp-body button.dp-open-manager {
+  display:block;margin:12px 0;width:100%;padding:12px 14px;text-align:left;
+  background:#e1f5f1;color:#00584f;border-color:#b7e2da;
+}
+.ddd .dp-body button.dp-open-manager:hover {background:#cef1e8;border-color:#8ac7ba}
+.ddd .dp-body .dp-manager-nav {display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 10px}
+.ddd .dp-manager-nav button[aria-pressed=true] {background:var(--ink);color:white;border-color:var(--ink)}
+.ddd .dp-body .dp-manager-nav button[aria-pressed=true]:hover {background:#204660}
+.ddd .dp-body .dp-manager-nav button {padding:8px 15px}
+.ddd .dp-body .dp-manager-note {font-size:13px;color:var(--sub)}
+.ddd .dp-body .dp-manager-count {margin:15px 0 0;color:var(--sub);font-size:13px}
+.ddd .dp-body .dp-manager-tools {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:4px 0 12px}
+.ddd .dp-body .dp-manager-tools select {flex:1;min-width:min(100%,210px)}
+.ddd .dp-body .dp-manager-tools small {font-size:13px}
+.ddd .dp-body .dp-manage-tag {
+  display:inline-flex;gap:6px;align-items:center;text-align:left;
+  font-size:12px;font-weight:700;color:#255477;background:#eaf2fa;border-radius:6px;padding:5px 8px
+}
+.ddd .dp-body .dp-manage-tag::before {content:"";border-radius:50%;width:7px;height:7px;background:currentColor;flex-shrink:0}
+.ddd .dp-body .dp-manage-tag[data-tone=ok] {background:#ddf4ed;color:#006055}
+.ddd .dp-body .dp-manage-tag[data-tone=wait] {background:#fff0dc;color:#7c4300}
+.ddd .dp-body .dp-manage-tag[data-tone=error] {background:#ffebe4;color:#9d301e}
+.ddd .dp-body .dp-manage-tag[data-tone=muted] {background:#eef2f5;color:#456075}
+.ddd .dp-body .dp-manager-record {display:flex;flex-direction:column;align-items:stretch;gap:9px}
+.ddd .dp-body .dp-manager-record .dp-bar {flex-wrap:wrap}
+.ddd .dp-body .dp-manager-record .dp-link {margin:0;padding:6px 0;text-align:left}
+.ddd .dp-body .dp-manager-record .dp-badge {justify-content:start}
+.ddd .dp-body .dp-manager-record time {font-size:13px;color:var(--sub)}
+.ddd .dp-body .dp-manager-record .dp-reason {margin:0;font-size:14px;color:var(--sub)}
+.ddd .dp-body .dp-manager-record .dp-outcome {font-size:14px;border-top:1px solid var(--border);padding-top:9px}
+.ddd .dp-body .dp-manager-record .dp-details {font-size:14px;color:var(--ink)}
+.ddd .dp-body .dp-manager-record .dp-details summary {padding:9px 0;color:#04649a}
+.ddd .dp-body .dp-manager-record .dp-details p {margin:4px 0 0}
+.ddd .dp-body .dp-manager-timeline {list-style:none;padding:0;margin:0}
+@media(max-width:650px){
+  .ddd .dp-body .dp-manager-nav {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px}
+  .ddd .dp-manager-nav + .dp-heading {margin:14px 0 9px}
+  .ddd .dp-body .dp-manager-tools select {min-width:0;padding:7px;font-size:15px}
+  .ddd .dp-body .dp-manager-nav button {padding:7px 4px}
+}
+.ddd .dp-body .dp-info.dp-incomplete {background:#fff0d8;color:#80420d;border-color:#c18627}
+.ddd .dp-body .dp-trail.dp-manager-timeline {padding-left:20px;margin-left:6px}
+.ddd .dp-body .dp-manager-record :is(.dp-step,.dp-outcome) strong {font-size:14px;color:var(--ink);display:block}
+.ddd .dp-body .dp-manager-record progress {width:100%;height:10px;accent-color:var(--accent)}
+.ddd .dp-body .dp-manager-record .dp-record-links {margin-top:auto}
+.ddd .dp-body .dp-manager-record .dp-bar {gap:6px}
+.ddd .dp-body .dp-manager-record .dp-bar .dp-badge {font-weight:700}
+.ddd .dp-body article.dp-measure strong {font-size:clamp(19px,2.2vw,32px)}

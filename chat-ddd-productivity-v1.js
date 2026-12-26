@@ -8,7 +8,8 @@ await new Promise((resolve,reject)=>{
   document.head.append(sheet);
 });
 
-const pages=['Results','Warnings','OB1 oversight','Specialists','Collaboration map','Learning','Daily report'];
+const pages=['Results','Warnings','OB1 oversight','OB1 management','Specialists','Collaboration map','Learning','Daily report'];
+const managementTab=pages.indexOf('OB1 management');
 const metrics={
   completed:'Verified results',advanced:'Tasks advanced',collaborations:'Joint results',changed:'Decisions changed',
   findings:'New findings',opportunities:'Opportunities',resolved:'Problems resolved',creative:'Creative outputs',
@@ -83,11 +84,13 @@ export function createDashboard(panel,options,roster,signal,icon,inspect){
     status,body);
   panel.append(modal);
 
+  let managerRole='',managerView='timeline',managerFilter='';
   let req=null,timer=0,play=0,step=0,tab=0,view=null,origin=null,focusBefore=null;
   let data=null,events=new Map(),journeys=[],sort='completed',ascending=false,filter='',journey='',savedY=0;
   function stop(){clearInterval(play);play=0;}
   function reset(){
     clearTimeout(timer);stop();req?.abort();req=null;data=view=null;events.clear();journeys=[];
+    managerRole=managerFilter='';managerView='timeline';
     journey=filter='';step=0;focusBefore=null;body.replaceChildren();body.scrollTop=0;retry.disabled=false;
     tabs[1].textContent=pages[1];
   }
@@ -96,9 +99,11 @@ export function createDashboard(panel,options,roster,signal,icon,inspect){
   modal.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();e.preventDefault();close();}});
   modal.addEventListener('close',()=>{if(!modal.open){reset();if(origin?.isConnected)origin.focus({preventScroll:true});origin=null;}});
   signal.addEventListener('abort',()=>{origin=null;close();modal.remove();},{once:true});
-  function change(i){
-    stop();view=null;tab=i;journey=filter='';step=0;
+  function change(i,role='',section='timeline'){
+    stop();view=null;tab=i;journey=filter=managerFilter='';step=0;
+    managerRole=role;managerView=section;
     draw();body.scrollTop=0;body.focus({preventScroll:true});
+    tabs[tab].scrollIntoView({block:'nearest',inline:'nearest'});
   }
   function notice(extra=''){
     const c=data.coverage;
@@ -120,14 +125,15 @@ export function createDashboard(panel,options,roster,signal,icon,inspect){
       const next=await options.productivity(Number(period.value),mine.signal);
       if(req!==mine||!modal.open||!options.live()||mine.signal.aborted)return;
       const scopeChanged=data&&data.stamp!==next.stamp;
-      const reading=view||play||body.contains(document.activeElement)&&body!==document.activeElement;
+      const reading=view||play||body.querySelector('details[open]')||body.contains(document.activeElement)&&body!==document.activeElement;
       const kept=new Set(next.events.map(x=>x.id));
       const removed=data?.events.some(x=>!['check','inspection'].includes(x.kind)&&!kept.has(x.id));
-      if(!scopeChanged&&!removed&&auto&&reading&&next.now-data.now<=90&&!next.coverage.partial){
+      if(!scopeChanged&&!removed&&auto&&reading&&next.now-data.now<=90&&!next.coverage.partial&&
+          (!data.management?.at||next.management?.at&&!next.management.partial)){
         // Do not move a button during a click or interrupt playback.
         notice('Refresh for the latest work.');return;
       }
-      if(scopeChanged||removed){view=null;journey=filter='';body.scrollTop=0;}
+      if(scopeChanged||removed){view=null;journey=filter=managerRole=managerFilter='';body.scrollTop=0;}
       stop();
       data=next;events=new Map(next.events.map(e=>[e.id,e]));
       journeys=next.journeys.filter(j=>list(j.ids).some(id=>events.has(id)));
@@ -149,16 +155,16 @@ export function createDashboard(panel,options,roster,signal,icon,inspect){
   function markTabs(){
     for(const [i,b] of tabs.entries())b.setAttribute('aria-pressed',String(tab===i));
     tabs[1].textContent=pages[1]+(data?' · '+data.warnings.length:'');
-    tabs[6].textContent=period.value==='24'?'Daily report':'Period report';
+    tabs[7].textContent=period.value==='24'?'Daily report':'Period report';
   }
   function draw(){
     markTabs();body.replaceChildren();
     if(!data)return;
-    if(!data.coverage.last&&!data.events.length){
+    if(tab!==managementTab&&!data.coverage.last&&!data.events.length){
       body.append(heading('No saved observations yet','The first worker pass will start this report. Existing work is unchanged.'));return;
     }
     if(view){evidence();return;}
-    [overview,()=>warnings(false),()=>measures(oversight,'ob1'),table,map,()=>measures(learning,'growth'),brief][tab]();
+    [overview,()=>warnings(false),()=>measures(oversight,'ob1'),management,table,map,()=>measures(learning,'growth'),brief][tab]();
   }
   const roleList=()=>[...names].filter(([k])=>Object.hasOwn(data.roles,k));
   const eligible=id=>data.roles[id]?.eligible===true;
@@ -194,7 +200,8 @@ export function createDashboard(panel,options,roster,signal,icon,inspect){
     const lead=el('section','dp-surface');warnings(true,lead);
     const right=el('section','dp-surface',heading('OB1 oversight'));
     right.append(...['reviewed','waiting','disagreements','followed'].map(key=>measure(oversight,'ob1',key,true)),
-      button('Review all OB1 measures →',()=>change(2),'dp-link'));
+      button('Review all OB1 measures →',()=>change(2),'dp-link'),
+      button('Open OB1 management →',()=>change(managementTab),'dp-open-manager'));
     row.append(lead,right);body.append(row);
     for(const [caption,metrics,note] of [
       ['Findings and outcomes',['findings','opportunities','resolved','creative'],''],
@@ -218,6 +225,7 @@ export function createDashboard(panel,options,roster,signal,icon,inspect){
       parent.append(b);
     }
     if(short){parent.append(button('All warnings and criteria →',()=>change(1),'dp-link'));return;}
+    parent.append(button('See how OB1 responded →',()=>change(managementTab),'dp-open-manager'));
     const t=data.thresholds;
     if(!t)return;
     const age=seconds=>num(seconds/60)+' min';
@@ -317,7 +325,7 @@ export function createDashboard(panel,options,roster,signal,icon,inspect){
     if(refs.length)card.append(el('small','dp-refs',join(...refs)));
     if(!sequence){
       const chain=journeys.find(j=>j.ids.includes(x.id));
-      if(chain)card.append(button('Open in map →',()=>{stop();view=null;tab=4;filter='';journey=chain.id;step=chain.ids.length;draw();body.scrollTop=0;},'dp-link'));
+      if(chain)card.append(button('Open in map →',()=>{stop();view=null;tab=5;filter='';journey=chain.id;step=chain.ids.length;draw();body.scrollTop=0;},'dp-link'));
     }
     return card;
   }
@@ -333,7 +341,9 @@ export function createDashboard(panel,options,roster,signal,icon,inspect){
     if(!selected.length)body.append(el('p','dp-info','No matching evidence records are available in this window.'));
     if(role&&title===name(role))body.append(group(data.roles[role],
       ['checks','inspections','reviews','received','creative','accepted','open','calls','posts','changed','contributions','cost_per_result_micros'],role));
-    else if(selected.length)body.append(el('p','dp-info','Showing '+num(selected.length)+' supporting records. Each record can cover several checks or calls.'));
+    if(role&&eligible(role)&&tab!==managementTab)
+      body.append(button('OB1 management · '+name(role)+' →',()=>change(managementTab,role,tab===1?'timeline':'evaluations'),'dp-open-manager'));
+    if(selected.length&&!(role&&title===name(role)))body.append(el('p','dp-info','Showing '+num(selected.length)+' supporting records. Each record can cover several checks or calls.'));
     for(const x of selected)body.append(eventCard(x));
   }
   function brief(){
@@ -346,6 +356,199 @@ export function createDashboard(panel,options,roster,signal,icon,inspect){
     }
     if(!data.brief.length)body.append(el('p','dp-info','No verified accomplishments have been recorded in this window.'));
     body.append(button('Review unresolved warnings →',()=>change(1),'dp-link'));
+  }
+  const actions=new Map([
+    ['inspect','Prioritize inspection'],['consult','Consult a specialist'],['break_cycle','Stop duplicate handoffs'],
+    ['limit_retry','Limit repeat attempts'],['assign','Assign a follow-up'],['recover','Recheck stalled work'],
+    ['observe','Hold for review'],['collaboration','Collaboration']
+  ]);
+  const warningsByCode=new Map([
+    ['high_activity','High activity, low productivity'],['isolated','Isolated specialist'],['circular','Circular collaboration'],
+    ['spending','Unproductive spending'],['neglected','Neglected opportunity'],['stalled','Stalled project']
+  ]);
+  const outcomes=new Map([
+    ['active',['Active','active']],['verified',['Verified','ok']],['held',['Held','wait']],
+    ['failed',['Failed','error']],['expired',['Expired','muted']]
+  ]);
+  const managerViews=[
+    ['timeline','Timeline'],['evaluations','Self-evaluations'],['impact','Impact'],['learning','Adaptive decisions']
+  ];
+  const validRef=id=>typeof id==='string'&&/^[0-9a-f]{24}$/.test(id);
+  function toneTag(title,tone){
+    const tag=el('span','dp-manage-tag',title);tag.dataset.tone=tone;return tag;
+  }
+  function moment(at){
+    if(!Number.isSafeInteger(at)||at<=0||at>8640000000000)return null;
+    const stamp=el('time','',date(at));
+    stamp.dateTime=new Date(at*1000).toISOString();return stamp;
+  }
+  function managerRefs(item,caption){
+    const refs=[...new Set([item.target,...list(item.ids),...list(item.proof)].filter(validRef))];
+    const records=refs.filter(id=>events.has(id));
+    const links=el('div','dp-bar');
+    if(records.length)
+      links.append(button('View evidence ('+num(records.length)+') →',()=>show(caption,refs,item.role),'dp-link'));
+    if(eligible(item.role))
+      links.append(button('Specialist report →',()=>{origin=null;close();inspect(item.role);},'dp-link'));
+    const meta=join(validRef(item.id)?'Intervention #'+item.id.slice(0,10):'',
+      Number.isSafeInteger(item.run)&&item.run>0?'Run '+item.run:'',
+      validRef(item.project)?'Project #'+item.project.slice(0,10):'',
+      validRef(item.source)?'Source version #'+item.source.slice(0,10):'',
+      validRef(item.link)?'Handoff #'+item.link.slice(0,10):'');
+    const panel=el('div','dp-record-links',links);
+    if(refs.length||meta){
+      const more=el('details','dp-details',el('summary','','Record details'));
+      if(meta)more.append(el('p','dp-refs',meta));
+      const identifiers=refs.map(id=>(list(item.proof).includes(id)?'Proof':id===item.target?'Target':'Record')+' #'+id.slice(0,10));
+      if(refs.length)more.append(el('p','dp-refs',join(...identifiers)));
+      if(refs.length>records.length)more.append(el('p','','Some references fall outside the loaded evidence. Only available records can be opened.'));
+      panel.append(more);
+    }
+    return panel;
+  }
+  function management(){
+    const m=data.management;
+    if(!m?.at||!m.stats||!Array.isArray(m.timeline)||!m.reviews||!Array.isArray(m.learning)){
+      body.append(heading('OB1 management'),
+        el('p','dp-info','No management report is available yet. This section uses the latest saved worker evaluation.'));
+      return;
+    }
+    const stats=m.stats;
+    const safe=x=>x&&eligible(x.role)&&(!x.peer||eligible(x.peer))&&list(x.contributors).every(eligible);
+    const timeline=m.timeline.filter(safe);
+    const reviews=roleList().map(([id])=>m.reviews[id]).filter(safe);
+    const current=managerView==='evaluations'||managerView==='learning';
+    const note=current?'Latest worker review, independent of period':'Selected period plus earlier active work';
+    body.append(el('p','dp-manager-note',join('Last evaluation '+date(m.at),note)));
+    if(m.partial)body.append(el('p','dp-info dp-incomplete',
+      'Management evidence is incomplete. Some actions or outcomes may be missing.'));
+    const nav=el('div','dp-manager-nav');
+    nav.setAttribute('role','group');nav.setAttribute('aria-label','Management views');
+    for(const [key,title] of managerViews){
+      const b=button(title,()=>{
+        managerView=key;managerFilter='';draw();body.scrollTop=0;
+        body.querySelector('.dp-manager-nav [aria-pressed=true]')?.focus({preventScroll:true});
+      });
+      b.dataset.section=key;b.setAttribute('aria-pressed',String(managerView===key));nav.append(b);
+    }
+    body.append(nav);
+    if(managerView==='impact'){
+      impact(stats);return;
+    }
+    const choices=roleList().filter(([id])=>eligible(id));
+    if(managerRole&&!eligible(managerRole))managerRole='';
+    const tools=el('div','dp-manager-tools');
+    const byRole=select('Management specialist',[['','All roles'],...choices],managerRole,value=>{
+      managerRole=value;draw();body.querySelector('.dp-manager-tools select')?.focus({preventScroll:true});
+    });
+    tools.append(byRole);
+    const selected=x=>!managerRole||x.role===managerRole;
+    if(managerView==='evaluations'){
+      const rows=reviews.filter(selected);
+      body.append(heading('Specialist self-evaluations',num(reviews.length)+' of '+num(choices.length)+
+        ' eligible roles reviewed. Summaries cover the worker’s last 24 hours.'),tools);
+      const grid=el('div','dp-grid');
+      for(const x of rows){
+        const tile=el('article','dp-surface dp-manager-record',
+          el('div','dp-bar',badge(x.role),toneTag(label(x.state)||'Review',x.state==='blocked'?'wait':'active')),moment(x.at),
+          el('p','dp-reason',text(x.summary,500)),
+          text(x.why)?el('p','dp-reason',text(x.why,650)):null,
+          el('p','dp-outcome',el('strong','','Next step'),el('span','',text(x.next,500))));
+        tile.dataset.role=x.role;
+        if(x.peer)tile.append(el('p','dp-reason',join('Suggested collaborator',name(x.peer))));
+        tile.append(managerRefs(x,name(x.role)+' · Self-evaluation'));
+        grid.append(tile);
+      }
+      body.append(rows.length?grid:el('p','dp-info','No current evaluation is available for this selection.'));
+      return;
+    }
+    if(managerView==='learning'){
+      const rows=m.learning.filter(safe).filter(selected);
+      body.append(heading('How OB1 adapts',
+        'OB1 weighs the last 24 hours of evidence, explicit feedback and past interventions. Successes raise a preference score and failures lower it. A score of 50 is neutral.'),tools);
+      if(!rows.length)body.append(el('p','dp-info','No outcomes have informed the next decision for this selection.'));
+      const grid=el('div','dp-grid');
+      for(const x of rows){
+        const title=actions.get(x.action)||label(x.action);
+        const score=Number.isFinite(x.score)?Math.min(100,Math.max(0,x.score)):null;
+        const names=join(name(x.role),x.peer?'with '+name(x.peer):'');
+        const box=el('article','dp-surface dp-manager-record',
+          el('div','dp-bar',el('strong','',title),toneTag(num(score)+' / 100',
+            score==null||score===50?'muted':score>50?'ok':'wait')),
+          el('p','dp-reason',names));
+        box.dataset.role=x.role;
+        if(score!=null){
+          const bar=el('progress');bar.max=100;bar.value=score;
+          bar.setAttribute('aria-label',join(names,title,'Preference score'));box.append(bar);
+        }
+        box.append(el('p','dp-reason',join('Successes '+num(x.successes),'Failures '+num(x.failures))),
+          managerRefs(x,join(names,title)));
+        grid.append(box);
+      }
+      body.append(grid);return;
+    }
+    tools.append(select('Intervention status',[['','Every status'],...[...outcomes].map(([k,[v]])=>[k,v])],
+      managerFilter,value=>{managerFilter=value;draw();body.querySelector('.dp-manager-tools select:last-child')?.focus({preventScroll:true});}));
+    const rows=timeline.filter(selected).filter(x=>!managerFilter||x.status===managerFilter);
+    body.append(heading('Management timeline',
+      'Held decisions leave the work unchanged.'),
+      tools,el('p','dp-manager-count',join(num(rows.length)+(rows.length===1?' decision':' decisions'),'Latest activity first')));
+    if(!rows.length){
+      body.append(el('p','dp-info',timeline.length?'No decisions match these filters.':'No interventions or holds were recorded for this period.'),
+        button('See current self-evaluations →',()=>change(managementTab,managerRole,'evaluations'),'dp-open-manager'));
+      return;
+    }
+    const trail=el('ol','dp-manager-timeline dp-trail');
+    trail.setAttribute('aria-label','OB1 decisions');
+    for(const x of rows){
+      const title=warningsByCode.get(x.code)||label(x.code);
+      const [caption,tone]=outcomes.get(x.status)||['Unknown','muted'];
+      const card=el('li','dp-event dp-manager-record',
+        el('div','dp-bar',el('small','',join(name(x.role),x.peer?'with '+name(x.peer):'',x.backlog?'Earlier work':'')),
+          moment(x.at)),el('div','dp-bar',el('strong','',title),toneTag(caption,tone)),
+        el('p','dp-reason',text(x.why,500)),
+        el('p','dp-step',el('strong','',actions.get(x.action)||label(x.action)),el('span','',text(x.next,500))));
+      card.dataset.role=x.role;card.dataset.status=x.status;
+      const outcome=text(x.outcome,500)||(x.status==='active'?'Awaiting evidence of progress.':
+        x.status==='held'?'OB1 has held this action.':'No further evidence is available.');
+      const when=x.resolved?'Updated '+date(x.resolved):x.status==='active'&&x.until?'Check by '+date(x.until):'';
+      card.append(el('p','dp-outcome',outcome,when?el('small','',when):null),managerRefs(x,join(name(x.role),title)));
+      if(x.discovered>0&&x.result_at>=x.discovered)
+        card.append(el('p','dp-reason',join('Discovered '+date(x.discovered),'Result '+date(x.result_at))));
+      trail.append(card);
+    }
+    body.append(trail);
+  }
+  function impact(s){
+    body.append(heading('Intervention impact',
+      'Team totals for the selected period. A verified result needs evidence linked to the intervention.'));
+    const grid=el('div','dp-grid');
+    for(const [key,title,detail] of [
+      ['interventions','Interventions','Actions OB1 started. Held decisions are counted separately.'],
+      ['verified','Verified outcomes','Actions with evidence that the targeted work advanced.'],
+      ['failed','Failed actions','Attempts with a recorded failure.'],
+      ['active','In progress','Actions awaiting verification.'],
+      ['expired','Expired','The verification period ended without a confirmed outcome.'],
+      ['held','Held for review','OB1 identified a concern and left the work unchanged.'],
+      ['recovered','Work recovered','Progress on the same assignment after a recovery attempt.'],
+      ['assigned','Opportunities assigned','Follow-up work matched to the opportunity.'],
+      ['collaborations','Confirmed collaborations','A handoff led to a comparison or joint result.'],
+      ['prevented','Repeats prevented','A recorded guard stopped a redundant action.'],
+      ['median_seconds','Median time to progress','From intervention to a verified next step.'],
+      ['results','Finished work','Linked deliverables completed during this period.'],
+      ['discovery_seconds','Discovery to result','Median time from the original finding or task to a verified deliverable.'],
+      ['cost_saved_micros','Verified savings','Savings require a measured cost difference.']
+    ]){
+      const n=s[key];
+      const value=n==null?'Unmeasured':key==='cost_saved_micros'?money(n):key.endsWith('_seconds')?num(n)+' s':num(n);
+      const card=el('article','dp-measure',el('span','',title),el('strong','',value),el('small','',detail));
+      card.dataset.key=key;
+      if(outcomes.has(key)&&n>0)card.append(button('See decisions →',()=>{
+        managerFilter=key;managerRole='';managerView='timeline';draw();body.scrollTop=0;body.focus({preventScroll:true});
+      },'dp-link'));
+      grid.append(card);
+    }
+    body.append(grid);
   }
   function map(){
     body.append(heading('Collaboration map','Choose a trail, then replay the recorded steps. Arrows show who requested a check or contributed evidence. Only a verified output counts as a result.'));
@@ -423,7 +626,7 @@ export function createDashboard(panel,options,roster,signal,icon,inspect){
   return {
     open(button){
       if(modal.open)return;origin=button;tab=0;period.value='24';reset();
-      modal.showModal();exit.focus({preventScroll:true});void load();
+      modal.showModal();nav.scrollLeft=0;exit.focus({preventScroll:true});void load();
     },
     invalidate(){
       if(!modal.open)return;

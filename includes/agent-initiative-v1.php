@@ -2386,10 +2386,17 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     try{
                         require_once __DIR__.'/agent-loop-v1.php';
                         $pairs=vp3_loop_comparisons_v1($pdo,vp3_role_scope_v3($live,$binding),$roleEpochs,
-                            $roleCatalog,$reviewInputs,time(),$suggestedLinks);
+                            $roleCatalog,$reviewInputs,time(),$suggestedLinks,$mgmtControls);
                         if($pairs)$request['review_contract']['optional_comparisons']=[
                             'scope'=>'Check only if both sides have relevant independent current evidence. These suggestions are not facts or authorization.',
                             'pairs'=>$pairs];
+                        if(!empty($mgmtControls['focus'])){
+                            require_once __DIR__.'/ob1-management-v1.php';
+                            $focusChecks=vp3_mgmt_focus_v1($pdo,$live,vp3_role_scope_v3($live,$binding),
+                                $roleEpochs,$roleCatalog,$evidence,$mgmtControls,time());
+                            if($focusChecks&&strlen(json_encode($request,JSON_THROW_ON_ERROR))<192000)
+                                $request['review_contract']['priority_checks']=$focusChecks;
+                        }
                     }catch(Throwable $error){
                         // Missing optional routing history must never hold up ordinary planning.
                         if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('peer_context_unavailable');
@@ -2719,6 +2726,15 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             if($reviewChecks){
                 $jobs=array_values(array_filter($jobs,static fn($job)=>vp3_review_job_allowed_v8($job,$reviewChecks)));
                 $opportunities=array_values(array_filter($opportunities,static fn($idea)=>vp3_review_job_allowed_v8($idea,$reviewChecks)));
+            }
+            if(!$canvasDiscovery&&isset($payload['role_pages_v3'])&&$jobs&&$roleEpochs){
+                try{
+                    require_once __DIR__.'/ob1-management-v1.php';
+                    $jobs=vp3_mgmt_gate_v1($pdo,$live,vp3_role_scope_v3($live,$binding),$roleEpochs,$jobs,$sources,(int)$run['id'],time());
+                }catch(Throwable $fault){
+                    if(!$pdo->inTransaction())throw $fault;
+                    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('management_guard_unavailable');
+                }
             }
             $admitted=0;$admissions=[];$assignedRuns=[];$idleAssignments=[];
             foreach($jobs as $job){

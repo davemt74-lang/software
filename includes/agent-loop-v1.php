@@ -47,6 +47,11 @@ function vp3_loop_load_v1(PDO $db,array $scope,array $epochs):array
     foreach($state['exchanges'] as $key=>$link){
         if(!isset($state['roles'][$link['from']],$state['roles'][$link['to']]))unset($state['exchanges'][$key]);
     }
+    // Directives and route preferences are never transferable across grants.
+    if(isset($state['management'])){
+        ksort($epochs);
+        if(($state['management']['fence']??'')!==vp3_role_hash_v3($epochs))unset($state['management']);
+    }
     return $state;
 }
 
@@ -99,6 +104,7 @@ function vp3_loop_targets_v1(array $state,array $rows,array $epochs,array $work,
         if(!$e['completed']&&$e['at']>$now-VP3_LOOP_WINDOW_V1)$inbox[$e['to']]=true;
     }
     $order=$urgent=$targets=[];
+    $priority=$state['management']['priority']??[];
     foreach($rows as $id=>$row){
         $prior=$state['roles'][$id]??[];
         $attempt=$row['attempt_epoch'];
@@ -110,13 +116,16 @@ function vp3_loop_targets_v1(array $state,array $rows,array $epochs,array $work,
         $nativeDue=$row['next_review_epoch']<=$now;
         $early=$coverage==='ready'&&empty($row['scan_v7'])&&empty($row['review_offset']);
         $due=$nativeDue||($early&&$attempt+($active?60:180)<=$now);
+        $directed=isset($priority[$id])&&$priority[$id]['until']>$now&&$attempt<=$priority[$id]['at'];
+        $due=$due||($early&&$directed);
         $facts=$counts+['coverage'=>$coverage,'due'=>$due,'inbox'=>(int)isset($inbox[$id]),
             'finished'=>!empty($prior['running'])&&!$counts['running']];
         $rule=vp3_loop_rule_v1($id,$facts);
         if(!$nativeDue&&(!$early||(!$rule['inspect']&&!$freshWork)))continue;
         $targets[$id]=['stamp'=>$row['stamp'],'epoch'=>$epochs[$id],'attempt'=>$attempt];
         $order[$id]=[$attempt,$id];
-        if(isset($inbox[$id])||$freshWork||$counts['expired']||$facts['finished'])$urgent[$id]=$order[$id];
+        if($directed||isset($inbox[$id])||$freshWork||$counts['expired']||$facts['finished'])
+            $urgent[$id]=[$directed?0:1,$attempt,$id];
     }
     asort($order);asort($urgent);
     $limit=min(VP3_REVIEW_BATCH_V2,2+min(2,count($urgent))+(count($order)>12?2:0));
@@ -146,6 +155,10 @@ function vp3_loop_send_v1(array &$state,string $from,string $to,string $kind,str
     $id=substr(vp3_role_hash_v3([$state['scope'],$from,$to,$kind,$state['roles'][$from]['authority'],
         $state['roles'][$to]['authority'],$version]),0,12);
     if(isset($state['exchanges'][$id]))return;
+    if(!empty($state['management']['guards'])&&$kind!=='request'){
+        require_once __DIR__.'/ob1-management-v1.php';
+        if(vp3_mgmt_stop_echo_v1($state,$from,$to,$kind,$version,$at))return;
+    }
     foreach($state['exchanges'] as &$old){
         if($old['from']===$from&&$old['to']===$to&&$old['kind']===$kind&&!$old['completed']){
             $old['completed']=$at;$old['outcome']='withdrawn';
@@ -190,9 +203,11 @@ function vp3_loop_decide_v1(array &$r,array $facts,string $presence,int $now,boo
 function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,array $jobs,array $journal,
     string $presence,int $now,string $origin):array
 {
+    $management=$state['management']??null;
     $state=['scope'=>$scope,'conversation_id'=>$scope[2],'began'=>$state['began']??$now,'presence'=>$presence,
         'at'=>$now,'origin'=>$origin,'cycles'=>1+($state['cycles']??0),'roles'=>$state['roles']??[],
         'exchanges'=>$state['exchanges']??[]];
+    if(is_array($management))$state['management']=$management;
     $roles=&$state['roles'];
     foreach($epochs as $id=>$epoch)$roles[$id]??=vp3_loop_role_v1($epoch);
     $team=vp3_review_workload_v1([])+['reports'=>0,'found'=>0,'changed'=>false,'due'=>false,'finished'=>false];
@@ -341,8 +356,13 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
         [$current,,,$active]=vp3_loop_scope_v1($db,$live,$policy);
         if($active!=$epochs)return ['state'=>'authority_changed'];
         $stored=vp3_loop_load_v1($db,$scope,$epochs);
-        if(($stored['cycles']??0)!==($prior['cycles']??0)||($stored['at']??0)!==($prior['at']??0))
+        if(($stored['cycles']??0)!==($prior['cycles']??0)||($stored['at']??0)!==($prior['at']??0)
+            ||($stored['management']['at']??0)!==($prior['management']['at']??0))
             return ['state'=>'superseded'];
+        // An assessment can record a prevention while the scanners run.
+        if(isset($stored['management']['prevented'],$next['management'])){
+            $next['management']['prevented']=($next['management']['prevented']??[])+$stored['management']['prevented'];
+        }
         if(agent_brain_v122_upsert_system_memory($current,'initiative_sweep',VP3_LOOP_SUBJECT_V1,
             'Private specialist activity and handoffs.',$next)<1)throw new RuntimeException('Loop checkpoint write failed.');
         return ['state'=>'complete','cycles'=>$next['cycles'],'roles'=>count($active),'inspected'=>count($accepted)];
@@ -356,6 +376,15 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
         }catch(Throwable $fault){
             $result['productivity']='unavailable';
             error_log('DDD productivity capture failed ('.($fault instanceof PDOException?'database':'checkpoint').').');
+        }
+    }
+    if(in_array($result['productivity']??null,['saved','partial'],true)){
+        try{
+            require_once __DIR__.'/ob1-management-v1.php';
+            $result['management']=vp3_mgmt_tick_v1($db,$live,$policy,$scope,$grants,$epochs,$next);
+        }catch(Throwable $fault){
+            $result['management']='unavailable';
+            error_log('OB1 management unavailable ('.($fault instanceof PDOException?'storage':'evaluation').').');
         }
     }
     return $result;
@@ -417,11 +446,12 @@ function vp3_agent_loop_diagnostics_v1(PDO $db,array $user,int $agent,int $cid,i
  * comparisons. No extra planner job, private content, inherited sources or
  * command. OB1 still needs two independently authorized items and the normal
  * decision validator. A peer check is not evidence that a link exists. */
-function vp3_loop_comparisons_v1(PDO $db,array $scope,array $epochs,array $catalog,array $inputs,int $now,?array &$links=null):array
+function vp3_loop_comparisons_v1(PDO $db,array $scope,array $epochs,array $catalog,array $inputs,int $now,?array &$links=null,?array &$controls=null):array
 {
-    $links=[];
+    $links=$controls=[];
     $state=vp3_loop_load_v1($db,$scope,$epochs);
     if(!$state||!isset($state['roles']['ob1']))return [];
+    $controls=$state['management']??[];
     $candidates=[];
     foreach($state['exchanges'] as $link){
         $from=$link['from'];$to=$link['to'];
@@ -432,11 +462,14 @@ function vp3_loop_comparisons_v1(PDO $db,array $scope,array $epochs,array $catal
             if(($catalog[$id]['review_access']['review']??'')!=='eligible'
                 ||($inputs[$id]['evidence_count']??0)+($inputs[$id]['report_count']??0)<1)continue 2;
         }
-        $candidates[]=[$link['outcome']==='changed'?0:1,-$link['completed'],$from,$to,$link['id']];
+        $mgmt=$state['management']??[];
+        $score=($mgmt['until']??0)>$now?($mgmt['scores'][$from][$to]??50):50;
+        $requested=($mgmt['consult'][$link['id']]??0)>$now;
+        $candidates[]=[$requested?0:1,$link['outcome']==='changed'?0:1,-$score,-$link['completed'],$from,$to,$link['id']];
     }
     sort($candidates);
     $out=[];$used=[];
-    foreach($candidates as [,,$from,$to,$id]){
+    foreach($candidates as [,,,,$from,$to,$id]){
         if(isset($used[$from])||isset($used[$to]))continue;
         require_once __DIR__.'/ddd-productivity-v1.php';
         $links[$to][$from]=vp3_prod_id_v1($scope,'handoff',(string)$id);
