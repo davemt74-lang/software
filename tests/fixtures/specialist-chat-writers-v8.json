@@ -78,6 +78,12 @@
       "channels": "scoped conversation",
       "exception": "No private owner alert or general fan-out."
     },
+    "profile_owner": {
+      "owner": "verified profile owner",
+      "audience": "owner's private Main Feed",
+      "channels": "Chat card and a single owner alert per enrolled Main Feed browser or owner PWA",
+      "exception": "Recheck the bound source, recipient grant, disclosure and preview settings. Never forward to companion Inboxes. Playback and call pickup are independent."
+    },
     "visitor": {
       "owner": "site or profile owner",
       "audience": "authorized owner inbox",
@@ -430,7 +436,7 @@
     },
     "includes/profile-agent-handoff-pa3.php#vp3_profile_handoff_delivery_pa3@1": {
       "event": "Profile conversation handoff",
-      "policy": "visitor"
+      "policy": "profile_owner"
     },
     "includes/profile-attention-pa4b.php#vp3_profile_attention_action_pa4b@1": {
       "event": "Profile attention action",
@@ -438,15 +444,19 @@
     },
     "includes/profile-calls-pa3c.php#vp3_profile_call_owner_delivery_pa3c@1": {
       "event": "Profile call",
-      "policy": "visitor"
+      "policy": "profile_owner"
     },
     "includes/profile-order-announcement-pa5.php#vp3_profile_order_present_pa5@1": {
       "event": "Profile order",
       "policy": "visitor"
     },
+    "includes/profile-main-feed-v1.php#vp3_profile_main_feed_post_v1@1": {
+      "event": "First private card for a profile visit, native visitor message or visitor call offer",
+      "policy": "profile_owner"
+    },
     "includes/profile-visitor-speech-pa4a.php#vp3_profile_speech_delivery_pa4a@1": {
       "event": "Profile visitor speech",
-      "policy": "visitor"
+      "policy": "profile_owner"
     },
     "includes/shopping-trip-recap-v1.php#vp3_shopping_finish_v1@1": {
       "event": "Shopping trip recap",
@@ -637,6 +647,9 @@
     "vp3_profile_attention_action_pa4b <- includes/profile-attention-pa4b.php#vp3_profile_attention_update_pa4b *1",
     "vp3_profile_call_owner_delivery_pa3c <- api/profile-calls-pa3c.php#@entry *1",
     "vp3_profile_handoff_delivery_pa3 <- api/chat-notifications-brain-v240.php#@entry *1",
+    "vp3_profile_main_feed_post_v1 <- includes/profile-agent-handoff-pa3.php#vp3_profile_handoff_admit_pa3 *1",
+    "vp3_profile_main_feed_post_v1 <- includes/profile-calls-pa3c.php#vp3_profile_call_action_pa3c *1",
+    "vp3_profile_main_feed_post_v1 <- includes/profile-visitor-speech-pa4a.php#vp3_profile_speech_arrival_pa4a *1",
     "vp3_profile_order_present_pa5 <- api/chat-notifications-brain-v240.php#chat_notifications_v240_present_attention_locked *1",
     "vp3_profile_speech_delivery_pa4a <- api/profile-speech-pa4a.php#@entry *1",
     "vp3_replacement_ask_v1 <- includes/task-list-followthrough-v4.php#vp3_task_ft_holder_locked_v4 *1",
