@@ -173,6 +173,13 @@ function workflowIssues(health,engagement,byId,options) {
     if (Number.isInteger(failure.attempt)&&Number.isInteger(failure.max_attempts))
       rows.push(['Attempt',failure.attempt+' of '+failure.max_attempts]);
     if (Number.isSafeInteger(failure.action_id)&&failure.action_id>0) rows.push(['Action',String(failure.action_id)]);
+    const evidence=(options.failureRows?.(failure,health)||[]).filter(([label])=>
+      ['Database diagnostic','Public search','Office report rejection','Assessment rejection','AI diagnostic',
+       'Evidence','Code','Retry status','Retry scheduled for','Recorded at'].includes(label));
+    rows.push(...evidence);
+    const cause=evidence.find(([k])=>['Database diagnostic','Public search','Office report rejection','Assessment rejection'].includes(k));
+    if(cause&&!recovered)detail=cause.join(' · ')+(failure.phase?' · '+clean(failure.phase):'');
+    else if(failure.phase&&!recovered)detail=clean(failure.phase)+' · '+detail;
     const state=recovered?'Recovered':pending?'Retry scheduled':changed?'Inputs changed':auth?'Key rejected':'Failed';
     result.push({key:'failure:'+run,type:id,run,at:date(failure.at),title:name+' · Run '+run,detail,impact,next,
       facts:rows.concat(facts),settings:recovered?'':key,recovered,state,level:recovered?'good':changed||pending?'waiting':'error'});
@@ -774,7 +781,7 @@ function showProfile(root, frame, cid, links) {
   metrics.toggleAttribute('data-worker-warning',!!frame.worker);
   metrics.toggleAttribute('data-issues',!!frame.incidentCount);
   metricData(frame,links).forEach(([symbol,title,tooltip,connection,state],index)=>{
-    const key=connection||(index===0?'worker':index===8?'recovery':'');
+    const key=connection||(index===0?'worker':index===1?'conversation':index===8?'recovery':'');
     const label=metrics.children[index]||el(key?'button':'span','');
     if (key) {
       label.type='button';label.dataset.do=key;label.setAttribute('aria-haspopup','dialog');
@@ -783,7 +790,16 @@ function showProfile(root, frame, cid, links) {
     label.title=tooltip;
     // A live update can run during pointerdown. Keep each equipment button's
     // icon and status mounted so the browser can finish the same click.
-    if(!connection || !label.parentNode){
+    if(key==='conversation'){
+      label.setAttribute('aria-label','Conversation timeline · '+title);
+      label.title='Conversation timeline · '+tooltip;
+      if(!label.parentNode){
+        label.innerHTML=icon(symbol);
+        label.append(el('small','',title),el('b','','Timeline'));
+      }
+      const value=label.querySelector('small');
+      if(value.textContent!==title)value.textContent=title;
+    }else if(!connection || !label.parentNode){
       label.innerHTML=icon(symbol);
       label.append(title);
       if(connection)label.append(el('small','',state));
@@ -863,6 +879,110 @@ function timeline(root,frames,current,live,playing) {
   display('play',!playing,playing?'Pause replay':'Play recorded activity');
 }
 
+
+// Read the active Chat only. The recorder remains independent of dashboard
+// polling and replay. Controls stay mounted while clocks and bars advance.
+function mountConversationTimeline(detail,options){
+  const trace=window.VP3ConversationTrace;
+  const inside=detail.querySelector('.ddd-inside');
+  detail.classList.add('ddd-conversation');
+  detail.querySelector('h3').textContent='Conversation timeline';
+  inside.replaceChildren();
+  if(!trace){
+    inside.append(el('p','','Capture is unavailable. Reload Agent Chat to load the conversation recorder.'));
+    return ()=>{};
+  }
+  const toolbar=el('div','ddd-turn-controls');
+  const select=el('select','');
+  select.setAttribute('aria-label','Conversation turn');
+  const button=label=>{const b=el('button','',label);b.type='button';return b;};
+  const follow=button('Latest'),pause=button('Pause capture'),clear=button('Clear history');
+  toolbar.append(select,follow,pause,clear);
+  const hint=el('p','ddd-turn-hint');
+  const body=el('section','ddd-turn-body');
+  const caption=el('p','ddd-turn-caption','Times start at the first recorded event. Bars show measured durations and dots mark events. Server offsets start at dispatch and may overlap. Network transit is included in browser timings.');
+  const privacy=el('p','ddd-turn-caption','Up to 50 turns in page memory. The DDD report includes the newest 16 here and omits names and message content from this timeline. Reloading clears these timings.');
+  inside.append(toolbar,hint,body,caption,privacy);
+  let picked=0,lastVersion=-1,running=false,disposed=false;
+  const put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+  const refresh=(force=false)=>{
+    if(disposed)return;
+    const snap=trace.snapshot(options.conversationId);
+    if(!force&&snap.version===lastVersion&&!running&&!snap.unavailable)return;
+    const entries=snap.rows;
+    let row=entries.find(r=>r.id===picked);
+    if(!row){picked=0;row=entries[0];}
+    running=!!row?.live;
+    if(force||lastVersion!==snap.version||snap.unavailable){
+      const choices=entries.map(r=>new Option(stamp(r.time)+' · '+r.label+' #'+r.id+' · '+r.status,String(r.id)));
+      select.replaceChildren(...choices.length?choices:[new Option('No turns yet','')]);
+      if(row)select.value=String(row.id);
+      select.disabled=!row;
+      follow.disabled=!picked;
+      pause.disabled=!!snap.unavailable;
+      put(pause,snap.enabled?'Pause capture':'Resume capture');
+      clear.disabled=!row;
+      lastVersion=snap.version;
+    }
+    caption.hidden=!row;
+    if(!row){
+      body.replaceChildren();
+      put(hint,snap.unavailable?'Open your own private Chat to view conversation timings.':
+        snap.enabled?'Send a message, speak or request an image in this Chat. Reopen Timeline to see each step.':'Capture paused. Resume to time new turns.');
+      return;
+    }
+    const last=row.events.at(-1);
+    const note=[snap.enabled?(picked?'Selected turn':'Following latest'):'Capture paused',entries.length+' of '+snap.maxTurns+' turns',
+      row.live?'Last event · '+last.label+' · '+ms(row.elapsed-row.last)+' ago':'',
+      row.trimmed?row.trimmed+' steps omitted':''].filter(Boolean).join('  ·  ');
+    put(hint,note);
+    const stats=el('div','ddd-turn-stats');
+    const metric=(name,value)=>{
+      const tile=el('div','');
+      tile.append(el('small','',name),el('strong','',value));
+      stats.append(tile);
+    };
+    metric(row.live?'Elapsed':'Total recorded',ms(row.elapsed));
+    if(row.responseMs!==null)metric('Dispatch to reply',ms(row.responseMs));
+    for(const m of row.metrics)metric(m.label,ms(m.ms));
+    const summary=el('div','ddd-turn-focus');
+    const outcome=[...row.events].reverse().find(e=>/\.(failed|error|rejected|cancelled|stop|cancel)$/.test(e.code));
+    const focus=row.longest;
+    if(outcome||focus||row.serverMs!==null){
+      if(row.serverMs!==null)summary.append(el('span','','PHP total · '+ms(row.serverMs)+' · Outside measured stages · '+ms(row.otherMs)));
+      if(outcome)summary.append(el('span','',outcome.label+' · '+(trace.describe(outcome.fields,true)||'No reason recorded')));
+      if(focus)summary.append(el('span','','Longest measured server stage · '+focus.label+' · '+ms(focus.fields.duration_ms)));
+    }else summary.hidden=true;
+    const chart=el('ol','ddd-turn-chart');
+    chart.setAttribute('aria-label','Events in order');
+    const extent=Math.max(row.elapsed,1,...row.events.map(e=>e.at+(e.fields.duration_ms||0)));
+    for(const e of row.events){
+      const li=el('li','');
+      const fail=/\.(failed|error|rejected)$/.test(e.code)||e.fields.status==='error';
+      li.dataset.group=fail?'error':e.code.startsWith('server.')?'server':e.code.split('.')[0];
+      const text=el('div','');
+      text.append(el('b','',e.label+(e.repeats?' ×'+e.repeats:'')));
+      const meta=trace.describe(e.fields,true);
+      if(meta)text.append(el('small','',meta));
+      const scale=el('div','ddd-turn-scale'),bar=el('i','');
+      scale.setAttribute('aria-hidden','true');
+      bar.style.left=(100*e.at/extent)+'%';
+      if(e.fields.duration_ms)bar.style.width=(100*e.fields.duration_ms/extent)+'%';
+      scale.append(bar);
+      li.append(el('time','','+'+ms(e.at)),text,scale);
+      chart.append(li);
+    }
+    body.replaceChildren(stats,summary,chart);
+  };
+  select.onchange=()=>{picked=Number(select.value);refresh(true);};
+  follow.onclick=()=>{picked=0;refresh(true);};
+  pause.onclick=()=>{trace.pause(trace.enabled());refresh(true);};
+  clear.onclick=()=>{trace.clear();picked=0;refresh(true);};
+  const off=trace.subscribe(()=>refresh());
+  const ticking=setInterval(()=>{if(running)refresh();},500);
+  refresh(true);
+  return ()=>{disposed=true;off();clearInterval(ticking);inside.replaceChildren();};
+}
 
 export function mount(panel,options) {
   const scope=new AbortController(), {signal}=scope;
@@ -1270,7 +1390,11 @@ export function mount(panel,options) {
     notificationPanel=window.VP3MainPushMountV1?.(settings,renderNotifications);
     renderNotifications();
   }
-  on(detail,'close',()=>{closeNotifications();logItems=[];connectionPanel='';});
+  let stopTimeline=null;
+  function closeTimeline(){
+    stopTimeline?.();stopTimeline=null;detail.classList.remove('ddd-conversation');
+  }
+  on(detail,'close',()=>{closeTimeline();closeNotifications();logItems=[];connectionPanel='';});
   on(detail,'keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
   on($('.ddd-filter select'),'change',e=>{filter=e.target.value;displayList();});
   on($('input'),'input',e=>choose(frames.findLast(f=>f.now<=Number(e.target.value)) || frames[0]));
@@ -1287,6 +1411,9 @@ export function mount(panel,options) {
     switch (btn.dataset.do) {
       case 'recovery': recoveryList();break;
       case 'worker': inspect(current.workerInfo);break;
+      case 'conversation':
+        stopTimeline=mountConversationTimeline(detail,options);
+        detail.showModal();detail.scrollTop=0;break;
       case 'notifications': openNotifications();break;
       case 'home': case 'hardware': openConnection(btn.dataset.do);break;
       case 'assessment': {
@@ -1440,7 +1567,7 @@ export function mount(panel,options) {
     clearInterval(linkTimer);linkRequest?.abort();
     clearInterval(clockTimer);scope.abort();observer.disconnect();cancelAnimationFrame(raf);
     if (detail.open) detail.close();
-    closeNotifications();
+    closeTimeline();closeNotifications();
     detail.remove(); root.remove();back.remove();tag.remove();mark.remove();badge.remove();
     iconsAdded.forEach(node=>node.remove());
     old.hidden=false; panel.classList.remove('ddd','ddd-details');

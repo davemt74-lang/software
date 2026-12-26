@@ -173,12 +173,14 @@ function knowledge_retrieval_v162_for_chat(PDO $pdo,array $user,array $principal
 function knowledge_retrieval_v162_generate_answer(string $query,array $history,array $user,array $principal,array $agentContext=[],$rawScope=null,int $conversationId=0,?array $projectKnowledge=null,?array $everyday=null): array
 {
     $context=chat_policy_context_v236($query,$user,$principal,$conversationId);$pdo=db();
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('knowledge');
     $knowledge=['scope'=>knowledge_retrieval_v162_normalize_scope($rawScope),'context'=>$context,'citations'=>[],'provenance'=>[],'homeserver_local_knowledge'=>'not_queried'];
     if(!empty($projectKnowledge['active'])){
         $context=$pdo?knowledge_retrieval_v162_strip_legacy_personal($pdo,(int)$user['id'],$context):$context;
         if($projectKnowledge['context_text']!=='')$context[]=['source'=>'project-knowledge-r6','title'=>'Project Knowledge','text'=>$projectKnowledge['context_text']];
         $knowledge=['scope'=>$projectKnowledge['state']['scope'],'context'=>$context,'citations'=>$projectKnowledge['sources'],'provenance'=>['cloud'],'homeserver_local_knowledge'=>'excluded_by_project_context'];
     }elseif($pdo)$knowledge=knowledge_retrieval_v162_for_chat($pdo,$user,$principal,$query,$rawScope,$context,$conversationId,$everyday['workflow']??null);
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->end('knowledge');
     $context=$knowledge['context'];if($agentContext&&function_exists('agent_surface_v131_context_items'))array_unshift($context,...agent_surface_v131_context_items($agentContext));
     $turnPrepared=null;
     if($pdo&&function_exists('vp3_cognitive_turn_prepare_v2430')){
@@ -196,7 +198,9 @@ function knowledge_retrieval_v162_generate_answer(string $query,array $history,a
     // Only the fixed cue reaches this generation. Leave stored sources, history and tool input alone.
     $sourceContext=$context;
     if($everyday)$context=vp3_everyday_context_v1($context,$everyday);
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('answer');
     $answer=chat_remote_answer($query,$history,$context,$user,$turnControl);
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->end('answer',$answer===null?'fallback':'ok');
     if($answer===null)$answer=chat_local_answer($query,$sourceContext);
     $turn=$turnPrepared&&function_exists('vp3_cognitive_turn_finalize_v2430')
         ?vp3_cognitive_turn_finalize_v2430($turnPrepared,$answer,[],[],false,['conversation_id'=>$conversationId])

@@ -864,6 +864,7 @@ function ai_hosted_chat_response(string $provider,string $query,array $history,a
                 };
             }
         }
+        ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('provider',['provider'=>$provider,'model'=>$model]);
         if($openai){
             $result=ai_curl_json('https://api.openai.com/v1/responses',
                 ['Authorization: Bearer '.$apiKey,'Content-Type: application/json'],
@@ -896,6 +897,10 @@ function ai_hosted_chat_response(string $provider,string $query,array $history,a
             }
             if($answer==='')$answer=trim(implode("\n",$parts));
             $usage=is_array($decoded['usage']??null)?ai_v100_usage($provider,$decoded):[];
+        }
+        if(isset($GLOBALS['vp3_conversation_trace_v1'])){
+            if(!empty($result['ok'])&&$answer==='')$GLOBALS['vp3_conversation_trace_v1']->end('provider','error',['reason'=>'empty_response']);
+            else $GLOBALS['vp3_conversation_trace_v1']->providerEnd($result);
         }
         if($provider==='anthropic'&&$user!==null&&function_exists('ai_v100_observe_anthropic_credit_v1')){
             ai_v100_observe_anthropic_credit_v1($user,$own===null?'system':'own_key',$apiKey,$result,$answer!=='',

@@ -218,10 +218,13 @@ function chat_policy_profile_activity_v236(PDO $pdo,array $user,string $query): 
 function chat_policy_context_v236(string $query,array $user,array $principal,int $conversationId=0): array
 {
     $pdo=db();if(!$pdo)return [];$terms=chat_policy_terms_v236($query);$context=[];
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('context');
     $brainAllowed=personal_capability_has_v242('agent_brain.access',$user);
     if($brainAllowed){require_once __DIR__.'/transcript-brain-v1.php';try{foreach(vp3_transcript_highlight_context_v1($pdo,$user,$principal,$query) as $item)$context[]=$item;}catch(Throwable $e){error_log('Transcript highlight context unavailable.');}}
     if($brainAllowed&&agent_brain_schema_ready()){
+      ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('memory');
       $brain=function_exists('agent_brain_v99_context')?agent_brain_v99_context($user,$query,8):agent_brain_context($user,$query,8);
+      ($GLOBALS['vp3_conversation_trace_v1']??null)?->end('memory');
       foreach($brain as $item)$context[]=$item;
     }
     if(function_exists('vp3_live_session_context_item_v2370')){
@@ -246,6 +249,7 @@ function chat_policy_context_v236(string $query,array $user,array $principal,int
         $local=homeserver_reads_v231_enrich_context($context,$user,$query);
         $context=is_array($local['context']??null)?$local['context']:$context;
     }
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->end('context');
     return array_slice($context,0,30);
 }
 
@@ -267,7 +271,9 @@ function chat_generate_answer_policy_v236(string $query,array $history,array $us
         }
     }
     $turnControl=is_array($turnPrepared['control']??null)?$turnPrepared['control']:null;
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('answer');
     $answer=chat_remote_answer($query,$history,$context,$user,$turnControl);
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->end('answer',$answer===null?'fallback':'ok');
     $actions=[];
     if($answer===null){
         $answer=chat_local_answer($query,$context);

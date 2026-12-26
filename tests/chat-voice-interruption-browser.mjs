@@ -36,9 +36,18 @@ const state=()=>page.evaluate(()=>({
   rejects:STONEFELLOW_CHAT_VOICE.bargeEchoRejects,
   noise:STONEFELLOW_CHAT_VOICE.noiseRejects
 }));
-async function boot(stage,mode='chat'){
+async function boot(stage,mode='chat',tracing=false){
   await page.goto('https://chat.test/');
-  await page.evaluate(({stage,spoken})=>{
+  await page.evaluate(({stage,spoken,tracing})=>{
+    if(tracing){
+      let serial=0;
+      window.timeline=[];
+      window.VP3ConversationTrace={
+        enabled:()=>true,begin:()=>++serial,
+        emit(code,info,id){timeline.push({code,info,id});},
+        headers(_response,id){timeline.push({code:'headers',id});}
+      };
+    }
     window.STONEFELLOW_CHAT={userId:1,agentId:7,endpoint:'/api/chat.php',initialConversationId:41,initialView:'chat',csrf:'test'};
     window.STONEFELLOW_CHAT_VOICE_BOOT={button:document.querySelector('#chatVoiceButton')};
     window.VP3_AGENT_TEAMS_A3={endpoint:'/api/agent-missions-cloud-v1.php',csrf:'test'};
@@ -78,6 +87,7 @@ async function boot(stage,mode='chat'){
         return Response.json({ok:true,route:'chat'});
       }
       if(!String(url).includes('chat-stream-v121.php'))return Response.json({ok:true,messages:[],items:[],conversations:[],schedules:[],updates:[],folders:[]});
+      window.traceHeader=init.headers['X-VP3-Conversation-Trace'];
       requests.push(p);
       const i=requests.length;
       if(stage==='inference'&&i===1)await new Promise(resolve=>{window.release=resolve;});
@@ -90,7 +100,7 @@ async function boot(stage,mode='chat'){
         if(i===1&&stage==='stream')window.release=done;else done();
       }}),{headers:{'Content-Type':'application/x-ndjson'}});
     };
-  },{stage,spoken});
+  },{stage,spoken,tracing});
   for(const file of ['chat.js','chat-tools.js','voice-lease-v122.js','chat-voice.js','chat-agent-teams-a3.js']){
     await page.addScriptTag({content:await fs.readFile(new URL('../'+file,import.meta.url),'utf8')});
   }
@@ -211,7 +221,7 @@ try{
   assert.equal((await state()).status,'listening');assert.equal((await state()).input,'');
   // Exercise the actual owner guard, local profile matcher and voice pipeline
   // together. Synthetic frames are used in place of a physical microphone.
-  await boot('stream');
+  await boot('stream','chat',true);
   const features=await fs.readFile(new URL('../voice-profile-core.js',import.meta.url),'utf8');
   await page.evaluate(async features=>{
     const url=URL.createObjectURL(new Blob([features],{type:'text/javascript'}));
@@ -243,10 +253,26 @@ try{
   await page.waitForFunction(()=>window.processor&&VP3VoiceGuard.isKnownOnly());
   await page.evaluate(()=>feedSignal('steady'));await say('Background broadcast');
   await tick(200);assert.equal((await state()).playing,true);assert.equal((await state()).input,'');
-  await page.evaluate(()=>{feedSignal('silence');feedSignal('voice');});await say(next);await tick(400);
+  await page.evaluate(()=>{active().onspeechstart();feedSignal('silence');feedSignal('voice');active().onspeechend();});await say(next);await tick(400);
   assert.deepEqual((await state()).requests,[ask,next]);
   assert.equal(await page.evaluate(()=>requests[1].agent_context.voice_speaker.participant_id),'p1');
   assert.equal((await state()).peak,1);
+  const events=await page.evaluate(()=>timeline);
+  const rejected=events.find(e=>e.code==='barge.rejected');
+  const match=events.find(e=>e.code==='speaker.match');
+  assert.equal(rejected?.info.reason,'steady-noise');
+  assert.equal(match?.info.engine,'lightweight');
+  assert.equal(match.info.speaker,'David');
+  assert.ok(match.info.confidence>.9);
+  assert.notEqual(match.id,rejected.id);
+  const replacement=events.filter(e=>e.id===match.id).map(e=>e.code);
+  for(const event of ['mic.speech','mic.end','speech.final','barge.attempt','barge.accepted',
+      'speaker.start','voice.dispatch','request.start','headers','token.first','audio.first'])
+    assert.ok(replacement.includes(event),event+' missing in '+replacement.join(', '));
+  assert.equal(await page.evaluate(()=>traceHeader),'1');
+  assert.equal(events.filter(e=>e.code==='audio.first').length,2);
+  for(const secret of [ask,spoken,next,'Background broadcast','p1','voiceEmbeddings','participant_id'])
+    assert.ok(!JSON.stringify(events).includes(secret),'private voice data escaped into diagnostics');
   assert.deepEqual(errors,[]);
   console.log('CHAT_VOICE_INTERRUPTION_BROWSER=PASS');
 }catch(error){console.error(errors,await state().catch(()=>null));throw error;}

@@ -444,6 +444,10 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
             $tool==='connected-sites.scan'?$receipt['failure_cause']:'unconfirmed',
         default=>'unconfirmed',
     };
+    // Unmatched actions, stale receipts and unrelated failure types give no storage evidence.
+    $storage=$receiptMatches&&$phase!==null&&$storedError==='initiative_unconfirmed'
+        ?vp3_specialist_workflow_storage_v1($receipt['storage_diagnostic']??null,$receipt['failure_phase']??null,$reasonCode):[];
+    if(isset($storage['storage_diagnostic']))$reasonCode=$storage['storage_diagnostic']['code'];
     $reason??=match($reasonCode){
         'access_changed'=>'The action could not verify access or an execution prerequisite.',
         'source_changed'=>'The source records changed before the result could be verified.',
@@ -477,7 +481,7 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
         +($storedError==='assessment_unverified'&&$receiptMatches
             &&in_array($receipt['assessment_error']??null,Vp3InitiativePlanValidationV1::CODES,true)
             ?['assessment_error'=>$receipt['assessment_error']]:[])
-        +($modelStatus!==false?['model_http_status'=>$modelStatus]:[])+$meter+$sourceDiagnostic;
+        +($modelStatus!==false?['model_http_status'=>$modelStatus]:[])+$meter+$sourceDiagnostic+$storage;
 }
 
 /**

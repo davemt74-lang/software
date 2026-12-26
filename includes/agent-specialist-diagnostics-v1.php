@@ -12,9 +12,11 @@ function vp3_specialist_fault_v1(Throwable $error,string $stage):array
         +array_intersect_key($failure,array_flip(['code','sqlstate','database_code']));
 }
 
-function vp3_specialist_fault_public_v1(mixed $value):?array
+function vp3_specialist_fault_public_v1(mixed $value,bool $workflow=false):?array
 {
-    if(!is_array($value)||!in_array($value['stage']??null,['inspection','queue','history','eligibility','commit','planning','onboarding','reminders','coordination'],true)
+    $stages=$workflow?['binding','sources','assessment','tool','validation','commit','delivery','site_access','site_lease','site_receipt']
+        :['inspection','queue','history','eligibility','commit','planning','onboarding','reminders','coordination'];
+    if(!is_array($value)||!in_array($value['stage']??null,$stages,true)
         ||!in_array($value['code']??null,['storage_error','storage_schema','storage_contention','storage_duplicate','storage_collation',
             'invalid_internal_type','invalid_data','access_changed','state_changed','verification_unavailable','code_error',
             'unconfirmed','provider_unavailable','storage_unavailable','source_unavailable','permission_denied','connection_required'],true))return null;
@@ -23,6 +25,22 @@ function vp3_specialist_fault_public_v1(mixed $value):?array
     if(is_string($value['sqlstate']??null)&&preg_match('/^[A-Z0-9]{5}$/D',$value['sqlstate']))$out['sqlstate']=$value['sqlstate'];
     if(is_int($value['database_code']??null)&&$value['database_code']>0&&$value['database_code']<=65535)$out['database_code']=$value['database_code'];
     return $out;
+}
+
+/**
+ * Both the writer and the scoped DDD reader project only bounded database facts.
+ * Keep the workflow's original failure_cause intact for recovery decisions.
+ */
+function vp3_specialist_workflow_storage_v1(mixed $value,mixed $phase,mixed $cause):array
+{
+    $codes=['storage_error','storage_schema','storage_contention','storage_duplicate','storage_collation'];
+    if(!is_string($phase)||!in_array($cause,$codes,true))return [];
+    if($value instanceof PDOException)$value=vp3_specialist_fault_v1($value,$phase);
+    $safe=vp3_specialist_fault_public_v1($value,true);
+    if(!isset($safe['reference'])||$safe['stage']!==$phase
+        ||!in_array($safe['code'],$codes,true)
+        ||($cause!=='storage_error'&&$safe['code']!==$cause))return [];
+    return ['storage_diagnostic'=>$safe];
 }
 
 function vp3_review_explanation_v1(array $row):?array

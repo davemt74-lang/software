@@ -206,7 +206,12 @@ function vp3_chat_ddd_assets_v1():string
         $assets[]=$body;
     }
     [$css,$icons,$dashboard]=$assets;
-    return '<template id="vp3-ddd-style"><style>'.$css.'</style></template>'
+    // Start page-local timing before the deferred Chat handlers run. Loading DDD stays optional.
+    $path=dirname(__DIR__).'/chat-conversation-trace-v1.js';
+    $trace=is_readable($path)?file_get_contents($path):false;
+    $capture=$trace&&!preg_match('~</(?:style|script|template)~i',$trace)
+        ?'<script data-conversation-trace>'.$trace.'</script>':'';
+    return $capture.'<template id="vp3-ddd-style"><style>'.$css.'</style></template>'
         .'<script type="module" async data-ddd-embedded>'."\n".$icons."\n"
         .'import.meta.dddAssets={icons,base:window.VP3_COGNITIVE_PRESENTATION_V510.debugCanvas};'."\n"
         .$dashboard."\n".<<<'JS'

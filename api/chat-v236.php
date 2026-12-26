@@ -140,8 +140,13 @@ if($action==='messages_after' || $action==='history_findings'){
 }
 if($action==='delete'){$conversationId=(int)($input['conversation_id']??0);if(!chat_v236_conversation($pdo,$conversationId,$userId,$activeAgent))throw new RuntimeException('Conversation not found for this agent.');vp3_main_feed_guard_v1($pdo,$userId,$conversationId);homeserver_agent_v018_forget($userId,$conversationId);$pdo->prepare('DELETE FROM chat_conversations WHERE id=? AND user_id=?')->execute([$conversationId,$userId]);echo json_encode(['ok'=>true]);exit;}
 if($action==='send'){
+    if(($_SERVER['HTTP_X_VP3_CONVERSATION_TRACE']??null)==='1'){
+        require_once dirname(__DIR__).'/includes/conversation-trace-v1.php';
+        Vp3ConversationTraceV1::start();
+    }
     $brainAllowed=personal_capability_has_v242('agent_brain.access',$user);
     $payload=vp3_agent_chat_send_v2160($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,allowConnectedSites:true);
+    $payload=($GLOBALS['vp3_conversation_trace_v1']??null)?->response($payload)??$payload;
     echo json_encode($payload,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -157,5 +162,6 @@ throw new RuntimeException('Unknown chat action.');
     $error=$followthroughError?($status===409?'initiative_reply_stale':($status===403?'initiative_reply_forbidden':'initiative_reply_unavailable')):$e->getMessage();
     if($captureError)$error=$e instanceof DomainException?$e->getMessage():'The source request could not be confirmed. Your request is kept; refresh its results before trying again.';
     $reason=$action==='send'&&$followthroughError&&$status===503?vp3_agent_chat_followthrough_failure_reason_v2160($e):null;
-    echo json_encode(['ok'=>false,'error'=>$error]+($reason===null?[]:['followthrough_reason'=>$reason]));
+    $failure=['ok'=>false,'error'=>$error]+($reason===null?[]:['followthrough_reason'=>$reason]);
+    echo json_encode(($GLOBALS['vp3_conversation_trace_v1']??null)?->response($failure,$e)??$failure);
 }

@@ -1664,6 +1664,8 @@
       ['Evidence','evidence'],['AI diagnostic','model_diagnostic']]) {
       if (/^[a-z][a-z0-9_-]{0,63}$/.test(failure[key] || '')) rows.push([label,failure[key]]);
     }
+    const storage=specialistFaultDetail(failure.storage_diagnostic);
+    if(storage)rows.push(['Database diagnostic',storage]);
     const searchReasons={missing_extension:'PHP cURL or DOM extension unavailable',timeout:'Search request timed out',transport:'Connection failed',
       rate_limit:'Provider rate limit',provider_refused:'Provider declined automated search',http_error:'Provider returned an HTTP error',unverified_page:'Search results could not be verified'};
     if(Object.hasOwn(searchReasons,failure.search_failure))rows.push(['Public search',searchReasons[failure.search_failure]]);
@@ -2828,9 +2830,10 @@
     current.features.textContent=features.join('\n');
     const captured=current.receivedAt ? initiativeDebugTime(current.receivedAt) : 'No snapshot received';
     const opened=Number.isFinite(performance.timeOrigin)?initiativeDebugTime(new Date(performance.timeOrigin).toISOString()):'Unavailable';
+    const turns=window.VP3ConversationTrace?.report?.(current.conversationId);
     report.current=['Browser observed · '+initiativeDebugTime(new Date().toISOString()),'Report updated · '+captured,'Page navigation started · '+opened,
       'DDD display · '+(current.visual?'Dashboard':current.canvasLoading?'Opening':'Compact')+
-        (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'',...processes.phone,'','Specialists in this build',...roster,...ownerReviewLines(current.snapshot?.engagement?.owner_review),
+        (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'',...(turns?[turns,'']:[]),...processes.phone,'','Specialists in this build',...roster,...ownerReviewLines(current.snapshot?.engagement?.owner_review),
       '',...notificationDebugLines(),...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
     if(current.visual?.connectionReport)report.current+='\n\n'+current.visual.connectionReport();
     if(current.gmailTrace)report.current+='\n\n'+current.gmailTrace;
@@ -3117,7 +3120,7 @@
       current.panel.querySelector('[data-initiative-debug-copy-status]').textContent='';
       current.visual = mount(current.panel, {
         get conversationId() { return current.conversationId; }, agentId: pageAgent,
-        specialists: debugSpecialists, live, recoveryEvidence, assessmentChanges, keySettings:cfg.debugKeySettings,
+        specialists: debugSpecialists, live, recoveryEvidence, failureRows:debugWorkflowFailureRows, assessmentChanges, keySettings:cfg.debugKeySettings,
         connections:cfg.connections,csrf:cfg.csrf,connectionChanged:()=>{if(live())updateInitiativeDebug();},
         assetIssue(name) {
           if(!live()||!['portrait','icons'].includes(name))return;

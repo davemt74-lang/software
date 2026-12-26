@@ -317,6 +317,7 @@
     let button=document.getElementById('chatStopButton');
     if(!button){button=document.createElement('button');button.id='chatStopButton';button.type='button';button.textContent='■';button.setAttribute('aria-label','Stop response');form.appendChild(button);button.addEventListener('click',()=>{
       const request=pendingSend;if(!request)return;
+      request.stopReason='user_stop';
       leaveChat({preserveInitiativeReply:true});
       if(request.parkedReply&&showParkedReplyAfterSend(request)){
         showChatTurnNotice('Response stopped. Your reply is saved with the original Agent update.');
@@ -1073,7 +1074,31 @@
     }
   );
 
-  async function api(payload, signal, turn) {
+  // Keep one diagnostic turn from routing through rendering. Never send a
+  // trace ID, message, filename or participant selection to the collector.
+  function openTurnTrace(kind,existing){
+    try{
+      const sink=window.VP3ConversationTrace;
+      if(!sink||sink.enabled?.()===false)return null;
+      const id=existing??(kind==='voice'?window.VP3VoiceTurnTrace?.():null)??sink.begin(kind);
+      if(id==null)return null;
+      return {
+        id,stage:'prepare',
+        event(name,fields={}){try{sink.emit(name,fields,id);}catch(_){}},
+        headers(response){try{sink.headers?.(response,id);}catch(_){}},
+        server(data){try{if(data?.conversation_trace_v1)sink.server?.(data.conversation_trace_v1,id);}catch(_){}}
+      };
+    }catch(_){return null;}
+  }
+  function traceFailure(error,stage){
+    const status=Number(error?.status);
+    const reason=error?.name==='AbortError'?'timeout':status===429?'rate_limit':
+      [401,403,419].includes(status)?'access':status>=500?'server':
+      status>=400?'rejected':stage==='request'?'network':stage==='decode'?'invalid_response':stage;
+    return {stage,reason,...(status>=100&&status<=599?{status}:{})};
+  }
+
+  async function api(payload, signal, turn, trace) {
     const headers = {'Content-Type':'application/json'};
     if (cfg.workingAttentionBinding) headers['X-VP3-Working-Attention'] = cfg.workingAttentionBinding;
     const options = {
@@ -1084,10 +1109,17 @@
       signal,
       body: JSON.stringify({...payload, csrf_token: cfg.csrf})
     };
+    if(trace&&payload.action==='send'){
+      headers['X-VP3-Conversation-Trace']='1';
+      trace.stage='request';trace.event('request.start');
+    }
     const opening=payload.start_main_feed&&signal?window.VP3TakeOpeningFeed?.(cfg,options):null;
     turn?.('request');
     const response=await (opening||fetch(cfg.endpoint,options));
     turn?.('response');
+    if(trace){
+      trace.stage='decode';trace.headers(response);
+    }
     signal?.throwIfAborted();
     if(payload.action==='load'&&!payload.before_message_id&&!payload.after_message_id&&signal===conversationHistoryRead?.signal)window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'response',conversationId:Number(payload.conversation_id),status:response.status});
 
@@ -1113,6 +1145,7 @@
     }
     signal?.throwIfAborted();
     turn?.('decoded');
+    trace?.server(data);
 
     if (!response.ok || !data.ok) {
       const error = new Error(data.error || 'Request failed.');
@@ -3646,6 +3679,8 @@
         &&initiativeIdentityMatchesV1()&&start.current();
       if(!event.isTrusted||button.disabled||!current())return;
       const scope={...initiativePage,cid};
+      const trace=openTurnTrace('image');
+      trace?.event('image.submit',{route:'suggestion'});
       button.disabled=true;button.textContent='Queuing image…';
       status.hidden=true;
       let job;
@@ -3654,7 +3689,13 @@
         let state=await window.VP3ImageConceptAction(scope,start.action,{message_id:messageId,...start.fields});
         if(!current())return;
         job=state.generation_id;
+        let lastStage='';
         const show=()=>{
+          if(lastStage!==state.status&&trace){
+            const stage=['completed','queued','generating','failed','cancelled','paused'].includes(state.status)?state.status:'unknown';
+            trace.event(({completed:'image.done',queued:'image.queued',failed:'image.failed',cancelled:'image.cancelled'})[stage]||'image.progress',{stage});
+            lastStage=stage;
+          }
           button.textContent=({completed:'Image created',queued:'Image queued',generating:'Creating image…',
             failed:'Image failed',cancelled:'Image cancelled',paused:'Image paused'})[state.status]||'Check Image History';
           status.textContent=state.message||'';status.hidden=!status.textContent;
@@ -3669,10 +3710,12 @@
         }
         if(state.status==='completed')void syncConversationMessagesV101(cid)?.catch(()=>{});
         else if(job&&['queued','generating'].includes(state.status)){
+          trace?.event('image.retry',{reason:'check_status'});
           button.disabled=false;button.textContent='Check image status';
         }
       }catch(error){
         if(!current())return;
+        trace?.event('image.failed',traceFailure(error,job?'worker':'queue'));
         button.disabled=false;button.textContent=job?'Check image status':'Generate image';
         status.textContent=error.message;status.hidden=false;
       }
@@ -6357,7 +6400,7 @@
     busy = false;send.disabled = false;input.disabled = false;
   }
 
-  async function sendMessage(message, inputMode = 'text', openGmailDraft = false) {
+  async function sendMessage(message, inputMode = 'text', openGmailDraft = false, routeTrace = null) {
     if (busy || emailInstructionTurn || !contextReady || initialRestorePending || restoringConversation || !message.trim()) return;
     const submittedAt=window.performance?.now?.();
     let gmailCaptureRequest=null;
@@ -6372,7 +6415,10 @@
     const voiceSubmission=inputMode==='voice'||window.STONEFELLOW_CHAT_CONTINUITY?.pendingVoiceSubmit?.()===true;
     let imageReference=null;
     try{imageReference=window.VP3ImageComposer?.requestContext?.(conversationId)||null;}
-    catch(error){recoveryStatus(error.message);return;}
+    catch(error){
+      openTurnTrace(voiceSubmission?'voice':'image',routeTrace)?.event('image.failed',traceFailure(error,'reference'));
+      recoveryStatus(error.message);return;
+    }
     if(initiativePosts.size&&!initiativeIdentityMatchesV1()){
       clearInitiativeReplyV1(true);recoveryStatus('The account or session changed. Refresh Chat before replying to an Agent update.');return;
     }
@@ -6508,6 +6554,7 @@
     const gmailOfferId = !initiativeReply && newestStored?.dataset.gmailConversationOffer === 'true'
       && Number(newestStored.dataset.chatConversationId) === conversationId ? Number(newestStored.dataset.chatMessageId) : 0;
     if (navigator.onLine === false) {
+      openTurnTrace(voiceSubmission?'voice':'text',routeTrace)?.event('request.failed',{stage:'prepare',reason:'offline'});
       if(voiceReplyId) window.VP3VoiceDiagnostics?.record('reply','failed','reply_send_failed',voiceReplyId);
       if(voiceReplyId&&parkCurrentProactiveReplyV1()){
         window.dispatchEvent(new CustomEvent('stonefellow:chat-context-changing',{detail:{preserveTranscriptSource:true}}));
@@ -6522,6 +6569,10 @@
     showChatTurnNotice();
 
     const imageHint=sourceRequest||gmailCaptureRequest||initiativeReply?'':imageRequestHint(message,imageReference);
+    const trace=openTurnTrace(voiceSubmission?'voice':imageHint?'image':'text',routeTrace);
+    const references=imageReference?(imageReference.assetIds?.length||1):0;
+    trace?.event('chat.submit',{route:imageHint?'image':initiativeReply?'reply':'chat',references});
+    if(imageHint)trace?.event('image.submit',{references});
     const workingContextRef=sourceRequest?null:window.VP3_COGNITIVE_PRESENTATION?.followUpReference?.(conversationId,
       {explicitOnly:Boolean(imageReference||imageHint)});
     document.dispatchEvent(new CustomEvent('stonefellow:chat-turn',{detail:{state:'pending',conversationId:Number(conversationId||0)}}));
@@ -6565,7 +6616,7 @@
     rememberConversation();
     pendingSend=request;
     lastParticipantQuestion=gmailAction?null:{message:request.message,conversation_id:request.conversationId,at:Date.now(),submitted:true};
-    request.timer=setTimeout(() => request.controller.abort(),120000);showStop();
+    request.timer=setTimeout(() => {request.stopReason='timeout';request.controller.abort();},120000);showStop();
     if(request.parkedReply){
       keepDraft('',request.conversationId,null);
       renderParkedInitiativeRepliesV1();
@@ -6582,6 +6633,7 @@
     autoSize();
 
     const typing = addTyping(imageHint); request.typing=typing;
+    trace?.event('chat.pending');
     let gmailDraft = null;
 
     try {
@@ -6646,10 +6698,14 @@
       const data = await new Promise((resolve, reject) => {
         const abort = () => reject(new DOMException('Chat request stopped or timed out.', 'AbortError'));
         request.controller.signal.addEventListener('abort', abort, {once:true});
-        api(payload, request.controller.signal,turn).then(resolve, reject)
+        api(payload, request.controller.signal,turn,trace).then(resolve, reject)
           .finally(() => request.controller.signal.removeEventListener('abort', abort));
       });
       if(pendingSend!==request||request.revision!==chatRevision||request.controller.signal.aborted)return;
+      if(trace){
+        trace.stage='validate';
+        trace.event('request.done',{replayed:data.replayed===true});
+      }
       if (data.phone_tracking_context && !phoneReplyCurrentV1(data)) { request.typing?.remove(); return; }
       const imageConflict=activeImageConflictV1(data);
       if(imageConflict&&(!initiativeIdentityMatchesV1()||request.historyAuthority!==historyAuthority||historyParticipant
@@ -6749,6 +6805,7 @@
       const followReply=thread.scrollHeight-thread.scrollTop-thread.clientHeight<96;
       typing.remove();
 
+      if(trace)trace.stage='render';
       const existingReply=storedRow(storedAssistantId,'assistant');
       const reply = existingReply || addMessage(
         'assistant',
@@ -6766,6 +6823,20 @@
         followReply
       );
       if(!existingReply)bindStoredMessagePa3(reply,data.assistant_message_id);
+      if(trace){
+        trace.event('reply.visible',{replayed:existingReply!=null||data.replayed===true,saved:storedAssistantId>0});
+        trace.stage='reply';
+        trace.event('reply.done',{saved:storedAssistantId>0});
+        if(receipt?.capability==='images.generate'&&receipt.operation==='queue'){
+          if(receipt.status==='completed'&&Array.isArray(imageJobs)&&imageJobs.length===1){
+            const host=reply.querySelector('.vp3-canvas-media');
+            if(host)host._vp3ConversationTrace=trace.id;
+            trace.event('image.queued',{references,replayed:data.replayed===true});
+          }else if(['blocked','failed'].includes(receipt.status)){
+            trace.event('image.failed',{stage:'queue',reason:imageConflict?'conflict':receipt.status});
+          }
+        }
+      }
       // Only the fresh send may wake the worker immediately. History and
       // idempotent replays always read the current state first.
       if(!existingReply&&data.replayed!==true&&data.canvas_media?.generation_ids?.length===1){
@@ -6831,6 +6902,12 @@
         await speakAgentResponse(data.answer);
       }
     } catch (error) {
+      if(trace&&trace.stage!=='reply'){
+        const cancelled=request.stopReason==='user_stop'||pendingSend!==request||request.revision!==chatRevision||error?.status===499;
+        if(cancelled)trace.event('request.cancelled',{stage:trace.stage,reason:request.stopReason||'interrupted'});
+        else trace.event('request.failed',traceFailure(error,trace.stage));
+        trace.stage='closed';
+      }
       if(pendingSend!==request||request.revision!==chatRevision)return;
       if(voiceReplyId) {
         const code = Number(error.status)===409 ? 'reply_post_changed' :
@@ -6894,6 +6971,9 @@
       window.dispatchEvent(new CustomEvent('stonefellow:chat-diagnostic',{detail:{state:'failed',
         code:followthroughReason?error.followthroughReason:String(error.status || error.name || 'transport')}}));
     } finally {
+      if(trace&&!['reply','closed'].includes(trace.stage)){
+        trace.event('request.cancelled',{stage:trace.stage,reason:'context_changed'});
+      }
       turn?.(request.controller.signal.aborted?'cancelled':'failed');
       clearTimeout(request.timer);
       if(pendingSend!==request)return;
@@ -7143,7 +7223,9 @@
     // Marketing keeps the normal Chat composer available. Return to the conversation
     // before sending so Longfellow's response is visible instead of landing in a hidden feed.
     if(thread.dataset.view==='marketing')setChatCanvasView('chat');
-    sendMessage(input.value);
+    const routeTrace=form._vp3RouteTrace;
+    if(routeTrace!=null)delete form._vp3RouteTrace;
+    sendMessage(input.value,'text',false,routeTrace);
   });
 
   input.addEventListener('keydown', event => {

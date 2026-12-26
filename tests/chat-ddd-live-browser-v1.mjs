@@ -249,7 +249,7 @@ try {
   const embedded=execFileSync(process.env.VP3_PHP_BINARY||'php',['-r',
     "require 'includes/chat-fast-open-v1.php';echo vp3_chat_ddd_assets_v1();"],
     {cwd:new URL('../',import.meta.url),encoding:'utf8'});
-  assert.ok(embedded.includes('data-ddd-embedded'));
+  assert.ok(embedded.includes('data-ddd-embedded')&&embedded.includes('data-conversation-trace'));
   const blocked=[],scopes=[];
   let beganFull=0;
   let unstick;
@@ -409,6 +409,72 @@ try {
     check((await text('.ddd-metrics')).includes('3 active specialists'),'active count');
     check((await text('.ddd-metrics')).includes('$0.08'),'ledger estimate');
   });
+  // Replay actual payload shapes in the shared DDD inspector, including
+  // information deliberately prohibited in exported diagnostics.
+  await page.addScriptTag({content:(await source('chat-conversation-trace-v1.js')).toString()});
+  await page.evaluate(()=>{
+    const t=VP3ConversationTrace;
+    const first=t.begin('voice');
+    t.emit('speech.final',{transcript:'SECRET_WORDS',audio:'SECRET_AUDIO'},first);
+    t.emit('speaker.match',{speaker:'SECRET_DISPLAY',confidence:.91,engine:'trained'},first);
+    t.emit('request.start',{},first);
+    window.sampleTurn=first;
+  });
+  await settle(120);
+  await locator('.ddd-metrics button[data-do=conversation]').click();
+  const timeline=locator('.ddd-conversation');
+  await timeline.getByText(/Speaker matched/).waitFor();
+  await page.evaluate(()=>{
+    const t=VP3ConversationTrace;
+    t.headers({status:200},sampleTurn);
+    t.headers({status:200},sampleTurn);
+    t.server({events:[
+      {stage:'server.session',at_ms:0,duration_ms:9,status:'ok'},
+      {stage:'server.provider',at_ms:12,duration_ms:75,provider:'openai',status:'ok'},
+      {stage:'server.token',at_ms:38,status:'ok'},
+      {stage:'server.done',at_ms:90,status:'ok'}
+    ]},sampleTurn);
+    t.emit('token.first',{},sampleTurn);
+    t.emit('reply.visible',{saved:true},sampleTurn);
+    t.emit('audio.first',{engine:'system'},sampleTurn);
+    t.emit('audio.end',{},sampleTurn);
+  });
+  await timeline.getByText(/Longest measured server stage/).waitFor();
+  assert.equal(await timeline.getByText('Headers received').count(),1);
+  assert.ok((await timeline.innerText()).includes('SECRET_DISPLAY'));
+  assert.equal(await timeline.locator('.ddd-turn-scale i[style*="width"]').count(),2);
+  await refreshViaEvent();
+  async function refreshViaEvent(){
+    await page.evaluate(()=>document.querySelector('[data-initiative-debug-refresh]').click());
+    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-report]')?.textContent.includes('server.provider'));
+  }
+  const dump=await locator('[data-initiative-debug-report]').textContent();
+  assert.ok(dump.includes('audio.first')&&!/SECRET_(DISPLAY|WORDS|AUDIO)/.test(dump));
+  for(const width of [1366,390,320]){
+    await page.setViewportSize({width,height:840});
+    await settle(120);
+    assert.ok(await timeline.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&n.getBoundingClientRect().right<=innerWidth),'timeline width '+width);
+    if(process.env.DDD_TRACE_QA)await page.screenshot({path:process.env.DDD_TRACE_QA+'-'+width+'.png'});
+  }
+  await page.evaluate(()=>{
+    const t=VP3ConversationTrace;
+    const id=t.begin('image');
+    t.emit('image.queued',{references:2},id);
+    t.emit('image.failed',{reason:'network'},id);
+  });
+  await timeline.getByText('Image failed',{exact:true}).waitFor();
+  await timeline.locator('select').selectOption('1');
+  await timeline.getByText('Playback ended').waitFor();
+  await timeline.getByText('Latest',{exact:true}).click();
+  await timeline.getByText('Pause capture').click();
+  assert.equal(await page.evaluate(()=>VP3ConversationTrace.begin('voice')),null);
+  await timeline.getByText('Resume capture').click();
+  await timeline.getByText('Clear history').click();
+  await timeline.getByText(/Send a message/).waitFor();
+  await timeline.locator('[data-do=dismiss]').click();
+  await page.setViewportSize({width:1536,height:1024});
+  await settle(350);
+  console.log('PASS real-time conversation timeline, privacy, DDD report, narrow phones, pause, history, clear');
   // The one-second clock must update the worker button, never the latency
   // cell beside it. Watch through a tick even if a live refresh also paints.
   const footer=locator('.ddd-metrics');
@@ -913,6 +979,28 @@ try {
   const shot=async name=>{if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/'+name+'.png'});};
   const fitsDialog=()=>locator('.ddd-inspect').evaluate(n=>n.getBoundingClientRect().right<=innerWidth&&n.scrollWidth<=n.clientWidth+1);
   await page.setViewportSize({width:1366,height:860});await page.reload();await open();await panelRow.waitFor();
+  const normalRows=reasonRows;
+  reasonRows=[
+    {run_id:205,at:when(21),specialist:'research',stage:'Research',status:'failed',
+      reason_code:'public_search_unavailable',search_failure:'provider_refused'},
+    {run_id:206,at:when(22),specialist:'brainstorm',stage:'Execution',phase:'Checking Chat access',status:'failed',
+      reason_code:'storage_contention',storage_diagnostic:{stage:'binding',code:'storage_contention',
+        reference:'abcdef123456',database_code:1205,sqlstate:'HY000',message:'SECRET_SQL'}},
+    {run_id:207,at:when(23),specialist:'ob1',stage:'Assessment',status:'failed',
+      reason_code:'assessment_unverified',assessment_error:'invalid_json'}
+  ];
+  await refresh();await issue(205);
+  assert.match(await detailText(),/Provider declined automated search/);
+  await dismiss();await issue(206);
+  assert.match(await detailText(),/HY000/);assert.match(await detailText(),/abcdef123456/);
+  assert.doesNotMatch(await detailText(),/SECRET_SQL/);
+  await dismiss();await issue(207);
+  assert.match(await detailText(),/invalid_json/);assert.match(await detailText(),/No retry scheduled/);
+  await dismiss();
+  const safeReport=await report();
+  assert.match(safeReport,/abcdef123456/);assert.doesNotMatch(safeReport,/SECRET_SQL/);
+  reasonRows=normalRows;await refresh();
+  console.log('PASS failure causes, retry status and scoped database diagnostics');
   await suite('Credential health',async check=>{
     await issue(204);
     check((await detailText()).includes('OpenAI'),'specific provider');

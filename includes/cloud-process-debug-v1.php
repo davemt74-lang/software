@@ -133,6 +133,12 @@ final class Vp3CloudProcessV1
             self::$clock[$phase]=self::ms();self::$phase=$phase;
         }
     }
+    /** Milliseconds to the session-ready marker, including request startup. */
+    public static function sessionReadyMs():?int
+    {
+        return isset(self::$clock['session'])?(int)self::$clock['session']:null;
+    }
+
     public static function issue(string $code):void
     {
         if(in_array($code,['partial','failed','busy','timeout','stale','unavailable','account_unavailable','session_changed','activity_busy','activity_changed','activity_unavailable'],true))self::$issue=$code;

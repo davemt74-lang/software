@@ -368,7 +368,8 @@
         levels.push(Math.sqrt(sum/step));
       }
       levels.sort((a,b)=>a-b);
-      return clipped>pcm.length*.01||levels[Math.floor(.85*levels.length)]<1.12*levels[Math.floor(.15*levels.length)];
+      if(clipped>pcm.length*.01)return 'clipping';
+      return levels[Math.floor(.85*levels.length)]<1.12*levels[Math.floor(.15*levels.length)]?'steady-noise':false;
     }
     function localMatch(lib,pcm,embedding,people,sampleRate=rate){
       const match=lib.bestVoiceParticipantMatch(embedding,people);
@@ -400,16 +401,17 @@
       const current=()=>token===epoch&&turnSerial===turn&&isCurrent()&&(!ownerChat
         ||historyBinding&&JSON.stringify(historyBinding)===JSON.stringify(turnContext()));
       const captured=utterance(chunks),hadFrames=chunks.length>0;chunks=[];length=0;
-      if(!captured.length&&hadFrames&&lastAudio&&performance.now()-lastAudio<=2200)return {allowed:false,reason:'noise'};
+      if(!captured.length&&hadFrames&&lastAudio&&performance.now()-lastAudio<=2200)return {allowed:false,reason:'noise',noiseKind:'quiet'};
       if(!rate||!captured.length||performance.now()-lastAudio>2200){if(strict())say('No current microphone evidence. Please speak again.');return {allowed:!strict(),reason:'unavailable'};}
       const clean=speechFrames(captured);const count=clean.reduce((n,c)=>n+c.data.length,0);
-      if(count<rate*.12){say('Background noise ignored. Listening continues.');return {allowed:false,reason:'noise'};}
+      if(count<rate*.12){say('Background noise ignored. Listening continues.');return {allowed:false,reason:'noise',noiseKind:'too-short'};}
       const trained=window.VP3TrainedVoice?.enabled()===true;
       // Trained embeddings need natural within-utterance timing, including pauses. Never join separate turns.
       const first=captured.indexOf(clean[0]),last=captured.indexOf(clean.at(-1));
       const rowsForMatch=trained?captured.slice(Math.max(0,first-1),last+2):clean;
       const pcm=mergePcm(rowsForMatch);
-      if(steadyOrClipped(pcm)){say('Steady or clipped audio ignored. Listening continues.');return {allowed:false,reason:'noise'};}
+      const noiseKind=steadyOrClipped(pcm);
+      if(noiseKind){say('Steady or clipped audio ignored. Listening continues.');return {allowed:false,reason:'noise',noiseKind};}
       const lib=await module();if(!current())return {allowed:false,reason:'cancelled'};
       const result=trained?await window.VP3TrainedVoice.extract(pcm,rate,{enrollment:!!learning}):null;
       if(!current())return {allowed:false,reason:'cancelled'};
@@ -439,7 +441,7 @@
       const eligible=rows.filter(p=>p.voiceConsent!==false);
       const match=trained?await window.VP3TrainedVoice.match(embedding,eligible):localMatch(lib,pcm,embedding,eligible);
       if(!current()||trainedOn()!==trained)return {allowed:false,reason:'cancelled'};
-      if(!match.matched){say((match.ambiguous||match.reason==='ambiguous')?'Speaker is ambiguous. No participant was assigned.':knownOnly?'Unknown voice ignored. Listening continues.':'Unrecognized speaker. No participant was assigned.');return {allowed:!strict(),reason:match.ambiguous?'ambiguous':'unknown'};}
+      if(!match.matched){say((match.ambiguous||match.reason==='ambiguous')?'Speaker is ambiguous. No participant was assigned.':knownOnly?'Unknown voice ignored. Listening continues.':'Unrecognized speaker. No participant was assigned.');return {allowed:!strict(),reason:match.ambiguous?'ambiguous':'unknown',noiseKind:match.reason==='mixed'?'mixed':undefined,confidence:match.similarity};}
       const note=adapter.voiceParticipantNote?await adapter.voiceParticipantNote(String(match.participant.id)).catch(()=>''):'';
       if(!current())return {allowed:false,reason:'cancelled'};
       // Check consent again after all other asynchronous work.
@@ -475,34 +477,48 @@
     }
     function takeContext(text){const p=pendingContext;pendingContext=null;if(!p||Date.now()-p.at>=5000||p.text!==String(text))return null;return window.VP3ParticipantContinuity&&!window.VP3ParticipantContinuity.assessVoice(p.value,{notify:false}).accepted?null:p.value;}
     function reset(){clear();if(learning)learning.epoch=epoch;}
-    async function matchInterruption(){
+    async function matchInterruption(evidence){
+      const reject=reason=>{if(evidence)evidence.reason=reason;return false;};
       const token=epoch,serial=turn,trained=trainedOn(),ownerChat=adapter.isMainChat?.()===true;
       const scope=ownerChat?turnContext():null;
       const current=()=>token===epoch&&serial===turn&&enabled&&trained===trainedOn()
         &&(!ownerChat||scope&&JSON.stringify(scope)===JSON.stringify(turnContext()));
       const sample=utterance(chunks),clean=speechFrames(sample);
-      if(!rate||!clean.length||performance.now()-lastAudio>700||!current())return false;
+      if(!rate)return reject('unavailable');
+      if(!clean.length)return reject('quiet');
+      if(performance.now()-lastAudio>700)return reject('stale-audio');
+      if(!current())return reject('cancelled');
       const pcm=mergePcm(trained?sample:clean);
-      if(pcm.length<rate*(trained?1.5:.45)||steadyOrClipped(pcm))return false;
+      if(pcm.length<rate*(trained?1.5:.45))return reject('too-short');
+      const noiseKind=steadyOrClipped(pcm);
+      if(noiseKind)return reject(noiseKind);
       try{
         const lib=await module();
-        if(!current())return false;
+        if(!current())return reject('cancelled');
         const vector=trained?(await window.VP3TrainedVoice.extract(pcm,rate)).embedding:lib.voiceEmbeddingFromPcm(pcm,rate);
-        if(!vector||!current())return false;
+        if(!vector||!current())return reject(!vector?'unavailable':'cancelled');
         const rows=(await profiles()).filter(p=>p.voiceConsent!==false);
-        if(!current())return false;
+        if(!current())return reject('cancelled');
         if(!strict())return true;
         const match=trained?await window.VP3TrainedVoice.match(vector,rows):localMatch(lib,pcm,vector,rows);
-        if(!current()||!match.matched||revokingVoice.has(String(match.participant.id)))return false;
+        if(!current())return reject('cancelled');
+        if(evidence)evidence.confidence=match.similarity;
+        if(!match.matched)return reject(match.reason==='mixed'?'mixed':match.ambiguous||match.reason==='ambiguous'?'ambiguous':'unknown');
+        if(revokingVoice.has(String(match.participant.id)))return reject('revoked');
         const person={participant_id:String(match.participant.id),display_name:match.participant.name};
-        return !window.VP3ParticipantContinuity||window.VP3ParticipantContinuity.assessVoice(person,{notify:false}).accepted;
-      }catch(_){return false;}
+        if(!window.VP3ParticipantContinuity)return true;
+        const assessment=window.VP3ParticipantContinuity.assessVoice(person,{notify:false});
+        return assessment.accepted||reject(assessment.reason);
+      }catch(_){return reject('speaker-check-failed');}
       finally{pcm.fill(0);}
     }
-    function canInterrupt(){
-      if(voiceCheck||learning||guidedSession)return false;
+    function canInterrupt(evidence){
+      if(voiceCheck||learning||guidedSession){
+        if(evidence)evidence.reason=voiceCheck?'recognition-check':'enrollment';
+        return false;
+      }
       if(!enabled||policy==='all'||(!strict()&&Date.now()-cachedAt<5000))return true;
-      return matchInterruption();
+      return matchInterruption(evidence);
     }
     window.VP3VoiceGuard={beginGuidedSession:session=>{voiceCheck?.abort.abort();cancelEnrollment();enabled=true;q('[data-voice-filter]').checked=true;persist();guidedSession=String(session);guidedSerial++;},endGuidedSession:session=>{if(guidedSession===session){guidedSession='';guidedSerial++;guidedCapture?.abort.abort();guidedCapture?.finish?.();guidedMuteUntil=0;window.VP3ConversationControls?.endEnrollmentSession?.();chunks=[];length=0;window.VP3TrainedVoice?.clear();}},captureGuidedSample,testRecognition,enrolling:()=>!!learning,attach,detach,check,takeContext,takeVerifiedContext,hasRecognizedTurn:text=>!!pendingContext&&pendingContext.text===String(text)&&Date.now()-pendingContext.at<5000&&(!window.VP3ParticipantContinuity||window.VP3ParticipantContinuity.assessVoice(pendingContext.value,{notify:false}).accepted),wasVoiceTurn:text=>!!lastChecked&&lastChecked.text===String(text)&&Date.now()-lastChecked.at<5000,clear,beginEnrollment,canInterrupt,inviteIntroduction:mode=>{invitation=['name','visual-consent'].includes(mode)?mode:'';invitationUntil=Date.now()+90000;},cancelEnrollment,reset,isKnownOnly:strict,isEnabled:()=>enabled};
     window.addEventListener('homeserver:voice-playback',event=>{if(event.detail?.active===false)reset();});

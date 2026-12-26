@@ -2109,11 +2109,12 @@ function vp3_initiative_execute_v1(PDO $pdo,array $user,array $claim,?callable $
     }catch(Throwable $e){
         if(!agent_worker_cloud_active_row_v1910($pdo,$user,$claim))return ['ok'=>false,'reason'=>'execution_no_longer_active','receipt'=>null];
         $reason=vp3_initiative_failure_reason_v1($e);
-        // Keep only the bounded category. Driver details, queries and site data stay out of receipts.
+        // Store bounded database codes and a reference only. No driver text, queries or site data.
         $cause=$siteScan&&$e instanceof PDOException
             ?vp3_initiative_coordination_failure_v1($e,$failurePhase)['code']:vp3_initiative_failure_cause_v1($e);
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,false,'Initiative work could not be verified.',
-            ['failure_phase'=>$failurePhase,'failure_cause'=>$cause],$reason,false);
+            ['failure_phase'=>$failurePhase,'failure_cause'=>$cause]
+                +vp3_specialist_workflow_storage_v1($e,$failurePhase,$cause),$reason,false);
         return ['ok'=>false,'reason'=>$reason,'receipt'=>$receipt];
     }
 }
@@ -2895,6 +2896,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         $reason=vp3_initiative_failure_reason_v1($e,$planning);
         $withheld['failure_phase']=$failurePhase;
         $withheld['failure_cause']=vp3_initiative_failure_cause_v1($e);
+        $withheld+=vp3_specialist_workflow_storage_v1($e,$failurePhase,$withheld['failure_cause']);
         if($e instanceof Vp3InitiativeSourceProofUnavailableV1){
             $withheld+=Vp3InitiativeSourceProofUnavailableV1::diagnostic($e->family,$e->coverage);
         }

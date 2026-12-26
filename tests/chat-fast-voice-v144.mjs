@@ -41,7 +41,7 @@ let premiumCallbacks=null;
 let finishLocalSpeech=false;
 const localMusicCalls=[];
 let musicActive=false;
-let musicGuardAllowed=true;
+let musicGuardAllowed=true,knownOnly=false;
 function makePremium(){return {
   warm:async()=>premiumReady,
   createStream(callbacks={}){
@@ -88,7 +88,14 @@ const nativeFetch=async(inputArg,init={})=>{
   return new Response(JSON.stringify({ok:true,conversation_id:42,user_message_id:71,assistant_message_id:72,answer:'normal fallback answer'}),{status:200,headers:{'Content-Type':'application/json'}});
 };
 
+const observed=[];
+let traceSerial=0;
 const window={
+  VP3ConversationTrace:{
+    begin:()=>++traceSerial,
+    emit:(code,info,id)=>observed.push({code,info,id}),
+    enabled:()=>true
+  },
   STONEFELLOW_CHAT:{userId:1,endpoint:'/api/chat.php',csrf:'csrf',initialConversationId:0,initialView:'chat'},
   STONEFELLOW_CHAT_VOICE_BOOT:{button:elements.chatVoiceButtonLegacyDormant,intro:null,legacyDormant:true},
   STONEFELLOW_CHAT_CONTINUITY:{runMusicLocalTurn:async(message,action)=>{localMusicCalls.push({message,action});return 'Music '+action+'.';}},
@@ -103,7 +110,7 @@ const location={href:'https://stonefellow.com/chat.php',origin:'https://stonefel
 const sandbox={window,document,navigator,localStorage,location,CustomEvent,Event,URL,URLSearchParams,Response,AbortController,ReadableStream,TextEncoder,TextDecoder,console,setTimeout,clearTimeout,setInterval,clearInterval,queueMicrotask};
 Object.assign(window,{window,document,navigator,localStorage,location,CustomEvent,Event,URL,URLSearchParams,Response,AbortController,ReadableStream,TextEncoder,TextDecoder});
 let lastResponse;
-elements.chatForm.requestSubmit=()=>{lastResponse=window.fetch('/api/chat.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'send',conversation_id:0,message:elements.chatInput.value,input_mode:'text',csrf_token:'csrf',music_request_id:'music-request-voice-fixture',agent_context:submittedTranscript})});};
+elements.chatForm.requestSubmit=()=>{lastResponse=window.fetch('/api/chat.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'send',conversation_id:window.STONEFELLOW_CHAT_VOICE.lastConversationId||0,message:elements.chatInput.value,input_mode:'text',csrf_token:'csrf',music_request_id:'music-request-voice-fixture',agent_context:submittedTranscript})});};
 
 vm.runInNewContext(source,sandbox,{filename:'chat-voice.js'});
 {
@@ -161,6 +168,11 @@ assert(window.STONEFELLOW_CHAT_VOICE.fastStreamTurns===1,'runtime records the fa
 assert(window.STONEFELLOW_CHAT_VOICE.fastStreamDeltas===2,'runtime records both streamed text deltas');
 assert(window.STONEFELLOW_CHAT_VOICE.premiumReady===true,'runtime records ElevenLabs as configured/ready');
 assert(window.STONEFELLOW_CHAT_VOICE.premiumAudibleStarts===1,'runtime separately records proof of first audible ElevenLabs playback');
+const firstTurn=observed.filter(e=>e.id===1).map(e=>e.code);
+assert(firstTurn.filter(code=>code==='token.first').length===1
+  &&firstTurn.indexOf('token.first')<firstTurn.indexOf('audio.first')
+  &&firstTurn.indexOf('audio.first')<firstTurn.indexOf('audio.end'),
+  'DDD captures the first stream delta once, actual playback start and playback end on one turn');
 
 await sleep(500);
 const audioBeforeGmail=premiumPushes.length;
@@ -196,7 +208,7 @@ assert(musicFetch?.url.includes('chat-stream-v121.php')&&musicFetch.payload.musi
 assert(musicResult.music_chat_v1?.requested_count===1&&musicResult.music_chat_v1.items[0].source_id==='41',
   'full Music Chat card result survives the canonical voice stream for the shared Chat renderer');
 musicActive=true;
-window.VP3VoiceGuard={check:async()=>({allowed:musicGuardAllowed}),isEnabled:()=>true,isKnownOnly:()=>true,reset(){},attach(){},detach(){},takeContext(){return null;},wasVoiceTurn(){return false;}};
+window.VP3VoiceGuard={check:async()=>({allowed:musicGuardAllowed}),isEnabled:()=>true,isKnownOnly:()=>knownOnly,reset(){},attach(){},detach(){},takeContext(){return null;},wasVoiceTurn(){return false;}};
 const beforeMusicFetches=fetchCalls.length;
 for(const [message,action] of [['pause','pause'],['resume music','resume'],['stop','stop']]){
   await sleep(400);
@@ -206,14 +218,26 @@ for(const [message,action] of [['pause','pause'],['resume music','resume'],['sto
     'spoken '+message+' controls the active shared music player');
 }
 assert(fetchCalls.length===beforeMusicFetches,'local music controls do not submit a search or leave a pending voice API turn');
-musicGuardAllowed=false;
+// Local commands have no attributed participant. A known-only policy must
+// block an unassigned speaker even if the raw recognition check passed.
 const beforeDeniedMusic=localMusicCalls.length;
+knownOnly=true;
+await sleep(400);
+recognizers.at(-1).onresult({resultIndex:0,results:[{0:{transcript:'next song'},isFinal:true}]});
+await sleep(1950);
+assert(localMusicCalls.length===beforeDeniedMusic&&fetchCalls.length===beforeMusicFetches,
+  'known-only voice policy blocks unassigned speakers from local playback');
+knownOnly=false;
+musicGuardAllowed=false;
 await sleep(400);
 recognizers.at(-1).onresult({resultIndex:0,results:[{0:{transcript:'next song'},isFinal:true}]});
 await sleep(1950);
 assert(localMusicCalls.length===beforeDeniedMusic&&fetchCalls.length===beforeMusicFetches,
   'speaker guard denial blocks local music controls as well as API music requests');
 assert(!window.STONEFELLOW_CHAT_CONTINUITY.pendingVoiceSubmit?.(),'music control completion leaves no phantom pending voice submission');
+assert(!JSON.stringify(observed).includes('Private project notes')&&!JSON.stringify(observed).includes('search Gmail'),
+  'conversation diagnostics exclude private Gmail results and voice transcripts');
+assert(observed.some(e=>e.code==='speaker.rejected'),'DDD includes the declined speaker check');
 window.VP3ConversationControls.stop();
 
 console.log('CHAT_FAST_VOICE_V157=PASS');

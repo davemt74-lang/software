@@ -593,6 +593,7 @@ function vp3_agent_chat_followthrough_recover_v2160(PDO $pdo,array $user,?array 
     $q=$pdo->prepare("SELECT message FROM chat_messages WHERE id=? AND conversation_id=? AND user_id=? AND role='user'");
     $q->execute([$mid,$cid,(int)$live['id']]);$saved=$q->fetchColumn();$q->closeCursor();
     if(!is_string($saved)||!hash_equals($saved,$query))throw new RuntimeException('The saved owner reply changed.',409);
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->goal($loaded['goal']??null);
     $state=$loaded['state'];
     if(($state['revision']??null)===$ref['revision']){
         if(vp3_initiative_followthrough_latest_turn_v1($pdo,(int)$live['id'],$cid,$mid)===null)
@@ -1207,6 +1208,7 @@ $emailRequest=!$directImage&&$connectedSitePlan===null&&$allowConnectedSites&&!$
 $history=[];$userMessageId=0;
 if(!$directImage){
     $historyStmt=$pdo->prepare('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 12');
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('history');
     $historyStmt->execute([$conversationId]);$history=vp3_chat_owner_history_v1(array_reverse($historyStmt->fetchAll()));$historyStmt->closeCursor();
     // Keep the receipt hint only until submit recovery. Model projections
     // below intentionally discard tool context from ordinary history rows.
@@ -1219,6 +1221,7 @@ if(!$directImage){
     $history=vp3_agent_gmail_capture_model_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,$gmailCapture);
     $history=vp3_chat_sources_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,true);
     $history=vp3_chat_github_watches_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,true);
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->end('history');
 }
 $imageSubmission=null;
 if(isset($input['idempotency_key'])&&!$ephemeralProtocol&&!$archiveRecall&&!$initiativeStatusRead&&$gmailCapture===null
@@ -1371,6 +1374,7 @@ if($capabilityTool===null&&!$ephemeralProtocol&&(vp3_catch_up_chat_scope_v1($que
 }
 if($capabilityTool===null){
     $rawAgentContext['conversation_id']=$conversationId;$rawAgentContext['user_agent_id']=$activeAgentId;
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('calendar');
     if(vp3_plain_conversation_v1($query,$principal,$rawAgentContext)){
         $calendarAwareness=calendar_schedule_awareness_snapshot_v1330($pdo,$user,null,7,false);
     }else{
@@ -1381,6 +1385,7 @@ if($capabilityTool===null){
             static fn()=>calendar_schedule_awareness_snapshot_v1330($pdo,$user));
         if($currentAuthority)$currentAuthority();
     }
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->end('calendar');
     $calendarContextEvents=vp3_agent_chat_runtime_calendar_events_v2160($calendarAwareness);$clientEvents=is_array($rawAgentContext['events']??null)?$rawAgentContext['events']:[];$rawAgentContext['events']=array_merge($calendarContextEvents,$clientEvents);$meetingMemory=video_meeting_memory_agent_context_v18120($pdo,$userId,$query);$meetingMemory=video_meeting_commitment_command_enrich_v18230($pdo,$userId,$query,$meetingMemory);if(!empty($meetingMemory['relevant']))$rawAgentContext['meeting_memory']=$meetingMemory;$agentContext=agent_surface_v131_enrich($user,'chat',$rawAgentContext);if(!empty($meetingMemory['relevant']))$agentContext['meeting_memory']=$meetingMemory;$agentContext['calendar_awareness']=$calendarAwareness;
     vp3_capability_begin_v1($pdo,$user,$principal,$agentContext,!empty($r6Packet['active'])?$r6Packet['state']['scope']:($input['knowledge_scope']??null));
 }else{
@@ -1459,7 +1464,9 @@ if(!empty($toolResult['handled'])){
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     if(!empty($runtimePlan['try_homeserver'])&&!empty($runtimePlan['home']['supported'])){
         $homeAttempted=true;
+        ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('provider',['provider'=>'homeserver']);
         $homeResult=homeserver_agent_v025_chat($user,$query,$conversationId,$history,$principal,$activeAgent,$agentContext,!empty($runtimePlan['homeserver_cloud_allowed']),knowledge_retrieval_v162_normalize_scope($input['knowledge_scope']??null)['mode']==='all'&&($r6Packet['state']['scope']['mode']??'all')!=='off',!empty($r6Packet['active'])&&$r6Packet['state']['scope']['mode']!=='off'?['conversation_id'=>$conversationId,'agent_id'=>$activeAgentId,'state_revision'=>$r6Packet['state']['revision'],'attachments'=>$r6Packet['attachments'],'query'=>$query,'fingerprint'=>$r6Packet['fingerprint']]:[],$serviceContext['chat_local_v1']??null);
+        ($GLOBALS['vp3_conversation_trace_v1']??null)?->providerEnd(['ok'=>!empty($homeResult)]);
     }
     if($homeAttempted&&!$homeResult){
         try{homeserver_agent_v018_require_safe_fallback(homeserver_agent_v018_last_attempt());}
@@ -1623,6 +1630,7 @@ if($archiveRecall){
 if($everyday&&!$homeResult&&empty($messageContext['skip_brain_archive'])&&($everyday['request']??'')===hash('sha256',vp3_agent_chat_public_prompt_v2160($query))){
     $messageContext['everyday_learning_v1']=$everyday;
 }
+($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('persist');
 $contextJson=json_encode($messageContext,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
 $assistantMessageId=0;$verifiedEmailReceipt=null;
 if(!$ephemeralProtocol&&!empty($toolResult['email_outcome_chat_message_id'])){
@@ -1689,6 +1697,7 @@ if($assistantMessageId===0){
             (string)$verifiedEmailReceipt['message'],$inputMode,(string)$verifiedEmailReceipt['created_at']);
     }catch(Throwable $e){error_log('VP3 could not immediately index the verified Gmail receipt.');}
 }
+($GLOBALS['vp3_conversation_trace_v1']??null)?->end('persist');
 if(function_exists('vp3_live_session_note_action_v2370')){
     try{
         if(!empty($toolResult['handled']))vp3_live_session_note_action_v2370($user,'tool','tool.completed','Completed an Agent tool action',['surface'=>'chat','conversation_id'=>$conversationId,'agent_id'=>$activeAgentId]);

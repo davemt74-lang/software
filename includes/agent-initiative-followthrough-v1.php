@@ -1215,6 +1215,7 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
     try{
         $loaded=vp3_initiative_followthrough_selected_v1($pdo,$user,$principal,$cid,$ref,$acknowledgment);
         $anchor=vp3_initiative_followthrough_anchor_store_v1($pdo,$loaded,$principal,$userMessageId,$query,$ref,$explicit,$authority);
+        ($GLOBALS['vp3_conversation_trace_v1']??null)?->goal($loaded['goal']??null);
     }catch(Vp3CoordinationFollowthroughStaleV1 $stale){
         return vp3_initiative_followthrough_coordination_stale_reply_v1($pdo,$user,$principal,$cid,$userMessageId,$query,$ref,$explicit,$authority);
     }

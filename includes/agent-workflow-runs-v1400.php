@@ -126,6 +126,14 @@ function agent_workflow_public_json_v1400(string $json,bool $storeInitiativeDraf
             if($storeInitiativeDraft&&is_string($value)&&mb_strlen($value)<=8000)$safe[$key]=$value;
             continue;
         }
+        if($key==='storage_diagnostic'){
+            // Keep initiative database evidence for the scoped DDD reader only.
+            if($storeInitiativeDraft&&is_array($value)){
+                require_once __DIR__.'/agent-specialist-diagnostics-v1.php';
+                $safe+=vp3_specialist_workflow_storage_v1($value,$decoded['failure_phase']??null,$decoded['failure_cause']??null);
+            }
+            continue;
+        }
         if($key==='initiative_tool_result'){
             if($storeInitiativeDraft&&is_array($value))$safe[$key]=agent_workflow_initiative_result_v1400($value);
             continue;

@@ -206,6 +206,15 @@ async function prepareChatTask(){
  try{sessionStorage.setItem(taskStorageKey,JSON.stringify(request));}catch(_){root.open=true;say('Task recovery storage is unavailable. Enable session storage and retry.');return;}
  const controller=new AbortController(),timer=window.setTimeout(()=>controller.abort(),120000),wasOpen=root.open;
  const voiceTurn=Boolean(window.STONEFELLOW_CHAT_CONTINUITY?.pendingVoiceSubmit?.());
+ let traceId;
+ const trace=(name,fields={})=>{try{if(traceId!=null)window.VP3ConversationTrace?.emit(name,fields,traceId);}catch(_){}};
+ try{
+  const sink=window.VP3ConversationTrace;
+  if(sink&&sink.enabled?.()!==false){
+   traceId=(voiceTurn?window.VP3VoiceTurnTrace?.():null)??sink.begin(voiceTurn?'voice':'text');
+   trace('route.start',{route:mode==='automatic'?'automatic':'specialists'});
+  }
+ }catch(_){}
  const routeEvent=(state,message='')=>window.dispatchEvent(new CustomEvent('vp3:chat-route',{detail:{id:request.request_id,state,voiceTurn,message}}));
  let cancelled=false,outcome='failed';
  const cancelRoute=event=>{if(voiceTurn&&event.detail?.id===request.request_id){cancelled=true;controller.abort();}};
@@ -236,11 +245,19 @@ async function prepareChatTask(){
    const index=items.findIndex(x=>x.id===m.id);if(index>=0)items[index]=m;else items.unshift(m);
    showList();showMission(m);sessionStorage.removeItem(taskStorageKey);chatInput.value='';
    say('Plan prepared. Review and approve assignments, then start specialists. Each proposed edit requires separate approval.');outcome='review';
+   trace('route.specialists',Array.isArray(m.tasks)?{count:m.tasks.length}:{});
    startTurn();turn('completed',{reply:status.textContent});
   }
- }catch(e){if(cancelled){outcome='cancelled';root.open=wasOpen;say('Task routing stopped. Your request remains available for review.');}else{root.open=true;say((e.name==='AbortError'?'Task preparation timed out.':e.message||'Task preparation interrupted.')+' Your request remains available for retry.');startTurn();turn('failed',{message:status.textContent});}}
+ }catch(e){
+  trace(cancelled?'route.cancelled':'route.failed',{reason:cancelled?'interrupted':e.name==='AbortError'?'timeout':e.status?'server':'unconfirmed',...(e.status>=100&&e.status<=599?{status:Number(e.status)}:{})});
+  if(cancelled){outcome='cancelled';root.open=wasOpen;say('Task routing stopped. Your request remains available for review.');}else{root.open=true;say((e.name==='AbortError'?'Task preparation timed out.':e.message||'Task preparation interrupted.')+' Your request remains available for retry.');startTurn();turn('failed',{message:status.textContent});}}
  finally{window.clearTimeout(timer);window.removeEventListener('vp3:chat-route-cancel',cancelRoute);setBusy(false);taskMode.disabled=false;chatInput.disabled=false;if(chatSubmit)chatSubmit.disabled=false;routeEvent(outcome,status.textContent);}
- if(continueChat){directChatBypass=true;try{form.requestSubmit();}finally{directChatBypass=false;}}
+ if(outcome==='chat'||outcome==='review')trace('route.done',{route:outcome});
+ if(continueChat){
+  directChatBypass=true;
+  if(traceId!=null)form._vp3RouteTrace=traceId;
+  try{form.requestSubmit();}finally{directChatBypass=false;delete form._vp3RouteTrace;}
+ }
 }
 form.addEventListener('submit',event=>{
  const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;

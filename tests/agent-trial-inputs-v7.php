@@ -88,17 +88,54 @@ $failedScan=static function(bool $blockSave)use($pdo,$one,$binding):array{
         &&!scope_messages(),'a failed scan leaves one safe receipt, preserves the report and does not repeat the site call');
     return [$failure,$run];
 };
-[$readFailure]=$failedScan(false);
+[$readFailure,$readRun]=$failedScan(false);
+$lock=$readFailure['storage_diagnostic']??[];
+scope_check(($lock['stage']??null)==='tool'&&$lock['code']==='storage_contention'&&$lock['sqlstate']==='HY000'
+    &&$lock['database_code']===1205&&preg_match('/^[0-9a-f]{12}$/D',$lock['reference'])&&count($lock)===5,
+    'the DDD read has a stable reference and bounded lock codes without the exception text');
 scope_check($readFailure['phase']==='Reading the connected site'&&$readFailure['reason_code']==='storage_contention',
     'a database lock during the read is distinguished from a failed report save');
 [$saveFailure,$failedRun]=$failedScan(true);
 scope_check($saveFailure['phase']==='Saving the site report'&&$saveFailure['reason_code']==='storage_error',
     'a failed POS report update after a successful read is attributed to the save');
+scope_check(($saveFailure['storage_diagnostic']['stage']??null)==='commit',
+    'the save failure is bound to its actual phase');
+$pdo->prepare("UPDATE agent_workflow_actions SET result_json='{}' WHERE run_id=? AND status='failed'")->execute([$failedRun['id']]);
+$stale=vp3_initiative_runtime_failure_v1($pdo,1,$failedRun,true);
+scope_check($stale['evidence']==='action'&&!isset($stale['storage_diagnostic']),
+    'a mismatched receipt cannot provide a database diagnosis');
 foreach(['agent_workflow_actions','agent_workflow_receipts'] as $table){
     $pdo->prepare("UPDATE $table SET result_json=? WHERE run_id=? AND status='failed'")
         ->execute([json_encode(['failure_phase'=>'binding','failure_cause'=>'storage_error']),$failedRun['id']]);
 }
 $legacy=vp3_initiative_runtime_failure_v1($pdo,1,$failedRun,true);
-scope_check($legacy['phase']==='Connected site scan (exact phase unavailable)'&&$legacy['evidence']==='receipt',
+scope_check($legacy['phase']==='Connected site scan (exact phase unavailable)'&&$legacy['evidence']==='receipt'&&!isset($legacy['storage_diagnostic']),
     'legacy failures do not attribute an unknown phase to Chat access');
+// The general assessment catch must preserve the original recovery cause and
+// add the same restricted evidence as an independently executed site scan.
+require_once dirname(__DIR__).'/includes/agent-initiative-engagement-status-v1.php';
+$plan=scope_make_plan($one,17,'Test a failed assessment');
+$result=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$plan),static function(){
+    $error=new PDOException('PRIVATE SQL');
+    $error->errorInfo=['42S22',1054,'PRIVATE SQL'];
+    throw $error;
+},allowDelivery:false);
+$failures=array_column(vp3_initiative_engagement_workflow_failures_v1($pdo,1,17,$binding),null,'run_id');
+$assessment=$failures[$plan]??[];
+$proof=$pdo->prepare("SELECT result_json FROM agent_workflow_receipts WHERE run_id=? AND status='failed'");
+$proof->execute([$plan]);
+$saved=json_decode($proof->fetchColumn(),true,16,JSON_THROW_ON_ERROR);
+scope_check(!$result['ok']&&$saved['failure_cause']==='storage_error'&&$assessment['specialist']==='ob1'
+    &&$assessment['reason_code']==='storage_schema'&&$assessment['storage_diagnostic']['stage']==='assessment'
+    &&$assessment['storage_diagnostic']['database_code']===1054&&$assessment['storage_diagnostic']['sqlstate']==='42S22'
+    &&$failures[$readRun['id']]['storage_diagnostic']===$lock&&!str_contains(json_encode([$saved,$failures]),'PRIVATE'),
+    'OB1 and the specialist share scoped storage evidence without changing the recovery cause');
+$saved['storage_diagnostic']+=['query'=>'PRIVATE QUERY','file'=>'PRIVATE PATH'];
+$encoded=json_encode($saved,JSON_THROW_ON_ERROR);
+scope_check(!isset(agent_workflow_public_json_v1400($encoded)['storage_diagnostic'])
+    &&agent_workflow_public_json_v1400($encoded,true)['storage_diagnostic']===$assessment['storage_diagnostic'],
+    'general workflow projections exclude database evidence and initiative storage rejects unknown nested fields');
+$saved['storage_diagnostic']['stage']='commit';
+scope_check(!isset(agent_workflow_public_json_v1400(json_encode($saved,JSON_THROW_ON_ERROR),true)['storage_diagnostic']),
+    'a contradictory diagnostic cannot enter a receipt');
 echo "TRIAL_INPUTS_V7=PASS\n";
