@@ -44,6 +44,13 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
             }
             unset($projection);
             try{
+                require_once __DIR__.'/agent-finding-engagement-v1.php';
+                $view['chat_decisions']=vp3_engagement_summary_v1($pdo,vp3_role_scope_v3($live,$policy),time());
+            }catch(Throwable $error){
+                $view['chat_decisions']=null;
+                vp3_initiative_engagement_trace_v1('initiative.chat_decisions_unavailable',$error);
+            }
+            try{
                 require_once __DIR__.'/agent-coordination-schedule-v1.php';
                 $view['specialist_scan']=vp3_coordination_scan_checkpoint_v1($live,$policy);
             }catch(Throwable $error){

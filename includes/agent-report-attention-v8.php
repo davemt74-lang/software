@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-finding-engagement-v1.php';
+
 /** One disposition per accepted, scoped owner decision. The journal holds the
  * evidence revision, grant, planning run and receipt. No private prose here. */
 function vp3_attention_install_v8(PDO $db):void
@@ -140,8 +142,10 @@ function vp3_attention_decide_v8(PDO $db,array $scope,array $item,string $key,in
     $query=$db->prepare('SELECT * FROM vp3_report_attention_v8 WHERE decision_id=?');
     $query->execute([$key]);
     $previous=$query->fetch(PDO::FETCH_ASSOC);
-    if($previous&&(!$previous['due_epoch']||$previous['due_epoch']>$now))return;
+    if($previous&&!$previous['due_epoch'])return;
     [$choice,$deadline]=vp3_attention_facts_v8($item);
+    $finding=!$choice&&vp3_engagement_prompt_v1($item,$now)!==null;
+    if($previous&&$previous['due_epoch']>$now&&(!$finding||$previous['disposition']!=='private'))return;
     $earlier=$choice?vp3_attention_previous_v8($db,$scope,$row,$now):null;
     $priority=vp3_attention_priority_v8($row['role_id'],true,!empty($item['source_revision']),$choice,
         !$earlier||(int)$earlier['deadline_epoch']!==$deadline,$deadline,$now,$row['owner_priority']);
@@ -165,6 +169,17 @@ function vp3_attention_decide_v8(PDO $db,array $scope,array $item,string $key,in
             $disposition='held';$basis='delivery_unavailable';$due=$now+60;
         }
     }
+    if($finding
+        &&vp3_engagement_receipt_v1($db,$scope,$row,$now)===vp3_role_hash_v3($item)){
+        require_once __DIR__.'/specialist-events-v1.php';
+        if(schema_metadata_table_exists($db,'vp3_specialist_events_v1')){
+            $disposition='pending';$basis='review_finding';$eligible=$now;$due=0;
+            vp3_specialist_event_record_v1($db,$scope[0],$row['role_id'],'review_finding',$row['report_id'],
+                $row['report_id'],['agent'=>$scope[1],'chat'=>$scope[2],'revision'=>$scope[3]]);
+        }else{
+            $disposition='held';$basis='delivery_unavailable';$due=$now+60;
+        }
+    }
     if($due>=(int)$row['expiry_epoch'])$due=(int)$row['expiry_epoch'];
     $args=[$disposition,$basis,$now,$eligible,$due,$deadline,(int)($earlier['message_id']??0),$key];
     if($previous)$db->prepare('UPDATE vp3_report_attention_v8 SET disposition=?,basis=?,reviewed_epoch=?,
@@ -179,13 +194,23 @@ function vp3_attention_decide_v8(PDO $db,array $scope,array $item,string $key,in
 function vp3_attention_revisit_v8(PDO $db,array $scope,array $live,array $native,int $now):void
 {
     if(!vp3_attention_ready_v8($db))return;
+    // Reconsider previously private decisions on their next verified read,
+    // without waiting out a six-hour timer or rescanning retired evidence.
+    $eligible=[];
+    foreach($live as $digest=>$entry){
+        $item=$native[$digest]??null;
+        if($item&&!vp3_attention_facts_v8($item)[0]&&vp3_engagement_prompt_v1($item,$now)!==null)$eligible[]=$entry;
+        if(count($eligible)>=96)break;
+    }
+    $slots=implode(',',array_fill(0,count($eligible),'?'));
+    $early=$eligible?" OR (a.disposition='private' AND j.ob1_epoch>0 AND d.report_id IN ($slots))":'';
     $q=$db->prepare("SELECT d.decision_id,d.report_id,j.evidence,j.status,j.superseded_by
         FROM vp3_owner_decisions_v6 d JOIN vp3_report_attention_v8 a ON d.decision_id=a.decision_id
         JOIN vp3_role_journal_v3 j ON j.entry_key=d.report_id AND j.authority=d.authority
         WHERE d.owner_id=? AND d.agent_id=? AND d.chat_id=? AND d.policy_revision=?
-        AND d.kind='report' AND d.message_id=0 AND a.due_epoch>0 AND a.due_epoch<=? AND d.expiry_epoch>?
+        AND d.kind='report' AND d.message_id=0 AND a.due_epoch>0 AND (a.due_epoch<=? $early) AND d.expiry_epoch>?
         ORDER BY a.due_epoch,d.decision_id LIMIT 8");
-    $q->execute([...$scope,$now,$now]);
+    $q->execute([...$scope,$now,...$eligible,$now]);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
         $digest=$row['evidence'];
         if(($live[$digest]??null)===$row['report_id']&&$row['status']==='verified'&&!$row['superseded_by']){

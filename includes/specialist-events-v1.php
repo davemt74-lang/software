@@ -113,7 +113,7 @@ function vp3_specialist_event_chat_v1(PDO $db,array $row,string $text,array $dis
     }
     if($row['kind']==='opportunity')$metadata['priority_opportunity']=true;
     if($row['kind']==='ob1_adjustment')$metadata['priority_adjustment']=true;
-    if(vp3_owner_interruption_v6($row)&&vp3_owner_ready_v6($db)){
+    if(($row['kind']==='review_finding'||vp3_owner_interruption_v6($row))&&vp3_owner_ready_v6($db)){
         $key=vp3_owner_event_id_v6($row);
         if(vp3_owner_lookup_v6($db,vp3_owner_event_scope_v6($row),$key)){
             $metadata['owner_decision_id']=$key;
@@ -128,6 +128,11 @@ function vp3_specialist_event_chat_v1(PDO $db,array $row,string $text,array $dis
     require_once __DIR__.'/agent-work-protocol-v1.php';
     vp3_agent_protocol_post_v1($db,(int)$row['owner_id'],(int)$row['agent_id'],(int)$row['chat_id'],$id,$metadata);
     if(isset($metadata['owner_decision_id']))vp3_owner_message_v6($db,vp3_owner_event_scope_v6($row),$key,$id);
+    if($row['kind']==='review_finding'){
+        // Ordinary verified findings are confined to the linked private Chat.
+        $db->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$row['chat_id'],$row['owner_id']]);
+        return $id;
+    }
     require_once __DIR__.'/cloud-alert-wake-v1.php';
     vp3_cloud_alert_wake_v1($db);
     require_once __DIR__.'/owner-alert-events-v3.php';
@@ -205,9 +210,12 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit,bool $decisionsOnly=f
 {
     $stats=['posted'=>0,'recovered'=>0,'superseded'=>0,'retry'=>0];
     if(!schema_metadata_table_exists($db,'vp3_specialist_events_v1'))return $stats;
-    $filter=$decisionsOnly?" AND kind IN ('report_decision','opportunity','ob1_adjustment')":'';
+    $filter=$decisionsOnly?" AND kind IN ('report_decision','opportunity','ob1_adjustment','review_finding')":'';
+    // Keep the existing ordered routes first. Rotate held findings behind
+    // newly eligible ones, so a quiet owner cannot monopolize a small batch.
     $ids=$db->query("SELECT id FROM vp3_specialist_events_v1 WHERE state='pending' AND next_epoch<=".time()
-        .$filter.' ORDER BY id LIMIT '.max(1,min(30,$limit)))->fetchAll(PDO::FETCH_COLUMN);
+        .$filter." ORDER BY CASE WHEN kind='review_finding' THEN 1 ELSE 0 END,
+        CASE WHEN kind='review_finding' THEN next_epoch ELSE 0 END,id LIMIT ".max(1,min(30,$limit)))->fetchAll(PDO::FETCH_COLUMN);
     foreach($ids as $id){
         $db->beginTransaction();
         try{
@@ -224,9 +232,27 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit,bool $decisionsOnly=f
                         throw new RuntimeException('Suggestion expired.',410);
                     }
                 }
+                $basis='source_changed';
                 $scope=vp3_specialist_event_scope_v1($db,$row);
                 $prior=vp3_role_event_v3($db,$row,(int)$row['message_id']);
-                if($prior){$state='recovered';$mid=$prior;}
+                if($row['kind']==='review_finding'){
+                    if($prior){$basis='posted';$mid=$prior;}
+                    else [$basis,$mid]=vp3_engagement_delivery_v1($db,$row,$scope['user'],time());
+                    if($mid){
+                        $state='posted';
+                        vp3_role_event_v3($db,$row,$mid);
+                    }elseif(in_array($basis,['source_changed','destination_changed','unchanged','expired'],true)){
+                        $state='superseded';
+                    }else{
+                        $next=time()+(in_array($basis,['quiet','question_spacing','composing','deferred','awaiting_evidence'],true)?60:900);
+                        $db->prepare("UPDATE vp3_report_attention_v8 SET disposition='held',basis=?,reviewed_epoch=? WHERE decision_id=?")
+                            ->execute([$basis,time(),vp3_owner_event_id_v6($row)]);
+                        $db->prepare("UPDATE vp3_specialist_events_v1 SET next_epoch=?,checked_epoch=? WHERE id=?")
+                            ->execute([$next,time(),$id]);
+                        $db->commit();
+                        continue;
+                    }
+                }elseif($prior){$state='recovered';$mid=$prior;}
                 else{
                     if(vp3_owner_interruption_v6($row)&&vp3_owner_ready_v6($db)){
                         if($row['kind']==='opportunity'&&!vp3_owner_opportunity_allowed_v6($db,$row,$scope['user']))
@@ -267,6 +293,10 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit,bool $decisionsOnly=f
             }
             $db->prepare('UPDATE vp3_specialist_events_v1 SET state=?,message_id=?,checked_epoch=?,attempts=attempts+1 WHERE id=?')
                 ->execute([$state,$mid,time(),$id]);
+            if($row['kind']==='review_finding'&&vp3_attention_ready_v8($db)){
+                $db->prepare('UPDATE vp3_report_attention_v8 SET disposition=?,basis=?,reviewed_epoch=?,due_epoch=0 WHERE decision_id=?')
+                    ->execute([$state,$mid?'review_finding':$basis,time(),vp3_owner_event_id_v6($row)]);
+            }
             if($row['kind']==='report_decision'&&vp3_attention_ready_v8($db)){
                 $db->prepare('UPDATE vp3_report_attention_v8 SET disposition=?,basis=?,reviewed_epoch=?,due_epoch=0 WHERE decision_id=?')
                     ->execute([$state,$mid?'capture_deadline':'source_changed',time(),vp3_owner_event_id_v6($row)]);
@@ -295,6 +325,12 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
         $scope=vp3_specialist_event_scope_v1($db,$row,$display,$retired);
         $timings?->start('specialist_event');
         if($display)$user=$scope['user'];
+        if($row['kind']==='review_finding'){
+            if($retired){$past=true;return $hidden;}
+            $text=vp3_engagement_history_v1($db,$row,$scope['user'],$post,$display);
+            if($text===null){$past=true;return $hidden;}
+            return $text;
+        }
         if($retired){
             $past=true;
             if($row['state']==='recovered')return 'Past update · Specialist catch-up was available in this Chat.';

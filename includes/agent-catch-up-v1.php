@@ -251,7 +251,8 @@ function vp3_catch_up_rewards_v1(PDO $pdo,array $user,DateTimeImmutable $now): a
 }
 
 /** Collect authorized current records before each surface applies its presentation budget. */
-function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int $agentId=0,bool $includeWorkingSources=true,?DateTimeImmutable $now=null,bool $includeActiveMissions=false,int $conversationId=0,?array &$sourcePriorities=null,?array &$reminderDates=null): array
+function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int $agentId=0,bool $includeWorkingSources=true,?DateTimeImmutable $now=null,bool $includeActiveMissions=false,int $conversationId=0,?array &$sourcePriorities=null,?array &$reminderDates=null,
+    ?array $missionRefs=null,?array &$missionProofs=null): array
 {
     if(!in_array($scope,['all','office','commerce'],true)||$agentId<0||$conversationId<0||$conversationId>9007199254740991)throw new InvalidArgumentException('Invalid catch-up scope.');
     if((int)($user['id']??0)<1||!has_permission('chat.access',$user)||!has_permission('account.access',$user)
@@ -270,7 +271,9 @@ function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int
         'tasks'=>fn()=>vp3_catch_up_tasks_v1($pdo,$user,$principal,$now),
     ];
     if($includeWorkingSources){
-        $office['missions']=fn()=>vp3_catch_up_missions_v1($pdo,$user,$principal,$now,$includeActiveMissions);
+        $office['missions']=static function()use($pdo,$user,$principal,$now,$includeActiveMissions,$missionRefs,&$missionProofs):array{
+            return vp3_catch_up_missions_v1($pdo,$user,$principal,$now,$includeActiveMissions,$missionRefs,$missionProofs);
+        };
         $office['profile_calls']=fn()=>vp3_catch_up_profile_calls_v1($pdo,$user,$principal,$now);
         $office['meeting_prep']=fn()=>vp3_catch_up_meeting_prep_v1($pdo,$user,$principal,$now);
     }
@@ -292,7 +295,10 @@ function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int
                 foreach($found as $item)$preparedStarts[$item['_calendar_event_id']][$item['time']]=true;
             }
         }
-        catch(Throwable $e){$coverage[$key]=$e->getCode()===403?'forbidden':'unavailable';}
+        catch(Throwable $e){
+            if($key==='missions')$missionProofs=[];
+            $coverage[$key]=$e->getCode()===403?'forbidden':'unavailable';
+        }
     }
     usort($items,static fn(array $a,array $b):int=>($b['priority']<=>$a['priority'])?:($a['time']<=>$b['time'])?:strcmp($a['id'],$b['id']));
     $selected=[];$sourceKinds=[];$sourceRevisions=[];

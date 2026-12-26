@@ -12,12 +12,17 @@ final class Vp3Ob1PlanChangesV1
     private array $blocked=[];
     private array $specialists=[];
     private array $held=[];
+    private array $omittedMissions=[];
+    private const MISSION_CAUSES=[
+        'changed'=>['revised','revision'],'withdrawn'=>['removed','missing'],'revoked'=>['access','permissions'],
+        'invalid'=>['superseded','invalid'],'unavailable'=>['superseded','unavailable'],
+    ];
     private ?Vp3InitiativeSourcesChangedV1 $late=null;
     private array $positions;
     private array $freshActivity=[];
     private array $refreshed=[];
     private int $deferred=0;
-    private const REASONS=['revision','title','detail','state','context','outside_window','missing','report','permissions'];
+    private const REASONS=['revision','title','detail','state','context','outside_window','missing','report','permissions','invalid','unavailable'];
     private const CHANNELS=['notifications','brain','history','eyes','combined',''];
     public string $stage='collecting';
 
@@ -34,6 +39,18 @@ final class Vp3Ob1PlanChangesV1
         $tag=substr(hash_hmac('sha256',$key,$this->scope),0,10);
         $this->events[$key.'|'.$this->stage]=[$family,$kind,$this->stage,$tag,$why,$channel];
         if($this->stage==='before_save')$this->late??=new Vp3InitiativeSourcesChangedV1($family,$kind);
+    }
+
+    /** Only an unsubmitted OB1 assessment may narrow its inputs. The caller
+     * rechecks every retained source and refuses an empty assessment. */
+    public function omitMission(string $ref,string $cause):bool
+    {
+        if($this->stage!=='collecting'||$this->deferred||!isset($this->positions[$ref])
+            ||!str_starts_with($ref,'mission:')||!isset(self::MISSION_CAUSES[$cause]))return false;
+        $this->omittedMissions[$ref]=$cause;
+        [$kind,$why]=self::MISSION_CAUSES[$cause];
+        $this->record($ref,'missions',$kind,$why);
+        return true;
     }
 
     public function source(string $ref,string $family,string $coverage,?array $old,?array $current): bool
@@ -134,6 +151,7 @@ final class Vp3Ob1PlanChangesV1
         return $this->stage==='before_request'&&isset($this->freshActivity[$ref]);
     }
 
+    public function omittedMissionCount(): int{return count($this->omittedMissions);}
     public function rebuilt(): bool{return (bool)$this->refreshed;}
     public function deferred(): bool{return $this->deferred>0;}
 
@@ -201,7 +219,9 @@ final class Vp3Ob1PlanChangesV1
             if(count($items)>=6||strlen(json_encode([...$items,$event],JSON_THROW_ON_ERROR))>490)break;
             $items[]=$event;
         }
-        return ['ob1_review_version'=>3,'ob1_changes'=>json_encode($items,JSON_THROW_ON_ERROR),'ob1_change_count'=>count($this->events)]
+        $counts=[];
+        foreach(array_count_values($this->omittedMissions) as $cause=>$count)$counts['ob1_mission_'.$cause]=$count;
+        return $counts+['ob1_review_version'=>3,'ob1_changes'=>json_encode($items,JSON_THROW_ON_ERROR),'ob1_change_count'=>count($this->events)]
             +($this->rebuilt()?['ob1_rebuilt'=>1]:[])
             +($this->deferred?['ob1_activity_deferred'=>$this->deferred]:[])+$this->held;
     }
@@ -227,6 +247,11 @@ final class Vp3Ob1PlanChangesV1
         if(in_array($version,[2,'2',3,'3'],true))$result['ob1_review_version']=(int)$version;
         foreach(['ob1_change_count'=>1024,'ob1_rebuilt'=>1,'ob1_activity_deferred'=>8,'ob1_jobs_held'=>8,'ob1_ideas_held'=>8,'ob1_finding_held'=>1] as $key=>$max){
             $count=filter_var($receipt[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>$max]]);
+            if($count!==false)$result[$key]=$count;
+        }
+        foreach(self::MISSION_CAUSES as $cause=>$_){
+            $key='ob1_mission_'.$cause;
+            $count=filter_var($receipt[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>20]]);
             if($count!==false)$result[$key]=$count;
         }
         return $result;

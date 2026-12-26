@@ -207,22 +207,29 @@ function agent_job_claim_next_v1900(PDO $pdo,array $user,string $executor,string
     // Cloud and Chat both admit older initiative work to the regular band.
     // Keep the early brief boost. No increase above urgent work, no changes
     // to leases, retry dates, permissions, protected commitments or stored priority.
-    if($control&&$executor==='cloud'){
+    if($executor==='cloud'){
         $cutoff=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
             ?"datetime(CURRENT_TIMESTAMP,'-60 seconds')":"DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 60 SECOND)";
         require_once __DIR__.'/agent-work-protocol-v1.php';
         $seconds=VP3_AGENT_PICKUP_SECONDS_V1;
         $aged=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
             ?"datetime(CURRENT_TIMESTAMP,'-$seconds seconds')":"DATE_SUB(CURRENT_TIMESTAMP, INTERVAL $seconds SECOND)";
-        $order="CASE WHEN source_kind='agent_initiative' AND execution_target='cloud'
+        if($control)$order="CASE WHEN source_kind='agent_initiative' AND execution_target='cloud'
             AND capability_key IN ('initiative.plan','initiative.prepare') AND work_priority BETWEEN 0 AND 9
             AND created_at<=$aged THEN 10
             WHEN work_priority IN (0,1) AND execution_target='cloud'
             AND source_kind='agent_initiative' AND capability_key='initiative.prepare'
             AND JSON_EXTRACT(CASE WHEN JSON_VALID(goal) THEN goal ELSE '{}' END,'$.opportunity_lane')='brainstorm'
             THEN CASE WHEN created_at<=$cutoff THEN 10 ELSE 1 END ELSE work_priority END DESC,";
+        require_once __DIR__.'/agent-initiative-fairness-v1.php';
+        $eligible="source_kind='agent_initiative' AND execution_target='cloud'
+            AND capability_key IN ('initiative.plan','initiative.prepare') AND created_at<=$aged"
+            .($control?' AND work_priority BETWEEN 0 AND 10':'');
+        $order.=vp3_initiative_fair_order_v1($pdo,$uid,$eligible,'','COALESCE(next_attempt_at,created_at),id');
     }
-    $sql="SELECT id,status FROM agent_workflow_runs WHERE owner_user_id=? AND status IN ('approved','executing')
+    $flag=$executor==='cloud'?",CASE WHEN $eligible THEN capability_key END AS fair_capability,
+        CASE WHEN $eligible AND capability_key='initiative.prepare' THEN ".vp3_initiative_fair_role_sql_v1($pdo,'')." END AS fair_role":'';
+    $sql="SELECT id,status$flag FROM agent_workflow_runs WHERE owner_user_id=? AND status IN ('approved','executing')
         AND current_action_id IS NULL{$pauseSql} AND (next_attempt_at IS NULL OR next_attempt_at<=UTC_TIMESTAMP())
         AND (lease_expires_at IS NULL OR lease_expires_at<=UTC_TIMESTAMP())
         ORDER BY {$order}COALESCE(next_attempt_at,created_at),id";
@@ -249,6 +256,7 @@ function agent_job_claim_next_v1900(PDO $pdo,array $user,string $executor,string
             $claim=agent_job_claim_run_v1900($pdo,$user,(int)$r['id'],$executor,$workerId);
             if($claim){
                 $selection='claimed';
+                if($cloud&&!empty($r['fair_capability']))vp3_initiative_fair_claim_v1($uid,$r['fair_capability'],(string)($r['fair_role']??''));
                 // Recheck this window next time. Removing a claimed row shifts later rows forward.
                 if($offset>$limit)agent_job_window_v2($scope,$offset);
                 return $claim;
@@ -288,7 +296,13 @@ function agent_job_record_result_v1900(PDO $pdo,array $user,int $runId,int $acti
         // immutable receipt normally. A replay may be using an older snapshot
         // after waiting for another writer. Use a current read in that case.
         $run=agent_workflow_row_v1400($pdo,$uid,$runId,true);
-        $writer=$ownsTransaction&&($run['status']??'')==='executing'
+        // An active, single-action OB1 plan has a receipt key unique to this
+        // attempt. Its outer save transaction already owns the run lock. Avoid
+        // taking a second, gap lock on an absent receipt for that same attempt.
+        $currentPlan=($run['source_kind']??null)==='agent_initiative'
+            &&($run['capability_key']??null)==='initiative.plan'&&($run['execution_target']??null)==='cloud'
+            &&$idempotencyKey==='v1910-cloud-'.$runId.'-'.$actionId.'-'.(int)($run['attempt_count']??0);
+        $writer=($ownsTransaction||$currentPlan)&&($run['status']??'')==='executing'
             &&(int)($run['current_action_id']??0)===$actionId&&hash_equals((string)($run['lease_token']??''),$leaseToken);
         $e=$writer
             ?$pdo->prepare('SELECT id FROM agent_workflow_receipts WHERE owner_user_id=? AND receipt_key=? LIMIT 1')

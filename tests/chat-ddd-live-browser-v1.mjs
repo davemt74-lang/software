@@ -62,8 +62,16 @@ function snapshot() {
       minute_schedule:{state:'completed',configured_seconds:300,expected_seconds:300,setting_applied:true,
         timer:{state:'running',age:4,by:'chat'},timer_verified:true,pass_source:'timer',
         host_interval:900,host_age:20,interval_seconds:300,cadence_verified:true,revision:'SECRET_INTERVAL'},
-      latest_assessment_run:{status:'completed',at:iso(-6000)},last_assessment:{at:iso(-6000),outcome:'idle',run_id:8}},
-    engagement:{gate:'ready',owner_review:{state:'ready',quiet:true,
+      latest_assessment_run:{status:'completed',at:iso(-6000)},last_assessment:{at:iso(-6000),outcome:'idle',run_id:8,
+        ob1_mission_unavailable:2,ob1_mission_invalid:4900,ob1_save_retries:1}},
+    engagement:{gate:'ready',chat_decisions:{reviewed:4,posted:1,held:2,private:1,rows:[
+      {role:'mission',status:'posted',reason:'posted',run_id:411,at:1766000000,source:'SECRET_NATIVE'},
+      {role:'commerce',status:'held',reason:'question_spacing',run_id:412,at:1766000001},
+      {role:'tasks',status:'private',reason:'owner_choice',run_id:413,at:1766000002},
+      {role:'tasks',status:'held',reason:'awaiting_evidence',run_id:414,at:1766000003},
+      {role:'tasks',status:'posted',reason:'SECRET_UNKNOWN',run_id:415,at:1766000003},
+      {role:'SECRET_OWNER',status:'posted',reason:'posted',run_id:416,at:1766000003}
+    ]},owner_review:{state:'ready',quiet:true,
       roles:{tasks:{state:'quiet',checked:1766000000},research:{state:'retrying',attempt:1766000050}},
       items:[{id:'fbe876a5140c',role:'tasks',priority:'high',route:'posted',stage:'accepted',response:'accepted',outcome:'unknown',
         execution:'executed',verified:true,channels:{main_push:['opened','failed'],phone_push:['accepted'],bell:'unread',voice:'suppressed',voice_reason:'agent_voice_off'},
@@ -879,6 +887,14 @@ async function runStandard(){
     assert.ok((await text('#initiativeDebugDetailTitle'))==='Coding','classic specialist diagnostics');
     await locator('.ddd-return').click();await locator('[data-initiative-debug-copy]').click();
     const copied=await page.evaluate(()=>window.report);
+    assert.match(copied,/4 reviewed · 1 posted · 2 waiting · 1 kept out of Chat/);
+    assert.match(copied,/Run 411.*Posted · Saved to Chat/);
+    assert.match(copied,/Run 412.*Held · Waiting after a recent Chat post/);
+    assert.match(copied,/Run 413.*Private · Your preference or earlier decision applies/);
+    assert.match(copied,/Run 414.*Held · Waiting for current source evidence/);
+    assert.doesNotMatch(copied,/Run 41[56]|Missions skipped · Invalid record/);
+    assert.match(copied,/Missions skipped · Unavailable.*2/);
+    assert.match(copied,/Database recovery.*Saved on attempt 2 using the same model response/);
     assert.match(copied,/Admin interval: 5 min · verified/);
     assert.match(copied,/Last worker pickup: dispatch 0s · work 2s · run 82 · assignment 83/);
     assert.match(copied,/Run 83: .*pickup 1s.*attempts 1.*elapsed 1s.*Chat message 77 posted/);

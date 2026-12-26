@@ -120,10 +120,10 @@ function vp3_owner_reviewed_v6(PDO $db,array $user,array $policy,array $selected
             'buyer_followup','open_ticket_exception','component_conflict','simulation_fault','review_proof','creative_review'=>'normal',
             'saved_option_only'=>'low',default=>'informational'
         };
-        $topic=$item['shot_key']??$item['case_ref']??$item['source_ref']??$entry;
+        $topic=$item['shot_key']??$item['case_ref']??$item['case_key']??$item['source_ref']??$entry;
         $key=vp3_owner_record_v6($db,$scope,$row['role_id'],'report',$entry,is_string($topic)?$topic:$entry,
             $row['authority'],$reason,$priority,$now,(int)$row['expiry_epoch'],$run,vp3_attention_facts_v8($item)[0]);
-        $ref=$item['source_ref']??$item['shot_key']??$item['case_ref']??null;
+        $ref=$item['source_ref']??$item['shot_key']??$item['case_ref']??$item['case_key']??null;
         if(is_string($ref))vp3_owner_link_evidence_v8($db,$scope,$key,[$ref=>$item['source_revision']??null],$ref);
         vp3_attention_decide_v8($db,$scope,$item,$key,$now);
     }
@@ -184,7 +184,7 @@ function vp3_owner_event_scope_v6(array $event):array
 function vp3_owner_event_id_v6(array $event):string
 {
     return vp3_owner_key_v6(vp3_owner_event_scope_v6($event),$event['specialist'],
-        $event['kind']==='report_decision'?'report':$event['kind'],$event['source_key']);
+        in_array($event['kind'],['report_decision','review_finding'],true)?'report':$event['kind'],$event['source_key']);
 }
 
 /** A provider or specialist cannot promote an arbitrary payload into an

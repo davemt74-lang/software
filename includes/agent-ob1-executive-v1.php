@@ -91,8 +91,8 @@ function vp3_ob1_executive_revision_v1(PDO $pdo,array $user,array $binding): str
     return $rows?hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR)):'';
 }
 
-/** Detect exact pending work; scheduling serializes inference while fresh owner decisions may queue. */
-function vp3_ob1_assessment_pending_v1(PDO $pdo,array $user,array $binding,bool $executingOnly=false): bool
+/** Detect work in the exact owner, Agent, Chat and policy scope. */
+function vp3_ob1_assessment_pending_v1(PDO $pdo,array $user,array $binding,bool $executingOnly=false,bool $routineOnly=false): bool
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $value=static function(string $path)use($sqlite):string{
@@ -108,22 +108,45 @@ function vp3_ob1_assessment_pending_v1(PDO $pdo,array $user,array $binding,bool 
             AND a.execution_target='cloud' AND a.capability_key='initiative.plan'))";
     if(!$executingOnly){
         require_once __DIR__.'/agent-coordination-schedule-v1.php';
-        $ready=vp3_initiative_job_due_sql_v1($pdo,dispatch:true);
+        $ready=vp3_initiative_job_due_sql_v1($pdo,dispatch:true,retryLookahead:$routineOnly?300:0);
+        if($routineOnly){
+            $ready.=" AND EXISTS (SELECT 1 FROM agent_workflow_actions a WHERE a.run_id=r.id
+                AND a.owner_user_id=r.owner_user_id AND a.sequence_no=1 AND a.status='queued'
+                AND a.capability_key='initiative.plan' AND a.execution_target='cloud')";
+            if(column_exists('agent_workflow_runs','approval_status'))$ready.=" AND r.approval_status IN ('approved','not_required')";
+        }
         $pending.=" OR (r.status='approved' AND COALESCE(r.lease_owner,'')='' AND $ready)";
     }
-    $q=$pdo->prepare("SELECT r.goal FROM agent_workflow_runs r WHERE r.owner_user_id=?
+    $routine=$routineOnly?" AND ".$value('$.report_only')." IS NULL AND ".$value('$.selected_assessment_v1')." IS NULL":'';
+    $q=$pdo->prepare("SELECT r.id,r.status,r.goal FROM agent_workflow_runs r WHERE r.owner_user_id=?
         AND CAST(COALESCE(r.agent_id,0) AS CHAR)=? AND r.source_kind='agent_initiative'
         AND r.workflow_type='initiative'
         AND r.capability_key='initiative.plan' AND r.execution_target='cloud'
-        AND ($pending) AND ".$value('$.opportunity_lane')." IS NULL
+        AND ($pending) $routine AND ".$value('$.opportunity_lane')." IS NULL
         AND CAST(".$value('$.binding.conversation_id')." AS CHAR)=? AND ".$value('$.binding.revision')."=?
         ORDER BY r.id DESC LIMIT 25");
     $q->execute([(int)$user['id'],(string)vp3_initiative_binding_agent_v1($binding),
         (string)$binding['conversation_id'],$binding['revision']]);
-    foreach($q->fetchAll(PDO::FETCH_COLUMN) as $json){
-        if((json_decode((string)$json,true)['binding']??null)===$binding)return true;
+    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    if($routineOnly)$rows=vp3_initiative_dispatch_budget_v1($pdo,$user,$rows);
+    foreach($rows as $row){
+        $goal=json_decode((string)$row['goal'],true);
+        if(($goal['binding']??null)!==$binding)continue;
+        if($routineOnly&&isset($goal['_role_guard_v3'])&&$goal['_role_guard_v3']!==vp3_role_guard_v3($user,$goal,'initiative.plan'))continue;
+        return true;
     }
     return false;
+}
+
+/** Under the owner lock, leave one durable wake for the next free sweep.
+ * Staged reports and inspections stay in their own inboxes. Never overwrite a
+ * queued payload or its assignment receipts with an unverified newer snapshot.
+ * Missing checkpoints are already due. Explicit requests retain their own job. */
+function vp3_ob1_defer_automatic_v1(PDO $pdo,array $user,array $binding,?array $selectedRefs):bool
+{
+    if($selectedRefs!==null||!vp3_ob1_assessment_pending_v1($pdo,$user,$binding,routineOnly:true))return false;
+    vp3_initiative_brainstorm_wake_changed_v1($pdo,(int)$user['id'],$binding);
+    return true;
 }
 
 /** Keep already assigned inspections attached to their exact, runnable review.

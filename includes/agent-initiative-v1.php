@@ -14,6 +14,7 @@ require_once __DIR__.'/agent-catch-up-v1.php';
 require_once __DIR__.'/agent-initiative-scope-v1.php';
 require_once __DIR__.'/agent-initiative-errors-v1.php';
 require_once __DIR__.'/agent-initiative-plan-recovery-v1.php';
+require_once __DIR__.'/agent-initiative-storage-recovery-v1.php';
 require_once __DIR__.'/agent-initiative-capabilities-v1.php';
 require_once __DIR__.'/agent-initiative-brainstorm-v1.php';
 require_once __DIR__.'/agent-initiative-eyes-v1.php';
@@ -231,19 +232,23 @@ function vp3_initiative_jobs_v1(string $answer,array $evidence,array $allowedToo
     return $jobs;
 }
 
-function vp3_initiative_evidence_v1(PDO $pdo,array $user,DateTimeImmutable $now,bool $includeScreen=false,array $screenSessions=[],?array &$coverage=null,?array $selectedRefs=null,?int $agentId=null,bool $includeBrainstorm=true): array
+function vp3_initiative_evidence_v1(PDO $pdo,array $user,DateTimeImmutable $now,bool $includeScreen=false,array $screenSessions=[],?array &$coverage=null,?array $selectedRefs=null,?int $agentId=null,bool $includeBrainstorm=true,?array &$missionProofs=null): array
 {
     $agentId??=vp3_agent_memory_scope_current_v410($user);
-    return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$now,$includeScreen,$screenSessions,&$coverage,$selectedRefs,$agentId,$includeBrainstorm):array{
-        return vp3_initiative_evidence_scoped_v1($pdo,$user,$now,$includeScreen,$screenSessions,$coverage,$selectedRefs,$agentId,$includeBrainstorm);
+    return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$now,$includeScreen,$screenSessions,&$coverage,$selectedRefs,$agentId,$includeBrainstorm,&$missionProofs):array{
+        return vp3_initiative_evidence_scoped_v1($pdo,$user,$now,$includeScreen,$screenSessions,$coverage,$selectedRefs,$agentId,$includeBrainstorm,$missionProofs);
     });
 }
 
-function vp3_initiative_evidence_scoped_v1(PDO $pdo,array $user,DateTimeImmutable $now,bool $includeScreen,array $screenSessions,?array &$coverage,?array $selectedRefs,int $agentId,bool $includeBrainstorm=true): array
+function vp3_initiative_evidence_scoped_v1(PDO $pdo,array $user,DateTimeImmutable $now,bool $includeScreen,array $screenSessions,?array &$coverage,?array $selectedRefs,int $agentId,bool $includeBrainstorm=true,?array &$missionProofs=null): array
 {
     $principal=vp3_initiative_principal_v1($pdo,$user,$agentId);
     $priorities=[];
-    $current=vp3_catch_up_candidates_v1($pdo,$user,'all',$agentId,true,$now,true,0,$priorities);
+    // Reuse the ordinary reader and revision calculation. Proofs stay local
+    // to verification and never become prompt, coverage or browser fields.
+    $missionRefs=$selectedRefs===null?null:array_filter($selectedRefs,static fn($ref):bool=>is_string($ref)&&str_starts_with($ref,'mission:'));
+    $current=vp3_catch_up_candidates_v1($pdo,$user,'all',$agentId,true,$now,true,0,$priorities,
+        missionRefs:$missionRefs,missionProofs:$missionProofs);
     $coverage=$current['coverage']+['transcripts'=>'ready','screen_followup'=>$includeScreen?'ready':'forbidden'];
     $selected=$selectedRefs===null?null:array_fill_keys($selectedRefs,true);
     $kinds=[
@@ -890,7 +895,7 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$policy);
         require_once __DIR__.'/agent-ob1-executive-v1.php';
-        if(vp3_ob1_assessment_pending_v1($pdo,$live,$policy,true)){
+        if(vp3_ob1_defer_automatic_v1($pdo,$live,$policy,$selectedRefs)){
             $pdo->commit();
             return;
         }
@@ -965,6 +970,7 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
                     'capability_sources'=>vp3_initiative_capability_source_map_v1($evidence,array_keys($evidence)),
                     'owner_availability'=>$availability,'attention_revision'=>$attentionRevision,
                     'reassessment_slot'=>vp3_initiative_brainstorm_slot_v1()];
+                if($selectedRefs!==null)$payload['selected_assessment_v1']=true;
                 if($receiptBatch)$payload['ob1_inbox_v4']=vp3_role_hash_v3($receiptBatch);
                 if(isset($specialistCycle['inspection_batch']))$payload['inspection_batch_v7']=$specialistCycle['inspection_batch'];
                 if(!empty($specialistCycle['due']))$payload['idle_specialist_reviews']=$specialistCycle['due'];
@@ -1426,17 +1432,36 @@ function vp3_initiative_current_sources_v1(PDO $pdo,array $user,array $sources,b
 {
     $sessions=[];
     foreach(array_keys($sources) as $ref)if(str_starts_with($ref,'screen-followup:'))$sessions[]=substr($ref,16);
-    $coverage=[];
-    $current=vp3_initiative_evidence_v1($pdo,$user,new DateTimeImmutable('now',new DateTimeZone('UTC')),$includeScreen&&$sessions!==[],$sessions,$coverage,array_keys($sources),$agentId);
+    $coverage=[];$missionProofs=[];$missionFailure=null;
+    $current=vp3_initiative_evidence_v1($pdo,$user,new DateTimeImmutable('now',new DateTimeZone('UTC')),$includeScreen&&$sessions!==[],$sessions,$coverage,array_keys($sources),$agentId,true,$missionProofs);
     $refreshActivity=false;
     foreach($sources as $ref=>$revision){
-        if(($current[$ref]['revision']??null)===$revision)continue;
+        $mission=str_starts_with($ref,'mission:');
+        if(isset($current[$ref]['revision'])&&$current[$ref]['revision']===$revision
+            &&(!$mission||($missionProofs[$ref]??null)==='ready'))continue;
         $prefix=explode(':',$ref,2)[0];
         $family=Vp3InitiativeSourceProofUnavailableV1::FAMILIES_BY_REF[$prefix]??'';
         if(preg_match('/\Ayoutube-interest-checkin:(artist|topic):[a-f0-9]{64}\z/D',$ref,$matches))$family=$matches[1].'_research';
         $office=['task'=>'office_tasks','reminder'=>'office_reminders','calendar'=>'office_calendar'][$prefix]??null;
         if(isset($capabilitySources[$ref])&&$office!==null&&isset($coverage[$office]))$family=$office;
         $state=$coverage[$family]??'';
+        if($mission){
+            // An individual denial or change is definitive even when another
+            // Mission made aggregate coverage partial. Never replace a saved
+            // revision with a newer one or use a partial result as authority.
+            $proof=$missionProofs[$ref]??($state==='forbidden'?'revoked':'unavailable');
+            if($proof==='ready')$proof=isset($current[$ref])?'changed':'unavailable';
+            $failure=match($proof){
+                'changed'=>new Vp3InitiativeSourcesChangedV1('missions','revised'),
+                'withdrawn'=>new Vp3InitiativeSourcesChangedV1('missions','removed'),
+                'revoked'=>new Vp3InitiativeSourcesChangedV1('missions','access'),
+                default=>new Vp3InitiativeSourceProofUnavailableV1('missions',$proof==='invalid'?'limited':'unavailable'),
+            };
+            if(!$omitStaleActivity||isset($capabilitySources[$ref])||!$changes?->omitMission($ref,$proof))throw $failure;
+            unset($sources[$ref]);
+            if(!$missionFailure||$failure instanceof Vp3InitiativeSourceProofUnavailableV1)$missionFailure=$failure;
+            continue;
+        }
         if($family==='specialist_reports'){
             $native=explode(':',$ref,3)[1]??'';
             $specialist=vp3_coordination_source_registry_v1()[$native]['specialist']??'';
@@ -1468,6 +1493,7 @@ function vp3_initiative_current_sources_v1(PDO $pdo,array $user,array $sources,b
         throw new Vp3InitiativeSourcesChangedV1($family,$state==='forbidden'?'access':(isset($current[$ref])?'revised':'removed'));
     }
     if($refreshActivity)throw new Vp3InitiativeSourcesChangedV1('activity_situations','revised');
+    if(!$sources&&$missionFailure)throw $missionFailure;
     return array_intersect_key($current,$sources);
 }
 
@@ -2696,10 +2722,20 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }elseif(!$planning){
             $stage('Checking the prepared result.',4);
         }
-        $commit=static function()use($reviewInputs,$reviewChecks,$suggestedLinks,$routeRevision,$reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
+        $commit=static function(int $saveRetry=0)use($reviewInputs,$reviewChecks,$suggestedLinks,$routeRevision,$reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
+        if($planning){
+            // Each SQL attempt starts with the original planning snapshot.
+            // Do not carry reconciliation from a rolled-back attempt forward.
+            if($changes)$changes=clone $changes;
+            if($saveRetry>0){
+                $active=agent_worker_cloud_active_row_v1910($pdo,$live,$claim,true);
+                if(!$active||$active['goal']!==$run['goal']||$active['action_capability_key']!=='initiative.plan'
+                    ||agent_job_pause_requested_v1900($active))throw new RuntimeException('Assessment no longer current.',409);
+            }
+        }
         vp3_role_assert_v3($pdo,$live,$payload,$run['action_capability_key'],$roleEpochs);
         if($reviewInputs){
             $currentRules=vp3_review_rules_v8($pdo,$live,$agentId);
@@ -2745,7 +2781,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     require_once __DIR__.'/ob1-management-v1.php';
                     $jobs=vp3_mgmt_gate_v1($pdo,$live,vp3_role_scope_v3($live,$binding),$roleEpochs,$jobs,$sources,(int)$run['id'],time());
                 }catch(Throwable $fault){
-                    if(!$pdo->inTransaction())throw $fault;
+                    if(!$pdo->inTransaction()||vp3_initiative_lock_failure_v1($fault))throw $fault;
                     if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('management_guard_unavailable');
                 }
             }
@@ -2782,6 +2818,9 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 if($queued){$admitted++;$assignedRuns[]=$childRun;if($jobSpecialist!==null)$idleAssignments[$jobSpecialist]=true;}
                 $admissions[vp3_initiative_brainstorm_identity_v1($job['tool'],$job['primary'],$selected,$job['focus'])]=$queued?'queued':'existing';
             }
+            // Mission omissions have their own cause counts. Keep them out
+            // of the older activity-only diagnostic.
+            $otherOmissions=max(0,$activityOmitted-($changes?->omittedMissionCount()??0));
             $summary=$canvasDiscovery?'App Suggestions review recorded.':
                 ($changes?->changedAfterRequest()?'OB1 sources changed during review.':'OB1 assessment recorded.');
             $receipt=agent_worker_cloud_result_v1910($pdo,$live,$claim,true,$summary,
@@ -2789,6 +2828,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     'initiative_tool_result'=>vp3_initiative_brainstorm_result_v1($opportunities,$evidence,$admissions,$finding,$ob1Inputs)]
                 +$cloudProof
                 +($changes?->receipt()??[])
+                +($saveRetry?['ob1_save_retries'=>$saveRetry]:[])
                 +(!$canvasDiscovery?['ob1_assignment_run_ids'=>$assignedRuns]:[])
                 +($reviewInputs&&!$changes?->changedAfterRequest()
                     ?['role_reviews_v8'=>vp3_review_receipts_v8($reviewInputs,$reviewChecks,$idleAssignments,$roleEpochs,$routeRevision)]:[])
@@ -2796,7 +2836,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 +($discarded>0?['opportunities_discarded'=>$discarded]:[])
                 +($discardedJobs>0?['jobs_discarded'=>$discardedJobs]:[])
                 +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[])
-                +($activityOmitted>0?['activity_sources_omitted'=>$activityOmitted]:[]));
+                +($otherOmissions>0?['activity_sources_omitted'=>$otherOmissions]:[]));
             $assessed=!$canvasDiscovery&&!$changes?->changedAfterRequest()&&!empty($receipt['receipt_id'])&&empty($receipt['duplicate']);
             if($assessed&&vp3_role_ready_v3($pdo)){
                 if($suggestedLinks)vp3_loop_record_offers_v1($pdo,vp3_role_scope_v3($live,$binding),
@@ -2926,7 +2966,9 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }
         return $receipt;
         };
-        if(isset($payload['followthrough'])||$capabilityBound){
+        if($planning){
+            $receipt=vp3_ob1_save_checked_v1($pdo,$commit,$capabilityBound);
+        }elseif(isset($payload['followthrough'])||$capabilityBound){
             require_once __DIR__.'/agent-initiative-followthrough-v1.php';
             $receipt=vp3_initiative_followthrough_transaction_v1($pdo,$commit);
         }

@@ -91,21 +91,29 @@ function vp3_initiative_job_unblocked_sql_v1(PDO $pdo):string
 
 /** The job engine still claims under a row lock. Screen out jobs that are
  * waiting for a retry or a future action before they consume the queue window.
- * A blocked dependency still counts as pending when deduplicating new work. */
-function vp3_initiative_job_due_sql_v1(PDO $pdo,bool $dispatch=false): string
+ * A blocked dependency still counts as pending when deduplicating new work.
+ * A short retry horizon is for coalescing only. Dispatch always uses UTC now. */
+function vp3_initiative_job_due_sql_v1(PDO $pdo,bool $dispatch=false,int $retryLookahead=0): string
 {
     require_once __DIR__.'/agent-job-engine-v1900.php';
     $pause=agent_job_control_ready_v1900($pdo)?" AND TRIM(COALESCE(r.pause_requested_at,''))=''":'';
     $dependencies=$dispatch?' AND '.vp3_initiative_job_unblocked_sql_v1($pdo):'';
+    $at='UTC_TIMESTAMP()';
+    if($retryLookahead>0&&column_exists('agent_workflow_runs','attempt_count')){
+        $seconds=min(300,$retryLookahead);
+        $until=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+            ?"datetime(UTC_TIMESTAMP(),'+$seconds seconds')":"DATE_ADD(UTC_TIMESTAMP(), INTERVAL $seconds SECOND)";
+        $at="CASE WHEN r.attempt_count>0 THEN $until ELSE UTC_TIMESTAMP() END";
+    }
     return "(r.status IN ('approved','executing') AND COALESCE(r.current_action_id,0)=0
-        AND (r.next_attempt_at IS NULL OR r.next_attempt_at<=UTC_TIMESTAMP())
+        AND (r.next_attempt_at IS NULL OR r.next_attempt_at<=$at)
         AND (r.lease_expires_at IS NULL OR r.lease_expires_at<UTC_TIMESTAMP())$pause
         AND EXISTS (
             SELECT 1 FROM agent_workflow_actions a
             WHERE a.id=(SELECT first_action.id FROM agent_workflow_actions first_action
                 WHERE first_action.run_id=r.id AND first_action.owner_user_id=r.owner_user_id
                 AND first_action.status='queued' ORDER BY first_action.sequence_no,first_action.id LIMIT 1)
-            AND a.execution_target='cloud' AND (a.available_at IS NULL OR a.available_at<=UTC_TIMESTAMP())$dependencies
+            AND a.execution_target='cloud' AND (a.available_at IS NULL OR a.available_at<=$at)$dependencies
         ))";
 }
 

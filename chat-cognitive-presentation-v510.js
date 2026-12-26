@@ -687,6 +687,41 @@
     }
   };
 
+  // Use one redacted projection for the specialist inspector and Copy report.
+  function findingDecisionRows(summary,time,role='') {
+    if(summary==null)return role?[]:[['Chat decisions','Could not verify the decision history']];
+    const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=256;
+    const {reviewed,posted,held}=summary;
+    if(![reviewed,posted,held,summary.private].every(valid)||posted+held+summary.private!==reviewed||
+      !Array.isArray(summary.rows))return [];
+    const states={posted:'Posted',held:'Held',private:'Private',pending:'Queued',withdrawn:'Withdrawn',superseded:'Replaced'};
+    const why={
+      posted:'Saved to Chat',owner_choice:'Your preference or earlier decision applies',
+      composing:'Waiting for you to finish writing',quiet:'Waiting for quiet hours to end',
+      question_spacing:'Waiting after a recent Chat post',source_changed:'Source or access changed',
+      awaiting_evidence:'Waiting for current source evidence',delivery_unavailable:'Chat delivery unavailable',
+      unchanged:'Already offered for this finding',capture_deadline:'A capture deadline needs a decision',
+      review_finding:'Verified finding awaits a final source check',expired:'Review window ended',
+      destination_changed:'Chat or agent settings changed',private_review:'No matching Chat rule for this review',
+      low_priority:'Below the Chat priority threshold',informational:'Informational review only',
+      monitoring:'Monitoring for a change',elapsed:'The deadline passed',unverified:'Delivery could not be verified'
+    };
+    const names=new Map(debugSpecialists);
+    const rows=role?[]:[['Chat decisions',reviewed+' reviewed · '+posted+' posted · '+held+' waiting · '+summary.private+' kept out of Chat']];
+    let reported=0;
+    for(const row of summary.rows.slice(0,40)){
+      if(!names.has(row?.role)||(role&&role!==row.role)||!Object.hasOwn(states,row.status)||!Object.hasOwn(why,row.reason)||
+        (row.status==='posted')!==(row.reason==='posted')||!Number.isSafeInteger(row.run_id)||row.run_id<1||
+        !Number.isSafeInteger(row.at)||row.at<1||row.at>=1e11)continue;
+      const when=time(new Date(row.at*1000).toISOString());
+      rows.push([role?'Chat decision':names.get(row.role)+' · Run '+row.run_id,
+        [states[row.status],why[row.reason],role?'Run '+row.run_id:'',when].filter(Boolean).join(' · ')]);
+      if(++reported>=(role?3:reviewed))break;
+    }
+    if(!role&&reported<reviewed)rows.push(['Decision history',reported+' recent decisions shown out of '+reviewed+' reviewed']);
+    return rows;
+  }
+
   function initiativeEngagementRows(engagement,time) {
     const label = (group,value) => typeof value === 'string' && Object.hasOwn(initiativeEngagementLabels[group],value)
       ? initiativeEngagementLabels[group][value] : '';
@@ -721,6 +756,7 @@
       }
     }
 
+    if(Object.hasOwn(engagement,'chat_decisions'))rows.push(...findingDecisionRows(engagement.chat_decisions,time));
     const reviews=engagement.role_reviews;
     if(reviews?.roles){
       const count=value=>Number.isSafeInteger(value)&&value>=0?String(value):'—';
@@ -1638,6 +1674,13 @@
       facts.push([[changeLabels[item.changed_source],channel,item.input_code].filter(Boolean).join(' · '),
         changeDetails[item.detail]+' · '+changeSteps[item.change_checkpoint]]);
     }
+    for(const [kind,label] of Object.entries({changed:'Changed',withdrawn:'Removed',revoked:'Permission withdrawn',
+      unavailable:'Unavailable',invalid:'Invalid record'})){
+      const n=record?.['ob1_mission_'+kind];
+      if(Number.isSafeInteger(n)&&n>0&&n<=20)facts.push(['Missions skipped · '+label,String(n)]);
+    }
+    if([1,2].includes(record?.ob1_save_retries))facts.push(['Database recovery',
+      'Saved on attempt '+(1+record.ob1_save_retries)+' using the same model response']);
     if(!facts.length)return [];
     facts.push(['Review logic',[2,3].includes(record.ob1_review_version)?'Activity check v'+record.ob1_review_version:'Version not recorded']);
     const count=record.ob1_change_count;
@@ -2650,6 +2693,7 @@
     const matches = Number.isSafeInteger(scan?.chat_matches) && scan.chat_matches >= 0 ? String(scan.chat_matches) : '';
     const pairs = [
       ...mailboxPairs,
+      ...findingDecisionRows(engagement.chat_decisions,initiativeDebugTime,id),
       ...reviewDetails(engagement.role_reviews?.roles?.[id]),
       ['Introduction',engagement.role_reviews?.onboarding?.[id]?.label],
       ...debugHistory(engagement.owner_review?.roles?.[id]?.history),

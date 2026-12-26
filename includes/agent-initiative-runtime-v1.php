@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/agent-initiative-v1.php';
 require_once __DIR__.'/agent-work-protocol-v1.php';
+require_once __DIR__.'/agent-initiative-fairness-v1.php';
 require_once __DIR__.'/agent-worker-cloud-v1910.php';
 require_once __DIR__.'/agent-worker-health-v1.php';
 
@@ -92,7 +93,9 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
     $briefCutoff=time()-60;
     // Active leases can explain an idle pass, but must never crowd due work
     // out of the first page. Follow-ups get the first turn for two minutes,
-    // then all overdue jobs advance in creation order, even during a burst.
+    // then interleave overdue reviews and preparations in creation order.
+    $fair=$pending&&$claimableOnly&&!$coordinationOnly&&!$savedOnly&&$exactRun<1
+        ?vp3_initiative_fair_order_v1($pdo,$uid,"r.status='approved' AND ($oldest+0)<=$agedCutoff"):'';
     $priority=$pending?"CASE
         WHEN r.status='executing' AND r.lease_expires_at>=UTC_TIMESTAMP() THEN 11
         WHEN ($oldest+0)<=$agedCutoff THEN -1
@@ -108,7 +111,7 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
         WHEN $lane IN ('app_suggestions','research','missions') THEN 3
         WHEN r.source_key LIKE 'coordination:%' THEN 6
         WHEN r.source_key LIKE 'office-entry:%' OR r.source_key LIKE 'office-agent-task:%' THEN 8
-        ELSE 7 END, CASE WHEN ($oldest+0)<=$agedCutoff THEN r.created_at END, ":'';
+        ELSE 7 END, {$fair}CASE WHEN ($oldest+0)<=$agedCutoff THEN r.created_at END, ":'';
     $recentFailure=$failuresOnly?'COALESCE(r.completed_at,r.updated_at) DESC,':'';
     // Queue timestamps use the database wall clock. Leases and retries are already UTC.
     $checkpoint=vp3_initiative_db_wall_epoch_sql_v1($pdo,'COALESCE(r.updated_at,r.created_at)');
@@ -246,6 +249,7 @@ function vp3_initiative_runtime_assessment_v1(array $row): ?array
     return ['outcome'=>$outcome,'queued'=>$jobs,'at'=>$at,'run_id'=>(int)$row['id']]
         +($discarded!==false?['opportunities_discarded'=>$discarded]:[])
         +($activityOmitted!==false?['activity_sources_omitted'=>$activityOmitted]:[])
+        +(in_array($result['ob1_save_retries']??null,[1,2,'1','2'],true)?['ob1_save_retries'=>(int)$result['ob1_save_retries']]:[])
         +Vp3Ob1PlanChangesV1::diagnostics($result)
         +($inputs?['inputs'=>$inputs]:[]);
 }
@@ -920,6 +924,10 @@ function vp3_initiative_pump_once_v1(PDO $pdo,array $user,int $agentId,int $cid,
             throw new RuntimeException('Initiative settings changed. Refresh Chat.',409);
         }
         $live=vp3_initiative_access_v1($pdo,$live,$policy);
+        // Recover a bounded set even when the normal dispatch page is full
+        // or the model route is down. This never starts a provider call.
+        foreach(vp3_initiative_stale_ids_v1($pdo,(int)$live['id'],$agentId,$policy) as $staleId)
+            agent_job_recover_expired_v1900($pdo,$live,1,$staleId);
         // A committed Chat update can be acknowledged before any unrelated
         // provider readiness or specialist discovery runs on this request.
         if($allowDelivery&&vp3_initiative_deliver_pending_v1($pdo,$live,$agentId)){
@@ -954,6 +962,8 @@ function vp3_initiative_pump_once_v1(PDO $pdo,array $user,int $agentId,int $cid,
                 $live=vp3_initiative_access_v1($pdo,$live,$policy);
                 $claim=agent_job_claim_run_v1900($pdo,$live,(int)$run['id'],'cloud',$workerId,180);
                 if(!$claim)continue;
+                if(!$coordinationOnly&&$executionReady&&(int)$run['created_epoch']<=time()-VP3_AGENT_PICKUP_SECONDS_V1)
+                    vp3_initiative_fair_claim_v1((int)$live['id'],(string)$run['capability_key'],vp3_initiative_fair_role_v1($run));
                 $result=vp3_initiative_execute_v1($pdo,$live,$claim,$model,allowDelivery:$allowDelivery);
                 return ['ok'=>!empty($result['ok']),'reason'=>(string)($result['reason']??'failed'),
                     'step'=>$run['capability_key']==='initiative.plan'?'assessment':'preparation','run_id'=>(int)$run['id'],

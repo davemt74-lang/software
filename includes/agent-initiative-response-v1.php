@@ -1,13 +1,15 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/agent-work-protocol-v1.php';
+require_once __DIR__.'/agent-initiative-fairness-v1.php';
 
 /**
  * Pick only committed, due work from the same priority order as the existing
  * pump. A hint does not authorize a claim. Do not project a goal or a lease.
  */
-function vp3_response_due_v1(PDO $pdo,int $owner,int $agent,array $binding,int $exact=0,int $parent=0): int
+function vp3_response_due_v1(PDO $pdo,int $owner,int $agent,array $binding,int $exact=0,int $parent=0,?string &$dueRole=null): int
 {
+    $dueRole=null;
     if($pdo->inTransaction()||empty($binding['enabled']))return 0;
     $runs=vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$binding,pending:true,claimableOnly:true,exactRun:$exact);
     foreach($runs as $run){
@@ -21,6 +23,7 @@ function vp3_response_due_v1(PDO $pdo,int $owner,int $agent,array $binding,int $
             // research needs its own pass and transport budget.
             if(in_array($goal['tool']??null,['chat.check_in','topic.research'],true))continue;
         }
+        if((int)$run['created_epoch']<=time()-VP3_AGENT_PICKUP_SECONDS_V1)$dueRole=vp3_initiative_fair_role_v1($run);
         return $id;
     }
     return 0;
@@ -65,7 +68,7 @@ function vp3_response_execute_v1(PDO $pdo,array $user,int $agent,int $cid,string
         $live=vp3_initiative_access_v1($pdo,$context['user'],$binding);
         $owner=(int)$live['id'];
         if(!has_permission('chat.access',$live))return ['ok'=>false,'reason'=>'blocked'];
-        if(!vp3_response_due_v1($pdo,$owner,$agent,$binding,$runId))return ['ok'=>true,'reason'=>'no_work'];
+        if(!vp3_response_due_v1($pdo,$owner,$agent,$binding,$runId,dueRole:$dueRole))return ['ok'=>true,'reason'=>'no_work'];
         if(!vp3_initiative_dispatch_budget_v1($pdo,$live,[['id'=>$runId,'status'=>'approved']]))
             return ['ok'=>false,'reason'=>'blocked'];
         $active=$pdo->prepare("SELECT COUNT(*) FROM agent_workflow_runs WHERE owner_user_id=? AND status='executing'
@@ -84,6 +87,7 @@ function vp3_response_execute_v1(PDO $pdo,array $user,int $agent,int $cid,string
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
         $claim=agent_job_claim_run_v1900($pdo,$live,$runId,'cloud',agent_worker_cloud_worker_id_v1910($owner),180);
         if(!$claim)return ['ok'=>true,'reason'=>'already_running'];
+        if($dueRole!==null)vp3_initiative_fair_claim_v1($owner,(string)($claim['action']['capability_key']??''),$dueRole);
         $result=vp3_initiative_execute_v1($pdo,$live,$claim,allowDelivery:$deliver);
         $step=($claim['action']['capability_key']??'')==='initiative.plan'?'assessment':'preparation';
         return ['ok'=>!empty($result['ok']),'reason'=>$result['reason']??'failed','step'=>$step,'run_id'=>$runId]
@@ -208,10 +212,11 @@ function vp3_response_waiting_candidate_v1(PDO $pdo):?array
     // A retired binding or hard hold can occupy an entire page. Always look
     // at the oldest page first, then rotate one extra bounded page on a miss.
     $window='initiative-waiting-jobs:'.$id;
+    $fair=vp3_initiative_fair_order_v1($pdo,$id,'1=1');
     $policies=[];
     foreach([0,max(32,agent_job_window_v2($window))] as $offset){
         $q=$pdo->prepare("SELECT r.id,r.agent_id,r.status,r.goal FROM agent_workflow_runs r
-            WHERE r.owner_user_id=? AND $filter ORDER BY r.created_at,r.id LIMIT 33 OFFSET $offset");
+            WHERE r.owner_user_id=? AND $filter ORDER BY {$fair}r.created_at,r.id LIMIT 33 OFFSET $offset");
         $q->execute([$id]);
         $rows=$q->fetchAll(PDO::FETCH_ASSOC);
         $more=count($rows)>32;
