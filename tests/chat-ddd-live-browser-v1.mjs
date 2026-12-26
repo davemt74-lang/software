@@ -681,6 +681,7 @@ try {
       if(process.env.DDD_QA&&[0,4,6].includes(i))await page.screenshot({path:process.env.DDD_QA+'/role-'+i+'.png'});
     }
     await dismiss.click();await click('expand');await page.setViewportSize({width:1536,height:1024});await draws();
+    assert.doesNotMatch(await text('.ddd-list'),/Diagnostic snapshot/,'report reads cannot replace actual specialist events');
   },2*(Object.keys(labels).length+1)+8);
   await suite('Ticker, activity and reports',async check=>{
     await page.evaluate(()=>fetch('/api/phone-workspace-v1.php?action=state&token=SECRET_QUERY',{headers:{Authorization:'SECRET_HEADER'}}));
@@ -704,6 +705,11 @@ try {
     await locator('[data-r="tab2"]').click();await locator('[data-r="older"]').click();
     await locator('.ddd-role').getByText(/workflow:70/).first().waitFor();
     assert.ok((await text('.dr-content')).includes('workflow:111')&&!(await text('.dr-content')).includes('PRIVATE_BODY'),'paged role history keeps earlier results and removes payloads');
+    const [historyExport]=await Promise.all([page.waitForEvent('download'),locator('[data-r=export]').click()]);
+    const roleFile=JSON.parse(await fs.readFile(await historyExport.path(),'utf8'));
+    assert.equal(roleFile.role,'coding');
+    assert.ok(roleFile.tasks.some(t=>t.run_id===70)&&roleFile.tasks.some(t=>t.run_id===111));
+    assert.doesNotMatch(JSON.stringify(roleFile),/PRIVATE_BODY|SECRET_|Inspect coding/);
     await locator('[data-r="tab7"]').click();await locator('[data-r="classic"]').click();
     assert.ok((await text('#initiativeDebugDetailTitle'))==='Coding','classic specialist diagnostics');
     await locator('.ddd-return').click();await locator('[data-initiative-debug-copy]').click();

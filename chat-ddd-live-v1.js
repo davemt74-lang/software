@@ -161,7 +161,7 @@ function workflowIssues(health,engagement,byId,options) {
     if(failure.search_failure==='provider_refused')next='Automated search was declined. Use a configured alternate provider or review the route after cooldown.';
     if(!pending&&failure.reason_code==='source_changed')next='Recheck the changed source. Look for a linked fresh assignment.';
     if(superseded){
-      detail='New assessment in run '+recovered+'. '+detail;
+      detail='Run '+recovered+' superseded this assessment. '+detail;
       next='Compare the newer assessment with the earlier source changes.';
     }else if (recovered) {
       next=auth?'A later request succeeded with the same provider and key source.':
@@ -406,6 +406,10 @@ function project(input, options, roster, previous) {
     const endpoint = /^[\w-]+\.php$/.test(row.endpoint) ? row.endpoint : '';
     if (!endpoint || !Number.isSafeInteger(row.id)) continue;
     const action = /^[\w.-]{1,50}$/.test(row.action) ? row.action : '';
+    // Inspecting a role must not evict real work from the 160-event replay.
+    // The process log retains request timing. Surface failed reads here as well.
+    if(endpoint==='cognitive-presentation-v510.php' && action==='initiative_diagnostics' &&
+       ['pending','complete','aborted'].includes(row.reason))continue;
     const type = byId.has(action) ? action : requestChannels[endpoint] || 'network';
     const title = action === 'initiative_diagnostics' ? 'Diagnostic snapshot' :
       nice(action) || nice(endpoint.replace(/(-v\d+)?\.php$/,'').replaceAll('-',' '));

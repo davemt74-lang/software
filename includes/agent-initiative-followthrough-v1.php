@@ -335,6 +335,30 @@ function vp3_initiative_followthrough_origin_load_v1(PDO $pdo,array $user,array 
     });
 }
 
+/**
+ * A pre-effect failure may carry bounded proof in addition to its phase and
+ * cause. Validate each extension only after matching action and receipt. A
+ * historical release need not be the release reading the failed assignment.
+ */
+function vp3_initiative_followthrough_diagnostic_v1(array $result):bool
+{
+    $phase=$result['failure_phase']??null;$cause=$result['failure_cause']??null;
+    if(!in_array($phase,['binding','sources','tool','validation','commit','delivery'],true)
+        ||!in_array($cause,['source_changed','storage_error','invalid_data','access_changed','conflict','unconfirmed'],true))return false;
+    $proof=['failure_phase'=>$phase,'failure_cause'=>$cause];
+    if(is_string($result['failure_build']??null)&&preg_match('/\A[a-f0-9]{12}\z/D',$result['failure_build']))
+        $proof['failure_build']=$result['failure_build'];
+    if($cause==='storage_error')$proof+=vp3_specialist_workflow_storage_v1($result['storage_diagnostic']??null,$phase,$cause);
+    if($cause==='source_changed'){
+        $proof+=Vp3InitiativeSourcesChangedV1::diagnostic($result['changed_source']??null,$result['change_kind']??null,
+            $result['change_checkpoint']??null);
+        if(is_string($result['source_revision']??null)&&preg_match('/\A[a-f0-9]{12}\z/D',$result['source_revision']))
+            $proof['source_revision']=$result['source_revision'];
+    }
+    ksort($proof);ksort($result);
+    return $proof===$result;
+}
+
 /** Ordinary interactions retain every current-source, child and result fence.
  * Historical follow-up origin verification alone cannot execute or deliver. */
 function vp3_initiative_followthrough_load_v1(PDO $pdo,array $user,array $principal,int $cid,int $messageId,bool $forUpdate=false): array
@@ -379,9 +403,7 @@ function vp3_initiative_followthrough_load_v1(PDO $pdo,array $user,array $princi
                     catch(Throwable $error){throw new RuntimeException('Private continuation failure proof changed.',409);}
                     if(!is_array($failedResult)||$failedResult!==$failedReceipt)throw new RuntimeException('Private continuation failure proof changed.',409);
                     // A failure before the tool returned work can still have canonical diagnostics.
-                    $diagnosticOnly=count($failedResult)===2
-                        &&in_array($failedResult['failure_phase']??null,['binding','sources','tool','validation','commit','delivery'],true)
-                        &&in_array($failedResult['failure_cause']??null,['source_changed','storage_error','invalid_data','access_changed','conflict','unconfirmed'],true);
+                    $diagnosticOnly=vp3_initiative_followthrough_diagnostic_v1($failedResult);
                     $withheld=($failedResult['effect_state']??'')==='tool_result_withheld'&&($failedResult['initiative_delivery']??'')==='withheld';
                     if(!$diagnosticOnly&&!$withheld)throw new RuntimeException('Private continuation failure proof changed.',409);
                 }
