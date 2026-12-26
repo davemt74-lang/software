@@ -94,7 +94,19 @@ pas_check(!isset($states['Unexpected'])&&$states['Main']===45&&$states['Phone']>
 $sweep(time());vp3_cloud_push_catch_up_v4($pdo,time(),$sender);
 pas_check($states===array_count_values($sent),'scheduled fallback cannot duplicate the burst');
 $r=$health();$report=json_encode($r);
-pas_check(count($r['devices'])>=2&&$r['devices'][0]['activity'][0]['accepted']>0&&!isset($r['devices'][0]['activity'][0]['shown'])
+// History is ordered by attempt time. In a burst, the deliberately
+// ineligible posts can be processed a second later than accepted posts.
+$activity=$r['devices'][0]['activity']??[];
+$acceptedHistory=array_filter($activity,static fn($event)=>($event['stage']??'')==='accepted');
+$invalidHistory=array_filter($activity,static function(array $event):bool{
+    if(isset($event['shown']))return true;
+    return match($event['stage']??''){
+        'accepted'=>($event['accepted']??0)<1,
+        'skipped'=>isset($event['accepted']),
+        default=>true,
+    };
+});
+pas_check(count($r['devices'])>=2&&$acceptedHistory&&!$invalidHistory
     &&!str_contains($report,$deviceId)&&!str_contains($report,$inst['installation'])&&!str_contains($report,'https://')
     &&!str_contains($report,'learning activity'),'redacted route summaries separate acceptance from display');
 $browserHistory=vp3_owner_browser_posts_v8($pdo,[1,7,12]);
