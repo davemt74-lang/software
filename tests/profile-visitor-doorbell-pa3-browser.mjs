@@ -284,6 +284,8 @@ try{
   check(await availability.inputValue()==='dnd' && await online.inputValue()==='offline'
     && await f.page.locator('#chatSettingsModal').count()===1 && await oneOfEachSetting(),
   'successful save reopens with both confirmed values and no duplicate modal or control');
+  check((await dialog.locator('#profileDoorbellAvailabilityStatus').innerText()).includes('Manage Main Feed alerts separately in Activity Center.'),
+    'visitor availability settings explain the separate Main Feed alert controls');
   await dialog.getByRole('button',{name:'Cancel'}).click();
   await f.page.reload();
   await gear.click();

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/profile-alert-trace-v1.php';
 
 /** The projection used in Activity Center never returns a recipient key, token,
  * message, endpoint, exception, payload or provider response body. */
@@ -20,7 +21,7 @@ function vp3_alert_projection_v4(array $r):array
 
 /** Resolve categories without changing delivery keys, loading message text
  * or exporting the source metadata. Only inspect the current private feed. */
-function vp3_alert_label_posts_v4(PDO $db,int $owner,int $feed,array &$rows):void
+function vp3_alert_label_posts_v4(PDO $db,int $owner,int $feed,array &$rows,bool $profileOnly=false):void
 {
     $ids=[];
     foreach($rows as $i=>$r){
@@ -31,7 +32,7 @@ function vp3_alert_label_posts_v4(PDO $db,int $owner,int $feed,array &$rows):voi
     if(!$ids||!$feed)return;
     try{
         $markers=implode(',',array_fill(0,count($ids),'?'));
-        $q=vp3_phone_sql_v1($db,"SELECT m.id,m.context_json FROM chat_messages m JOIN chat_conversations c ON m.conversation_id=c.id
+        $q=vp3_phone_sql_v1($db,"SELECT m.id,m.user_id,m.context_json FROM chat_messages m JOIN chat_conversations c ON m.conversation_id=c.id
             WHERE c.user_id=? AND c.id=? AND m.id IN ($markers) AND m.role='assistant' AND (m.user_id IS NULL OR m.user_id=?)",
             [$owner,$feed,...array_keys($ids),$owner]);
         foreach($q as $post){
@@ -49,6 +50,8 @@ function vp3_alert_label_posts_v4(PDO $db,int $owner,int $feed,array &$rows):voi
                 },
                 default=>!empty($ctx['youtube_search_results_v1'])?'youtube':null
             };
+            if(!$kind&&$post['user_id']===null)$kind=vp3_profile_alert_kind_v1($ctx);
+            if($profileOnly&&!in_array($kind,['profile_visit','profile_message','profile_call'],true))continue;
             if($kind)foreach($ids[(int)$post['id']] as $i)$rows[$i]['kind']=$kind;
         }
     }catch(Throwable){/* Keep the recorded generic category if metadata is unavailable. */}
@@ -129,22 +132,26 @@ function vp3_alert_history_v4(PDO $db,int $owner,string $channel,string $id,int 
         }
     }
     if($id!==''&&$channel==='main'&&schema_metadata_table_exists($db,'vp3_main_pending_v2')){
-        $q=$db->prepare("SELECT kind,created_epoch AS created,'queued' AS stage FROM vp3_main_pending_v2
+        $q=$db->prepare("SELECT kind,source_ref AS message_id,created_epoch AS created,'queued' AS stage FROM vp3_main_pending_v2
             WHERE installation=? ORDER BY created_epoch DESC LIMIT 5");
         $q->execute([$id]);
-        foreach($q as $r)$events[]=vp3_alert_projection_v4($r);
+        $pending=$q->fetchAll(PDO::FETCH_ASSOC);
+        vp3_alert_label_posts_v4($db,$owner,$feed,$pending,true);
+        foreach($pending as $r)$events[]=vp3_alert_projection_v4($r);
     }
     if($journal){
         $bound=$channel==='owner'?' AND grant_ref=?':'';
         $args=[$owner,$channel,$id,$since];
         if($bound)$args[]=$grant;
-        $q=$db->prepare("SELECT kind,reason,created_epoch AS created,checked_epoch AS attempt,next_epoch AS retry,
+        $q=$db->prepare("SELECT kind,source_ref AS message_id,reason,created_epoch AS created,checked_epoch AS attempt,next_epoch AS retry,
             CASE WHEN next_epoch>0 THEN 'queued' ELSE 'skipped' END AS stage FROM vp3_alert_targets_v4
             WHERE owner_user_id=? AND channel=? AND destination=? AND created_epoch>=?$bound
             AND reason NOT IN ('outbox','canvas_inbox') ORDER BY created_epoch DESC LIMIT 6");
         $q->execute($args);
+        $pending=$q->fetchAll(PDO::FETCH_ASSOC);
+        vp3_alert_label_posts_v4($db,$owner,$feed,$pending,true);
         $missed=[];
-        foreach($q as $r){
+        foreach($pending as $r){
             if($channel==='main'&&$r['kind']==='test'&&$r['reason']==='expired_before_pickup'){
                 $missed[]=vp3_alert_projection_v4(['kind'=>'test','stage'=>$r['reason'],'created'=>$r['created'],
                     'worker'=>$r['attempt'],'attempts'=>0]);

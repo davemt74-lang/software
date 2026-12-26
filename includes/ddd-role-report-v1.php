@@ -81,6 +81,10 @@ function vp3_ddd_role_report_v1(PDO $db,array $user,int $agent,int $cid,string $
     }catch(Throwable){$result['issues'][]='usage_unavailable';}
     if(isset($page['next_runs'])||isset($page['next_steps'])||isset($page['next_journal']))
         $result['next']=['runs'=>$page['next_runs']??-1,'steps'=>$page['next_steps']??-1,'journal'=>$page['next_journal']??-1,'stamp'=>$stamp];
+    if($role==='profile'&&!$page['runs']&&!$page['steps']&&!$page['journal']){
+        require_once __DIR__.'/ddd-profile-delivery-v1.php';
+        $result['profile']=vp3_ddd_profile_delivery_v1($db,(int)$live['id'],$agent,$cid,$now);
+    }
     if(vp3_ddd_role_scope_v1($db,$user,$agent,$cid,$role)[4]!==$stamp)throw new RuntimeException('Scope changed',409);
     return ['state'=>$result['issues']?'partial':'ready']+$result;
 }

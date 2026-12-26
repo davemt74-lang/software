@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/main-feed-v1.php';
 require_once __DIR__.'/main-feed-push-sources-v2.php';
+require_once __DIR__.'/profile-alert-trace-v1.php';
 
 /** Called once on the first private card write, inside the producer transaction.
  * Main Feed handles both the owner's PWA and browser. Do not publish visitor
@@ -10,13 +11,19 @@ function vp3_profile_main_feed_alert_v1(PDO $db,int $owner,int $agent,int $chat,
 {
     if($owner<1||$message<1||$chat<1||$agent<0)return;
     try{
-        if(!schema_metadata_table_exists($db,'agent_main_feeds_v1'))return;
-        $feed=vp3_saved_main_feed_v1($db,$owner);
-        if(!$feed||$feed['agent_id']!==$agent||$feed['conversation_id']!==$chat)return;
-        vp3_main_queue_v2($db,$owner,'agent_post',(string)$message,time());
+        $feed=schema_metadata_table_exists($db,'agent_main_feeds_v1')?vp3_saved_main_feed_v1($db,$owner):null;
+        if(!$feed)$reason='feed_missing';
+        elseif($feed['agent_id']!==$agent||$feed['conversation_id']!==$chat)$reason='feed_changed';
+        elseif(!schema_metadata_table_exists($db,'vp3_main_pending_v2')||!schema_metadata_table_exists($db,'vp3_main_push_v1'))$reason='queue_unavailable';
+        else{
+            vp3_main_queue_v2($db,$owner,'agent_post',(string)$message,time());
+            return;
+        }
     }catch(Throwable $error){
         error_log('VP3 Profile Main Feed enqueue failed ('.get_class($error).', '.(int)$error->getCode().').');
+        $reason='enqueue_failed';
     }
+    vp3_profile_alert_note_v1($db,$owner,$chat,$message,$reason);
 }
 
 /** An owner may have received the call through the browser or through the

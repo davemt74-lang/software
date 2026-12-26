@@ -1053,6 +1053,49 @@ function reportTask(t){
   return item;
 }
 
+const profileNames={profile_visit:'Profile visit',profile_message:'Profile chat',profile_call:'Profile call'};
+const profileBlock={
+  feed_missing:'No saved Main Feed at posting time.',feed_changed:'This Chat no longer matched Main Feed at posting time.',
+  enqueue_failed:'The queue write failed. Check the notification worker and database in DDD.',
+  queue_unavailable:'The notification queue was unavailable. Check the installed database version.',
+  unlinked:'No linked Chat card. Older visits can predate visit tracking.'
+};
+const profileReasons={
+  owner_off:'Main Feed alerts were off for this phone.',phone_off:'The phone had notifications turned off.',
+  no_subscription:'No active subscription.',source_unavailable:'The worker could not verify the original source.',
+  outbox_missing:'A handoff was recorded but the delivery record is unavailable.',waiting:'Waiting for the worker.',
+  grant_changed:'Permission changed before delivery.',display_failed:'The app could not display this notification.',
+  preview_failed:'The app could not retrieve the preview.',worker_retry:'The worker will check again.',
+  expired:'Subscription expired.',key_changed:'The subscription key changed.',renew:'Renew the subscription.'
+};
+const profileStages={queued:'Queued',sending:'Sending',retry:'Retry scheduled',uncertain:'Delivery uncertain',
+  accepted:'Provider accepted',shown:'App accepted for display',opened:'Opened',skipped:'Skipped',expired:'Expired',
+  failed:'Failed',cancelled:'Cancelled',not_displayed:'Display failed',suppressed:'Suppressed',unknown:'Unknown'};
+function profileDelivery(raw){
+  if(!raw||!['ready','partial','unavailable','main_feed_only'].includes(raw.status))return null;
+  const result={status:raw.status,phones:reportNumber(raw.phones),enabled:reportNumber(raw.enabled),browsers:reportNumber(raw.browsers),events:[]};
+  if(!['ready','partial'].includes(raw.status))return result;
+  for(const event of reportArray(raw.events).slice(0,25)){
+    if(!event||!Object.hasOwn(profileNames,event.kind))continue;
+    const e={kind:event.kind,message_id:reportNumber(event.message_id),posted:reportNumber(event.posted),
+      recorded:reportNumber(event.recorded),block:Object.hasOwn(profileBlock,event.block)?event.block:'',routes:[]};
+    for(const route of reportArray(event.routes).slice(0,24)){
+      if(!['browser','owner'].includes(route?.channel))continue;
+      const r={channel:route.channel,stage:Object.hasOwn(profileStages,route.stage)?route.stage:'unknown',
+        trace:typeof route.trace==='string'&&/^[a-f0-9]{10}$/.test(route.trace)?route.trace:''};
+      if(Object.hasOwn(profileReasons,route.reason)||['no_browser','unavailable','delivery_disabled','transport_unavailable',
+        'provider_rejected','subscription_gone','timeout','source_missing','source_expired','source_changed','not_current','no_match','off'].includes(route.reason))r.reason=route.reason;
+      for(const k of ['number','created','worker','attempt','queued','accepted','shown','opened','expires','retry','failed','attempts','http']){
+        const n=reportNumber(route[k]);if(n!==null)r[k]=n;
+      }
+      e.routes.push(r);
+    }
+    result.events.push(e);
+  }
+  return result;
+}
+
+
 // One top-layer dialog. Neither inspection nor paging acknowledges work or dispatches an alert.
 function roleInspector(panel,options,roster,signal,showDetails){
   const modal=el('dialog','ddd-role');
@@ -1065,7 +1108,7 @@ function roleInspector(panel,options,roster,signal,showDetails){
     '<button type="button" data-r="refresh">Refresh</button><button type="button" data-r="export">Export</button></div>'+
     '<div class="dr-note" role="status"></div><div class="dr-content" tabindex="0"></div>';
   const q=s=>modal.querySelector(s), role=q('select'), search=q('input'), range=q('.dr-controls select'), body=q('.dr-content');
-  const pages=['Overview','Activity','Tasks','Reports & outputs','OB1 decisions','Errors & recovery','Analytics','Evidence'];
+  const pages=['Overview','Activity','Tasks','Reports & outputs','OB1 decisions','Errors & recovery','Analytics','Evidence','Delivery'];
   const button=(label,key)=>{const b=el('button','',label);b.type='button';b.dataset.r=key;return b;};
   const when=t=>t>0&&t<8640000000000000?new Date(t).toLocaleString():'Unknown time';
   const sec=n=>n===null||n===undefined?'—':(n>=60?Math.floor(n/60)+'m ':'')+n%60+'s';
@@ -1089,12 +1132,12 @@ function roleInspector(panel,options,roster,signal,showDetails){
   }
   const label=k=>nice(k)||'Unknown';
   const tabs=pages.map((p,i)=>button(p,'tab'+i));
-  q('nav').append(...tabs);
+  q('nav').append(tabs[0],tabs[8],...tabs.slice(1,8));
   for(const {name,id} of roster)role.add(new Option(name,id));
   panel.append(modal);
-  let frame,origin,tab=0,request,older=[],records=[],cursor=null,stamp='',last=0,mode='',status='',blocked=false;
+  let frame,origin,tab=0,delivery=null,request,older=[],records=[],cursor=null,stamp='',last=0,mode='',status='',blocked=false;
   const names=new Map(roster.map(x=>[x.id,x.name]));
-  const reset=()=>{request?.abort();request=null;cursor=null;records=[];older=[];stamp='';last=0;status='';blocked=false;};
+  const reset=()=>{request?.abort();request=null;delivery=null;cursor=null;records=[];older=[];stamp='';last=0;status='';blocked=false;};
   function note(){
     q('.dr-note').textContent=line([mode==='Replay'?'Recorded frame only':status, cursor?'More history available':'',
       last?'History checked '+when(last):'', 'Times shown in '+Intl.DateTimeFormat().resolvedOptions().timeZone]);
@@ -1106,6 +1149,7 @@ function roleInspector(panel,options,roster,signal,showDetails){
     q('h2').textContent=name;
     q('.dr-status').textContent=line([mode,lane.label,when(frame.now),'Chat '+options.conversationId]);
     q('[data-r=refresh]').disabled=mode==='Replay';
+    tabs[8].hidden=id!=='profile';
     tabs.forEach((b,i)=>b.setAttribute('aria-pressed',String(tab===i)));
     body.replaceChildren();note();
     if(!data||blocked){
@@ -1149,8 +1193,45 @@ function roleInspector(panel,options,roster,signal,showDetails){
       const c=card(i.title+' · '+i.state,when(i.at),i.detail,i.recovered?'':'dr-alert');
       facts(c,[...i.facts,['Impact',i.impact],['Next',i.next]]);
     };
+    if(tab===8&&id==='profile'){
+      section('Profile delivery timeline','Up to 25 recent events in the saved Main Feed. Refresh to check for new receipts.');
+      if(mode==='Replay'){card('Live evidence only','Exit replay to check delivery.');return;}
+      if(!delivery||delivery.status==='unavailable'){card(last?'Delivery records unavailable':'Waiting for delivery records',status||'Check the current Profile report again.');return;}
+      if(delivery.status==='main_feed_only'){card('Open Main Feed','Delivery history is available in the private Main Feed only.');return;}
+      if(delivery.status==='partial')body.append(el('p','dr-warning','Some delivery records could not be read. Counts may be incomplete.'));
+      const events=delivery.events.filter(e=>matches([e,profileNames[e.kind]],1000*(e.posted||e.recorded)));
+      const phones=events.flatMap(e=>e.routes).filter(r=>r.channel==='owner');
+      metrics([['Events',events.length],['Phone approvals on',delivery.enabled+' / '+delivery.phones],['Phone display receipts',phones.filter(r=>r.shown).length],['Phone opens',phones.filter(r=>r.opened).length]]);
+      section('From visit to notification',line([delivery.enabled?'Only current phone approvals are included':'No current owner phone approval. Check Notifications in Activity Center',
+        count(delivery.browsers,'registered browser')+' now','Provider acceptance alone cannot confirm a phone displayed the alert.']));
+      if(!events.length)body.append(el('p','dr-empty','No matching Profile events in this window.'));
+      for(const e of events){
+        const missing=!e.routes.some(r=>r.channel==='owner');
+        const explanation=profileBlock[e.block]||(missing?'No matching owner phone record for the current approvals.':'');
+        const c=card(profileNames[e.kind],line([when((e.posted||e.recorded)*1000),e.message_id?'Chat message '+e.message_id:'']),explanation,e.block||missing?'dr-alert':'');
+        const list=el('ol','dr-timeline');
+        const add=(time,title,detail)=>{
+          const li=el('li','');if(time)li.append(el('small','',when(time*1000)));li.append(el('strong','',title));
+          if(detail)li.append(el('span','',detail));list.append(li);
+        };
+        if(e.recorded)add(e.recorded,'Activity recorded');
+        if(e.posted)add(e.posted,'Posted in Main Feed');
+        for(const r of e.routes){
+          const name=(r.channel==='owner'?'Owner phone ':'Browser ')+r.number;
+          add(0,name+' · '+profileStages[r.stage],line([profileReasons[r.reason]||nice(r.reason||''),r.trace?'Trace '+r.trace:'',val('Attempts',r.attempts),val('HTTP',r.http)]));
+          for(const [key,title] of [['created','Alert captured'],['worker','Worker checked'],['queued','Queued'],['attempt','Send attempt'],
+            ['accepted','Provider accepted'],['shown','App accepted for display'],['opened','Opened'],['failed','Display failed'],['retry','Next retry']]){
+            if(r[key])add(r[key],title,r[key]>=e.posted&&e.posted?sec(r[key]-e.posted)+' after post':'');
+          }
+        }
+        if(list.childElementCount)c.append(list);
+      }
+      return;
+    }
+
     if(tab===0){
       metrics([['Running at check',data.running],['Waiting',data.waiting],['Findings',data.found],['Needs review',issues.filter(i=>!i.recovered).length]]);
+      if(id==='profile')body.append(button('View delivery timeline','tab8'));
       section('Current work',line([label(data.review||lane.state),nice(data.coverage),data.intro]));
       const c=card(lane.work||lane.label,line([lane.next, data.wait?'Full inspection overdue by '+sec(data.wait):'']));
       facts(c,data.details.filter(([k])=>['Last attempt','Last verified inspection','Worker','Next inspection due','Cause','Retry','Handoff','Assignment','Next review','Work phase','Current job','Last task activity','Latest assignment'].includes(k)||k.startsWith('Coverage · ')));
@@ -1278,6 +1359,7 @@ function roleInspector(panel,options,roster,signal,showDetails){
         item_count:reportNumber(r.item_count),observed_epoch:reportNumber(r.observed_epoch),expiry_epoch:reportNumber(r.expiry_epoch),
         ob1_epoch:reportNumber(r.ob1_epoch),run_id:reportNumber(r.run_id),message_id:reportNumber(r.message_id),superseded:r.superseded===1}));
       older=next?older.concat(extra):extra;records=next?records.concat(journal):journal;
+      if(!next)delivery=id==='profile'?profileDelivery(page.profile):null;
       last=page.observed*1000;cursor=page.next;
       status=page.state==='partial'?'Partial history · '+reportArray(page.issues).map(reportCode).map(nice).join(', '):'';
       const y=body.scrollTop;draw();body.scrollTop=y;
@@ -1285,7 +1367,7 @@ function roleInspector(panel,options,roster,signal,showDetails){
       if(request!==mine||!modal.open)return;
       if(err.message==='changed'||err.message==='access'){reset();blocked=true;draw();return;}
       status='History check unavailable. Showing the dashboard snapshot. Refresh to retry.';
-      older=[];records=[];cursor=null;last=0;draw();
+      delivery=null;older=[];records=[];cursor=null;last=0;draw();
     }finally{clearTimeout(timer);if(request===mine)request=null;}
   }
   function select(id,first=false){
@@ -1322,6 +1404,7 @@ function roleInspector(panel,options,roster,signal,showDetails){
         decisions:d.decisions.map(({summary,...r})=>r),
         tasks:mergedTasks(d.tasks,older).map(({title,...r})=>r),
         incidents:frame.issues.filter(i=>i.type===role.value).map(i=>({run:i.run,at:i.at,state:i.state,successor:i.recovered||null}))};
+      if(role.value==='profile'&&delivery)file.profile=delivery;
       const a=el('a','');a.href=URL.createObjectURL(new Blob([JSON.stringify(file,null,2)],{type:'application/json'}));
       a.download='DDD-'+role.value+'-'+frame.now+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
       status='Exported loaded records without private text. Display filters do not limit this export.';note();

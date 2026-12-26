@@ -92,7 +92,8 @@ function vp3_profile_main_feed_source_v1(PDO $pdo,int $owner,int $agent,int $cha
 {
     $feed=vp3_profile_main_feed_scope_v1($pdo,$owner);
     if(!$feed||$feed['agent_id']!==$agent||$feed['conversation_id']!==$chat||$message<1)return null;
-    if(vp3_profile_handoff_availability_pa3($pdo,$owner)==='dnd')return null;
+    // Profile availability controls live pickup and speech. The Main Feed
+    // grant controls alerts, including while the owner is away or in DND.
     $q=$pdo->prepare("SELECT context_json,message FROM chat_messages WHERE id=? AND conversation_id=? AND user_id IS NULL AND role='assistant'");
     $q->execute([$message,$chat]);
     $post=$q->fetch(PDO::FETCH_ASSOC);

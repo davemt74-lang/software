@@ -40,9 +40,8 @@ function profile_runtime_record_view(PDO $pdo,array $profile,?array $visitor): ?
     $authority=function_exists('profile_conversation_native_authority_v1')?profile_conversation_native_authority_v1($owner,$visitorId):null;
     $principal=is_array($authority)?$authority['credential_hash']:(string)$visitorId;
     $agent=profile_active_agent($pdo,$profile);
-    // Explicit page entry only: state/poll context construction never records speech activity.
-    $speechArrival=function_exists('vp3_profile_speech_page_entry_pa4a')?vp3_profile_speech_page_entry_pa4a($pdo,$profile,$visitor,$session):null;
-
+    // Decide the visit first. Reloads and chat activity must not move the
+    // alert boundary independently of the saved profile_view.
     if(function_exists('profile_visitor_session_hash_v243')){
         $recentArgs=[$owner,(int)$session['id'],$visitorId,(int)($agent['id']??0)];$proofFilter='';
         if($authority&&function_exists('vp3_profile_attention_capture_source_pa4b')){
@@ -56,7 +55,7 @@ function profile_runtime_record_view(PDO $pdo,array $profile,?array $visitor): ?
         $recent->execute($recentArgs);
         $recentRow=$recent->fetch(PDO::FETCH_ASSOC);$recentProof=$recentRow?json_decode((string)$recentRow['metadata_json'],true):null;
         if($recentRow&&(!$authority||!function_exists('vp3_profile_attention_capture_source_pa4b')||hash_equals($principal,(string)($recentProof['source_authority']['credential_hash']??'')))){
-            if($speechArrival&&function_exists('vp3_profile_speech_link_event_pa4a'))vp3_profile_speech_link_event_pa4a($pdo,$speechArrival,(int)$recentRow['id']);
+            if(function_exists('vp3_profile_speech_page_entry_pa4a'))vp3_profile_speech_page_entry_pa4a($pdo,$profile,$visitor,$session,(int)$recentRow['id']);
             return $session;
         }
     }
@@ -74,7 +73,10 @@ function profile_runtime_record_view(PDO $pdo,array $profile,?array $visitor): ?
         $metadata['returning']=$metadata['visit_number']>1;
     }
     $event=profile_event_create($pdo,$owner,$eventSession,'profile_view',10,$agent?(int)$agent['id']:null,$metadata,$dedupe);
-    if($event){if($speechArrival&&function_exists('vp3_profile_speech_link_event_pa4a'))vp3_profile_speech_link_event_pa4a($pdo,$speechArrival,(int)$event['id']);profile_attention_from_event($pdo,$event,$eventSession,$agent);}
+    if($event){
+        if(function_exists('vp3_profile_speech_page_entry_pa4a'))vp3_profile_speech_page_entry_pa4a($pdo,$profile,$visitor,$session,(int)$event['id']);
+        profile_attention_from_event($pdo,$event,$eventSession,$agent);
+    }
     return $session;
 }
 

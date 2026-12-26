@@ -134,7 +134,14 @@ try {
         if(url.searchParams.get('scope')==='role_report'){
           assert.equal(request.method(),'GET');
           const more=url.searchParams.has('runs'),role=url.searchParams.get('role');
-          return route.fulfill({json:{ok:true,report:{agent_id:2,conversation_id:59,role,scope:'9'.repeat(24),state:'ready',
+          const t=Math.floor(Date.now()/1000)-10;
+          const profile=role==='profile'&&!more?{status:'ready',phones:1,enabled:1,browsers:1,events:[
+            {kind:'profile_visit',message_id:454,posted:t,recorded:t,guest:'SECRET_NAME',routes:[
+              {channel:'owner',number:1,stage:'shown',attempt:t+1,accepted:t+2,shown:t+3,reason:'SECRET_OWNER',token:'SECRET_TOKEN'},
+              {channel:'browser',number:1,stage:'accepted',accepted:t+2}]},
+            {kind:'profile_message',message_id:452,posted:t-5,block:'enqueue_failed',routes:[]},
+            {kind:'profile_call',message_id:451,posted:t-9,routes:[{channel:'owner',number:1,stage:'skipped',reason:'owner_off'}]}]}:undefined;
+          return route.fulfill({json:{ok:true,report:{agent_id:2,conversation_id:59,role,profile,scope:'9'.repeat(24),state:'ready',
             observed:Math.floor(Date.now()/1000),records:[],rows:[{id:'workflow:'+(more?70:111),run_id:more?70:111,
               title:'Inspect '+role,state:'completed',receipt:true,created_epoch:1700000000,updated_epoch:1700000030,pickup_seconds:12,
               delivery:'private',secret:'PRIVATE_BODY'}],next:more?null:{stamp:'9'.repeat(24),runs:111,steps:-1,journal:-1}}}});
@@ -740,6 +747,36 @@ try {
     const [download]=await Promise.all([page.waitForEvent('download'),locator('[data-initiative-debug-download]').click()]);
     check((await fs.readFile(await download.path(),'utf8')).includes('Specialists in this build'),'download report');
   });
+  await suite('Profile delivery',async check=>{
+    const report=locator('.ddd-role');
+    await page.setViewportSize({width:390,height:844});await draws();await click('expand');
+    await locator('.ddd-tile[data-id=profile]').evaluate(t=>t.querySelector('svg').dispatchEvent(new MouseEvent('click',{bubbles:true})));
+    await report.locator('nav [data-r=tab8]').click();
+    await report.getByText('Chat message 454',{exact:false}).first().waitFor();
+    const content=await report.innerText();
+    check(content.includes('Owner phone 1 · App accepted for display'),'phone evidence');
+    check(content.includes('Browser 1 · Provider accepted'),'separate browser evidence');
+    check(content.includes('The queue write failed'),'queue error detail');
+    check(content.includes('Main Feed alerts were off for this phone.'),'opt-out retained');
+    check(!content.includes('SECRET_'),'no private data');
+    check(await report.evaluate(r=>r.scrollWidth<=innerWidth&&r.offsetHeight<=innerHeight&&r.querySelector('.dr-content').scrollWidth<=innerWidth),'phone width');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/profile-mobile.png'});
+    await report.locator('input[type=search]').fill('454');
+    check(!(await report.innerText()).includes('queue write failed'),'filter to Chat card');
+    await report.locator('input[type=search]').fill('');
+    const [download]=await Promise.all([page.waitForEvent('download'),report.locator('[data-r=export]').click()]);
+    const saved=await fs.readFile(await download.path(),'utf8');
+    check(JSON.parse(saved).profile.events.length===3&&!saved.includes('SECRET_'),'private export');
+    await page.setViewportSize({width:1536,height:1024});await draws();
+    await report.locator('[data-r=refresh]').click();
+    await report.getByText('Chat message 454',{exact:false}).first().waitFor();
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/profile-desktop.png'});
+    await report.locator('select').first().selectOption('tasks');
+    check(!await report.locator('nav [data-r=tab8]').isVisible(),'delivery limited to Profile');
+    check(!(await report.innerText()).includes('Chat message 454'),'old scope cleared');
+    await report.locator('[data-r=close]').click();await click('expand');await draws();
+  });
+
   await suite('Expiry, fallback and scope',async check=>{
     names=['research'];percent=null;phase='Search <img src=x onerror=alert(1)>';expiry=1700;
     await refresh();await countWires(1);

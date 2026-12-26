@@ -31,6 +31,7 @@
   const eventKinds={chat:'Chat',gmail:'Gmail',image_ready:'Image Generator',phone_stream:'Live stream',
     phone_location:'Location sharing',youtube:'YouTube',music:'Music',youtube_play:'YouTube playback',
     playlist_play:'Playlist',listening:'Listening',agent_post:'Agent post',reminder:'Reminder',gmail_arrival:'Gmail',image:'Image Generator',agent_result:'Agent activity',
+    profile_visit:'Profile visit',profile_message:'Profile chat',profile_call:'Profile call',
     eyes_report:'Agent Eyes',image_concept:'Image concept',check_in:'Agent check-in',initiative:'Proactive update',
     private_chat:'Phone chat',playlist:'Playlist',stream:'Live stream',location:'Location sharing',test:'Test',opportunity:'Opportunity'};
   const routingReasons={

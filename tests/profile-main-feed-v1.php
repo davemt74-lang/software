@@ -39,6 +39,10 @@ foreach([false,true] as $open){
     $cards=pmf_cards();
     pmf_check(count($cards)===2&&array_unique(array_map('intval',array_column($cards,'conversation_id')))===[11],'One arrival, one visitor message, only in the private Main Feed');
     [$arrivalId,$chatId]=array_map('intval',array_column($cards,'id'));
+    foreach($cards as $card){
+        $marker=json_decode($card['context_json'],true,16,JSON_THROW_ON_ERROR);
+        pmf_check(($marker['profile_alert_v1']??null)==='queue_unavailable','Missing queue tables are diagnosed on the private card');
+    }
     $timezone=date_default_timezone_get();
     try{
         date_default_timezone_set('America/Phoenix');
@@ -71,7 +75,8 @@ foreach([false,true] as $open){
     pmf_check(pmf_source($arrivalId)['source']['label']==='A visitor'&&pmf_source($chatId)['card']['visitor_label']==='A visitor','Revoking identity disclosure removes the visitor name immediately');
     pmf_check(ps_native_card($message['item'],false)['turn']['visitor_label']==='Visitor','Live Chat also honors revoked visitor identity');
     pmf_presence(true,3,'dnd');
-    pmf_check(pmf_source($arrivalId)===null&&pmf_source($chatId)===null,'Do Not Disturb suppresses interruptions');
+    pmf_check(!vp3_profile_handoff_reachable_pa3($p,1)&&pmf_source($arrivalId)['kind']==='arrival'
+        &&pmf_source($chatId)['kind']==='message','Do Not Disturb pauses live pickup without withdrawing authorized alert sources');
     pmf_check(pmf_diagnostics()===$diagnostic,'Do Not Disturb cannot remove authorized saved receipts from DDD');
     pmf_presence(true,4);
     pmf_check(!vp3_profile_main_feed_source_v1($p,1,8,12,$chatId)&&!vp3_profile_main_feed_source_v1($p,4,9,13,$chatId),'Wrong agent and foreign owner cannot resolve a marker');
@@ -135,6 +140,13 @@ foreach(['audio','video'] as $mode){
     pmf_check(count(pmf_cards())===1&&pa3_count('profile_call_deliveries_pa3c')===1&&!$GLOBALS['pa3cProviderCalls'],'Rendering reuses the existing card and never opens a media room');
     $p->exec('DELETE FROM profile_agent_handoff_presence_pa3');
     pmf_check(pmf_source($id)['kind']==='call','Closing Chat after the offer preserves the call alert');
+    $current=vp3_saved_main_feed_v1($p,1);
+    pmf_check(str_contains(vp3_profile_main_feed_caption_v1($p,1,$current,$id,true),'Incoming profile '.$mode.' call'),
+        'A queued visitor call still resolves when Chat closes');
+    pmf_presence(true,2);
+    vp3_profile_call_owner_action_pa3c($p,ps_owner(),pa3c_owner_input($call,'accept'));
+    pmf_presence(true,3,'dnd');
+    pmf_check(vp3_profile_main_feed_caption_v1($p,1,$current,$id,true)===null,'A call already answered cannot ring again after switching availability');
     $p->exec('UPDATE user_profiles SET profile_agent_enabled=0 WHERE user_id=1');
     pmf_check(!pmf_diagnostics(),'Profile revocation hides prior call receipts from DDD');
     pmf_check(!pmf_source($id),'Disabling the profile revokes the queued call');
@@ -154,5 +166,19 @@ $page=ps_page(ps_context(2));
 pmf_check((int)$page['chat_message_id']>0,'Card and arrival bind atomically');
 $p->rollBack();
 pmf_check(!pmf_cards()&&pa3_count('profile_speech_items_pa4a')===0,'Rolling back the event leaves no orphaned card');
+
+foreach(['feed_missing','feed_changed'] as $issue){
+    ps_reset();
+    $p->exec('DELETE FROM agent_main_feeds_v1');
+    $page=ps_page(ps_context(2));
+    pmf_check(!pmf_cards(),'No saved feed means no automatic destination');
+    if($issue==='feed_changed')$p->exec('INSERT INTO agent_main_feeds_v1 VALUES(1,12)');
+    $manual=ps_delivery($page);
+    $cards=pmf_cards();
+    $marker=json_decode($cards[0]['context_json'],true,16,JSON_THROW_ON_ERROR);
+    pmf_check(count($cards)===1&&(int)$cards[0]['conversation_id']===11
+        &&(int)$cards[0]['id']===(int)$manual['chat_message_id']&&($marker['profile_alert_v1']??null)===$issue,
+        'A visible visitor card explains its skipped alert without rerouting to another agent: '.$issue);
+}
 
 echo "PROFILE_MAIN_FEED_V1=PASS ($checks checks)\n";

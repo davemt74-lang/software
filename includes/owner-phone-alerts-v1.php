@@ -64,9 +64,10 @@ function vp3_owner_pwa_state_v1(PDO $db,array $d,array $user,array $feed,string 
 
 function vp3_owner_pwa_cards_v1(PDO $db,array $user,array $feed,string $key,int $now,bool $history=false):array
 {
-    $owner=(int)$user['id'];$cards=[];
+    $owner=(int)$user['id'];$cards=[];$activities=[];
     $preview=schema_metadata_column_exists($db,'vp3_phone_push_outbox_v1','preview_result')?'preview_result':'NULL AS preview_result';
     foreach(vp3_owner_pwa_devices_v1($db,$owner,$now) as $ref=>$d){
+        $activitySource=null;
         $state=vp3_owner_pwa_state_v1($db,$d,$user,$feed,$key,$now);
         $card=['ref'=>$ref,'label'=>vp3_phone_push_caption_v1($d['device_name'],48)?:'Owner phone',
             'version'=>$state['version'],'reason'=>$state['reason'],'enabled'=>$state['reason']==='ready',
@@ -85,7 +86,7 @@ function vp3_owner_pwa_cards_v1(PDO $db,array $user,array $feed,string $key,int 
         }
         if($card['enabled']){
             // Surface a pending or skipped decision even before an outbox row exists.
-            $decision=vp3_phone_sql_v1($db,"SELECT kind,created_epoch,reason,next_epoch FROM vp3_alert_targets_v4
+            $decision=vp3_phone_sql_v1($db,"SELECT kind,source_ref,created_epoch,reason,next_epoch FROM vp3_alert_targets_v4
                 WHERE owner_user_id=? AND channel='owner' AND destination=? AND grant_ref=?
                 ORDER BY created_epoch DESC,checked_epoch DESC LIMIT 1",[$owner,$d['id'],$state['grant']['id']])->fetch(PDO::FETCH_ASSOC);
             foreach(['test','owner_feed'] as $type){
@@ -95,6 +96,7 @@ function vp3_owner_pwa_cards_v1(PDO $db,array $user,array $feed,string $key,int 
                     ORDER BY created_epoch DESC,event_ref DESC LIMIT 1",[$owner,$d['id'],$type,$state['grant']['id']])->fetch(PDO::FETCH_ASSOC);
                 if($type==='owner_feed'&&$decision&&$decision['reason']!=='outbox'
                     &&(!$event||(int)$decision['created_epoch']>(int)$event['created_epoch'])){
+                    $activitySource=$decision['source_ref'];
                     $card['activity']=['stage'=>$decision['next_epoch']?($decision['reason']==='waiting'?'queued':'retry'):'skipped',
                         'age'=>max(0,$now-(int)$decision['created_epoch']),'kind'=>$decision['kind'],'code'=>$decision['reason']];
                     continue;
@@ -109,12 +111,20 @@ function vp3_owner_pwa_cards_v1(PDO $db,array $user,array $feed,string $key,int 
                     (int)$event['expires_epoch']<=$now=>'expired',
                     in_array($event['state'],['retry','uncertain'],true)=>$event['state'],
                     default=>'queued'};
+                if($type==='owner_feed')$activitySource=explode(':',$event['source_id'],2)[1]??'';
                 $card[$type==='test'?'test':'activity']=['stage'=>$stage,'age'=>max(0,$now-(int)$event['created_epoch']),
                     'kind'=>$type==='test'?'test':explode(':',$event['source_id'],2)[0],
                     'code'=>$event['last_code'],'trace'=>substr(hash('sha256',$event['source_id']),0,12)];
             }
         }
+        if(($card['activity']['kind']??null)==='agent_post'&&isset($activitySource))
+            $activities[count($cards)]=['kind'=>'agent_post','message_id'=>$activitySource];
         $cards[]=$card;
+    }
+    if($activities){
+        require_once __DIR__.'/alert-history-v4.php';
+        vp3_alert_label_posts_v4($db,$owner,(int)$feed['conversation_id'],$activities,true);
+        foreach($activities as $n=>$activity)$cards[$n]['activity']['kind']=$activity['kind'];
     }
     return $cards;
 }

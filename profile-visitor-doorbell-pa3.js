@@ -133,7 +133,8 @@
     availabilityField.hidden=availability===null;
     availabilityNode.disabled=preferenceBusy||stopped||availability===null;
     if(availability)availabilityNode.value=availabilityDraft??availability;
-    presenceText.textContent=errorText || (availabilityDraft!==null?'Select Save settings to apply.':availability==='away'?'You are away. Live visitor pickup is paused.':availability==='dnd'?'Do not disturb. Live visitor pickup is paused.':reachable&&active()?'Available here. Visitors appear in this Chat.':'This Chat is not receiving live visitor handoffs right now.');
+    const status=availabilityDraft!==null?'Select Save settings to apply.':availability==='away'?'You are away. Live visitor pickup is paused.':availability==='dnd'?'Do not disturb. Live visitor pickup and speech are paused.':reachable&&active()?'Available here. Visitors appear in this Chat.':'This Chat is not receiving live visitor handoffs right now.';
+    presenceText.textContent=errorText || status+' Manage Main Feed alerts separately in Activity Center.';
   }
   function setupPresence(){
     availabilityNode?.addEventListener('change',()=>{

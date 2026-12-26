@@ -129,15 +129,53 @@ function vp3_profile_speech_insert_item_pa4a(PDO $pdo,array $ctx,array $voice,st
     $pdo->prepare('INSERT INTO profile_speech_items_pa4a(owner_user_id,voice_assignment_id,kind,source_key,profile_agent_id,profile_session_id,visitor_user_id,credential_hash,authority_json,public_conversation_id,turn_id,visitor_message_id,arrival_generation,arrival_context,source_hash,voice_revision,automatic_expires_at_ms,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([$s['owner_user_id'],(int)$voice['id'],$kind,$sourceKey,$s['profile_agent_id'],$s['profile_session_id'],$s['visitor_user_id'],$s['credential_hash'],json_encode($s,JSON_THROW_ON_ERROR),$cid,$turnId,$messageId,(int)$voice['arrival_generation'],$arrivalContext,$sourceHash,(int)$voice['assignment_revision'],$now+VP3_PROFILE_SPEECH_AUTO_MS_PA4A,$now,$now]);$id=(int)$pdo->lastInsertId();$row=vp3_profile_speech_item_pa4a($pdo,$id,true);
     $pdo->prepare('UPDATE profile_speech_items_pa4a SET binding_hash=? WHERE id=?')->execute([vp3_profile_speech_binding_pa4a($row),$id]);return vp3_profile_speech_item_pa4a($pdo,$id,true)??throw new RuntimeException('Visitor speech source was not saved.');
 }
-/** Native page/message entry only. GET polling never calls this helper. */
-function vp3_profile_speech_arrival_pa4a(PDO $pdo,array $ctx,string $arrivalContext='page',int $cid=0): ?array
+/** Called with the native principal's assignment locked. Only a matching saved visit can start a page arrival. */
+function vp3_profile_speech_visit_item_pa4a(PDO $pdo,array $ctx,array $voice,int $eventId): ?array
 {
-    if(!vp3_profile_speech_schema_ready_pa4a($pdo))return null;if(!in_array($arrivalContext,['page','chat'],true)||($arrivalContext==='chat'&&$cid<1))vp3_profile_speech_error_pa4a('PROFILE_SPEECH_INVALID',422);
-    $ctx=vp3_profile_speech_native_pa4a($pdo,$ctx);return vp3_profile_handoff_atomic_pa3($pdo,function()use($pdo,$ctx,$arrivalContext,$cid){
+    $s=vp3_profile_speech_snapshot_pa4a($ctx);
+    $lock=vp3_profile_handoff_lock_pa3($pdo);
+    $q=$pdo->prepare("SELECT metadata_json FROM profile_events WHERE id=? AND owner_user_id=? AND profile_session_id=?
+        AND profile_agent_id=? AND COALESCE(visitor_user_id,0)=CAST(? AS SIGNED) AND event_type='profile_view'".$lock);
+    $q->execute([$eventId,$s['owner_user_id'],$s['profile_session_id'],$s['profile_agent_id'],$s['visitor_user_id']]);
+    $event=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$event)vp3_profile_speech_error_pa4a('PROFILE_SPEECH_UNAVAILABLE',403);
+    $metadata=json_decode((string)$event['metadata_json'],true,512,JSON_THROW_ON_ERROR);
+    if(isset($metadata['source_authority'])||function_exists('vp3_profile_attention_capture_source_pa4b')){
+        $proof=$metadata['source_authority']??[];
+        foreach(['owner_user_id','profile_session_id','profile_agent_id','visitor_user_id','credential_hash','session_hash','profile_username','visitor_auth_revision'] as $key){
+            if(($proof[$key]??null)!==$s[$key])vp3_profile_speech_error_pa4a('PROFILE_SPEECH_UNAVAILABLE',403);
+        }
+    }
+    // A previous generation may already own this visit, even if chat has
+    // since advanced the current voice generation. Never retarget its card.
+    $q=$pdo->prepare("SELECT * FROM profile_speech_items_pa4a WHERE voice_assignment_id=? AND owner_user_id=?
+        AND kind='arrival' AND source_event_id=? LIMIT 1".$lock);
+    $q->execute([(int)$voice['id'],$s['owner_user_id'],$eventId]);
+    return $q->fetch(PDO::FETCH_ASSOC)?:null;
+}
+/** Native page/message entry only. GET polling never calls this helper. */
+function vp3_profile_speech_arrival_pa4a(PDO $pdo,array $ctx,string $arrivalContext='page',int $cid=0,int $visitEventId=0): ?array
+{
+    if(!vp3_profile_speech_schema_ready_pa4a($pdo))return null;if(!in_array($arrivalContext,['page','chat'],true)||($arrivalContext==='chat'&&$cid<1)||($visitEventId!==0&&($visitEventId<1||$arrivalContext!=='page'||$cid!==0)))vp3_profile_speech_error_pa4a('PROFILE_SPEECH_INVALID',422);
+    $ctx=vp3_profile_speech_native_pa4a($pdo,$ctx);return vp3_profile_handoff_atomic_pa3($pdo,function()use($pdo,$ctx,$arrivalContext,$cid,$visitEventId){
         $ctx=vp3_profile_speech_native_pa4a($pdo,$ctx,true);if($cid>0)vp3_profile_agent_public_bound_conversation_v1($pdo,$ctx,$cid,true);$voice=vp3_profile_speech_assignment_pa4a($pdo,$ctx);$now=vp3_profile_speech_now_pa4a();
-        if((int)$voice['arrival_generation']<1||(int)$voice['last_activity_at_ms']>$now||$now-(int)$voice['last_activity_at_ms']>=VP3_PROFILE_SPEECH_ARRIVAL_MS_PA4A){$pdo->prepare('UPDATE profile_visitor_voices_pa4a SET arrival_generation=arrival_generation+1,arrival_started_at_ms=?,last_activity_at_ms=?,updated_at_ms=? WHERE id=?')->execute([$now,$now,$now,(int)$voice['id']]);}
+        $item=$visitEventId>0?vp3_profile_speech_visit_item_pa4a($pdo,$ctx,$voice,$visitEventId):null;
+        $newArrival=$visitEventId>0?!$item:((int)$voice['arrival_generation']<1||(int)$voice['last_activity_at_ms']>$now||$now-(int)$voice['last_activity_at_ms']>=VP3_PROFILE_SPEECH_ARRIVAL_MS_PA4A);
+        if($newArrival){$pdo->prepare('UPDATE profile_visitor_voices_pa4a SET arrival_generation=arrival_generation+1,arrival_started_at_ms=?,last_activity_at_ms=?,updated_at_ms=? WHERE id=?')->execute([$now,$now,$now,(int)$voice['id']]);}
         else $pdo->prepare('UPDATE profile_visitor_voices_pa4a SET last_activity_at_ms=?,updated_at_ms=? WHERE id=?')->execute([$now,$now,(int)$voice['id']]);
-        $voice=vp3_profile_speech_voice_row_pa4a($pdo,(int)$voice['id'],true);$item=vp3_profile_speech_insert_item_pa4a($pdo,$ctx,$voice,'arrival','arrival|'.$voice['id'].'|'.$voice['arrival_generation'],$cid,0,0,'',$arrivalContext);
+        if(!$item){
+            $voice=vp3_profile_speech_voice_row_pa4a($pdo,(int)$voice['id'],true);
+            $item=vp3_profile_speech_insert_item_pa4a($pdo,$ctx,$voice,'arrival','arrival|'.$voice['id'].'|'.$voice['arrival_generation'],$cid,0,0,'',$arrivalContext);
+            if($visitEventId>0){
+                vp3_profile_speech_link_event_pa4a($pdo,$item,$visitEventId);
+                $item=vp3_profile_speech_item_pa4a($pdo,(int)$item['id'],true);
+                if((int)($item['source_event_id']??0)!==$visitEventId)vp3_profile_speech_error_pa4a();
+            }
+        }elseif((int)$item['chat_message_id']===0){
+            // A failed optional projection can be retried on reload only if
+            // the original source still permits owner access.
+            vp3_profile_speech_source_pa4a($pdo,$item,true,false);
+        }
         if($arrivalContext==='chat'&&$item['arrival_context']==='page'&&(int)$item['auto_consumed']===0&&(int)$item['chat_message_id']===0){
             $q=$pdo->prepare("SELECT id FROM profile_speech_attempts_pa4a WHERE item_id=? AND provider_state IN ('sending','ready','outcome_unverified') LIMIT 1");$q->execute([(int)$item['id']]);
             if(!$q->fetchColumn()){
@@ -153,11 +191,20 @@ function vp3_profile_speech_arrival_pa4a(PDO $pdo,array $ctx,string $arrivalCont
         return vp3_profile_speech_item_pa4a($pdo,(int)$item['id'],true);
     });
 }
-function vp3_profile_speech_page_entry_pa4a(PDO $pdo,array $profile,?array $visitor,array $session): ?array
+function vp3_profile_speech_page_entry_pa4a(PDO $pdo,array $profile,?array $visitor,array $session,int $visitEventId): ?array
 {
-    if(!vp3_profile_speech_schema_ready_pa4a($pdo)||empty($profile['profile_agent_enabled']))return null;
-    try{vp3_profile_speech_dependencies_pa4a();$ctx=vp3_profile_agent_public_context_v110($pdo,$profile,$visitor,true);if((int)$ctx['session_id']!==(int)$session['id'])return null;return vp3_profile_speech_arrival_pa4a($pdo,$ctx);}
-    catch(Throwable $error){error_log('Profile visitor arrival speech was unavailable.');return null;}
+    if($visitEventId<1||!vp3_profile_speech_schema_ready_pa4a($pdo)||empty($profile['profile_agent_enabled']))return null;
+    $nested=$pdo->inTransaction();
+    try{
+        vp3_profile_speech_dependencies_pa4a();
+        $ctx=vp3_profile_agent_public_context_v110($pdo,$profile,$visitor,true);
+        if((int)$ctx['session_id']!==(int)$session['id'])return null;
+        return vp3_profile_speech_arrival_pa4a($pdo,$ctx,'page',0,$visitEventId);
+    }catch(Throwable $error){
+        if($nested&&!$pdo->inTransaction())throw $error;
+        error_log('Profile visitor arrival unavailable for event '.$visitEventId.' ('.get_class($error).', '.(int)$error->getCode().').');
+        return null;
+    }
 }
 function vp3_profile_speech_link_event_pa4a(PDO $pdo,array $item,int $eventId): void
 {
