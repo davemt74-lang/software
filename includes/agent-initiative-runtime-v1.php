@@ -418,10 +418,13 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
     };
     $sourceDiagnostic=$storedError==='source_unavailable'
         ?Vp3InitiativeSourceProofUnavailableV1::diagnostic($receipt['source_family']??null,$receipt['source_coverage']??null):[];
-    if($storedError==='assessment_sources_changed'&&$receiptMatches){
+    if($receiptMatches&&($storedError==='assessment_sources_changed'||($storedError==='initiative_unconfirmed'
+        &&($receipt['failure_cause']??null)==='source_changed'))){
         $sourceDiagnostic=Vp3InitiativeSourcesChangedV1::diagnostic($receipt['changed_source']??null,
             $receipt['change_kind']??null,$receipt['change_checkpoint']??null);
-        $sourceDiagnostic+=Vp3Ob1PlanChangesV1::diagnostics($receipt);
+        if($storedError==='assessment_sources_changed')$sourceDiagnostic+=Vp3Ob1PlanChangesV1::diagnostics($receipt);
+        if(is_string($receipt['source_revision']??null)&&preg_match('/^[a-f0-9]{12}$/D',$receipt['source_revision']))
+            $sourceDiagnostic['source_revision']=$receipt['source_revision'];
     }
     if($modelCode==='provider_authentication'&&$receiptMatches){
         $meter+=vp3_initiative_credential_proof_v2($receipt);
@@ -434,7 +437,15 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
         'assessment_unverified'=>'The assessment failed validation. See the assessment rejection code when available.',
         'source_unavailable'=>'The current source records could not be verified.',
         'lease_expired'=>'The execution lease expired before the action completed.',
-        'public_search_unavailable'=>'The public search provider could not be reached.',
+        'public_search_unavailable'=>match($receipt['search_failure']??null){
+            'provider_refused'=>'The provider declined automated search. No new public evidence was verified.',
+            'rate_limit'=>'The public search provider is limiting requests.',
+            'timeout'=>'The public search request timed out.',
+            'missing_extension'=>'The server lacks a required public search dependency.',
+            'unverified_page'=>'The provider response could not be verified as search results.',
+            'http_error'=>'The public search provider returned an unsuccessful response.',
+            default=>'The public search provider could not be reached.',
+        },
         'cloud_authorization_denied'=>'The Cloud worker could not verify authorization for this action.',
         default=>null,
     };
@@ -463,6 +474,15 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
             ?'The tool returned a result, but Initiative could not verify or deliver it.'
             :'The saved failure record does not contain a specific cause.',
     };
+    $extra=[];
+    if($receiptMatches&&is_string($receipt['failure_build']??null)&&preg_match('/^[a-f0-9]{12}$/D',$receipt['failure_build']))
+        $extra['failure_build']=$receipt['failure_build'];
+    if($receiptMatches&&$officeFormat!==null&&is_string($receipt['report_schema']??null)
+        &&preg_match('/^(office_review|office_agent_task|office_entry_review)\.v1$/D',$receipt['report_schema'],$schema))
+        $extra+=Vp3InitiativeOfficeReportFormatV1::fields($schema[1],$officeFormat==='unexpected_fields'?($receipt['report_field']??null):null);
+    if($storedError==='public_search_unavailable'&&$receiptMatches
+        &&($until=filter_var($receipt['search_retry_after']??null,FILTER_VALIDATE_INT))>0&&$until<=time()+900)
+        $extra['search_retry_after']=gmdate(DATE_ATOM,$until);
     $completedAt=agent_job_utc_timestamp_v1900($action['completed_at']??null);
     $at=$status==='failed'&&$completedAt>0?$completedAt:($receiptMatches?(int)$action['receipt_epoch']:0);
     $retry=$status==='failed'?0:agent_job_utc_timestamp_v1900($run['next_attempt_at']??null);
@@ -481,7 +501,7 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
         +($storedError==='assessment_unverified'&&$receiptMatches
             &&in_array($receipt['assessment_error']??null,Vp3InitiativePlanValidationV1::CODES,true)
             ?['assessment_error'=>$receipt['assessment_error']]:[])
-        +($modelStatus!==false?['model_http_status'=>$modelStatus]:[])+$meter+$sourceDiagnostic+$storage;
+        +($modelStatus!==false?['model_http_status'=>$modelStatus]:[])+$meter+$sourceDiagnostic+$storage+$extra;
 }
 
 /**
@@ -502,7 +522,7 @@ function vp3_initiative_verified_work_v2(PDO $pdo,int $owner,array $recent): arr
         AND a.sequence_no=1 AND a.error_class='' AND a.completed_at<=UTC_TIMESTAMP()
         ORDER BY a.completed_at DESC,a.run_id DESC LIMIT 25");
     $query->execute([$owner,...array_keys($ids)]);
-    $out=[];
+    $out=[];$parents=[];
     foreach($query as $row){
         $run=$ids[(int)$row['run_id']];
         $result=json_decode((string)$row['result_json'],true);
@@ -511,10 +531,39 @@ function vp3_initiative_verified_work_v2(PDO $pdo,int $owner,array $recent): arr
         $specialist=vp3_initiative_runtime_job_specialist_v1($run);
         $proof=vp3_initiative_credential_proof_v2($result);
         if(!$proof&&$specialist===null)continue;
-        $step=json_decode((string)$run['goal'],true)['tool']??null;
+        $goal=json_decode((string)$run['goal'],true);
+        $step=$goal['tool']??null;
+        $parent=$goal['replaces_run_id']??null;
+        if(is_int($parent)&&$parent>0&&$parent<(int)$row['run_id']&&filter_var($result['replaces_run_id']??null,FILTER_VALIDATE_INT)===$parent
+            &&is_array($goal['binding']??null)&&is_string($goal['primary']??null)
+            &&in_array($step,['brainstorm.explore','curiosity.analyze'],true))
+            $parents[$parent]=[count($out),$goal];
         $out[]=['run_id'=>(int)$row['run_id'],'specialist'=>$specialist,'at'=>gmdate(DATE_ATOM,$at),
             'kind'=>$run['capability_key']==='initiative.plan'?'assessment':'preparation']+$proof
             +(is_string($step)&&preg_match('/\A[a-z_]+(?:\.[a-z_]+){1,3}\z/D',$step)?['step'=>$step]:[]);
+    }
+    // A successful result alone proves nothing about other jobs. Require a
+    // same-scope predecessor and a matched failed receipt for the exact source.
+    if($parents){
+        $marks=implode(',',array_fill(0,count($parents),'?'));
+        $prior=$pdo->prepare("SELECT r.id,r.goal,p.result_json FROM agent_workflow_runs r
+            JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id AND a.sequence_no=1
+                AND a.status='failed' AND a.error_class='initiative_unconfirmed'
+            JOIN agent_workflow_receipts p ON p.owner_user_id=a.owner_user_id AND p.run_id=a.run_id AND p.action_id=a.id
+                AND p.status='failed' AND p.executor='cloud' AND p.attempt_no=a.attempt_count
+                AND p.error_class='initiative_unconfirmed' AND HEX(p.result_json)=HEX(a.result_json)
+            WHERE r.owner_user_id=? AND r.id IN ($marks) AND r.status='failed' AND r.source_kind='agent_initiative'
+                AND r.capability_key='initiative.prepare' AND r.execution_target='cloud'");
+        $prior->execute([$owner,...array_keys($parents)]);
+        foreach($prior as $row){
+            [$index,$goal]=$parents[(int)$row['id']];
+            $old=json_decode((string)$row['goal'],true);
+            $failure=json_decode((string)$row['result_json'],true);
+            if(($failure['failure_cause']??null)!=='source_changed'||($old['binding']??null)!==$goal['binding']
+                ||($old['primary']??null)!==$goal['primary']||($old['tool']??null)!==$goal['tool']
+                ||empty($old['sources'])||empty($goal['sources'])||$old['sources']===$goal['sources'])continue;
+            $out[$index]['replaces_run_id']=(int)$row['id'];
+        }
     }
     return $out;
 }

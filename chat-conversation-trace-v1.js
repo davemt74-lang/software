@@ -11,18 +11,18 @@
     'audio.prepare':'Preparing speech','audio.first':'Playback started','audio.end':'Playback ended','audio.error':'Playback failed','audio.fallback':'Playback fallback',
     'chat.submit':'Message submitted','chat.pending':'Pending card shown','route.start':'Selecting route','route.done':'Route selected',
     'route.specialists':'Specialists selected','route.failed':'Routing failed','route.cancelled':'Routing cancelled',
-    'request.start':'Request sent','response.headers':'Headers received','token.first':'First text chunk','reply.visible':'Reply visible',
+    'request.start':'Request sent','response.headers':'Headers received','token.first':'First text chunk','reply.visible':'Reply attached','reply.frame':'Visible frame opportunity','input.ready':'Composer ready',
     'request.done':'Response received','reply.done':'Reply complete','request.failed':'Request failed','request.cancelled':'Request cancelled',
     'image.submit':'Image requested','image.queued':'Image queued','image.worker':'Image worker','image.progress':'Image progress',
     'image.retry':'Image retry','image.recover':'Image job resumed','image.cancel':'Cancellation requested',
     'image.cancelled':'Image cancelled','image.done':'Image ready','image.failed':'Image failed',
     'server.request':'PHP request','server.session':'Session access','server.history':'Chat history','server.knowledge':'Knowledge retrieval','server.calendar':'Calendar','server.planner':'Tool selection',
-    'server.context':'Building context','server.memory':'Memory retrieval','server.route':'Model routing',
+    'server.context':'Building context','server.memory':'Memory retrieval','server.route':'Model routing','server.execution':'Execution outcome',
     'server.specialist':'Specialist','server.answer':'Generating answer','server.provider':'AI provider','server.token':'First provider token',
     'server.persist':'Saving response','server.done':'Server complete','server.error':'Server failed'
   };
   const kinds={text:'Chat',voice:'Voice',image:'Image',chat:'Chat',typed:'Chat',barge:'Interruption'};
-  const metricCodes={'chat.pending':'Pending','token.first':'First chunk','reply.visible':'First visible reply',
+  const metricCodes={'chat.pending':'Pending','token.first':'First chunk','reply.visible':'Reply attached','reply.frame':'Visible frame opportunity','input.ready':'Composer ready',
     'audio.first':'First audio','image.queued':'Queued','image.done':'Image ready'};
   const maxTurns=50,maxSteps=96;
   let paused=false,serial=0,active=null,version=0,observerTimer=0,identity=null,participant=0;
@@ -79,7 +79,7 @@
     row.last=Math.max(row.last,at);
     if(code==='server.request')row.serverStart=at;
     if((code==='server.done'||code==='server.error')&&row.serverStart!=null)row.phpMs=at-row.serverStart;
-    if(!code.startsWith('server.')){
+    if(!code.startsWith('server.')&&code!=='reply.frame'&&code!=='input.ready'){
       if(code==='reply.done'&&['Queued','Speaking','Cancelling'].includes(row.state))return changed();
       if(code==='reply.done'&&row.audioPending){row.state='Preparing audio';return changed();}
       if(code==='audio.prepare'||code==='audio.fallback')row.audioPending=true;
@@ -158,7 +158,7 @@
       const serverMs=r.phpMs??null;
       const otherMs=serverMs==null?null:Math.max(0,serverMs-covered);
       const longest=events.reduce((best,e)=>(e.fields.duration_ms||0)>(best?.fields.duration_ms||0)?e:best,null);
-      const answer=r.metrics['token.first']??r.metrics['reply.visible'];
+      const answer=r.metrics['reply.visible'];
       const responseMs=r.request!=null&&answer>=r.request?answer-r.request:null;
       return {id:r.id,time:r.wall,kind:r.kind,label:kinds[r.kind],elapsed,last:r.last,live,status,events,trimmed:r.trimmed,
         longest,responseMs,serverMs,otherMs,
@@ -181,10 +181,10 @@
   const report=cid=>{
     const v=snapshot(cid);if(v.unavailable)return '';
     const lines=['Conversation timeline · '+(paused?'Capture paused':'Capture on')+' · '+v.rows.length+' retained in this Chat',
-      'Newest 16 turns · wall time, then milliseconds from turn start. PHP offsets are relative to request dispatch. Names and content omitted.'];
+      'Newest 16 turns · wall time, then milliseconds from turn start. PHP offsets use dispatch as an estimated origin. Frame timing indicates a paint opportunity, not confirmed display. Names and content omitted.'];
     for(const item of v.rows.slice(0,16)){
       lines.push('Turn '+item.id+' · '+new Date(item.time).toISOString()+' · '+item.label+' · '+item.status+' · '+item.elapsed+' ms');
-      if(item.responseMs!=null)lines.push('  Dispatch to first response '+item.responseMs+' ms');
+      if(item.responseMs!=null)lines.push('  Dispatch to reply attachment '+item.responseMs+' ms');
       if(item.serverMs!==null)lines.push('  PHP total '+item.serverMs+' ms · outside measured stages '+item.otherMs+' ms');
       if(item.longest)lines.push('  Longest measured server stage · '+item.longest.label+' · '+item.longest.fields.duration_ms+' ms');
       if(item.live)lines.push('  Last event '+(item.elapsed-item.last)+' ms ago');

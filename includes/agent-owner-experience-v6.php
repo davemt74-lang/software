@@ -220,7 +220,7 @@ function vp3_owner_snapshot_v6(PDO $db,array $user,array $policy,bool $debug=fal
     usort($result['items'],static fn($a,$b)=>$rank[$a['priority']]<=>$rank[$b['priority']]?:$b['at']<=>$a['at']);
     if($debug){
         $result['items']=array_map(static fn($r)=>['id'=>substr($r['id'],0,12)]+array_intersect_key($r,
-            array_flip(['role','priority','route','response','outcome','execution','verified','channels','at','review','stage'])),$result['items']);
+            array_flip(['role','message','summary','kind','priority','route','response','outcome','execution','verified','channels','at','review','stage'])),$result['items']);
         unset($result['revision']);$result['quiet']=$quiet['active'];
     }
     return $result;

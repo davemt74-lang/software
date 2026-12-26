@@ -189,12 +189,13 @@ try{
     ];
     const triageCorrections=[],triageOpens=[];
     let emailStage='needs_review',emailRevision=1;
-    let emailBinding='';
+    let emailBinding='',partial=false;
     await page.route('**/api/agent-top-of-mind-v1.php?*',async route=>{
       const response=await route.fetch();
       const data=await response.json();
       if(!response.ok()||data.state?.contract!=='vp3.top-of-mind.v1')return route.fulfill({response,json:data});
       emailBinding=data.state.working_attention_binding;
+      if(partial)data.state.report_issues={video:'storage_contention'};
       const research=data.state.items.find(item=>item.run_id===interestRunId);
       if(research)Object.assign(research,{state:'completed',message_id:artistReportId,
         result_url:`/chat.php?agent=7&conversation_id=11&message_id=${artistReportId}`,
@@ -442,6 +443,11 @@ try{
     if(outside)assert.equal(await calendar.getByText('Saved agenda details are unavailable.',{exact:true}).isVisible(),true,'an expanded agenda survives polling');
     await page.evaluate(()=>{document.body.dataset.stonefellowAgentState='processing';});
     if(!outside)await feed.getByText('The main Agent is preparing a response.',{exact:true}).waitFor();
+    partial=true;
+    await feed.getByText('Could not verify video (database busy).',{exact:false}).waitFor();
+    assert.equal(await feed.locator('.agent-top-of-mind-live').textContent(),'Partial');
+    assert.ok(await feed.locator('[data-top-of-mind-run]').count()>0);
+    partial=false;
     const outage=route=>route.abort('failed');await page.route('**/api/agent-top-of-mind-v1.php**',outage);
     await feed.getByText('The latest work status is unavailable.',{exact:false}).waitFor();
     assert.match(await feed.innerText(),/The connection failed/);

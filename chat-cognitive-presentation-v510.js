@@ -64,6 +64,11 @@
       const phase={off:'Paused',inspecting:'Checking sources',retry_scheduled:'Waiting for retry',inspection_interrupted:'Check expired before save',
         due:'Waiting for a worker',first_review:'Waiting for first check',awaiting_ob1:'Awaiting OB1',scheduled:'Next check scheduled'};
       if(Object.hasOwn(phase,d.phase))pairs.push(['Worker',phase[d.phase]]);
+      for(const [key,reason] of Object.entries(check.coverage_detail||d.detail||{}))
+        if(['native','catalog','inputs','watch','briefs','pages'].includes(key)&&/^[a-z_]{2,32}$/.test(reason))
+          pairs.push(['Coverage · '+key,reason.replaceAll('_',' ')]);
+      if(Number.isSafeInteger(d.last_partial_change_epoch)&&d.last_partial_change_epoch>0&&d.last_partial_change_epoch<1e11)
+        pairs.push(['Partial findings',(d.partial_changed?'Changed':'Last changed')+' · '+initiativeDebugTime(new Date(d.last_partial_change_epoch*1000).toISOString())]);
       if(d.reflection?.label)pairs.push(['Next review',d.reflection.label+' Target interval '+d.reflection.interval+'s.']);
       if(d.workload)pairs.push(['Work at inspection',['running','waiting','expired','paused'].map(k=>k+' '+d.workload[k]).join(' · ')]);
       for(const [field,label] of [['eligible_epoch','Eligible for work'],['inspection_until','Check expires'],['last_work_epoch','Last task activity']]){
@@ -76,6 +81,8 @@
       if(['none','queued','admitted','unassigned'].includes(d.assignment))pairs.push(['Assignment',d.assignment]);
       for(const field of ['reader_fault','queue_fault','coordination_fault']){
         const reason=specialistFaultDetail(d[field]);if(reason)pairs.push(['Cause',reason]);
+        if(d[field]?.operation==='eyes_consent_join')pairs.push(['Operation','Agent Eyes consent check']);
+        if(/^[a-f0-9]{12}$/.test(d[field]?.failure_build))pairs.push(['Failure build',d[field].failure_build]);
       }
       for(const entry of (Array.isArray(d.recent)?d.recent:[]).slice(0,5)){
         if(!Object.hasOwn(coverage,entry?.coverage)||!Number.isSafeInteger(entry.at)||entry.at<=0||entry.at>=8640000000000)continue;
@@ -726,6 +733,11 @@
       const info=[owner?.state,intro?.label,specialistFaultDetail(intro?.failure),...details.map(([k,v])=>k+' '+v)].filter(Boolean);
       if(info.length)rows.push([name+' activity',info.join(' · ')]);
     }
+    for(const item of (Array.isArray(engagement.card_history)?engagement.card_history:[])){
+      if(!debugDashboardId(item.message_id)||!debugSpecialists.some(([id])=>item.specialist===id))continue;
+      rows.push(['Saved card '+item.message_id,[item.specialist,item.kind,item.display,item.copy]
+        .filter(v=>/^[a-z][a-z0-9_-]{0,40}$/.test(v||'')).concat(initiativeDebugTime(item.at)).join(' · ')]);
+    }
     if(engagement.review_fault)rows.push(['Review failure',specialistFaultDetail(engagement.review_fault)]);
     const reminders=engagement.reminder_checks;
     if(reminders?.failure)rows.push(['Reminder check',specialistFaultDetail(reminders.failure)]);
@@ -1111,7 +1123,7 @@
       /^[a-z_0-9-]{1,64}$/.test(row.action||'')?row.action:''].filter(Boolean).join(' ');
     const held=row=>(row.minimum?'at least ':'')+ms(row.held);
     const marks=row=>Object.entries(row?.marks||{}).filter(([k,v])=>
-      /^(opening|identity|features|account|gates|runtime|maintenance_begin|runtime_jobs|commerce|referrals|cognition|outcomes|radar|controller|signal_scan|owner_lock|owner_locked|account_read|session_rechecked|activity_saved|eyes_write|eyes_saved|eyes_memory|adoption|notices|diagnostic_core|specialist_read|complete)$/.test(k)&&ms(v)!=='unknown')
+      /^(opening|identity|features|account|gates|runtime|maintenance_begin|runtime_jobs|commerce|referrals|cognition|outcomes|radar|controller|signal_scan|owner_lock|owner_locked|account_read|session_rechecked|activity_saved|eyes_write|eyes_saved|eyes_memory|adoption|notices|diagnostic_core|specialist_read|speech_lookup|speech_access|speech_lock|speech_locked|speech_append|speech_project|speech_verify|speech_complete)$/.test(k)&&ms(v)!=='unknown')
       .map(([k,v])=>k+' +'+v).join(' · ');
     const lines=[],phone=['Phone Operator'];
     const observed=new Map();
@@ -1622,7 +1634,9 @@
     const provider=['openai','anthropic'].includes(failure.model_provider)?failure.model_provider:'';
     const key=auth && provider && Object.hasOwn(keySources,failure.key_source)?failure.key_source:'';
     if (key) facts.push(['Key source',keySources[key]]);
-    if (changed && Object.hasOwn(changeLabels,failure.changed_source)) {
+    for(const [k,label] of [['failure_build','Failure build'],['source_revision','Source revision']])
+      if(/^[a-f0-9]{12}$/.test(failure[k]||''))facts.push([label,failure[k]]);
+    if ((changed||failure.reason_code==='source_changed'||failure.changed_source) && Object.hasOwn(changeLabels,failure.changed_source)) {
       facts.push(['Changed source',changeLabels[failure.changed_source]]);
       if (Object.hasOwn(changeKinds,failure.change_kind)) facts.push(['Change',changeKinds[failure.change_kind]]);
       if (Object.hasOwn(changeSteps,failure.change_checkpoint)) facts.push(['Detected',changeSteps[failure.change_checkpoint]]);
@@ -1637,16 +1651,23 @@
     const later=proof=>debugDashboardId(proof?.run_id) && proof.run_id!==run && Number.isFinite(stamp) &&
       (debugActivityDate(proof.at)>stamp || (debugActivityDate(proof.at)===stamp && proof.run_id>run));
     const verified=Array.isArray(health?.verified_work)?health.verified_work.slice(0,25):[];
-    let recovered=null;
-    if (auth && key) {
-      recovered=verified.find(proof=>later(proof) && proof.model_provider===provider && proof.key_source===key);
-    } else if (changed && failure.specialist==='ob1' && failure.stage==='Assessment' && later(health?.last_assessment)) {
-      recovered=health.last_assessment;
-    } else if (!auth && !changed && failure.specialist && failure.step) {
-      recovered=verified.find(proof=>later(proof) && proof.specialist===failure.specialist && proof.step===failure.step);
-    }
-    if (recovered) facts.push([auth?'Credential verified':'Recovery verified','Run '+recovered.run_id+' · '+initiativeDebugTime(recovered.at)]);
-    return {facts,key,recovered:recovered?.run_id || null};
+    const match=proof=>later(proof)&&proof.specialist===failure.specialist&&proof.step===failure.step;
+    // An operational provider, a newer review and a fulfilled assignment are independent proofs.
+    const recovered=verified.find(proof=>match(proof)&&proof.replaces_run_id===run);
+    const credential=auth&&key&&verified.find(proof=>later(proof)&&proof.model_provider===provider&&proof.key_source===key);
+    const assessment=changed&&failure.specialist==='ob1'&&failure.stage==='Assessment'&&later(health?.last_assessment)
+      ?health.last_assessment:null;
+    const activity=verified.find(match);
+    const proofText=row=>'Run '+row.run_id+' · '+initiativeDebugTime(row.at);
+    if(credential)facts.push(['Credential verified',proofText(credential)]);
+    if(recovered)facts.push(['Recovery verified',proofText(recovered)]);
+    else if(assessment)facts.push(['New assessment',proofText(assessment)+' · earlier plan superseded']);
+    else if(activity)facts.push(['Later activity',proofText(activity)+' · no confirmed link to this assignment']);
+    if(failure.search_retry_after&&initiativeDebugTime(failure.search_retry_after)!=='—')
+      facts.push(['Search route eligible',initiativeDebugTime(failure.search_retry_after)]);
+    for(const field of ['report_schema','report_field'])if(/^[a-z][a-z0-9_.-]{0,60}$/.test(failure[field]||''))
+      facts.push([field==='report_schema'?'Report schema':'Rejected field',failure[field]]);
+    return {facts,key,recovered:recovered?.run_id||assessment?.run_id||null,superseded:!!assessment&&!recovered};
   }
 
   function debugWorkflowFailureRows(failure,health) {
@@ -1691,7 +1712,7 @@
     rows.push(...recovery.facts);
     const at = initiativeDebugTime(failure.at), retry = initiativeDebugTime(failure.retry_at);
     if (at !== '—') rows.push(['Recorded at',at]);
-    if (failure.status === 'failed') rows.push(['Retry status',recovery.recovered?'A later run succeeded. This run is closed.':
+    if (failure.status === 'failed') rows.push(['Retry status',recovery.superseded?'A newer assessment superseded this plan.':recovery.recovered?'A later run succeeded. This run is closed.':
       recovery.facts.some(([label])=>['Fresh review eligible','Normal review eligible'].includes(label))?
         'Stopped before using stale inputs. A separate review can start at the time above.':'Run ended. No retry scheduled.']);
     if (failure.status === 'approved' && retry !== '—') rows.push(['Retry scheduled for',retry]);
@@ -3126,6 +3147,27 @@
           if(!live()||!['portrait','icons'].includes(name))return;
           current.assetIssues.add(name);
           if(current.visual)updateInitiativeDebug();
+        },
+        reportDetails(id,signal) {
+          const info=debugSpecialistStatus(current,id,[],signal);
+          return (info.pairs||[]).filter(([k,v])=>v&&!/^(workflow|execution):/.test(k));
+        },
+        async reportPage(role,cursor,signal) {
+          if(!live()||participantContext()||!canRefreshInitiativeDebug(current))throw new Error('stale');
+          const chat=current.conversationId, url=endpoint('initiative_diagnostics');
+          url.searchParams.set('scope','role_report');
+          url.searchParams.set('conversation_id',String(chat));
+          url.searchParams.set('role',role);
+          for(const key of ['stamp','runs','steps','journal'])if(cursor&&Object.hasOwn(cursor,key))url.searchParams.set(key,String(cursor[key]));
+          const res=await fetch(url,{cache:'no-store',credentials:'same-origin',signal,
+            headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
+          if([401,403,404].includes(res.status)&&live()){closeInitiativeDebug();throw new Error('access');}
+          if(!res.ok)throw new Error(res.status===409?'changed':'failed');
+          const data=await res.json(), page=data?.report;
+          if(!live()||participantContext()||!canRefreshInitiativeDebug(current)||current.conversationId!==chat||
+            !data?.ok||page?.agent_id!==pageAgent||page.conversation_id!==chat||page.role!==role||
+            !/^[a-f0-9]{24}$/.test(page.scope)||!Array.isArray(page.rows)||!Array.isArray(page.records))throw new Error('failed');
+          return page;
         },
         inspect(id) { if (live()) current.tiles.get(id)?.button.click(); }
       });

@@ -2104,6 +2104,9 @@ function vp3_initiative_execute_v1(PDO $pdo,array $user,array $claim,?callable $
                 require_once __DIR__.'/agent-initiative-connected-sites-v1.php';
                 return vp3_initiative_connected_sites_execute_v1($pdo,$user,$claim,$run,$payload,$connectedSitesTransport,$failurePhase);
             }
+            // A failure bubbling out of the scoped executor may follow external work.
+            // Do not mistake it for a retryable preflight failure in the outer catch.
+            $failurePhase='commit';
             return vp3_initiative_execute_scoped_v1($pdo,$user,$claim,$model,$run,$payload,$researchTransport,$allowDelivery);
         });
     }catch(Throwable $e){
@@ -2112,9 +2115,21 @@ function vp3_initiative_execute_v1(PDO $pdo,array $user,array $claim,?callable $
         // Store bounded database codes and a reference only. No driver text, queries or site data.
         $cause=$siteScan&&$e instanceof PDOException
             ?vp3_initiative_coordination_failure_v1($e,$failurePhase)['code']:vp3_initiative_failure_cause_v1($e);
+        $retry=false;
+        if($failurePhase==='binding'&&!$pdo->inTransaction()&&vp3_initiative_lock_failure_v1($e)&&isset($agentId,$specialist)){
+            try{
+                vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$payload,$run,$specialist){
+                    $live=vp3_initiative_access_v1($pdo,$user,$payload['binding']);
+                    vp3_role_assert_v3($pdo,$live,$payload,$run['action_capability_key']);
+                    if($specialist!=='ob1')vp3_specialist_runtime_assert_v1($pdo,$live,$specialist,
+                        vp3_initiative_specialist_background_v1($payload),$payload['_specialist_management']??null,true);
+                });
+                $retry=(int)$run['agent_id']===$agentId;
+            }catch(Throwable){/* Cannot renew authority. Retain the original driver facts. */}
+        }
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,false,'Initiative work could not be verified.',
             ['failure_phase'=>$failurePhase,'failure_cause'=>$cause]
-                +vp3_specialist_workflow_storage_v1($e,$failurePhase,$cause),$reason,false);
+                +vp3_specialist_workflow_storage_v1($e,$failurePhase,$cause)+vp3_specialist_failure_build_v1(),$reason,$retry);
         return ['ok'=>false,'reason'=>$reason,'receipt'=>$receipt];
     }
 }
@@ -2134,6 +2149,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
     $gmailReplyDraft=null;$curiosityGmailDraft=null;
     $failurePhase='binding';
     $sourcePreflightPassed=false;
+    $inferenceStarted=false;
     $sourcePreflightBlocked=false;
     $planning=$run['action_capability_key']==='initiative.plan';
     $canvasDiscovery=$planning&&($payload['opportunity_lane']??null)==='app_suggestions';
@@ -2277,8 +2293,12 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         $job=['background'=>true,'run_id'=>(int)$run['id'],'conversation_id'=>(int)$binding['conversation_id']];
         if($specialistRuntime!==null)$job['_specialist_runtime']=$specialistRuntime;
         $cloudProof=[];
-        $provider=$model??static function(string $prompt,string $protocol)use($pdo,&$live,$agentId,$transientContext,$beforeInference,$job,&$cloudProof):string{
-            $answer=vp3_initiative_model_v1($pdo,$live,$prompt,$protocol,$agentId,$transientContext,$beforeInference,$job);
+        $provider=$model??static function(string $prompt,string $protocol)use($pdo,&$live,$agentId,$transientContext,$beforeInference,$job,&$cloudProof,&$inferenceStarted):string{
+            $dispatch=$beforeInference===null?null:static function()use($beforeInference,&$inferenceStarted):void{
+                $beforeInference();
+                $inferenceStarted=true;
+            };
+            $answer=vp3_initiative_model_v1($pdo,$live,$prompt,$protocol,$agentId,$transientContext,$dispatch,$job);
             // The inference layer clears this per request, including on local routes.
             $attempt=$GLOBALS['vp3_initiative_inference_last_v1']??[];
             $cloudProof=($attempt['route']??null)==='vp3_cloud'&&($attempt['agent_id']??null)===$agentId
@@ -2298,7 +2318,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         $inferenceStage=$planning
             ?($canvasDiscovery?'Brainstorming a private Canvas concept.':'Assessing priorities across specialists.')
             :$workStage;
-        $infer=static function(string $prompt,string $protocol)use($pdo,&$live,$binding,$payload,$run,$provider,$checkLease,$stage,$inferenceStage,$model,$beforeInference):string{
+        $infer=static function(string $prompt,string $protocol)use($pdo,&$live,$binding,$payload,$run,$provider,$checkLease,$stage,$inferenceStage,$model,$beforeInference,&$inferenceStarted):string{
             if($pdo->inTransaction())throw new RuntimeException('Initiative inference cannot hold a database transaction.');
             $live=vp3_initiative_access_v1($pdo,$live,$binding);
             if(isset($payload['followthrough']))vp3_initiative_followthrough_job_current_v1($pdo,$live,$payload,(int)$run['id']);
@@ -2306,6 +2326,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $checkLease();
             $stage($inferenceStage,3);
             if($model!==null&&$beforeInference!==null)$beforeInference();
+            if($model!==null||$beforeInference===null)$inferenceStarted=true;
             $answer=$provider($prompt,$protocol);
             if(($payload['tool']??null)==='brainstorm.explore'){
                 $checkLease();
@@ -2487,7 +2508,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 try{
                     return $assess($request);
                 }catch(Vp3InitiativeInvalidAssessmentV1 $error){
-                    if(!in_array($error->diagnostic,['invalid_job','invalid_job_sources'],true)||vp3_ai_budget_remaining_v1()<1)throw $error;
+                    if(!in_array($error->diagnostic,['invalid_job','invalid_job_sources','invalid_json'],true)||vp3_ai_budget_remaining_v1()<1)throw $error;
                     $verifySources();
                     // A fresh plan may use only verified input, with no rejected model output.
                     $request['source_repair']=$canvasDiscovery
@@ -2499,6 +2520,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                         'primary_missing'=>' Include the exact primary in refs.',
                         default=>' Observe each tool restriction. Omit any job with incompatible evidence.',
                     };
+                    if($error->diagnostic==='invalid_json')$request['source_repair'].=' Return one complete JSON object in the required format, without Markdown or commentary. Keep it short. Use empty jobs and opportunities arrays if necessary.';
                     if($error->diagnostic==='invalid_job')$request['source_repair'].=' Return jobs only in the required schema, with an available tool and a boolean report field. If no valid job fits, return an empty jobs array.';
                     if(isset($request['assignment_menu'])){
                         $request['source_repair'].=' Pick one listed primary and one tool from the SAME assignment_menu group, with a listed report boolean. Do not add supporting sources. If no eligible pair fits, omit the assignment.';
@@ -2832,6 +2854,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 ['effect_state'=>'private_draft_ready','initiative_draft'=>$draft,'initiative_tool_result'=>$toolResult,
                     'initiative_delivery'=>$delivery,'initiative_message_id'=>$messageId]
                     +$cloudProof
+                    +(isset($payload['replaces_run_id'])?['replaces_run_id'=>$payload['replaces_run_id']]:[])
                     +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[])
                     +($deliveryReason!==null?['initiative_delivery_reason'=>$deliveryReason]:[]));
             if(!isset($payload['followthrough'])&&!isset($payload['followup'])
@@ -2866,7 +2889,11 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             &&$e->family==='activity_situations'&&$e->change==='revised'&&$changes->refreshActivity($payload)){
             return vp3_initiative_execute_scoped_v1($pdo,$user,$claim,$model,$run,$payload,$researchTransport,$allowDelivery,$changes);
         }
-        $retained=array_diff_key($toolResult,['draft'=>true]);
+        // Fresh analysis cannot reuse a superseded response. Retain the original
+        // effect receipts for tools that may already have saved a private action.
+        $retireAnalysis=$e instanceof Vp3InitiativeSourcesChangedV1
+            &&in_array($payload['tool']??null,['brainstorm.explore','curiosity.analyze'],true);
+        $retained=$retireAnalysis?[]:array_diff_key($toolResult,['draft'=>true]);
         $withheld=$retained?['effect_state'=>'tool_result_withheld','initiative_tool_result'=>$retained,'initiative_delivery'=>'withheld']:[];
         // Don't spend a second model request when the first assessment already completed.
         $sourceUnavailable=$e instanceof Vp3InitiativeSourceProofUnavailableV1
@@ -2878,13 +2905,18 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             &&!isset($payload['followthrough'])&&!isset($payload['followup'])
             &&in_array($payload['tool']??null,['tasks.read','tasks.lists.read','reminders.read'],true);
         $publicSearchUnavailable=$failurePhase==='tool'&&$e instanceof Vp3InitiativePublicSearchUnavailableV1&&$e->retryable();
-        $retryable=(($e instanceof Vp3InitiativeTransientInferenceV1||$officeResponseRejected||$publicSearchUnavailable)
+        // A lock before the first provider/tool call has no effect to reconcile.
+        // Leave retry counting, backoff and pause requests to the existing job engine.
+        $lockRetry=vp3_initiative_lock_failure_v1($e)&&in_array($failurePhase,['binding','sources'],true)
+            &&!$inferenceStarted&&!isset($assessment)&&$toolResult===[]&&!isset($payload['followthrough']);
+        $retryable=$lockRetry||(($e instanceof Vp3InitiativeTransientInferenceV1||$officeResponseRejected||$publicSearchUnavailable)
             &&$toolResult===[])||$sourceUnavailable;
         if($retryable){
             // A transport outage cannot turn a concurrently revoked policy or
             // changed source into permission to queue another inference attempt.
             try{
                 $retryUser=vp3_initiative_access_v1($pdo,$user,$binding);
+                if($lockRetry)vp3_role_assert_v3($pdo,$retryUser,$payload,$run['action_capability_key']);
                 if(isset($payload['followup']))vp3_initiative_followup_job_current_v1($pdo,$retryUser,$payload,(int)$run['id']);
                 if($publicSearchUnavailable&&isset($payload['followthrough'])){
                     vp3_initiative_followthrough_job_current_v1($pdo,$retryUser,$payload,(int)$run['id']);
@@ -2894,6 +2926,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }catch(Throwable $scopeError){$retryable=false;$e=$scopeError;}
         }
         $reason=vp3_initiative_failure_reason_v1($e,$planning);
+        $withheld+=vp3_specialist_failure_build_v1();
         $withheld['failure_phase']=$failurePhase;
         $withheld['failure_cause']=vp3_initiative_failure_cause_v1($e);
         $withheld+=vp3_specialist_workflow_storage_v1($e,$failurePhase,$withheld['failure_cause']);
@@ -2901,9 +2934,13 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $withheld+=Vp3InitiativeSourceProofUnavailableV1::diagnostic($e->family,$e->coverage);
         }
         if($e instanceof Vp3InitiativeSourcesChangedV1){
-            $checkpoint=isset($assessment)?'before_save':($failurePhase==='sources'?'collecting':
-                (!empty($sourcePreflightPassed)?'recheck':'before_request'));
-            $withheld+=Vp3InitiativeSourcesChangedV1::diagnostic($e->family,$e->change,$checkpoint);
+            $checkpoint=isset($assessment)||$toolResult!==[]?'before_save':($inferenceStarted?'recheck':
+                ($failurePhase==='sources'?'collecting':'before_request'));
+            $family=$e->family!==''?$e->family:match($payload['tool']??null){
+                'brainstorm.explore'=>'brainstorm','curiosity.analyze'=>'curiosity_analysis',default=>'review_inputs',
+            };
+            $withheld+=Vp3InitiativeSourcesChangedV1::diagnostic($family,$e->change,$checkpoint);
+            $withheld['source_revision']=substr(hash('sha256',json_encode($sources,JSON_THROW_ON_ERROR)),0,12);
             if(isset($changes))$withheld+=$changes->receipt();
         }
         if($e instanceof Vp3InitiativeModelDiagnosticV1){
@@ -2911,9 +2948,14 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $withheld['model_diagnostic']=$e->diagnostic;
             if($e->httpStatus!==null)$withheld['model_http_status']=$e->httpStatus;
         }
-        if($e instanceof Vp3InitiativePublicSearchUnavailableV1&&in_array($e->failure,Vp3InitiativePublicSearchUnavailableV1::CAUSES,true))
+        if($e instanceof Vp3InitiativePublicSearchUnavailableV1&&in_array($e->failure,Vp3InitiativePublicSearchUnavailableV1::CAUSES,true)){
             $withheld['search_failure']=$e->failure;
-        if($e instanceof Vp3InitiativeOfficeReportFormatV1)$withheld['office_report_error']=$e->format;
+            if($e->retryAfter>time()&&$e->retryAfter<=time()+900)$withheld['search_retry_after']=$e->retryAfter;
+        }
+        if($e instanceof Vp3InitiativeOfficeReportFormatV1){
+            $withheld['office_report_error']=$e->format;
+            $withheld+=Vp3InitiativeOfficeReportFormatV1::fields($e->mode,$e->field);
+        }
         if($reason==='assessment_unverified'&&$e instanceof Vp3InitiativeInvalidAssessmentV1){
             $withheld['assessment_error']=$e->diagnostic;
             if($e->conflict)$withheld['assessment_conflict']=$e->conflict;
@@ -2926,15 +2968,19 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $retryable=false;
         }
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,false,$summary,$withheld,$reason,$retryable);
-        if(!$planning&&$e instanceof Vp3InitiativeSourcesChangedV1&&($payload['tool']??null)==='brainstorm.explore'
+        if(!$planning&&$retireAnalysis&&$e->change!=='access'
             &&!empty($receipt['receipt_id'])&&empty($receipt['duplicate'])&&!$retryable){
             // Only a finalized failed attempt can schedule a fresh, deduplicated snapshot.
             try{
-                require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
-                $receipt['source_refresh']=vp3_brainstorm_schedule_v1($pdo,$user,$binding,$payload,$fresh);
+                require_once __DIR__.'/agent-initiative-curiosity-analysis-v1.php';
+                $creative=$payload['tool']==='brainstorm.explore';
+                $receipt['source_refresh']=$creative
+                    ?vp3_brainstorm_schedule_v1($pdo,$user,$binding,$payload,$fresh,(int)$run['id'])
+                    :vp3_curiosity_analysis_schedule_v1($pdo,$user,$binding,$payload,$fresh,(int)$run['id'],
+                        !empty($evidence[$payload['primary']]['curiosity_context']['live_screen']));
                 // A fresh handoff is safe only before the first model call. The scheduler
                 // caps a chain at two rebuilds and refuses identical revisions.
-                if($fresh&&in_array($failurePhase,['sources','tool'],true)&&!$sourcePreflightPassed&&!$toolResult
+                if($creative&&$fresh&&!$inferenceStarted&&in_array($failurePhase,['sources','tool'],true)&&!$sourcePreflightPassed&&!$toolResult
                     &&$withheld['failure_cause']==='source_changed'){
                     $receipt['replacement_run_id']=$fresh;
                     if(defined('VP3_SCHEDULE_SECONDS_V1')||defined('VP3_CLOUD_RUNNER_ACTIVE_V1')){
@@ -2944,7 +2990,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 }
             }catch(Throwable $refreshError){
                 $receipt['source_refresh']='unavailable';
-                if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('initiative.brainstorm_refresh_unavailable',
+                if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('initiative.source_refresh_unavailable',
                     ['run_id'=>(int)$run['id'],'error_class'=>get_class($refreshError)]);
             }
         }

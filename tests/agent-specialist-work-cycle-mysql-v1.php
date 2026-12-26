@@ -79,6 +79,14 @@ $image=cycle_mysql_run(1,7,42,'image-generator','',-9,'image_generation');
 $pdo->prepare("UPDATE agent_workflow_runs SET origin='chat' WHERE id=?")->execute([$image]);
 $imageSource=$pdo->query('SELECT source_key FROM agent_workflow_runs WHERE id='.$image)->fetchColumn();
 $pdo->prepare('INSERT INTO agent_image_generations_v1 VALUES(?,1,7,42,?,?)')->execute([$imageSource,$image,'{}']);
+// Native wall-clock creation and explicit UTC job timestamps share a timeline.
+$pdo->exec("SET time_zone='-07:00'");
+$zoneRun=cycle_mysql_run(1,7,44,'planning','calendar.read',-25200-20);
+$pdo->exec("UPDATE agent_workflow_runs SET started_at='".gmdate('Y-m-d H:i:s',$now-14)."' WHERE id=".$zoneRun);
+$zonePage=['role'=>'planning','runs'=>0,'steps'=>0];$zoneFaults=[];$zoneHistory=vp3_specialist_recent_tasks_v1($pdo,$user,7,44,[],$now,$zoneFaults,null,true,$zonePage);
+cycle_mysql_check($zoneHistory['planning'][0]['created_epoch']===$now-20
+    && $zoneHistory['planning'][0]['pickup_seconds']===6,'local creation time and UTC pickup yield real queue duration');
+$pdo->exec("SET time_zone='+00:00'");
 $history=vp3_specialist_recent_tasks_v1($pdo,$user,7,42,[],$now);
 foreach(['tasks','planning','research'] as $id){
     cycle_mysql_check(array_column($history[$id],'run_id')===array_reverse(array_slice($ids[$id],-5)),

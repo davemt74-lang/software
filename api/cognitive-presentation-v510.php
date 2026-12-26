@@ -76,6 +76,18 @@ try{
         }
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         require_once dirname(__DIR__).'/includes/agent-initiative-runtime-v1.php';
+        if(($input['scope']??'')==='role_report'){
+            require_once dirname(__DIR__).'/includes/ddd-role-report-v1.php';
+            if(!is_string($input['role']??null))vp3_cognitive_presentation_api_json_v510(422,['ok'=>false,'error'=>'invalid_role']);
+            try{
+                $report=vp3_initiative_in_scope_v1($user,$agentId,static fn()=>vp3_ddd_role_report_v1(
+                    $pdo,$user,$agentId,$liveConversationId,$input['role'],$input));
+            }catch(Throwable $e){
+                $status=in_array($e->getCode(),[403,404,409,422],true)?$e->getCode():503;
+                vp3_cognitive_presentation_api_json_v510($status,['ok'=>false,'error'=>'role_report_unavailable']);
+            }
+            vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'report'=>$report]);
+        }
         if(($input['scope']??'')==='assessment'){
             // Same private Chat authorization as the full report. A lightweight
             // fallback must never schedule, claim, deliver or contact a provider.

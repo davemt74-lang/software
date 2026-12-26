@@ -33,6 +33,8 @@ try{
     if(url.pathname==='/broken-source.js')return route.fulfill({contentType:'text/javascript',body:"throw new ReferenceError('PRIVATE_EXCEPTION_CANARY')"});
     if(url.pathname==='/missing.js')return route.fulfill({status:404,body:'missing asset'});
     if(url.pathname==='/api/player-library-v76.php')return route.abort('failed');
+    if(url.pathname==='/api/agent-activity-v94.php')return route.fulfill({status:409,
+      headers:{'X-VP3-Activity-Issue':'activity_busy'},json:{code:'activity_busy'}});
     if(url.pathname==='/api/agent-top-of-mind-v1.php')return route.fulfill({status:503,
       headers:{'X-VP3-Work-Stage':'specialists','X-VP3-Work-Failure':'storage_contention'},json:{ok:false,error:'PRIVATE_BACKEND_ERROR'}});
     if(url.pathname==='/api/agent-phone-shell-v1.php')return route.fulfill({status:503,json:{ok:false,error:'PRIVATE_RESPONSE_CANARY'}});
@@ -95,11 +97,28 @@ try{
    assert.equal(timings.findingRequest.cardTimes['Top of Mind'],5243.6);
    assert.match(await connection.innerText(),/Top of Mind history check: Completed.*5243.6 ms/);
    assert.doesNotMatch(JSON.stringify(timings),/PRIVATE_/);
+   await page.evaluate(async()=>{
+    const scope={owner:1,agent:0,binding:STONEFELLOW_CHAT.workingAttentionBinding,cid:window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.()||0};
+    const done=VP3ChatConnectionDiagnosticsV1.beginReport('top-of-mind',scope);
+    await fetch('/api/agent-top-of-mind-v1.php?key=PRIVATE_CANARY');
+    done('HTTP error',503);
+    VP3ChatConnectionDiagnosticsV1.beginReport('top-of-mind',scope)('loaded',200,5);
+    VP3ChatConnectionDiagnosticsV1.beginReport('activity-center',scope)('partial',200,2,{
+      issues:{summary:'storage_error',session:'PRIVATE_CANARY'},sources:{eyes:{state:'unavailable',reason:'source_missing',rows:0,ms:53}}});
+    await fetch('/api/agent-activity-v94.php',{method:'POST',body:JSON.stringify({action:'heartbeat'})});
+   });
    await page.evaluate(()=>{void fetch('/api/phone-workspace-v1.php?action=state&held=1');});
    await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().phoneWorkspace.reason==='pending');
    await page.evaluate(async()=>{for(let i=0;i<50;i++)await fetch('/api/agent-chat-read-v1.php?action=sidebar');});
    assert.equal(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot().requests.some(r=>r.endpoint==='phone-workspace-v1.php')),false);
    assert.ok(await page.evaluate(()=>Number.isFinite(VP3ChatConnectionDiagnosticsV1.snapshot().phoneWorkspace.waitMs)));
+   const panelState=await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot({includeFeatures:true}));
+   const log=panelState.processLines.join('\n');
+   assert.match(log,/Top of Mind full report last issue.*HTTP 503.*specialists.*storage_contention/);
+   assert.match(log,/Activity Center state.*partial.*summary storage_error.*eyes unavailable source_missing/);
+   assert.match(log,/Chat heartbeat HTTP 409.*activity_busy 1/);
+   assert.doesNotMatch(log,/PRIVATE_/);
+   assert.equal(panelState.features.find(row=>row.name==='Top of Mind').latest.action,'report');
    releasePhone();
    await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().phoneWorkspace.reason==='http_error');
    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-connection]').textContent.includes('Phone failure: connections'));

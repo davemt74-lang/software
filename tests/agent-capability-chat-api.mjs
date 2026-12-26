@@ -175,7 +175,7 @@ agent_connection_youtube_results_save_v1($pdo,1,$conversationId,$messageId,['que
     'expires_at'=>time()+600,'videos'=>$videos]);
 echo json_encode(['message_id'=>$messageId]);`);
 const reserve=net.createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const port=reserve.address().port;await new Promise(r=>reserve.close(r));
-const child=spawn(process.env.VP3_PHP_BINARY||'php',['-S',`127.0.0.1:${port}`,'-t',tmp],{
+const child=spawn(process.env.VP3_PHP_BINARY||'php',['-d','session.save_path='+tmp,'-S',`127.0.0.1:${port}`,'-t',tmp],{
  stdio:['ignore','ignore','pipe'],env:{...process.env,VP3_GMAIL_CLIENT_ID:'fixture-gmail-id',
   VP3_GMAIL_CLIENT_SECRET:'fixture-gmail-secret',VP3_GMAIL_REDIRECT_URI:'https://fixture.example.test/connection-oauth.php'},
 });let logs='';child.stderr.on('data',x=>logs+=x);
@@ -192,6 +192,10 @@ const observationState=async(domain,headers={},reset=false)=>{const r=await fetc
 function check(ok,why){assert.ok(ok,why);checks++;console.log('PASS '+why.split(': {')[0]);}
 try{
  for(let i=0;i<60;i++){try{await fetch(base+'/state.php');break;}catch{await new Promise(r=>setTimeout(r,50));}}
+ if(process.env.VP3_TEST_PROFILE_CONTENTION==='1'){
+  const {checkProfileContention}=await import('./fixtures/profile-chat-contention-v1.mjs');
+  await checkProfileContention(tmp,post);
+ }else{
  for(const endpoint of ['chat-v236.php','chat-v236.php?agent=7']){
   const creation=await post(endpoint,'',{action:'new'});
   check(creation.data?.conversation_id>0,'Owner created the fixture conversation through '+endpoint);
@@ -1412,4 +1416,5 @@ try{
   &&!revokedPrep.body.includes(priorPassage)&&revokedPrepRows?.length===3&&!JSON.stringify(revokedPrepRows).includes(priorPassage),
   'prior meeting access revocation withdraws the old prep evidence from replay and Chat history');
  console.log(`CAPABILITY_CHAT_API=PASS (${checks} cases; production typed/voice/stream/legacy endpoints, fixture model)`);
+ }
 }catch(error){console.error(error);console.error(logs.slice(-4000));throw error;}finally{const exited=child.exitCode!==null||child.signalCode!==null?Promise.resolve():new Promise(r=>child.once('exit',r));child.kill();await exited;fs.rmSync(tmp,{recursive:true,force:true});}

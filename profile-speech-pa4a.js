@@ -64,7 +64,8 @@
   const mediaNotice=media=>media.tagName==='VIDEO'?'Pause the other video or mute it to listen.':'Pause the other audio to listen.';
   function mediaBlock(automatic=true){
     if(window.VP3ProfileCallsPa3c?.speechBusy?.()===true)return 'Finish the profile call before playing this message.';
-    if(otherSpeech||window.speechSynthesis?.speaking)return 'Wait for the current speech to finish.';
+    if(otherSpeech)return 'Wait for the current agent announcement to finish.';
+    if(window.speechSynthesis?.speaking)return 'Wait for browser speech to finish.';
     const voice=window.VP3ConversationControls,chat=window.STONEFELLOW_CHAT_CONTINUITY;
     if(chat?.pendingVoiceSubmit?.()||voice?.isReplyCapturePending?.())return 'Finish your voice reply before playing this message.';
     if(canonical().isBusy?.()===true)return 'Speech is paused while Chat finishes your request.';
@@ -74,7 +75,8 @@
     const echoing=ownEchoActive(),coordinated=echoing||idleChatListening();
     const capture=captureBlock(coordinated);
     if(capture)return capture;
-    if((voice?.isEnabled?.()===true&&!coordinated)||(chat?.isBusy?.()===true&&!echoing))return 'Wait for Chat to finish listening or responding.';
+    if(voice?.isEnabled?.()===true&&!coordinated)return 'Wait for Chat to finish listening or switch off listening.';
+    if(chat?.isBusy?.()===true&&!echoing)return 'Wait for Chat to finish responding.';
     const other=[...document.querySelectorAll('audio,video')].find(media=>hasSound(media)&&!media.paused&&!media.ended);
     return other?mediaNotice(other):'';
   }
@@ -131,15 +133,23 @@
     try{return await Promise.race([run,new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('Speech request timed out.'));},options.audio?65000:12000);})]);}finally{clearTimeout(timer);}
   }
   function show(record,message){if(record?.node?.isConnected){record.blocked=null;record.notice.textContent=message;}}
-  function explainBlock(record,message,retry=false){
-    show(record,message);record.blocked={retry};
+  function explainBlock(record,message,retry=false,automatic=false){
+    const since=record.blocked?.since||new Date().toLocaleTimeString();
+    show(record,message);
+    record.hold.textContent='Held since '+since;
+    record.blocked={retry,since,message,automatic};
+  }
+  function releaseBlock(record){
+    if(!record.blocked)return;
+    record.hold.textContent='Hold cleared at '+new Date().toLocaleTimeString();
+    show(record,'');
   }
   function refreshBlocks(){
     for(const record of items.values()){
       if(!record.blocked||!record.node.isConnected||!current(record.snapshot))continue;
-      const message=playbackBlock(record,false,record.blocked.retry);
-      if(!message)show(record,'');
-      else if(message!==record.notice.textContent)record.notice.textContent=message;
+      const message=playbackBlock(record,record.blocked.automatic,record.blocked.retry);
+      if(!message)releaseBlock(record);
+      else if(message!==record.blocked.message)explainBlock(record,message,record.blocked.retry,record.blocked.automatic);
     }
   }
   function render(record){
@@ -215,7 +225,7 @@
     const proof=window.STONEFELLOW_CHAT_VOICE||{};
     const session={record,automatic,snapshot:capture(),bound:binding(record),voiceRevision:record.item.voice_revision,sourceText:record.item.display_text,sourceLabel:record.item.visitor_label,openedSequence:requestSequence,controller:new AbortController(),closed:false,started:false,deadline:0,attempt:null,playToken:null,audio:null,url:null,
       chatListening:idleChatListening(),voiceProof:{submits:proof.submits,apiTurns:proof.apiTurns,interruptions:proof.interruptions}};
-    player=session;render(record);show(record,'Preparing visitor speech…');
+    releaseBlock(record);player=session;render(record);show(record,'Preparing visitor speech…');
     // Exact request identity remains in memory for a pending/uncertain response;
     // a refresh or context change never silently creates a second paid attempt.
     const key=JSON.stringify({...session.bound,revision:0});if(!record.claim||record.claim.key!==key||retry)record.claim={key,request_id:random(),mode:automatic?'automatic':'manual',play_request_id:random()};
@@ -257,11 +267,11 @@
   }
   function create(item,element,bound,snapshot,fresh,control=null){
     const card=node('section',control?'profile-speech-embedded':'profile-speech-card');card.dataset.speechItem=String(item.id);
-    const label=node('h3','profile-speech-label'),text=node('p','profile-speech-text'),actions=node('div','profile-speech-controls'),playButton=node('button','','Play'),stopButton=node('button','','Stop'),retry=node('button','','Generate again'),notice=node('p','profile-speech-notice');
-    playButton.type=stopButton.type=retry.type='button';playButton.dataset.speechAction='play';stopButton.dataset.speechAction='stop';retry.dataset.speechAction='retry';notice.setAttribute('role','status');actions.append(playButton,stopButton,retry);card.append(label,text,actions,notice);
+    const label=node('h3','profile-speech-label'),text=node('p','profile-speech-text'),actions=node('div','profile-speech-controls'),playButton=node('button','','Play'),stopButton=node('button','','Stop'),retry=node('button','','Generate again'),notice=node('p','profile-speech-notice'),hold=node('small','profile-speech-hold');
+    playButton.type=stopButton.type=retry.type='button';playButton.dataset.speechAction='play';stopButton.dataset.speechAction='stop';retry.dataset.speechAction='retry';notice.setAttribute('role','status');actions.append(playButton,stopButton,retry);card.append(label,text,actions,notice,hold);
     const body=control?.host||element.querySelector('.message-body')||element;body.appendChild(card);const placeholder=element.querySelector('.message-text');if(placeholder&&!control)placeholder.hidden=true;
     if(control){label.hidden=text.hidden=playButton.hidden=stopButton.hidden=true;}
-    const record={item,node:card,element,label,text,play:control?.play||playButton,stop:control?.stop||stopButton,retry,notice,binding:bound,snapshot,fresh,autoTried:false};items.set(item.id,record);
+    const record={item,node:card,element,label,text,play:control?.play||playButton,stop:control?.stop||stopButton,retry,notice,hold,binding:bound,snapshot,fresh,autoTried:false};items.set(item.id,record);
     if(control)record.manualControl=control;
     playButton.addEventListener('click',()=>playFromControl(record));stopButton.addEventListener('click',()=>stop());retry.addEventListener('click',()=>void play(record,false,true));render(record);return record;
   }
@@ -303,7 +313,15 @@
   }
   function autoPlay(){
     if(player||armed)return;
-    for(const record of items.values())if(record.fresh&&!record.autoTried&&record.item.state==='available'&&!playbackBlock(record,true)){record.autoTried=true;void play(record,true);break;}
+    for(const record of items.values()){
+      if(!record.fresh||record.autoTried||record.item.state!=='available'||!record.item.automatic_allowed)continue;
+      const reason=playbackBlock(record,true);
+      if(reason){
+        if(!record.notice.textContent&&current(record.snapshot)&&presented(record))explainBlock(record,reason,false,true);
+        continue;
+      }
+      record.autoTried=true;void play(record,true);break;
+    }
   }
   function sourceRecord(source){return source?[...items.values()].find(record=>record.item.kind==='visitor_message'&&record.item.turn_id===source.turn_id&&record.item.public_conversation_id===source.public_conversation_id&&record.item.visitor_message_id===source.visitor_message_id&&current(record.snapshot)):null;}
   function updateControls(){for(const control of controls){if(!control.host.isConnected)continue;const target=control.options.target(),source=control.options.source(),record=sourceRecord(source),tapReady=player?.record===record&&player?.awaitingGesture===true;control.speak.disabled=!target||!target.draft_empty;control.speak.textContent=armed?.control===control?'Cancel spoken draft':'Speak reply';control.play.textContent=tapReady?'Tap to play visitor message':'Play visitor message';control.play.disabled=!source||control.loading||Boolean(player&&!tapReady);control.stop.hidden=!player||player.record!==record;}}

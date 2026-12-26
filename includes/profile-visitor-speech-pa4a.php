@@ -349,16 +349,22 @@ function vp3_profile_speech_state_pa4a(PDO $pdo,array $user,array $input): array
     $items=[];foreach($candidates as $item){try{$fresh=vp3_profile_speech_item_pa4a($pdo,(int)$item['id']);if(!$fresh||!hash_equals($fresh['binding_hash'],$item['binding_hash']))continue;$source=vp3_profile_speech_source_pa4a($pdo,$fresh);$projection=vp3_profile_speech_projection_pa4a($pdo,$fresh,$source,$scope);$final=vp3_profile_speech_source_pa4a($pdo,$fresh);if(!hash_equals($source['text_hash'],$final['text_hash']))continue;$items[]=$projection;}catch(VP3ProfileSpeechException $e){continue;}}
     vp3_profile_speech_owner_pa4a($pdo,$user,$scope);return ['contract'=>VP3_PROFILE_SPEECH_PA4A,'items'=>array_reverse($items),'ready'=>true,'reason'=>'','server_now_ms'=>vp3_profile_speech_now_pa4a()];
 }
-function vp3_profile_speech_delivery_pa4a(PDO $pdo,array $user,array $input): array
+function vp3_profile_speech_delivery_pa4a(PDO $pdo,array $user,array $input,?callable $verify=null): array
 {
-    vp3_profile_speech_require_pa4a($pdo);$scope=vp3_profile_speech_scope_pa4a($input);$id=vp3_profile_speech_id_pa4a($input['item_id']??null);$revision=vp3_profile_speech_id_pa4a($input['revision']??null);$user=vp3_profile_speech_owner_pa4a($pdo,$user,$scope);$initial=vp3_profile_speech_item_pa4a($pdo,$id);if(!$initial||(int)$initial['owner_user_id']!==(int)$user['id'])vp3_profile_speech_error_pa4a('PROFILE_SPEECH_UNAVAILABLE',403);
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('speech_lookup');
+    vp3_profile_speech_require_pa4a($pdo);$scope=vp3_profile_speech_scope_pa4a($input);$id=vp3_profile_speech_id_pa4a($input['item_id']??null);$revision=vp3_profile_speech_id_pa4a($input['revision']??null);$user=vp3_profile_speech_owner_pa4a($pdo,$user,$scope);
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('speech_access');
+    $initial=vp3_profile_speech_item_pa4a($pdo,$id);if(!$initial||(int)$initial['owner_user_id']!==(int)$user['id'])vp3_profile_speech_error_pa4a('PROFILE_SPEECH_UNAVAILABLE',403);
     $mode=$input['mode']??'automatic';if(!in_array($mode,['automatic','manual'],true))vp3_profile_speech_error_pa4a('PROFILE_SPEECH_INVALID',422);
     if($mode==='manual'){
         if($initial['kind']!=='visitor_message')vp3_profile_speech_error_pa4a('PROFILE_SPEECH_INVALID',422);
         foreach(['public_conversation_id','turn_id','visitor_message_id'] as $key)if(vp3_profile_speech_id_pa4a($input[$key]??null)!==(int)$initial[$key])vp3_profile_speech_error_pa4a('PROFILE_SPEECH_UNAVAILABLE',403);
     }elseif(array_intersect(['public_conversation_id','turn_id','visitor_message_id'],array_keys($input)))vp3_profile_speech_error_pa4a('PROFILE_SPEECH_INVALID',422);
-    return vp3_profile_handoff_atomic_pa3($pdo,function()use($pdo,$user,$scope,$id,$revision,$initial,$mode){
+    if($verify)$verify();
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('speech_lock');
+    return vp3_profile_handoff_atomic_pa3($pdo,function()use($pdo,$user,$scope,$id,$revision,$initial,$mode,$verify){
         vp3_profile_call_slot_pa3c($pdo,(int)$user['id'],true);if((int)$initial['public_conversation_id']>0)vp3_profile_handoff_conversation_pa3($pdo,(int)$user['id'],(int)$initial['public_conversation_id'],true);$source=vp3_profile_speech_source_pa4a($pdo,$initial,true);$item=vp3_profile_speech_item_pa4a($pdo,$id,true);if(!$item||(int)$item['revision']!==$revision||!hash_equals($item['binding_hash'],$initial['binding_hash']))vp3_profile_speech_error_pa4a();
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('speech_locked');
         vp3_profile_speech_owner_pa4a($pdo,$user,$scope);vp3_profile_speech_tab_pa4a($pdo,(int)$user['id'],$scope,true);$now=vp3_profile_speech_now_pa4a();
         if((int)$item['chat_message_id']>0&&((int)$item['chat_conversation_id']!==$scope['chat_conversation_id']||(int)$item['chat_agent_id']!==$scope['chat_agent_id']))vp3_profile_speech_error_pa4a();
         $newBinding=(int)$item['chat_message_id']<1;
@@ -366,6 +372,7 @@ function vp3_profile_speech_delivery_pa4a(PDO $pdo,array $user,array $input): ar
         if($newBinding&&$mode==='automatic'&&!vp3_profile_speech_automatic_delivery_pa4a($pdo,$item,$source,$scope,true)['allowed'])vp3_profile_speech_error_pa4a('PROFILE_SPEECH_DELIVERY_WITHHELD',409);
         $native=vp3_profile_speech_native_destination_pa4a($pdo,$item,$scope,true);
         if($newBinding&&$native<1&&vp3_profile_speech_native_destination_pa4a($pdo,$item,$scope,true,false)>0)vp3_profile_speech_error_pa4a('PROFILE_SPEECH_DELIVERY_WITHHELD',409);
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('speech_append');
         if($newBinding&&$native>0)$messageId=$native;
         elseif($newBinding){$marker=['sources'=>[],'profile_speech'=>['contract'=>VP3_PROFILE_SPEECH_PA4A,'item_id'=>$id,'revision'=>$revision,'kind'=>$item['kind'],'public_conversation_id'=>(int)$item['public_conversation_id']]];$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)")->execute([$scope['chat_conversation_id'],$item['kind']==='arrival'?'Profile visitor announcement.':'Profile visitor message.',json_encode($marker,JSON_THROW_ON_ERROR),vp3_profile_handoff_date_pa3()]);$messageId=(int)$pdo->lastInsertId();}else $messageId=(int)$item['chat_message_id'];
         if($item['tab_id']!==$scope['tab_id']||$item['client_hash']!==$scope['client_hash']||$item['delivery_id']===''){
@@ -376,6 +383,7 @@ function vp3_profile_speech_delivery_pa4a(PDO $pdo,array $user,array $input): ar
             require_once __DIR__.'/profile-main-feed-alert-v1.php';
             vp3_profile_main_feed_alert_v1($pdo,(int)$user['id'],$scope['chat_agent_id'],$scope['chat_conversation_id'],$messageId);
         }
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('speech_project');
         $item=vp3_profile_speech_item_pa4a($pdo,$id,true);$bound=$scope+['chat_message_id'=>$messageId,'delivery_id'=>$item['delivery_id']];vp3_profile_speech_delivery_check_pa4a($pdo,$item,$bound);$source=vp3_profile_speech_source_pa4a($pdo,$item,true);vp3_profile_speech_owner_pa4a($pdo,$user,$scope);
         if(function_exists('vp3_profile_projection_schema_ready_pa4b')&&vp3_profile_projection_schema_ready_pa4b($pdo)){
             $destination=['chat_conversation_id'=>$scope['chat_conversation_id'],'chat_agent_id'=>$scope['chat_agent_id'],'chat_message_id'=>$messageId];
@@ -383,12 +391,14 @@ function vp3_profile_speech_delivery_pa4a(PDO $pdo,array $user,array $input): ar
             elseif($item['kind']==='visitor_message')vp3_profile_projection_oblige_message_marker_pa4b($pdo,(int)$user['id'],(int)$item['visitor_message_id'],$destination);
         }
         $projection=vp3_profile_speech_projection_pa4a($pdo,$item,$source,$scope);
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('speech_verify');
         // Repeat the locked policy at the final commit boundary, after marker
         // projection. A late presence/source change must roll back a new card.
         $source=vp3_profile_speech_source_pa4a($pdo,$item,true);vp3_profile_speech_owner_pa4a($pdo,$user,$scope,$mode==='manual',true);
         if(!hash_equals(hash('sha256',$projection['display_text']),$source['text_hash']))vp3_profile_speech_error_pa4a('PROFILE_SPEECH_UNAVAILABLE',403);
         if($newBinding&&$mode==='automatic'&&!vp3_profile_speech_automatic_delivery_pa4a($pdo,$item,$source,$scope,true)['allowed'])vp3_profile_speech_error_pa4a('PROFILE_SPEECH_DELIVERY_WITHHELD',409);
         vp3_profile_speech_delivery_check_pa4a($pdo,$item,$bound);
+        if($verify)$verify();
         return ['contract'=>VP3_PROFILE_SPEECH_PA4A,'item'=>$projection,'delivery_kind'=>$projection['delivery_kind'],'delivery_id'=>$item['delivery_id'],'chat_conversation_id'=>$scope['chat_conversation_id'],'chat_agent_id'=>$scope['chat_agent_id'],'chat_message_id'=>$messageId,'server_now_ms'=>$now];
     });
 }

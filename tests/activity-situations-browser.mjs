@@ -93,7 +93,15 @@ try{
   state.activity_stream.coverage.eyes='unavailable';
   await refresh();
   assert.equal(await stream.locator('.chat-activity-stream-status').textContent(),'Could not load activity from Agent Eyes. Showing a selection of activity from Agent Brain.');
+  state.activity_stream.read_status={eyes:{state:'unavailable',reason:'storage_error',rows:0,ms:35},
+    brain:{state:'limited',reason:'scan_limit',rows:10,ms:101},history:{state:'ready',reason:'',rows:0,ms:3}};
+  await refresh();
+  await stream.getByText('Activity sources',{exact:true}).click();
+  assert.match(await stream.innerText(),/Agent Eyes · Storage error/);
+  assert.match(await stream.innerText(),/Agent Brain · Scan limit reached/);
+  assert.match(await stream.innerText(),/History · No recent activity · Last checked/);
   state.activity_stream.complete=true;
+  delete state.activity_stream.read_status;
   delete state.activity_stream.coverage;
   pass('bounded activity and unavailable readers are reported separately by source');
   state.activity_stream.items=[situation('unsafe','<img src=x onerror="window.unsafe=true"> Unsafe source',{source_url:'//outside.test/steal',
@@ -132,12 +140,29 @@ try{
   await refresh();
   assert.equal(await stream.count(),0);
   assert.match(await drawer.innerText(),/could not refresh/);
+  const prior=drawer.locator('[data-activity-last-verified]');
+  assert.equal(await prior.locator('li').count(),12);
+  assert.equal(await prior.locator('a,button').count(),0);
   failure=false;
   state.activity_stream.items=[first];
   await refresh();
   await stream.getByText(first.title,{exact:true}).waitFor();
   assert.equal(await stream.locator('[data-activity-situation]').count(),1);
-  pass('deep views retain their controls and a failed source read clears the processed stream until a confirmed retry');
+  pass('deep views retain their controls and a failed read retains a dated, read-only list until a confirmed retry');
+
+  await page.evaluate(async()=>{
+    const fetch=window.fetch,timeout=window.setTimeout;
+    try{
+      window.fetch=()=>new Promise(resolve=>{window.releaseActivity=resolve;});
+      window.setTimeout=(fn,ms,...args)=>timeout(fn,ms===30000?25:ms,...args);
+      await STONEFELLOW_NOTIFICATION_CENTER.refresh();
+    }finally{window.fetch=fetch;window.setTimeout=timeout;}
+  });
+  assert.match(await drawer.innerText(),/timed out after 30 seconds/);
+  await refresh();
+  await page.evaluate(()=>window.releaseActivity(new Response(JSON.stringify({ok:true,agent_namespace:'agent:8'}))));
+  await stream.getByText(first.title,{exact:true}).waitFor();
+  pass('an abort-ignoring request times out and a late response cannot invalidate a newer read');
 
   let release;
   const arrived=new Promise(resolve=>{heldRead={arrive:resolve,release:new Promise(done=>{release=done;})};});

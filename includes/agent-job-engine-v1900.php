@@ -204,13 +204,20 @@ function agent_job_claim_next_v1900(PDO $pdo,array $user,string $executor,string
     $control=agent_job_control_ready_v1900($pdo);
     $pauseSql=$control?' AND pause_requested_at IS NULL':'';
     $order=$control?'work_priority DESC,':'';
-    // The same one-minute aging rule as Chat. Keep manually paused work,
-    // backoff, leases and higher priorities intact. Also honor queued briefs
-    // from before the upgrade (priority 0) without rewriting existing rows.
+    // Cloud and Chat both admit older initiative work to the regular band.
+    // Keep the early brief boost. No increase above urgent work, no changes
+    // to leases, retry dates, permissions, protected commitments or stored priority.
     if($control&&$executor==='cloud'){
         $cutoff=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
             ?"datetime(CURRENT_TIMESTAMP,'-60 seconds')":"DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 60 SECOND)";
-        $order="CASE WHEN work_priority IN (0,1) AND execution_target='cloud'
+        require_once __DIR__.'/agent-work-protocol-v1.php';
+        $seconds=VP3_AGENT_PICKUP_SECONDS_V1;
+        $aged=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+            ?"datetime(CURRENT_TIMESTAMP,'-$seconds seconds')":"DATE_SUB(CURRENT_TIMESTAMP, INTERVAL $seconds SECOND)";
+        $order="CASE WHEN source_kind='agent_initiative' AND execution_target='cloud'
+            AND capability_key IN ('initiative.plan','initiative.prepare') AND work_priority BETWEEN 0 AND 9
+            AND created_at<=$aged THEN 10
+            WHEN work_priority IN (0,1) AND execution_target='cloud'
             AND source_kind='agent_initiative' AND capability_key='initiative.prepare'
             AND JSON_EXTRACT(CASE WHEN JSON_VALID(goal) THEN goal ELSE '{}' END,'$.opportunity_lane')='brainstorm'
             THEN CASE WHEN created_at<=$cutoff THEN 10 ELSE 1 END ELSE work_priority END DESC,";

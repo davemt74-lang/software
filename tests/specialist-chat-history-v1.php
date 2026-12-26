@@ -20,6 +20,39 @@ $hasDetails=static fn(array $row)=>str_contains($row['message'],$idea['objective
 canvas_pipeline_check(isset($sealed['specialist_copy_v1'])&&!str_contains(json_encode($post),$idea['objective'])
     &&!str_contains($shown['context_json'],'specialist_copy_v1')&&$hasDetails($shown)
     &&json_decode($shown['context_json'],true)['image_opportunity_v1']===$approval,'live display keeps the verified button and never returns the protected copy');
+require_once dirname(__DIR__).'/includes/agent-initiative-engagement-status-v1.php';
+$cards=static fn()=>array_column(vp3_initiative_engagement_cards_v1($pdo,$owner,7,$chat),null,'message_id')[(int)$post['id']]??null;
+$status=fn($row)=>vp3_specialist_post_diagnostic_v1($pdo,$owner,7,$chat,$row);
+$event=$pdo->query("SELECT * FROM vp3_specialist_events_v1 WHERE message_id=".(int)$post['id'])->fetch(PDO::FETCH_ASSOC);
+canvas_pipeline_check($status($post)['copy']==='sealed'&&$status(['id'=>0]+$post)===null
+    &&vp3_specialist_save_copy_v1($event,['text'=>str_repeat('a',33000)],$issue)===null&&$issue==='copy_too_large',
+    'diagnostics reject mismatched rows and distinguish unreadable, protected and oversized copies');
+$zone=date_default_timezone_get();
+try{
+    date_default_timezone_set('America/Phoenix');
+    $pdo->exec('PRAGMA query_only=ON');
+    $stamp=$pdo->query('SELECT created_at FROM chat_messages WHERE id='.(int)$post['id'])->fetchColumn();
+    canvas_pipeline_check($cards()===['event_id'=>(int)$event['id'],'specialist'=>'brainstorm','display'=>'current_policy','copy'=>'sealed',
+        'message_id'=>(int)$post['id'],'at'=>str_replace(' ','T',$stamp).'+00:00'],'specialist DDD receipt contains UTC write time, scope-safe status and IDs only');
+}finally{$pdo->exec('PRAGMA query_only=OFF');date_default_timezone_set($zone);}
+$pdo->exec("SAVEPOINT rotation");
+$pdo->exec("UPDATE agent_memory_items SET metadata_json=json_set(metadata_json,'$.revision','".str_repeat('f',32)."') WHERE memory_type='initiative_policy' AND user_agent_id=7");
+$retired=$render($post);
+canvas_pipeline_check($cards()['display']==='retired'&&$status($post)['display']==='retired'&&$retired['id']===$post['id']&&$hasDetails($retired)
+    &&str_starts_with($retired['message'],'Past update')&&!str_contains($retired['context_json'],'image_opportunity_v1')
+    &&!$hasDetails($project()),'rotating preferences keeps authorized display without reviving model context or image approval');
+$pdo->exec("SAVEPOINT event_type");
+$pdo->exec("UPDATE vp3_specialist_events_v1 SET kind='finding_due' WHERE message_id=".(int)$post['id']);
+$finding=$render($post);
+canvas_pipeline_check(str_contains($finding['message'],'A deferred finding reached its review time.')&&!str_contains($finding['message'],'agent-finding-report.php'),
+    'a delivered reminder retains wording while an old action link is retired');
+$pdo->exec("UPDATE agent_memory_items SET metadata_json=json_set(metadata_json,'$.enabled',json('false')) WHERE memory_type='initiative_policy' AND user_agent_id=7");
+canvas_pipeline_check(!str_contains($render($post)['message'],'A deferred finding')&&$status($post)===null,
+    'a disabled policy cannot grant historical access');
+$pdo->exec("ROLLBACK TO event_type; RELEASE event_type");
+$pdo->exec("UPDATE vp3_specialist_events_v1 SET state='superseded' WHERE message_id=".(int)$post['id']);
+canvas_pipeline_check(!$hasDetails($render($post))&&$cards()['copy']==='withheld'&&$status($post)['display']==='withdrawn','a revoked posted event cannot be restored');
+$pdo->exec("ROLLBACK TO rotation; RELEASE rotation");
 $legacy=$post;
 unset($sealed['specialist_copy_v1']);
 $legacy['context_json']=json_encode($sealed);

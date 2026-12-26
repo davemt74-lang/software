@@ -28,7 +28,10 @@ const sent=f=>f.requests.filter(r=>r.action==='doorbell_reply');
   check(f.requests.every(r=>r.action!=='owner_claim')&&f.providerCalls===0&&f.audio.length===0
     &&f.speech(81).textContent.includes('Speech is paused'),
     'an active email instruction defers visitor playback before any speech claim or synthesis');
+  check(f.speech(81).textContent.includes('Held since'),'held visitor message shows its hold time');
   vm.runInContext('emailInstructionTurn=null;',f.context);
+  await f.advance(600);
+  check(f.speech(81).textContent.includes('Hold cleared at')&&!f.providerCalls,'release is observed without playing or spending voice credits');
   await click(f);
   check(f.requests.filter(r=>r.action==='owner_claim').length===1&&f.providerCalls===1&&f.audio.length===1&&!f.audio[0].paused,
     'explicit visitor Play resumes after the email instruction releases the canonical Chat busy state');
@@ -37,6 +40,13 @@ const sent=f=>f.requests.filter(r=>r.action==='doorbell_reply');
 {
   const f=await speechFixture();const held=f.hold('owner_audio');void click(f);await f.settle();held.work.reject(new Error('Lost completed audio response'));await f.settle();await f.refresh();await click(f);
   const claims=f.requests.filter(r=>r.action==='owner_claim');check(claims.length===2&&claims[0].request_id===claims[1].request_id&&f.providerCalls===1&&!f.audio[0].paused,'uncertain nonterminal audio retry retains the original claim and reuses the completed artifact');await f.stop();
+}
+{
+  const f=await speechFixture({privateDraft:'private text',items:[speechItem({id:84,kind:'arrival',public_conversation_id:0,turn_id:0,visitor_message_id:0,automatic_allowed:true})]});
+  check(!f.providerCalls&&f.speech(84).textContent.includes('draft')&&f.speech(84).textContent.includes('Held since'),'fresh automatic announcement identifies draft hold');
+  await f.type('');await f.advance(600);
+  check(f.providerCalls===1&&f.speech(84).textContent.includes('Hold cleared at'),'a released automatic announcement shows the release time and plays once');
+  await f.stop();
 }
 {
   const f=await speechFixture({items:[speechItem({id:82,kind:'arrival',public_conversation_id:0,turn_id:0,visitor_message_id:0,automatic_allowed:true,display_text:'A visitor opened your Profile.'})]});

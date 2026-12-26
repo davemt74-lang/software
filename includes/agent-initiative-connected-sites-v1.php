@@ -119,7 +119,21 @@ function vp3_initiative_connected_sites_execute_v1(PDO $pdo,array $user,array $c
         'ready','on_demand'=>'ready','partial','missing'=>'limited','authorization_required'=>'access_changed',
         'superseded','no_due_source'=>'already_checked','upgrade_required'=>'upgrade_required',default=>'unavailable',
     };
-    $receipt=agent_worker_cloud_result_v1910($pdo,$live,$claim,true,'Connected site scan checked.',
-        ['effect_state'=>'connected_site_scan_checked','source_coverage'=>$coverage]);
+    // A completed scan must not be rerun because the receipt insert hit a lock.
+    // Reuse its precise result and idempotency key, with fresh scope and lease checks.
+    $receipt=vp3_site_scan_receipt_v1($pdo,$authorize,static function(array $authorized)use($pdo,$claim,$coverage):array{
+        return agent_worker_cloud_result_v1910($pdo,$authorized,$claim,true,'Connected site scan checked.',
+            ['effect_state'=>'connected_site_scan_checked','source_coverage'=>$coverage]);
+    },$live);
     return ['ok'=>true,'reason'=>'completed','receipt'=>$receipt];
+}
+
+/** A single retry of the local receipt transaction, never the remote scan. */
+function vp3_site_scan_receipt_v1(PDO $pdo,callable $authorize,callable $record,array $live):array
+{
+    try{return $record($live);}
+    catch(PDOException $error){
+        if($pdo->inTransaction()||!vp3_initiative_lock_failure_v1($error))throw $error;
+        return $record($authorize());
+    }
 }

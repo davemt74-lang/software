@@ -1136,11 +1136,20 @@
     if(snapshot&&current.hasChat&&snapshot.conversation_id!==current.cid)snapshot=null;
     const observed=snapshot?.observed_at?new Date(snapshot.observed_at):null;
     const checked=observed&&!Number.isNaN(observed.getTime())?observed.toLocaleTimeString():'';
+    const issues={...snapshot?.report_issues,...snapshot?.specialist_issues};
+    const partial=Object.keys(issues).length>0;
     const staleSnapshot=!!error||observed&&Date.now()-observed.getTime()>10000;
     const runtime=String(document.body?.dataset.stonefellowAgentState||'');
     const localWorking=current.hasChat&&current.cid>0&&['thinking','processing','speaking'].includes(runtime);
-    let markup='<header><div><strong>Top of Mind</strong><small>Current work and verified results</small></div><span class="agent-top-of-mind-live">'+(snapshot?(staleSnapshot?'Last verified':'Live'):(error?'Unavailable':'Connecting'))+'</span></header>';
+    let markup='<header><div><strong>Top of Mind</strong><small>Current work and verified results</small></div><span class="agent-top-of-mind-live">'+(snapshot?(staleSnapshot?'Last verified':partial?'Partial':'Live'):(error?'Unavailable':'Connecting'))+'</span></header>';
     if(localWorking)markup+='<div class="agent-top-of-mind-foreground"><strong>This Chat</strong><span>'+esc(runtime==='speaking'?'The main Agent is speaking.':'The main Agent is preparing a response.')+'</span></div>';
+    if(partial&&!error){
+      const reasons={storage_contention:'database busy',storage_schema:'database upgrade required',storage_collation:'database text mismatch',
+        storage_error:'storage unavailable',invalid_data:'invalid data',verification_unavailable:'verification unavailable',code_error:'reader error'};
+      const failed=Object.entries(issues).map(([name,code])=>esc(name.replaceAll('_',' '))+' ('+
+        (Object.hasOwn(reasons,code)?reasons[code]:'read failed')+')');
+      markup+='<p class="agent-top-of-mind-error" role="status">Could not verify '+failed.join(', ')+'. <button type="button" data-top-of-mind-retry>Retry</button></p>';
+    }
     if(error)markup+='<p class="agent-top-of-mind-error" role="status">'+esc(error)+(checked?' Last verified at '+esc(checked)+'.':'')+(closed?'':' <button type="button" data-top-of-mind-retry>Retry</button>')+'</p>';
     if(current.hasChat&&current.cid<1)markup+='<p>Work can attach after your first message saves this Chat.</p>';
     if(!snapshot&&!error)markup+='<p role="status">Checking actual work status…</p>';
@@ -1323,7 +1332,8 @@
       performanceGeneration=startedPerformance;
       stage='display error';snapshot=next;error='';failures=0;
       render();
-      finishRead?.(next.state==='unavailable'?'unavailable':'loaded',http,next.items.length);
+      const issues={...next.report_issues,...next.specialist_issues};
+      finishRead?.(next.state==='unavailable'?'unavailable':Object.keys(issues).length?'partial':'loaded',http,next.items.length,{issues});
     }catch(failure){
       if(mine!==generation||!visible()||sentKey!==key(scope()))return;
       finishRead?.(request.signal.aborted?'timed out':[401,403,419].includes(http)?'access denied':stage,http);
@@ -1333,7 +1343,7 @@
         stage==='display error'?'This browser could not display the response.':'The server returned an unreadable response.';
       error='The latest work status is unavailable. '+detail;
       failures++;
-      if([401,403,419].includes(failure?.status)||[401,403,419].includes(http)){clearTriage();snapshot=null;error='Your Agent session or access changed. Reload to see current work.';closed=true;}
+      if([401,403,409,419].includes(failure?.status)||[401,403,409,419].includes(http)){clearTriage();snapshot=null;error='Your Agent session or access changed. Reload to see current work.';closed=true;}
       render();
     }finally{
       finishRead?.('cancelled',http);window.clearTimeout(timeout);if(controller===request)controller=null;

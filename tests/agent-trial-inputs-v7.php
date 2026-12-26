@@ -138,4 +138,84 @@ scope_check(!isset(agent_workflow_public_json_v1400($encoded)['storage_diagnosti
 $saved['storage_diagnostic']['stage']='commit';
 scope_check(!isset(agent_workflow_public_json_v1400(json_encode($saved,JSON_THROW_ON_ERROR),true)['storage_diagnostic']),
     'a contradictory diagnostic cannot enter a receipt');
+$writes=0;$renewals=0;
+$renew=static function()use(&$renewals,$one):array{++$renewals;return $one;};
+$retry=vp3_site_scan_receipt_v1($pdo,$renew,static function(array $user)use(&$writes):array{
+    if(++$writes===1){
+        $error=new PDOException('private lock');
+        $error->errorInfo=['40001',1213,'private lock'];
+        throw $error;
+    }
+    return ['id'=>1];
+},$one);
+scope_check($writes===2&&$renewals===1&&$retry['id']===1,'one lock retries the saved receipt only after authorization');
+foreach([1267,1062,1054,2006] as $code){
+    $error=new PDOException('private');
+    $error->errorInfo=['HY000',$code,'private'];
+    scope_check(!vp3_initiative_lock_failure_v1($error),'non-lock database errors are not replayable');
+}
+$writes=0;
+try{
+    vp3_site_scan_receipt_v1($pdo,static fn()=>throw new RuntimeException('Revoked',403),
+        static function()use(&$writes):never{
+            ++$writes;$error=new PDOException('private timeout');$error->errorInfo=['HY000',1205];throw $error;
+        },$one);
+    throw new RuntimeException('Unexpected lease renewal');
+}catch(RuntimeException $error){scope_check($writes===1&&$error->getCode()===403,'revoked authority denies receipt retry');}
+// Inject one real preflight PDO failure into the SQLite fixture. Keep the
+// production claim, scope recheck, retry decision, lease and receipt code intact.
+final class TrialLockStatementV7 extends PDOStatement
+{
+    public static bool $trigger=true;
+    public static bool $eyes=false;
+    protected function __construct(){}
+    public function execute(?array $params=null):bool
+    {
+        if(self::$eyes&&str_contains($this->queryString,'FROM vp3_eyes_account_looks')){
+            $error=new PDOException('WITHHELD EYES DIAGNOSTIC');
+            $error->errorInfo=['HY000',1267,'PRIVATE JOIN DETAIL'];throw $error;
+        }
+        if(self::$trigger&&in_array('vp3_initiative_checked_access_v1',
+            array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS),'function'),true)){
+            self::$trigger=false;
+            $error=new PDOException('WITHHELD DRIVER TEXT');
+            $error->errorInfo=['40001',1213,'WITHHELD DRIVER TEXT'];throw $error;
+        }
+        return parent::execute($params);
+    }
+}
+$lockedPlan=scope_make_plan($one,17,'Review one isolated lock');
+$lockedClaim=scope_claim($one,$lockedPlan);
+$statementClass=$pdo->getAttribute(PDO::ATTR_STATEMENT_CLASS);
+$pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS,[TrialLockStatementV7::class,[]]);
+$paid=0;
+try{
+    $blocked=vp3_initiative_execute_v1($pdo,$one,$lockedClaim,static function()use(&$paid):string{++$paid;return '{}';},allowDelivery:false);
+}finally{$pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS,$statementClass);}
+$locked=agent_workflow_row_v1400($pdo,1,$lockedPlan);
+$evidence=vp3_initiative_runtime_failure_v1($pdo,1,$locked,true);
+scope_check(!TrialLockStatementV7::$trigger&&!$blocked['ok']&&$locked['status']==='approved'&&$paid===0
+    &&$evidence['reason_code']==='storage_contention'&&$evidence['attempt']===1&&strtotime($evidence['retry_at'])>time()
+    &&!str_contains(json_encode($evidence),'WITHHELD DRIVER TEXT'),
+    'a confirmed Chat preflight deadlock rechecks access, preserves bounded evidence and schedules a same-run retry before inference');
+$pdo->exec("UPDATE agent_workflow_runs SET next_attempt_at='2000-01-01 00:00:00' WHERE id=$lockedPlan;
+    UPDATE agent_workflow_actions SET available_at='2000-01-01 00:00:00' WHERE run_id=$lockedPlan");
+$fixed=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$lockedPlan),static function(string $prompt)use(&$paid):string{
+    ++$paid;
+    if($paid===1)return '{"jobs":[';
+    scope_check(str_contains($prompt,'source_repair'),'planner correction uses the original validated assignment menu');
+    return '{"jobs":[]}';
+},allowDelivery:false);
+scope_check($fixed['ok']&&$paid===2&&!scope_messages(),'one bounded JSON repair can recover the leased assessment without a post');
+TrialLockStatementV7::$eyes=true;
+$pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS,[TrialLockStatementV7::class,[]]);
+try{
+    vp3_connected_eyes_page_v5($pdo,['user'=>$one,'agent_id'=>17,'conversation_id'=>170],0);
+    throw new RuntimeException('Missing consent join');
+}catch(PDOException $error){
+    $diagnostic=vp3_specialist_fault_public_v1(vp3_specialist_fault_v1($error,'inspection'));
+    scope_check(($diagnostic['operation']??null)==='eyes_consent_join'&&$diagnostic['database_code']===1267
+        &&($diagnostic['failure_build']??'')===Vp3CloudProcessV1::build()&&!str_contains(json_encode($diagnostic),'PRIVATE'),
+        'a failed Agent Eyes consent join records only the comparison stage, installed build and safe database facts');
+}finally{$pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS,$statementClass);}
 echo "TRIAL_INPUTS_V7=PASS\n";

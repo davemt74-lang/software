@@ -2818,16 +2818,16 @@
     return direct?'Preparing your image request':'';
   }
 
-  function addTyping(imageHint='') {
+  function addTyping(imageHint='',follow=true) {
     if (welcome) welcome.hidden = true;
-    const el = messageElement('assistant', imageHint || 'Searching your data');
+    const el = messageElement('assistant', imageHint || 'Thinking…');
     el.classList.add('typing');
     const status=el.querySelector('.message-text');
     status.setAttribute('role','status');
     if(imageHint)el.classList.add('image-request-pending');
     const listening=thread.querySelector(':scope > .chat-listening-continuation');
     if(listening)thread.insertBefore(el,listening);else thread.appendChild(el);
-    thread.scrollTop = thread.scrollHeight;
+    if(follow)thread.scrollTop = thread.scrollHeight;
     return el;
   }
 
@@ -6603,7 +6603,7 @@
     if(imageHint)trace?.event('image.submit',{references});
     const workingContextRef=sourceRequest?null:window.VP3_COGNITIVE_PRESENTATION?.followUpReference?.(conversationId,
       {explicitOnly:Boolean(imageReference||imageHint)});
-    document.dispatchEvent(new CustomEvent('stonefellow:chat-turn',{detail:{state:'pending',conversationId:Number(conversationId||0)}}));
+    const followSend=thread.scrollHeight-thread.scrollTop-thread.clientHeight<96;
 
     setChatCanvasView(
       'chat',
@@ -6643,6 +6643,10 @@
     // server's newly created Chat must not replace the original retry scope.
     rememberConversation();
     pendingSend=request;
+    const emitTurn=state=>document.dispatchEvent(new CustomEvent('stonefellow:chat-turn',{detail:{
+      state,turn:request.revision,voice:request.voiceSubmission,conversationId:Number(request.conversationId||0)
+    }}));
+    emitTurn('pending');
     lastParticipantQuestion=gmailAction?null:{message:request.message,conversation_id:request.conversationId,at:Date.now(),submitted:true};
     request.timer=setTimeout(() => {request.stopReason='timeout';request.controller.abort();},120000);showStop();
     if(request.parkedReply){
@@ -6655,12 +6659,12 @@
       setVoiceStatus('Thinking…', 'thinking');
     }
 
-    const userMessage=addMessage('user', gmailAction || message.trim());
+    const userMessage=addMessage('user',gmailAction||message.trim(),[],[],'',[],[],[],null,null,null,null,followSend);
     visualTurn.elements.push(userMessage);
     input.value = '';
     autoSize();
 
-    const typing = addTyping(imageHint); request.typing=typing;
+    const typing = addTyping(imageHint,followSend); request.typing=typing;
     trace?.event('chat.pending');
     let gmailDraft = null;
 
@@ -6855,6 +6859,16 @@
         trace.event('reply.visible',{replayed:existingReply!=null||data.replayed===true,saved:storedAssistantId>0});
         trace.stage='reply';
         trace.event('reply.done',{saved:storedAssistantId>0});
+        // The insertion above is synchronous. A second frame gives the browser
+        // a paint opportunity, without claiming a background tab was visible.
+        if(!document.hidden&&typeof requestAnimationFrame==='function'){
+          requestAnimationFrame(()=>requestAnimationFrame(()=>{
+            if(document.hidden||!reply.isConnected||!thread.contains(reply))return;
+            const rect=reply.getBoundingClientRect(),box=thread.getBoundingClientRect();
+            if(rect.height>0&&rect.bottom>Math.max(0,box.top)&&rect.top<Math.min(innerHeight,box.bottom))
+              trace.event('reply.frame');
+          }));
+        }
         if(receipt?.capability==='images.generate'&&receipt.operation==='queue'){
           if(receipt.status==='completed'&&Array.isArray(imageJobs)&&imageJobs.length===1){
             const host=reply.querySelector('.vp3-canvas-media');
@@ -7004,10 +7018,12 @@
       }
       turn?.(request.controller.signal.aborted?'cancelled':'failed');
       clearTimeout(request.timer);
-      if(pendingSend!==request)return;
+      if(pendingSend!==request){emitTurn('cancelled');return;}
       pendingSend=null;showStop();
       busy = false;
       send.disabled = false; input.disabled=false;
+      emitTurn('ready');
+      trace?.event('input.ready');
       if (gmailDraft?.isConnected) gmailDraft.click();
       else input.focus();
       if (inputMode === 'voice' && voiceMode && !voiceSpeaking) {

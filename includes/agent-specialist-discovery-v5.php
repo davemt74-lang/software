@@ -146,20 +146,21 @@ function vp3_specialist_discovery_v5(PDO $db,array $user,array $binding,string $
 /** The hold applies only to the exact revision and scope. A normal worker sweep cannot
  * silently reset an exhausted rebuild chain. Fresh evidence releases this revision.
  */
-function vp3_brainstorm_hold_v5(PDO $db,array $user,array $binding,string $revision,bool $save=false):bool
+function vp3_brainstorm_hold_v5(PDO $db,array $user,array $binding,string $revision,bool $save=false,string $lane='brainstorm'):bool
 {
+    if(!in_array($lane,['brainstorm','curiosity'],true))throw new InvalidArgumentException('Unknown source hold.');
     $scope=vp3_role_scope_v3($user,$binding);
     $key=vp3_role_hash_v3([$scope,$revision]);
-    return vp3_initiative_in_scope_v1($user,$scope[1],static function()use($db,$user,$save,$scope,$key){
-        $saved=agent_brain_v122_memory($user,'initiative_sweep','brainstorm-source-hold')['metadata']??[];
+    return vp3_initiative_in_scope_v1($user,$scope[1],static function()use($db,$user,$save,$scope,$key,$lane){
+        $saved=agent_brain_v122_memory($user,'initiative_sweep',$lane.'-source-hold')['metadata']??[];
         if(($saved['key']??null)===$key)return true;
         if(!$save)return false;
         if(!$db->inTransaction())throw new LogicException('A source hold needs the owner lock.');
         $value=['key'=>$key,'conversation_id'=>$scope[2],'policy'=>$scope[3],
             'reason'=>'brief_changed_repeatedly','since'=>time()];
-        if(!agent_brain_v122_upsert_system_memory($user,'initiative_sweep','brainstorm-source-hold',
-            'Brainstorm is waiting for a new brief after two replacements.',$value))
-            throw new RuntimeException('Could not save the Brainstorm hold.',503);
+        if(!agent_brain_v122_upsert_system_memory($user,'initiative_sweep',$lane.'-source-hold',
+            ucfirst($lane).' is waiting for a new brief after two replacements.',$value))
+            throw new RuntimeException('Could not save the source hold.',503);
         return true;
     });
 }

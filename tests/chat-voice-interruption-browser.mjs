@@ -86,6 +86,14 @@ async function boot(stage,mode='chat',tracing=false){
         if(stage==='route')await new Promise(resolve=>{window.release=resolve;});
         return Response.json({ok:true,route:'chat'});
       }
+      if(stage==='typed-body'&&p.action==='send'){
+        return new Response(new ReadableStream({start(c){
+          window.release=()=>{
+            c.enqueue(new TextEncoder().encode(JSON.stringify({ok:true,conversation_id:41,answer:'Typed reply.',user_message_id:104,assistant_message_id:105})));
+            c.close();
+          };
+        }}),{headers:{'Content-Type':'application/json'}});
+      }
       if(!String(url).includes('chat-stream-v121.php'))return Response.json({ok:true,messages:[],items:[],conversations:[],schedules:[],updates:[],folders:[]});
       window.traceHeader=init.headers['X-VP3-Conversation-Trace'];
       requests.push(p);
@@ -106,6 +114,33 @@ async function boot(stage,mode='chat',tracing=false){
   }
   await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87?.isReady()&&document.querySelector('#vp3ChatTaskMode'));
   await page.evaluate(mode=>{document.querySelector('#vp3ChatTaskMode').value=mode;VP3ConversationControls.listen();},mode);
+  if(stage==='typed-body'){
+    await tick(200);
+    await page.evaluate(()=>{
+      chatThread.style.cssText='max-height:160px; overflow:auto';
+      const spacer=document.createElement('div');spacer.style.height='950px';chatThread.append(spacer);
+      chatThread.scrollTop=32;
+      chatInput.value='How is your day going?';chatForm.requestSubmit();
+    });
+    await page.waitForFunction(()=>typeof window.release==='function'&&timeline.some(e=>e.code==='headers'));
+    await tick(800);
+    const held=await state();
+    assert.equal(held.active,0,'do not restart the microphone at headers');
+    assert.equal(held.status,'thinking');
+    assert.equal(held.busy,true);
+    assert.equal(await page.evaluate(()=>chatThread.scrollTop),32,'preserve scroll position while thinking');
+    assert.equal(await page.locator('.typing .message-text').innerText(),'Thinking…');
+    await page.evaluate(()=>release());await tick(850);
+    await page.waitForFunction(()=>timeline.some(e=>e.code==='input.ready')&&!!active());
+    const result=await state();
+    assert.equal(result.active,1);assert.equal(result.peak,1);
+    assert.equal(result.busy,false);
+    assert.equal(await page.evaluate(()=>chatThread.scrollTop),32,'preserve scroll position on completion');
+    const ids=await page.evaluate(()=>timeline.filter(e=>['chat.submit','request.start','headers','reply.done','input.ready'].includes(e.code)).map(e=>e.id));
+    assert.equal(ids.length,5);assert.equal(new Set(ids).size,1);
+    console.log('PASS typed headers before body retain turn ownership, scroll position and microphone suspension');
+    return;
+  }
   await tick(200);await say(ask);await tick(2000);
   await page.waitForFunction(()=>typeof window.release==='function'&&!!active());
   const start=await state();
@@ -114,6 +149,7 @@ async function boot(stage,mode='chat',tracing=false){
 }
 try{
   await page.clock.install();
+  await boot('typed-body','chat',true);
   for(const stage of ['route','inference','stream']){
     await boot(stage,stage==='route'?'automatic':'chat');
     await page.evaluate(()=>{active().onspeechstart();volume=0;active().onspeechend?.();});

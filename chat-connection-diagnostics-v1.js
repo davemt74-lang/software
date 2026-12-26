@@ -31,12 +31,19 @@
     meeting_action:'Meeting actions', meeting_prep:'Meeting preparation', card_dispatch:'Other card handling'
   };
   const endpoints=new Set([...(Array.isArray(cfg.processRoutes)?cfg.processRoutes:[]),'chat.php','chat-v236.php','agent-phone-shell-v1.php','agent-missions-cloud-v1.php',
-    'chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php',
+    'agent-activity-v94.php','chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php',
     'phone-workspace-v1.php','gmail-inbox-initial-v1.php','main-feed-push-v1.php',...Object.values(featureRoutes).flat()]);
-  const actions=new Set(['phone_test','phone_enable','phone_disable','enable','disable','restore','test','preview','load','list','activity','messages_after','history_findings','new','send','state','history','attention','recent_history',
+  const actions=new Set(['heartbeat','phone_test','phone_enable','phone_disable','enable','disable','restore','test','preview','load','list','activity','messages_after','history_findings','new','send','state','history','attention','recent_history',
     'progress.feed','sidebar','acknowledge','phone_context','initiative_diagnostics','status','advance','check_overdue','analyze_recent','replacement_pending','shopping_recap_read','shopping_recap_decide','replacement_pref_read','replacement_pref_save']);
   const requests=[],assets=[];let history=null,historyRequest=null,phoneWorkspace=null,sequence=0,disposed=false,participant=0,firstChatReady=null;
-  const reports=new Map(),started=new WeakMap();
+  const reports=new Map(),started=new WeakMap(),latestFeature=new Map(),panelErrors=new Map(),panelGood=new Map();
+  const panelReaders=new Set(('notifications brain history eyes summary session workingContext turnState continuity followthrough supervision autonomy portfolio forecast optimization resourceBudget replanning commitmentProtection economics budgetGovernance valueRoi decisionCalibration currentState currentStatePresentation entityGraph entityGraphPresentation priorities operations events eyes_events context video worker discovery catchup owner_review music specialists calendar youtube media research planning curiosity annotation hardware location operator profile transcripts tasks checkpoints engagements cycle coordination image gmail connected-sites opportunities').split(' '));
+  const panelCodes=new Set(('storage_schema storage_contention storage_collation storage_duplicate storage_error invalid_internal_type invalid_data verification_unavailable code_error unconfirmed reader_error source_missing access_restricted source_unverified more_items scan_limit').split(' '));
+  const heartbeatConflicts={activity_changed:0,activity_busy:0,unclassified:0};
+  function resetPanels(){
+    latestFeature.clear();panelGood.clear();panelErrors.clear();
+    for(const code of Object.keys(heartbeatConflicts))heartbeatConflicts[code]=0;
+  }
   // The full process log retains failures and pending work separately from
   // the short compatibility ticker. Record only fixed operation names.
   const recent=[],pending=new Set(),issues=[];
@@ -59,6 +66,13 @@
       if(/^[a-f0-9]{16}$/.test(id||''))row.trace=id;
       const operation=response.headers.get('X-VP3-Operation');
       if(!row.action&&operations.has(operation))row.action=operation;
+      if(row.endpoint==='agent-activity-v94.php'&&row.action==='heartbeat'&&response.status===409){
+        const issue=response.headers.get('X-VP3-Activity-Issue');
+        row.heartbeatIssue=['activity_changed','activity_busy'].includes(issue)?issue:'unclassified';
+        heartbeatConflicts[row.heartbeatIssue]++;
+      }
+      const stage=response.headers.get('X-VP3-Work-Stage');
+      if(row.endpoint==='agent-top-of-mind-v1.php'&&['access','policy','worker','gmail','specialists','coordination','encoding','context','music','video','recheck','workflows','evidence','report'].includes(stage))row.stage=stage;
       const note=response.headers.get('X-VP3-Work-Component');
       const fault=response.headers.get('X-VP3-Work-Failure');
       if(row.endpoint==='agent-top-of-mind-v1.php'&&/^(?:storage_(?:schema|contention|collation|duplicate|error)|invalid_internal_type|invalid_data|verification_unavailable|code_error|unconfirmed)$/.test(fault||''))row.fault=fault;
@@ -73,7 +87,7 @@
   let findingRequest=null,workFailure=null;
   // The full Chat shell loads more than 250 assets on a cold navigation.
   try{performance.setResourceTimingBufferSize?.(768);}catch{}
-  const reportKeys=new Set(['overview','task-history','top-of-mind','tasks-inventory','image-history',...Object.keys(window.VP3_COGNITIVE_PRESENTATION_V510?.specialistLabels||{}),
+  const reportKeys=new Set(['activity-center','overview','task-history','top-of-mind','tasks-inventory','image-history',...Object.keys(window.VP3_COGNITIVE_PRESENTATION_V510?.specialistLabels||{}),
     'production','tasks','planning','research','brainstorm','curiosity','profile','media','gmail','github','coding','app-suggestions','transcripts','video',
     'image-generator','annotation','canvas','mission','connected-sites','advertising','marketing','commerce','eyes','location','operator','development','ob1']);
   const reportStates=new Set(['loaded','partial','unavailable','timed out','access denied','HTTP error','invalid response','wrong scope or format','display error','network error','cancelled']);
@@ -83,15 +97,33 @@
     const start=performance.now();
     reports.set(id,row);
     changed();
-    return (state,http,count)=>{
+    return (state,http,count,detail)=>{
       if(!current()||reports.get(id)!==row||row.state!=='loading'||!reportStates.has(state))return;
       row.state=state;row.ms=duration(start);row.http=Number.isInteger(http)&&http>=100&&http<=599?http:null;
       if(['loaded','partial'].includes(state)&&Number.isSafeInteger(count)&&count>=0)row.records=count;
+      if(['activity-center','top-of-mind'].includes(id)){
+        const notes=[];
+        for(const [key,value] of Object.entries(detail?.issues||{})){
+          if(panelReaders.has(key)&&panelCodes.has(value))notes.push(key+' '+value);
+        }
+        for(const key of ['notifications','brain','history','eyes']){
+          const info=detail?.sources?.[key];
+          if(!['ready','limited','forbidden','unavailable'].includes(info?.state))continue;
+          if(!Number.isSafeInteger(info.rows)||info.rows<0||!Number.isSafeInteger(info.ms)||info.ms<0)continue;
+          if(['ready','limited'].includes(info.state))panelGood.set(key,row.at);
+          if(info.state==='forbidden')panelGood.delete(key);
+          notes.push([key,info.state,panelCodes.has(info.reason)?info.reason:'',info.rows+' rows',info.ms+' ms',
+            panelGood.has(key)?'last verified '+panelGood.get(key):''].filter(Boolean).join(' '));
+        }
+        row.detail=notes.join(' · ');
+        if(row.state==='loaded')panelGood.set(id,row.at);
+        else if(row.state!=='cancelled')panelErrors.set(id,{...row});
+      }
       changed();
     };
   }
   let lastTurn=null;
-  const clear=()=>{lastTurn=null;pending.clear();recent.length=issues.length=0;total=peak=succeeded=failed=cancelled=evicted=0;findingRequest=null;workFailure=null;reports.clear();requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;firstChatReady=null;};
+  const clear=()=>{lastTurn=null;pending.clear();recent.length=issues.length=0;total=peak=succeeded=failed=cancelled=evicted=0;findingRequest=null;workFailure=null;reports.clear();resetPanels();requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;firstChatReady=null;};
   const current=()=>!disposed&&Number(window.STONEFELLOW_CHAT?.userId)===owner
     &&Number(window.STONEFELLOW_CHAT?.agentId||0)===agent&&String(window.STONEFELLOW_CHAT?.workingAttentionBinding||'')===binding
     &&!participant&&!window.VP3ParticipantContinuity?.selectedContext?.();
@@ -137,12 +169,19 @@
     const row={id:++sequence,endpoint:name,action,method:String(init?.method||input?.method||'GET').toUpperCase()==='POST'?'POST':'GET',
       at:new Date().toISOString(),status:null,reason:'pending',durationMs:null};
     started.set(row,start);remember(row);
+    if(Object.values(featureRoutes).some(routes=>routes.includes(name)))latestFeature.set(name,row);
+    const panel=name==='agent-top-of-mind-v1.php'&&action==='report'?'top-of-mind':
+      name==='chat-notifications-brain-v240.php'&&action==='state'?'activity-center':'';
+    const panelRow=reports.get(panel);
     if(name==='phone-workspace-v1.php'&&action==='state')phoneWorkspace=row;
     if(['chat.php','chat-v236.php'].includes(name)&&action==='history_findings')findingRequest=row;
     if(['chat.php','chat-v236.php'].includes(name)&&openingHistory)historyRequest=row;
     requests.push(row);if(requests.length>40)requests.shift();changed();
     try{return previousFetch.apply(this,arguments).then(response=>{
       if(current())recordHeaders(row,response);
+      if(panelRow&&panelRow.state==='loading'&&reports.get(panel)===panelRow){
+        for(const key of ['stage','fault','trace','session'])if(row[key]!==undefined)panelRow[key]=row[key];
+      }
       if((row===historyRequest||row===findingRequest) && current()){
         const stage=response.headers?.get('X-VP3-History-Stage');
         if(['rows','cards','encoding','ready'].includes(stage))row.serverStage=stage;
@@ -206,7 +245,7 @@
   }
   function featureObservations(){
     return Object.entries(featureRoutes).map(([name,routes])=>{
-      const row=requests.findLast(r=>routes.includes(r.endpoint));
+      const row=routes.map(route=>latestFeature.get(route)).filter(Boolean).sort((a,b)=>b.id-a.id)[0];
       return {name,latest:row?copyRequest(row):null};
     });
   }
@@ -302,10 +341,24 @@
   }
   function processLines(log){
     const lines=['Process log · '+log.total+' started · '+log.pending+' pending · '+log.succeeded+' HTTP OK · '+log.failed+' errors · '+log.cancelled+' cancelled · '+log.peak+' peak concurrent'];
+    for(const id of ['top-of-mind','activity-center']){
+      const label=id==='top-of-mind'?'Top of Mind full report':'Activity Center state';
+      const current=reports.get(id),previous=panelErrors.get(id);
+      for(const row of [current,previous]){
+        if(!row||row.cid!==Number(window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.()||0)||
+          (row===previous&&row.at===current?.at))continue;
+        lines.push([label+(row===previous?' last issue':''),row.at,row.state,row.http?'HTTP '+row.http:'',
+          row.stage,row.fault,row.ms!=null?row.ms+' ms':'','deadline 30000 ms',row.session!=null?'session '+row.session+' ms':'',
+          row.records!=null?row.records+' rows':'',row.trace?'Trace '+row.trace:'',row.detail,
+          panelGood.has(id)?'last complete '+panelGood.get(id):''].filter(Boolean).join(' · '));
+      }
+    }
+    if(Object.values(heartbeatConflicts).some(Boolean))lines.push('Chat heartbeat HTTP 409 · '+
+      Object.entries(heartbeatConflicts).map(([key,value])=>key+' '+value).join(' · '));
     if(log.evicted)lines.push('Pending observations outside the buffer · '+log.evicted);
     for(const row of log.entries){
       lines.push([row.at,row.method,row.endpoint,row.action,row.status?'HTTP '+row.status:row.reason,
-        (row.durationMs??row.waitMs)+' ms',row.component?'Partial · '+row.component+(row.fault?' · '+row.fault:''):'',
+        (row.durationMs??row.waitMs)+' ms',row.heartbeatIssue,row.stage,row.component?'Partial · '+row.component+(row.fault?' · '+row.fault:''):'',
         ...['session','recheck','owner','init','total'].filter(key=>Number.isFinite(row[key])&&(row[key]||!['recheck','owner'].includes(key)))
           .map(key=>(key==='owner'?'account row lock':key==='recheck'?'session recheck':key)+' '+row[key]+' ms'),
         row.trace?'Trace '+row.trace:''].filter(Boolean).join(' · '));
@@ -351,7 +404,7 @@
       requests:requests.slice(-25).map(copyRequest),assets:assets.map(row=>({...row}))};
   }
   window.addEventListener('stonefellow:chat-context-changing',()=>{
-    lastTurn=null;reports.clear();findingRequest=null;workFailure=null;
+    lastTurn=null;reports.clear();resetPanels();findingRequest=null;workFailure=null;
     if(history&&history.state!=='loading'){pending.clear();recent.length=issues.length=requests.length=0;total=peak=succeeded=failed=cancelled=evicted=0;}
     if(history?.state==='loading'){history={...history,state:'cancelled',reason:'aborted',at:new Date().toISOString()};changed();}
   });

@@ -487,4 +487,47 @@ $topicPlaylist=vp3_initiative_youtube_playlist_prepare_v1($pdo,1,$topic,'topic',
 pipeline_check(($topicPlaylist['music_suggestion']??null)===false&&array_column($topicPlaylist['videos'],'video_id')===array_slice($videoIds,0,2),
     'a deliberate non-music playlist stays on topic and excludes an unplayable result');
 putenv('VP3_YOUTUBE_API_KEY');
+vp3_initiative_in_scope_v1($user,17,static function()use($pdo,$user):void{
+    $primary=0;$fallback=0;$checks=0;
+    $routes=['initiative_hold'=>true,'search'=>static function()use(&$primary):array{
+        ++$primary;return ['ok'=>false,'failure'=>'provider_refused','results'=>[]];
+    }];
+    $plan=['mode'=>'direct','topic'=>'Heat recovery in baking ovens'];
+    $check=static function()use(&$checks):void{++$checks;};
+    $a=vp3_public_research_collect_v1($pdo,$user,17,$plan,$check,$routes);
+    $b=vp3_public_research_collect_v1($pdo,$user,17,$plan,$check,$routes);
+    pipeline_check($primary===1&&$a['search_failure']==='provider_refused'&&$b['search_failure']==='provider_refused'
+        &&$a['search_retry_after']>time()&&$b['search_retry_after']===$a['search_retry_after'],
+        'a refused route is paused across fresh work without refreshing the refusal window');
+    $before=$checks;
+    $routes['search_fallback']=static function()use(&$fallback):array{
+        ++$fallback;return ['ok'=>true,'results'=>[]];
+    };
+    $c=vp3_public_research_collect_v1($pdo,$user,17,$plan,$check,$routes);
+    pipeline_check($primary===1&&$fallback===1&&$checks>$before&&$c['status']==='no_matches',
+        'only an explicitly supplied alternate search adapter can verify an empty result during refusal');
+    $denied=false;
+    try{vp3_public_research_collect_v1($pdo,$user,17,$plan,static function():never{
+        throw new RuntimeException('Revoked',403);
+    },$routes);}catch(RuntimeException $error){$denied=$error->getCode()===403;}
+    pipeline_check($denied&&$fallback===1&&$primary===1,'revoking search also blocks the alternate adapter');
+    $routes['search_fallback']=static function()use(&$fallback):array{
+        ++$fallback;return ['ok'=>false,'failure'=>'provider_refused','results'=>[]];
+    };
+    vp3_public_research_collect_v1($pdo,$user,17,$plan,$check,$routes);
+    vp3_public_research_collect_v1($pdo,$user,17,$plan,$check,$routes);
+    pipeline_check($fallback===2&&$primary===1,'an alternate route refusal pauses that adapter independently');
+    vp3_initiative_in_scope_v1($user,18,static function()use($user){
+        pipeline_check(agent_brain_v122_memory($user,'initiative_sweep','public-search-refusal')===null,
+            'one agent refusal has no effect on other agents');
+    });
+    agent_brain_v122_upsert_system_memory($user,'initiative_sweep','public-search-refusal','Expired test window.',
+        ['retry_after'=>time()-1]);
+    $routes['search']=static function()use(&$primary):array{
+        ++$primary;return ['ok'=>true,'results'=>[]];
+    };
+    $resumed=vp3_public_research_collect_v1($pdo,$user,17,$plan,$check,$routes);
+    pipeline_check($primary===2&&$fallback===2&&$resumed['status']==='no_matches',
+        'a later request returns to the primary route when the refusal window expires');
+});
 echo "AGENT_INITIATIVE_TOOLS_PIPELINE_V1=PASS\n";

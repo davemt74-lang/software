@@ -107,11 +107,12 @@ try{
 }catch(Throwable $e){
   if($e instanceof PDOException&&request_performance_poll_busy_v1($e)){
     if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('activity_busy');
-    http_response_code(409);header('Retry-After: 2');
+    http_response_code(409);header('Retry-After: 2');header('X-VP3-Activity-Issue: activity_busy');
     echo json_encode(['ok'=>false,'code'=>'activity_busy']);exit;
   }
   $status=in_array($e->getCode(),[403,409,503],true)?$e->getCode():400;
   $reason=match($status){409=>'activity_changed',503=>'activity_unavailable',default=>null};
+  if($reason)header('X-VP3-Activity-Issue: '.$reason);
   if($reason&&class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue($reason);
   if($status===503)header('Retry-After: 3');
   agent_runtime_v125_trace('activity.error',['error_class'=>get_class($e)]);

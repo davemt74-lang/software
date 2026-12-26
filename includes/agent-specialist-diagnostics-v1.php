@@ -3,11 +3,28 @@ declare(strict_types=1);
 
 /** Cross-surface evidence. Only stable codes, counts and timestamps cross the
  * owner boundary. Never include exception messages, source content or leases. */
+function vp3_specialist_failure_build_v1():array
+{
+    require_once __DIR__.'/cloud-process-debug-v1.php';
+    $build=Vp3CloudProcessV1::build();
+    return $build!==''?['failure_build'=>$build]:[];
+}
+
 function vp3_specialist_fault_v1(Throwable $error,string $stage):array
 {
     $failure=function_exists('vp3_initiative_coordination_failure_v1')
         ?vp3_initiative_coordination_failure_v1($error,$stage):['code'=>$error instanceof PDOException?'storage_error':'unconfirmed'];
-    return ['stage'=>$stage,'reference'=>substr(hash('sha256',implode('|',[$stage,get_class($error),
+    $inspection=[];
+    if($stage==='inspection'){
+        $inspection=vp3_specialist_failure_build_v1();
+        if($error instanceof PDOException){
+            // Only published operation identifiers. Never export query strings, arguments or stack frames.
+            $functions=array_column($error->getTrace(),'function');
+            if(in_array('vp3_connected_eyes_page_v5',$functions,true)&&in_array('vp3_evidence_rows_v5',$functions,true))
+                $inspection['operation']='eyes_consent_join';
+        }
+    }
+    return $inspection+['stage'=>$stage,'reference'=>substr(hash('sha256',implode('|',[$stage,get_class($error),
         $error->getCode(),basename($error->getFile()),$error->getLine()])),0,12)]
         +array_intersect_key($failure,array_flip(['code','sqlstate','database_code']));
 }
@@ -21,6 +38,11 @@ function vp3_specialist_fault_public_v1(mixed $value,bool $workflow=false):?arra
             'invalid_internal_type','invalid_data','access_changed','state_changed','verification_unavailable','code_error',
             'unconfirmed','provider_unavailable','storage_unavailable','source_unavailable','permission_denied','connection_required'],true))return null;
     $out=['stage'=>$value['stage'],'code'=>$value['code']];
+    if($out['stage']==='inspection'){
+        if(($value['operation']??null)==='eyes_consent_join')$out['operation']='eyes_consent_join';
+        if(is_string($value['failure_build']??null)&&preg_match('/^[a-f0-9]{12}$/D',$value['failure_build']))
+            $out['failure_build']=$value['failure_build'];
+    }
     if(is_string($value['reference']??null)&&preg_match('/^[0-9a-f]{12}$/D',$value['reference']))$out['reference']=$value['reference'];
     if(is_string($value['sqlstate']??null)&&preg_match('/^[A-Z0-9]{5}$/D',$value['sqlstate']))$out['sqlstate']=$value['sqlstate'];
     if(is_int($value['database_code']??null)&&$value['database_code']>0&&$value['database_code']<=65535)$out['database_code']=$value['database_code'];
@@ -82,6 +104,10 @@ function vp3_specialist_review_facts_v1(array $row,int $now):array
         'failures'=>(int)$row['failures'],'findings'=>(int)$row['found'],'assignment'=>$row['assignment'],
         'assessment_run_id'=>$row['assessment_run_id']??null,'handoff'=>(bool)$row['handoff'],
         'detail'=>vp3_review_detail_v7(is_array($row['coverage_detail']??null)?$row['coverage_detail']:[])];
+    if($coverage==='limited'&&!empty($row['partial_epoch'])){
+        $out['partial_changed']=!empty($row['partial_changed']);
+        $out['last_partial_change_epoch']=(int)$row['partial_epoch'];
+    }
     if($decision=vp3_review_explanation_v1($row))$out['reflection']=$decision;
     if(isset($row['workload']))$out['workload']=vp3_review_workload_v1($row['workload']);
     foreach(['reader_fault','queue_fault','coordination_fault'] as $key){

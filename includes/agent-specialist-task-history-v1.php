@@ -195,22 +195,30 @@ function vp3_specialist_task_usage_ready_v1(PDO $pdo): bool
 
 /** Direct specialist analyses use their canonical usage receipts. Admission is not completion or a live lease.
  * Group retries of one service job and omit calls already represented by a native workflow. */
-function vp3_specialist_direct_task_steps_v1(PDO $pdo,int $owner,int $agentId,int $cid,int $now): array
+function vp3_specialist_direct_task_steps_v1(PDO $pdo,int $owner,int $agentId,int $cid,int $now,?array &$page=null): array
 {
     if(!vp3_specialist_task_usage_ready_v1($pdo))return [];
+    $filter=$page!==null?' AND specialist_key=?':'';
+    $before=$page!==null&&$page['steps']>0?' HAVING MIN(id)<'.(int)$page['steps']:'';
+    $limit=$page===null?5:26;
     $q=$pdo->prepare("SELECT s.*,l.service_status FROM (
-        SELECT scoped_analyses.*,ROW_NUMBER() OVER(PARTITION BY specialist_key ORDER BY created_at DESC,id DESC) AS task_position
+        SELECT scoped_analyses.*,ROW_NUMBER() OVER(PARTITION BY specialist_key ORDER BY id DESC) AS task_position
         FROM (
             SELECT specialist_key,MIN(id) AS id,MAX(id) AS last_id,MIN(created_at) AS created_at,MAX(created_at) AS updated_at
             FROM ai_execution_ledger WHERE user_id=? AND CAST(COALESCE(agent_id,0) AS CHAR)=? AND conversation_id=?
-                AND COALESCE(run_id,0)=0 AND service_status<>'legacy'
-            GROUP BY specialist_key,service_key,COALESCE(NULLIF(service_job_key,''),CAST(id AS CHAR))
+                AND COALESCE(run_id,0)=0 AND service_status<>'legacy' $filter
+            GROUP BY specialist_key,service_key,COALESCE(NULLIF(service_job_key,''),CAST(id AS CHAR)) $before
         ) scoped_analyses
     ) s JOIN ai_execution_ledger l ON l.id=s.last_id AND l.user_id=?
-        WHERE s.task_position<=5 ORDER BY s.created_at DESC,s.id DESC");
+        WHERE s.task_position<=$limit ORDER BY s.id DESC");
     $out=[];
-    $q->execute([$owner,(string)$agentId,$cid,$owner]);
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+    $q->execute([$owner,(string)$agentId,$cid,...($page!==null?[$page['role']]:[]),$owner]);
+    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    if($page!==null&&count($rows)>25){
+        array_pop($rows);
+        $page['next_steps']=(int)end($rows)['id'];
+    }
+    foreach($rows as $row){
             $id=$row['specialist_key'];$definition=vp3_specialist_catalog_v1()[$id]??null;
             if($definition===null)continue;
             $status=$row['service_status'];
@@ -225,36 +233,53 @@ function vp3_specialist_direct_task_steps_v1(PDO $pdo,int $owner,int $agentId,in
 
 /** Latest five canonical assignments per role, scoped to the exact private conversation.
  * Detailed titles/links come only from the existing source-verified feed. Old tasks retain safe kind/status metadata. */
-function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $cid,array $verifiedItems,int $now,array &$faults=[],?array $access=null,bool $images=true): array
+function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $cid,array $verifiedItems,int $now,array &$faults=[],?array $access=null,bool $images=true,?array &$page=null): array
 {
     if($cid<1)return [];
     $owner=(int)$user['id'];$native=vp3_specialist_task_native_sql_v1($pdo,$images);
     require_once __DIR__.'/agent-top-of-mind-v1.php';
     $cidSql=$native['cid'];$attribution=$native['id'];
+    // Queue timestamps use the database wall clock. Attempts and leases
+    // use UTC explicitly. Do not apply the application timezone to either.
+    $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+    $epoch=static fn(string $field):string=>$sqlite?"STRFTIME('%s',$field)":"UNIX_TIMESTAMP($field)";
+    $created=$epoch('r.created_at');$updated=$epoch('r.updated_at');
+    $where=$page===null?'':" AND ($attribution)=?".($page['runs']>0?' AND r.id<'.(int)$page['runs']:'');
+    $window=$page===null?"ROW_NUMBER() OVER(PARTITION BY $attribution ORDER BY r.created_at DESC,r.id DESC)":'1';
+    $order=$page===null?'r.created_at DESC,r.id DESC':'r.id DESC LIMIT 26';
+    $params=[$owner,(string)$agentId,(string)$cid,...($page===null?[]:[$page['role']])];
     try{
-        $q=$pdo->prepare("SELECT r.*,a.id AS task_action_id,a.status AS task_action_status,a.result_json AS task_result_json,
+        $q=$pdo->prepare("SELECT r.*,$created AS task_created,$updated AS task_updated,a.id AS task_action_id,a.status AS task_action_status,a.result_json AS task_result_json,
             a.attempt_count AS task_attempt,a.completed_at AS task_completed_at,
             (SELECT p.result_json FROM agent_workflow_receipts p WHERE p.owner_user_id=r.owner_user_id AND p.run_id=r.id
-                AND p.action_id=a.id AND p.attempt_no=a.attempt_count AND p.status='completed' AND p.executor='cloud'
+                AND p.action_id=a.id AND p.attempt_no=a.attempt_count AND p.status=CASE
+                    WHEN r.status='failed' THEN 'failed'
+                    WHEN r.status='approved' AND a.attempt_count>0 THEN 'retry_scheduled'
+                    ELSE 'completed' END AND p.executor='cloud'
                 ORDER BY p.id DESC LIMIT 1) AS task_receipt_json
             FROM (
                 SELECT r.*,$attribution AS task_specialist_id,
-                    ROW_NUMBER() OVER(PARTITION BY $attribution ORDER BY r.created_at DESC,r.id DESC) AS task_position
+                    $window AS task_position
                 FROM agent_workflow_runs r {$native['join']}
                 WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=? AND {$native['scope']}
-                    AND r.execution_target='cloud' AND CAST($cidSql AS CHAR)=?
+                    AND r.execution_target='cloud' AND CAST($cidSql AS CHAR)=? $where
             ) r LEFT JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
                 AND a.sequence_no=1 AND a.execution_target='cloud'
-            WHERE r.task_position<=5 AND r.task_specialist_id IS NOT NULL ORDER BY r.created_at DESC,r.id DESC");
+            WHERE r.task_position<=5 AND r.task_specialist_id IS NOT NULL ORDER BY $order");
         $verified=array_column($verifiedItems,null,'run_id');$out=[];$runIds=[];
-        $q->execute([$owner,(string)$agentId,(string)$cid]);
+        $q->execute($params);
     }catch(PDOException $error){
         // An incomplete image upgrade must not remove Planning or Coding history.
         if(!$images||!$native['join'])throw $error;
         vp3_history_fault_v8($faults,'images',$error);
-        return vp3_specialist_recent_tasks_v1($pdo,$user,$agentId,$cid,$verifiedItems,$now,$faults,$access,false);
+        return vp3_specialist_recent_tasks_v1($pdo,$user,$agentId,$cid,$verifiedItems,$now,$faults,$access,false,$page);
     }
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $run){
+    $rows=$page!==null&&$page['runs']===-1?[]:$q->fetchAll(PDO::FETCH_ASSOC);
+    if($page!==null&&count($rows)>25){
+        array_pop($rows);
+        $page['next_runs']=(int)end($rows)['id'];
+    }
+    foreach($rows as $run){
         $id=$run['task_specialist_id'];
         if($id!=='ob1'&&(!isset(vp3_specialist_catalog_v1()[$id])||($access!==null&&empty($access[$id]['allowed']))))continue;
         try{
@@ -269,7 +294,7 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
             $result=json_decode((string)($run['task_result_json']??''),true);
             $state=vp3_top_of_mind_state_v1($run,['id'=>(int)($run['task_action_id']??0),
                 'status'=>$run['task_action_status'],'result_json'=>$run['task_result_json']],
-                $run['task_receipt_json']!==null?['status'=>'completed','result_json'=>$run['task_receipt_json']]:null,
+                $run['task_receipt_json']!==null?['status'=>$run['status']==='completed'?'completed':'unverified','result_json'=>$run['task_receipt_json']]:null,
                 is_array($result)?$result:[],$now);
             if($run['source_kind']!=='agent_initiative'&&$run['status']==='completed'){
                 $state=$run['task_action_status']==='completed'&&$run['task_result_json']!==null
@@ -288,8 +313,8 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
                 },
             };
             $task=['id'=>'workflow:'.$runId,'run_id'=>$runId,'title'=>$title,'state'=>$state,
-                'created_epoch'=>vp3_specialist_task_epoch_v1($run['created_at']),
-                'updated_epoch'=>vp3_specialist_task_epoch_v1($run['updated_at']),
+                'created_epoch'=>(int)$run['task_created'],
+                'updated_epoch'=>(int)$run['task_updated'],
                 'last_engagement_epoch'=>null,'observed_epoch'=>$now,
                 'phase'=>$state==='working'?match($run['source_kind']){
                     'coding_canvas'=>'coding','image_generation'=>'generating',default=>vp3_initiative_runtime_job_phase_v1($run),
@@ -321,6 +346,32 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
                     'storage_error','storage_contention','storage_schema','storage_collation','provider_unavailable',
                     'source_changed','access_changed','invalid_data','context_limit','timeout','rate_limited'],true)?$code:'unconfirmed';
             }
+            if($run['task_receipt_json']!==null&&$run['task_receipt_json']===$run['task_result_json']&&is_array($result)){
+                if(in_array($run['status'],['failed','approved'],true)){
+                    $cause=$result['failure_cause']??'';
+                    if(in_array($cause,['storage_error','storage_schema','storage_collation','storage_contention','storage_duplicate',
+                        'source_changed','source_unavailable','public_search_unavailable','model_unavailable','provider_unavailable',
+                        'assessment_unverified','assessment_sources_changed','provider_authentication','rate_limited','timeout'],true))
+                        $task['failure_code']=$cause;
+                    if(in_array($result['search_failure']??'', ['provider_refused','missing_extension','timeout','transport','rate_limit','http_error','unverified_page'],true))
+                        $task['search_failure']=$result['search_failure'];
+                    if(in_array($result['failure_phase']??'', ['access','assessment','sources','tool','delivery','receipt','validation','commit','save'],true))
+                        $task['failed_step']=$result['failure_phase'];
+                    if(function_exists('vp3_specialist_fault_public_v1')&&($fault=vp3_specialist_fault_public_v1($result['storage_diagnostic']??null,true)))
+                        $task['storage']=$fault;
+                }
+                if($page!==null){
+                    $task['receipt']=true;
+                    if(in_array($result['initiative_delivery']??'', ['posted','private','pending','withheld','skipped','blocked'],true))
+                        $task['delivery']=$result['initiative_delivery'];
+                }
+            }
+            if($page!==null){
+                $started=vp3_specialist_task_epoch_v1($run['started_at']??null);
+                if($started>0)$task['started_epoch']=$started;
+                if($started>0&&$task['created_epoch']>0&&$started>=$task['created_epoch'])$task['pickup_seconds']=$started-$task['created_epoch'];
+                if($task['created_epoch']>$now+5||$task['updated_epoch']>$now+5||($started>0&&$started<$task['created_epoch']))$task['clock_conflict']=true;
+            }
             if($run['status']==='approved'&&($retry=vp3_specialist_task_epoch_v1($run['next_attempt_at']??null))>$now)$task['retry_epoch']=$retry;
             if($state==='working')$task['lease_expires_epoch']=vp3_specialist_task_epoch_v1($run['lease_expires_at']);
             if(is_array($safe)&&is_string($safe['result_url']??null))$task['result_url']=$safe['result_url'];
@@ -329,9 +380,10 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
             vp3_history_fault_v8($faults,$id,$error);
         }
     }
-    $mergeSteps=static function(array $tasks)use($pdo,$owner,$agentId,$cid,$now,&$faults,$access):array{
+    $mergeSteps=static function(array $tasks)use($pdo,$owner,$agentId,$cid,$now,&$faults,$access,&$page):array{
         try{
-            $direct=vp3_specialist_direct_task_steps_v1($pdo,$owner,$agentId,$cid,$now);
+            if($page!==null&&$page['steps']===-1)return $tasks;
+            $direct=vp3_specialist_direct_task_steps_v1($pdo,$owner,$agentId,$cid,$now,$page);
         }catch(Throwable $error){
             vp3_history_fault_v8($faults,'direct',$error);
             return $tasks;
@@ -340,7 +392,7 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
             if($access!==null&&empty($access[$id]['allowed']))continue;
             $all=[...($tasks[$id]??[]),...$steps];
             usort($all,static fn(array $a,array $b):int=>($b['created_epoch']<=>$a['created_epoch'])?:strcmp($b['id'],$a['id']));
-            $tasks[$id]=array_slice($all,0,5);
+            $tasks[$id]=$page===null?array_slice($all,0,5):$all;
         }
         return $tasks;
     };
@@ -348,13 +400,14 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
     $slots=implode(',',array_fill(0,count($runIds),'?'));
     // Scheduler approvals, worker checkpoints, delivered/read receipts and opening this panel are not engagement.
     try{
-        $events=$pdo->prepare("SELECT run_id,MAX(created_at) AS engaged_at FROM agent_workflow_events
+        $engaged=$epoch('created_at');
+        $events=$pdo->prepare("SELECT run_id,MAX($engaged) AS engaged_at FROM agent_workflow_events
             WHERE owner_user_id=? AND run_id IN ($slots) AND actor_kind IN ('owner','user')
                 AND event_type IN ('initiative_owner_decision','approved','cancelled','retry_requested','pause_requested','paused','resumed',
                     'rescheduled','priority_changed','coding_requested','image_requested') GROUP BY run_id");
         $events->execute([$owner,...$runIds]);$engagements=[];
         foreach($events->fetchAll(PDO::FETCH_ASSOC) as $event){
-            $epoch=vp3_specialist_task_epoch_v1($event['engaged_at']);
+            $epoch=(int)$event['engaged_at'];
             if($epoch>0&&$epoch<=$now)$engagements[(int)$event['run_id']]=$epoch;
         }
     }catch(Throwable $error){

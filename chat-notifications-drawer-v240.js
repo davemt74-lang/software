@@ -45,6 +45,34 @@
   let missionUnread = 0;
   let state = null;
   let stateGeneration = 0;
+  const checkedSources = new Map();
+  const sourceLabels={notifications:'Notifications',brain:'Agent Brain',history:'History',eyes:'Agent Eyes'};
+  let lastActivityRead = 0;
+  // Put a deadline on the read only. Mutations use the existing ordered queue.
+  async function readActivity(query){
+    const controller=new AbortController();
+    let timer;
+    const deadline=new Promise((_,reject)=>{
+      timer=setTimeout(()=>{controller.abort();reject(new Error('Activity timeout'));},30000);
+    });
+    const finish=window.VP3ChatConnectionDiagnosticsV1?.beginReport?.('activity-center',{
+      owner:pageUserId,agent:Number(cfg.agentId||0),binding:pageBinding,
+      cid:Number(window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.()||0)
+    });
+    try{
+      const next=await Promise.race([request('state',null,query,controller.signal),deadline]);
+      if(controller.signal.aborted)throw new Error('Activity timeout');
+      const stream=next.activity_stream;
+      finish?.(!stream?'unavailable':stream.complete===false||next.reader_issues?'partial':'loaded',
+        200,stream?.items?.length,{sources:stream?.read_status,issues:next.reader_issues});
+      return next;
+    }catch(error){
+      const expired=controller.signal.aborted;
+      finish?.(expired?'timed out':[401,403,419].includes(error?.status)?'access denied':error?.status?'HTTP error':'network error',error?.status);
+      if(expired)throw Object.assign(new Error('Activity timeout'),{timeout:true});
+      throw error;
+    }finally{clearTimeout(timer);}
+  }
   let stateWrites = Promise.resolve();
   let pendingStateWrites = 0;
   async function requestState(action, payload = null, query = {}) {
@@ -54,9 +82,15 @@
     try {
       const next = writing
         ? await (stateWrites = stateWrites.catch(() => {}).then(() => request(action, payload)))
-        : await request(action, payload, query);
+        : await readActivity(query);
       if (generation !== stateGeneration) return false;
       state = next;
+      lastActivityRead=Date.now();
+      for(const [key,row] of Object.entries(next.activity_stream?.read_status||{})){
+        if(!Object.hasOwn(sourceLabels,key))continue;
+        if(['ready','limited'].includes(row.state))checkedSources.set(key,lastActivityRead);
+        if(row.state==='forbidden')checkedSources.delete(key);
+      }
       return true;
     } catch (error) {
       if (generation !== stateGeneration) return false;
@@ -107,7 +141,7 @@
       || (pageBinding && String(chat.workingAttentionBinding || cfg.workingAttentionBinding || '') !== pageBinding)
       || (data?.agent_namespace && data.agent_namespace !== pageNamespace)
       || (data?.activity_stream?.agent_namespace && data.activity_stream.agent_namespace !== pageNamespace)) {
-      state = null;
+      state = null;checkedSources.clear();lastActivityRead=0;
       clearHistoryRead();
       activityScopeError = true;
       activityReadError = 'Your Chat session changed. Reload Chat to see current activity.';
@@ -138,6 +172,7 @@
     if (!post && signal) options.signal = signal;
     const response = await fetch(url, options);
     const data = await response.json().catch(() => null);
+    if(signal?.aborted)throw new Error('Read cancelled.');
     if (!response.ok || !data?.ok || data.complete === false) throw Object.assign(new Error(data?.error || 'Unable to load notifications.'), {status:response.status});
     validateActivityScope(data);
     if (action === 'state' && (!data.notifications || !Array.isArray(data.notifications.items) || !Number.isSafeInteger(data.notifications.unread) || data.notifications.unread < 0)) throw new Error('Notification counts could not be verified. Retry to load the current list.');
@@ -255,16 +290,36 @@
     return '<p class="chat-activity-stream-status" role="status">'+(messages.join(' ')||'Some activity sources could not be checked.')+'</p>';
   }
 
+  function activitySourceStatus(stream){
+    const reasons={source_missing:'Source unavailable',access_restricted:'Access restricted',reader_error:'Read failed',
+      storage_error:'Storage error',source_unverified:'Source could not be verified',more_items:'More activity available',scan_limit:'Scan limit reached'};
+    const rows=Object.entries(sourceLabels).map(([key,name])=>{
+      const info=stream.read_status?.[key];
+      if(!info)return '';
+      const when=checkedSources.get(key);
+      const label=Object.hasOwn(reasons,info.reason)?reasons[info.reason]:
+        info.state==='ready'?(info.rows?'Verified':'No recent activity'):'Unavailable';
+      return '<li>'+name+' · '+label+(when?' · Last checked '+esc(new Date(when).toLocaleTimeString()):'')+'</li>';
+    }).join('');
+    return rows?'<details><summary>Activity sources</summary><ul>'+rows+'</ul></details>':'';
+  }
+
   function activityStreamView() {
     const stream = state?.activity_stream;
     if (!stream || !Array.isArray(stream.items)) {
       return '<section class="chat-activity-section"><div class="chat-activity-empty" role="status">Processed activity is unavailable. Notification details are available below.</div></section>';
     }
     const labels = {needs_attention:'Needs attention',working:'Working',resolved:'Resolved',current:'Updated'};
+    if(activityReadError){
+      // Keep the prior same-scope snapshot visibly dated, with no stale links.
+      return '<section class="chat-activity-section" data-activity-last-verified><strong>Last verified activity · '+
+        esc(new Date(lastActivityRead).toLocaleTimeString())+'</strong><ul>'+
+        stream.items.slice(0,12).map(item=>'<li>'+esc(item.title)+'</li>').join('')+'</ul></section>';
+    }
     const items = stream.items.slice(0,12).filter(item => /^[a-f0-9]{64}$/.test(String(item.id || '')) && item.title);
     return `<section class="chat-activity-section chat-situation-stream" data-activity-stream>
       <div class="chat-activity-section-head"><div><strong>What’s happening</strong><span>Current situations and recent outcomes</span></div></div>
-      ${activityCoverage(stream)}
+      ${activityCoverage(stream)}${activitySourceStatus(stream)}
       <div class="chat-situation-list">${items.length ? items.map(item => {
         const source = activitySourceUrl(item.source_url);
         const key = 'source:' + item.id;
@@ -590,7 +645,7 @@
       <section class="chat-activity-section chat-brain-overview">
         <div class="chat-brain-status ${esc(String(activity.state || 'idle'))}">
           <span></span>
-          <div><small>Current Agent State</small><strong>${esc(currentState)}</strong><p>${esc(activity.task_title || 'Agent Chat')}</p></div>
+          <div><small>Chat session state</small><strong>${esc(currentState)}</strong><p>${esc(activity.task_title || 'Agent Chat')}</p></div>
           <em>${esc(activity.surface || 'chat')}</em>
         </div>
         <div class="chat-brain-metrics">
@@ -1190,6 +1245,11 @@
       return;
     }
     updateBody(activeTab === 'brain' ? brainView() : activeTab === 'history' ? historyView() : activeTab === 'eyes' ? eyesHistoryView() : notificationView());
+    if (state?.reader_issues&&!activityReadError){
+      const issues=Object.entries(state.reader_issues).slice(0,8).map(([name,code])=>
+        esc(name.replace(/([A-Z])/g,' $1').replaceAll('_',' '))+' ('+(code==='storage_error'?'storage unavailable':'read failed')+')');
+      body.insertAdjacentHTML('afterbegin','<div class="chat-activity-inline-error" role="status">Could not load '+issues.join(', ')+'. <button type="button" data-notification-retry>Retry</button></div>');
+    }
     if (activityReadError) body.insertAdjacentHTML('afterbegin', `<div class="chat-activity-inline-error" role="status">${esc(activityReadError)} <button type="button" data-notification-retry>Retry</button></div>`);
     if(activeTab==='brain'){window.VP3ChatDiagnostics?.renderBrain(body);window.VP3ProjectKnowledgeR6?.renderBrain(body);window.VP3ProjectKnowledgeR7?.renderBrain(body);window.VP3KnowledgeActionsR8?.renderBrain(body);}
     // Research owns Mission inventory. Opening Top of Mind does not mount the
@@ -1214,10 +1274,12 @@
       render();
       syncMainFeedBrainOutcomeControls();
     } catch (error) {
-      activityReadError = 'Activity Center could not refresh. Retry to check current activity.';
-      if (state) state = {...state,activity_stream:null,youtube_history:null};
-      if ([401,403,419].includes(error?.status)) {
-        state = null;
+      activityReadError = error?.timeout?'Activity Center timed out after 30 seconds. Retry to check current activity.':
+        'Activity Center could not refresh. Retry to check current activity.';
+      try{validateActivityScope();}catch{return;}
+      if (state) state = {...state,youtube_history:null};
+      if ([401,403,409,419].includes(error?.status)) {
+        state = null;checkedSources.clear();lastActivityRead=0;
         clearHistoryRead();
         activityScopeError = true;
         activityReadError = 'Your Chat session changed. Reload Chat to see current activity.';

@@ -629,7 +629,9 @@ if(empty($toolResult['handled'])&&array_key_exists('chat_model_v1',$input)){
     require_once dirname(__DIR__).'/includes/agent-chat-model-v1.php';
     $serviceContext+=vp3_chat_choice_v1($pdo,$user,$agentScopeId,$input['chat_model_v1'],$participantActor);
 }
+($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('route');
 $runtimePlan=!empty($toolResult['handled'])?vp3_agent_runtime_tool_plan_v420($userId,$agentScopeId,'chat'):vp3_agent_runtime_plan_v420($pdo,$user,$agentScopeId,'chat',$serviceContext);
+($GLOBALS['vp3_conversation_trace_v1']??null)?->end('route','ok',['route'=>$runtimePlan['route']??null]);
 $stmt=$pdo->prepare("INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json) VALUES (?,NULL,'assistant','','{}')");$stmt->execute([$conversationId]);$assistantMessageId=(int)$pdo->lastInsertId();if(session_status()===PHP_SESSION_ACTIVE)session_write_close();while(ob_get_level()>0)@ob_end_flush();chat_v121_emit(['type'=>'start','conversation_id'=>$conversationId,'user_message_id'=>$userMessageId,'assistant_message_id'=>$assistantMessageId,'agent_id'=>$agentScopeId,'agent_name'=>(string)$principal['display_name'],'runtime'=>vp3_agent_runtime_public_plan_v420($runtimePlan)]);
 $everyday=$brainAllowed&&$participantActor===null&&empty($input['ephemeral_protocol'])&&!isset($input['working_context_ref'])
     ?vp3_everyday_turn_v1($pdo,$user,$principal,$agentScopeId,$conversationId,$userMessageId,$query,$toolResult):null;

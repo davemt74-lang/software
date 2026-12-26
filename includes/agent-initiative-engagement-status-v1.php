@@ -98,7 +98,7 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
             }
 
             $source=vp3_initiative_engagement_json_v1($pdo,'m.context_json','source');
-            // Initiative Chat messages use the SQL clock. Legacy Gmail writers
+            // Standard initiative posts and the legacy Gmail writers
             // explicitly save UTC dates in the same column.
             $localEpoch=vp3_initiative_db_wall_epoch_sql_v1($pdo,'m.created_at');
             $query=$pdo->prepare("SELECT m.id,m.created_at,m.context_json,$source AS source,$localEpoch AS local_epoch FROM chat_messages m
@@ -115,11 +115,106 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
                 if(($post['delivery']??null)==='posted')$view['recent_posts'][]=$post;
             }
             $view['post_checked']=true;
+            // Independent sample. Retain all five inbox/initiative slots.
+            $view['card_history']=vp3_initiative_engagement_cards_v1($pdo,$live,$agentId,$cid);
         }catch(Throwable $e){
             vp3_initiative_engagement_trace_v1('initiative.engagement_status_unavailable',$e);
         }
         return $view;
     });
+}
+
+/** Recent authorized receipts only. No body, contact, delivery token, source
+ * material, provider work or assumption that a card has been displayed.
+ * The Profile reader uses current grants, even before a review scan exists. */
+function vp3_initiative_engagement_cards_v1(PDO $pdo,array $user,int $agent,int $chat):array
+{
+    require_once __DIR__.'/private-owner-chat-v1.php';
+    require_once __DIR__.'/specialist-chat-history-v1.php';
+    require_once __DIR__.'/agent-specialist-runtime-v1.php';
+    try{$scope=vp3_private_owner_chat_scope_v1($pdo,$user,$agent,$chat,false,true);}
+    catch(Vp3PrivateOwnerChatExceptionV1){return [];}
+    $live=$scope['user'];$owner=(int)$live['id'];
+    // Avoid repeated JSON_EXTRACT over a long Chat when no cards exist.
+    // Only the last 256 assistant messages can become candidates.
+    $q=$pdo->prepare("SELECT m.id,m.created_at,m.context_json FROM chat_messages m
+        JOIN (SELECT id FROM chat_messages WHERE conversation_id=? AND role='assistant' AND user_id IS NULL
+              ORDER BY id DESC LIMIT 256) recent ON recent.id=m.id
+        WHERE m.conversation_id=? AND LENGTH(m.context_json)<=65536
+          AND (m.context_json LIKE '%specialist_event_v1%' OR m.context_json LIKE '%profile_speech%'
+            OR m.context_json LIKE '%profile_handoff%' OR m.context_json LIKE '%profile_call%')
+        ORDER BY m.id DESC LIMIT 24");
+    $q->execute([$chat,$chat]);$cards=[];$profileAllowed=null;
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $marker=json_decode((string)$row['context_json'],true,32);
+        if(!is_array($marker))continue;
+        $keys=array_intersect(['profile_speech','profile_call','profile_handoff'],array_keys($marker));
+        if(($marker['source']??null)==='specialist_event_v1'&&!$keys){
+            $item=vp3_specialist_post_diagnostic_v1($pdo,$live,$agent,$chat,$row);
+        }elseif(count($keys)===1&&!isset($marker['source'])){
+            try{
+                $profileAllowed??=(vp3_specialist_runtime_access_v1($pdo,$live,'profile')['allowed']??false)===true;
+                if(!$profileAllowed)continue;
+                $kind=vp3_initiative_profile_card_kind_v1($pdo,$owner,$agent,$chat,(int)$row['id'],$marker);
+                if(!$kind)continue;
+                $item=['specialist'=>'profile','display'=>'saved_marker','kind'=>$kind];
+            }catch(VP3ProfileSpeechException|VP3ProfileCallException|VP3ProfileHandoffException $e){continue;}
+            catch(Throwable $e){
+                vp3_initiative_engagement_trace_v1('initiative.profile_card_unavailable',$e);
+                $profileAllowed=false;
+                continue;
+            }
+        }else continue;
+        if(!$item)continue;
+        $cards[]=$item+['message_id'=>(int)$row['id'],'at'=>vp3_initiative_engagement_time_v1($row['created_at'])];
+        if(count($cards)===12)break;
+    }
+    return $cards;
+}
+
+/** Read-only proofs shared with native Profile views. Display consent and the
+ * original message binding are required independently of alert and DND settings. */
+function vp3_initiative_profile_card_kind_v1(PDO $pdo,int $owner,int $agent,int $chat,int $message,array $marker):?string
+{
+    require_once __DIR__.'/profile-agent-handoff-pa3.php';
+    require_once __DIR__.'/profile-calls-pa3c.php';
+    require_once __DIR__.'/profile-visitor-speech-pa4a.php';
+    $speech=$marker['profile_speech']??null;
+    if(($speech['contract']??null)===VP3_PROFILE_SPEECH_PA4A&&is_int($speech['item_id']??null)){
+        $q=$pdo->prepare('SELECT * FROM profile_speech_items_pa4a WHERE id=? AND owner_user_id=?
+            AND chat_agent_id=? AND chat_conversation_id=? AND chat_message_id=?');
+        $q->execute([$speech['item_id'],$owner,$agent,$chat,$message]);
+        $item=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$item||($speech['kind']??null)!==$item['kind']||($speech['public_conversation_id']??null)!==(int)$item['public_conversation_id'])return null;
+        vp3_profile_speech_source_pa4a($pdo,$item,false,false);
+        return $item['kind']==='arrival'?'announcement':'conversation';
+    }
+    $call=$marker['profile_call']??null;
+    if(($call['contract']??null)===VP3_PROFILE_CALL_PA3C&&is_int($call['call_id']??null)){
+        $q=$pdo->prepare("SELECT c.* FROM profile_call_deliveries_pa3c d
+            JOIN profile_calls_pa3c c ON c.id=d.call_id AND c.owner_user_id=d.owner_user_id
+            WHERE c.id=? AND d.owner_user_id=? AND d.chat_agent_id=? AND d.chat_conversation_id=? AND d.chat_message_id=?");
+        $q->execute([$call['call_id'],$owner,$agent,$chat,$message]);
+        $row=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$row||($call['conversation_id']??null)!==(int)$row['conversation_id'])return null;
+        vp3_profile_call_integrity_pa3c($row);
+        vp3_profile_call_context_pa3c($pdo,$owner,(int)$row['conversation_id'],false,$row);
+        return 'call';
+    }
+    $handoff=$marker['profile_handoff']??null;
+    if(($handoff['contract']??null)!==VP3_PROFILE_HANDOFF_PA3||!is_int($handoff['turn_id']??null))return null;
+    $q=$pdo->prepare('SELECT t.* FROM profile_agent_handoff_deliveries_pa3 d
+        JOIN profile_agent_handoff_turns_pa3 t ON t.id=d.turn_id AND t.owner_user_id=d.owner_user_id
+        WHERE t.id=? AND d.owner_user_id=? AND d.chat_agent_id=? AND d.chat_conversation_id=? AND d.chat_message_id=? LIMIT 1');
+    $q->execute([$handoff['turn_id'],$owner,$agent,$chat,$message]);
+    $turn=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$turn||($handoff['conversation_id']??null)!==(int)$turn['conversation_id'])return null;
+    require_once __DIR__.'/profile-attention-pa4b.php';
+    $cid=(int)$turn['conversation_id'];
+    $current=vp3_profile_call_context_pa3c($pdo,$owner,$cid);
+    $verified=vp3_profile_attention_accepted_source_pa4b($pdo,['event_type'=>'message_received']+$turn,
+        $current['profile'],$current['agent'],$current['session'],$current['binding'],$cid,(int)$turn['visitor_message_id']);
+    return $verified===true?'conversation':null;
 }
 
 /** Keep recent terminal attempts visible even after the specialist resumed work. */
@@ -390,7 +485,7 @@ function vp3_initiative_engagement_post_v1(PDO $pdo,array $user,int $agentId,int
     $source=$row['source'];
     $context=json_decode((string)$row['context_json'],true);
     $gmail=in_array($source,['agent_connection_gmail_content','agent_connection_gmail_inbox_update'],true);
-    $at=$gmail?agent_job_utc_timestamp_v1900($row['created_at']):(int)$row['local_epoch'];
+    $at=($gmail||$source==='agent_initiative')?agent_job_utc_timestamp_v1900($row['created_at']):(int)$row['local_epoch'];
     $post=['message_id'=>$messageId,'at'=>$at>0?gmdate(DATE_ATOM,$at):'',
         'source'=>$gmail?'gmail':($source==='agent_coding_canvas'?'coding':'initiative'),
         'run_id'=>null,'specialist'=>null,'result'=>null,'includes_gmail'=>null,'proof'=>'saved_message'];

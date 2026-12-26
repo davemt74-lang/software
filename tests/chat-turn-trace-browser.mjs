@@ -72,10 +72,10 @@ try {
   const wait=code=>page.waitForFunction(code=>timeline.some(e=>e.code===code),code);
   const events=()=>page.evaluate(()=>timeline);
   await send('Tell me about private-prompt','automatic');
-  await wait('reply.done');
+  await wait('reply.frame');
   const first=await events();
-  assert.deepEqual(first.map(x=>x.code),['route.start','route.done','chat.submit','chat.pending','request.start','response.headers','metric','request.done','reply.visible','reply.done']);
-  assert(first.every(x=>x.id===1));assert.equal(first.at(-1).fields.saved,true);
+  assert.deepEqual(first.map(x=>x.code),['route.start','route.done','chat.submit','chat.pending','request.start','response.headers','metric','request.done','reply.visible','reply.done','input.ready','reply.frame']);
+  assert(first.every(x=>x.id===1));assert.equal(first.find(e=>e.code==='reply.done').fields.saved,true);
   assert.equal(await page.evaluate(()=>chatForm._vp3RouteTrace),undefined);
   console.log('PASS one routed turn through the rendered saved reply');
   await page.evaluate(()=>{window.VP3ImageComposer={requestContext:()=>({assetIds:[865499,865500],referenceRevisions:['private-rev','private-rev']})};});
@@ -83,9 +83,10 @@ try {
   await wait('image.progress');
   await page.evaluate(()=>finish());
   await wait('image.done');
+  await page.waitForFunction(()=>timeline.some(e=>e.id===2&&e.code==='reply.frame'));
   const second=(await events()).slice(first.length);
   for(const code of ['image.submit','image.queued','image.worker','image.progress','image.done'])assert(second.some(x=>x.code===code),code);
-  assert(second.every(x=>x.id===2));assert.equal(second.at(-1).fields.queueMs,3000);
+  assert(second.every(x=>x.id===2));assert.equal(second.find(e=>e.code==='image.done').fields.queueMs,3000);
   assert.equal(second.find(x=>x.code==='image.submit').fields.references,2);
   assert.equal(second.find(x=>x.code==='image.queued').fields.references,2);
   await page.evaluate(()=>{delete window.VP3ImageComposer;});
@@ -93,7 +94,7 @@ try {
   await send('private-failed-send');
   await wait('request.failed');
   const before=await events();
-  assert.equal(before.at(-1).fields.reason,'rate_limit');
+  assert.equal(before.find(e=>e.code==='request.failed').fields.reason,'rate_limit');
   assert.doesNotMatch(JSON.stringify(before),/private-|f0421b5c|media-library|865499|865500/);
   await page.evaluate(()=>{window.enabled=false;});
   await send('private-disabled-send');
@@ -107,7 +108,7 @@ try {
   await send('private-collector-prompt','automatic');
   await page.waitForFunction(()=>VP3ConversationTrace.snapshot().rows.some(row=>row.events.some(e=>e.code==='reply.done')));
   const [rows,report]=await page.evaluate(()=>[VP3ConversationTrace.snapshot().rows,VP3ConversationTrace.report()]);
-  assert.equal(rows.length,1);
+  assert.equal(rows.length,1);assert.equal(rows[0].status,'Complete');assert(rows[0].metrics.some(m=>m.key==='input.ready'));
   assert.equal(rows[0].events.filter(e=>e.code==='response.headers').length,1);
   assert.match(report,/route.start/);assert.match(report,/reply.visible/);assert.doesNotMatch(report,/private-/);
   assert.deepEqual(errors,[]);

@@ -115,12 +115,52 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
     $topics=$general?['topic']:($overview?['news','shows','merch','videos']:[$plan['focus']]);
     $labels=['news'=>'news and releases','shows'=>'upcoming shows','merch'=>'merchandise','videos'=>'performance videos','topic'=>'the topic'];
     $checked=[];$unavailable=[];$groups=[];$attempts=[];$searchFailure='unverified_page';
+    $primary=$transport['search']??'booking_agent_web_search_response';
+    // Only a server-supplied, explicitly authorized adapter can receive a fallback
+    // query. A plan, model or saved Chat message cannot select a provider or URL.
+    $fallback=$transport['search_fallback']??null;
+    if(!is_callable($fallback)||$fallback===$primary)$fallback=null;
+    $managed=($transport['initiative_hold']??false)===true;
+    $retryAfter=0;
+    if($managed){
+        $authority();
+        $saved=agent_brain_v122_memory($user,'initiative_sweep','public-search-refusal')['metadata']['retry_after']??null;
+        if(is_int($saved)&&$saved>time()&&$saved<=time()+900)$retryAfter=$saved;
+        if($fallback!==null){
+            $other=agent_brain_v122_memory($user,'initiative_sweep','alternate-search-refusal')['metadata']['retry_after']??null;
+            if(is_int($other)&&$other>time()&&$other<=time()+900)$fallback=null;
+        }
+    }
+    $refused=$retryAfter>0;
     foreach($topics as $focus){
         $authority();
         $query=$general?$subject:vp3_artist_research_query_v1($plan,$focus);
-        try{$discovery=($transport['search']??'booking_agent_web_search_response')($query,6,$overview?3:6);}
-        catch(Throwable $e){$discovery=[];}
-        $authority();
+        $discovery=['ok'=>false,'failure'=>'provider_refused'];
+        if(!$refused){
+            try{$discovery=$primary($query,6,$overview?3:6);}
+            catch(Throwable $e){$discovery=['ok'=>false,'failure'=>'transport'];}
+            $authority();
+            if(($discovery['failure']??null)==='provider_refused'){
+                $refused=true;
+                if($managed){
+                    // One fixed window. A skipped lookup must never extend the pause.
+                    $until=time()+900;
+                    if(agent_brain_v122_upsert_system_memory($user,'initiative_sweep','public-search-refusal',
+                        'The public search provider declined automated search.',['retry_after'=>$until]))$retryAfter=$until;
+                }
+            }
+        }
+        if($refused&&$fallback!==null){
+            $authority();
+            try{$discovery=$fallback($query,6,$overview?3:6);}
+            catch(Throwable $e){$discovery=['ok'=>false,'failure'=>'transport'];}
+            $authority();
+            if(($discovery['failure']??null)==='provider_refused'){
+                $fallback=null;
+                if($managed)agent_brain_v122_upsert_system_memory($user,'initiative_sweep','alternate-search-refusal',
+                    'The alternate public search provider declined automated search.',['retry_after'=>time()+900]);
+            }
+        }
         if(($discovery['ok']??false)!==true||!is_array($discovery['results']??null)){
             $searchFailure=$discovery['failure']??'unverified_page';
             $unavailable[]=$labels[$focus];continue;
@@ -139,7 +179,8 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
         $groups[$focus]=$group;
     }
     if(!$checked){
-        return $result('failed','provider_unavailable','Public web search is unavailable right now. I couldn’t verify any new findings.')+['search_failure'=>in_array($searchFailure,['missing_extension','timeout','transport','rate_limit','provider_refused','http_error','unverified_page'],true)?$searchFailure:'unverified_page'];
+        return $result('failed','provider_unavailable','Public web search is unavailable right now. I couldn’t verify any new findings.')+['search_failure'=>in_array($searchFailure,['missing_extension','timeout','transport','rate_limit','provider_refused','http_error','unverified_page'],true)?$searchFailure:'unverified_page']
+            +($retryAfter>0?['search_retry_after'=>$retryAfter]:[]);
     }
     $coverage=$overview?'Checked '.implode(', ',$checked).'.':'';
     if($unavailable)$coverage.=' Search unavailable for '.implode(', ',$unavailable).'.';

@@ -29,20 +29,21 @@ try{
     }else{
         $stage='access';
         $state=$view==='work'?vp3_top_of_mind_work_v1(db(),$user,$agent,$cid,$scope==='chat',stage:$stage)
-            :vp3_top_of_mind_v1(db(),$user,$agent,$cid,$scope==='chat');
+            :vp3_top_of_mind_v1(db(),$user,$agent,$cid,$scope==='chat',stage:$stage);
     }
-    if($view==='work'&&!empty($state['specialist_issues'])){
+    $issues=($state['report_issues']??[])+($state['specialist_issues']??[]);
+    if($issues){
         if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('partial');
-        header('X-VP3-Work-Stage: specialists');
-        header('X-VP3-Work-Component: '.implode(',',array_keys($state['specialist_issues'])));
-        header('X-VP3-Work-Failure: '.reset($state['specialist_issues']));
+        header('X-VP3-Work-Stage: '.(!empty($state['report_issues'])?'report':'specialists'));
+        header('X-VP3-Work-Component: '.implode(',',array_keys($issues)));
+        header('X-VP3-Work-Failure: '.reset($issues));
     }
     $stage='encoding';
     $state['working_attention_binding']=$binding;
     echo json_encode(['ok'=>true,'state'=>$state],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
 }catch(Throwable $error){
     $status=in_array($error->getCode(),[403,405,409,422,503],true)?(int)$error->getCode():503;
-    if($status===503&&isset($stage)&&$view==='work'){
+    if($status===503&&isset($stage)&&$view!=='engagements'){
         // Only a fixed stage and coarse failure class may leave the server.
         // Preserve the error status and never present a failed read as idle.
         $fault=vp3_initiative_coordination_failure_v1($error,'work_status');

@@ -11,32 +11,55 @@ function vp3_specialist_copy_identity_v1(array $event):array
         $event['kind'],$event['specialist'],$event['dedupe'],$event['source_key']];
 }
 
-function vp3_specialist_save_copy_v1(array $event,array $display):?string
+function vp3_specialist_save_copy_v1(array $event,array $display,?string &$issue=null):?string
 {
-    if(!function_exists('ai_encrypt_secret')||!function_exists('ai_decrypt_secret'))return null;
+    $issue=null;
     try{
+        if(!function_exists('ai_encrypt_secret')||!function_exists('ai_decrypt_secret')){
+            $issue='encryption_unavailable';
+            return null;
+        }
         $json=json_encode([vp3_specialist_copy_identity_v1($event),$display],
             JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
-        if(strlen($json)>16000)return null;
+        // Bound the ciphertext, including both layers of base64 encoding.
+        if(strlen($json)>32000){$issue='copy_too_large';return null;}
         $sealed=ai_encrypt_secret($json);
-        return $sealed!==''?base64_encode($sealed):null;
-    }catch(Throwable){
-        // Never block the original post or persist an unprotected fallback.
+        if($sealed===''){$issue='encryption_failed';return null;}
+        $encoded=base64_encode($sealed);
+        if(strlen($encoded)>60000){$issue='copy_too_large';return null;}
+        return $encoded;
+    }catch(Throwable $error){
+        // Preserve the original post, never a plaintext fallback or the exception text.
+        $issue=$error instanceof JsonException?'invalid_copy':'encryption_failed';
         return null;
+    }finally{
+        if($issue!==null&&class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('partial');
     }
 }
 
-function vp3_specialist_read_copy_v1(array $event,array $context):?array
+function vp3_specialist_read_copy_v1(array $event,array $context,?string &$issue=null):?array
 {
-    $encoded=$context['specialist_copy_v1']??null;
-    if(!is_string($encoded)||strlen($encoded)>40000||!function_exists('ai_decrypt_secret'))return null;
+    $issue=null;
     try{
-        $bytes=base64_decode($encoded,true);
-        if(!$bytes)return null;
+        $encoded=$context['specialist_copy_v1']??null;
+        if(!is_string($encoded)){
+            $code=$context['specialist_copy_issue_v1']??null;
+            $issue=in_array($code,['encryption_unavailable','encryption_failed','copy_too_large','invalid_copy'],true)
+                ?$code:'legacy_copy_missing';
+            return null;
+        }
+        if(!function_exists('ai_decrypt_secret')){$issue='decryption_unavailable';return null;}
+        if(strlen($encoded)>60000||!($bytes=base64_decode($encoded,true))){$issue='invalid_copy';return null;}
         $copy=json_decode(ai_decrypt_secret($bytes),true,12,JSON_THROW_ON_ERROR);
-        if(($copy[0]??null)!==vp3_specialist_copy_identity_v1($event)||!is_array($copy[1]??null))return null;
+        if(($copy[0]??null)!==vp3_specialist_copy_identity_v1($event)||!is_array($copy[1]??null)){
+            $issue='copy_mismatch';
+            return null;
+        }
         return $copy[1];
-    }catch(Throwable){return null;}
+    }catch(Throwable){$issue='decryption_failed';return null;}
+    finally{
+        if($issue!==null&&$issue!=='legacy_copy_missing'&&class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('partial');
+    }
 }
 
 function vp3_specialist_opportunity_text_v1(array $card):string
@@ -64,4 +87,28 @@ function vp3_specialist_saved_idea_v1(PDO $db,array $event,array $user,array $co
     if($refs)vp3_initiative_current_sources_v1($db,$live,$refs,!empty($binding['screen_enabled']),
         array_intersect_key($copy['canonical']??[],$refs),$agent,array_intersect_key($copy['capabilities']??[],$refs));
     return $copy['text'];
+}
+
+/** DDD verifies only the saved receipt, policy and protected copy. A valid
+ * envelope is not evidence of current source access, delivery or rendering. */
+function vp3_specialist_post_diagnostic_v1(PDO $pdo,array $user,int $agent,int $chat,array $row):?array
+{
+    require_once __DIR__.'/specialist-events-v1.php';
+    $context=json_decode((string)($row['context_json']??''),true,32);
+    $id=$context['specialist_event_id']??null;
+    if(($context['source']??null)!=='specialist_event_v1'||!is_int($id)||$id<1||(int)($row['id']??0)<1)return null;
+    try{
+        $q=$pdo->prepare('SELECT * FROM vp3_specialist_events_v1 WHERE id=? AND message_id=? AND owner_id=? AND agent_id=? AND chat_id=?');
+        $q->execute([$id,$row['id'],$user['id'],$agent,$chat]);
+        $event=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$event)return null;
+        vp3_specialist_event_scope_v1($pdo,$event,true,$retired);
+        $withdrawn=!in_array($event['state'],['posted','recovered'],true);
+        $status='not_required';
+        if($withdrawn)$status='withheld';
+        elseif($event['state']==='posted'&&in_array($event['kind'],['opportunity','assignment','ob1_adjustment','report_decision'],true)){
+            $status=vp3_specialist_read_copy_v1($event,$context,$issue)!==null?'sealed':$issue;
+        }
+        return ['event_id'=>$id,'specialist'=>$event['specialist'],'display'=>$withdrawn?'withdrawn':($retired?'retired':'current_policy'),'copy'=>$status];
+    }catch(Throwable){return null;}
 }

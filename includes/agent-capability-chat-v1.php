@@ -451,7 +451,7 @@ function vp3_capability_chat_v1(PDO $pdo,array $user,array $principal,string $qu
     $interpretFailure='provider_unavailable';$plan=null;
     for($attempt=1;$attempt<=2;$attempt++){
         require_once __DIR__.'/request-performance.php';
-        ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('planner');
+        ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('planner',['attempt'=>$attempt]);
         $out=request_performance_chat_route_v8($pdo,static function()use($model,$prompt,$user){
             $out=$model?$model($prompt):ai_generate_chat_response($prompt,[],[],$user,'main_ai',['surface'=>'tool_json','protocol'=>'vp3.capability-plan.v1']);
             return $out;

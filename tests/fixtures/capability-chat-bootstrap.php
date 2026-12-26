@@ -5,6 +5,10 @@ declare(strict_types=1);
 // This copy runs from the isolated site's includes directory.
 if(!defined('STONEFELLOW_ROOT'))define('STONEFELLOW_ROOT',dirname(__DIR__));
 if(isset($_SERVER['HTTP_X_FIXTURE_PROFILE_READY'])&&session_status()!==PHP_SESSION_ACTIVE)session_start();
+if(isset($_SERVER['HTTP_X_FIXTURE_SHARED_SESSION'])){
+    session_start();
+    if((int)($_SESSION['user_id']??0)!==1)throw new RuntimeException('Chat did not receive the speech owner session.');
+}
 require_once __DIR__.'/ai-usage-accounting-v032.php';
 require_once __DIR__.'/player-v76.php';
 require_once __DIR__.'/cognitive-runtime-v500.php';

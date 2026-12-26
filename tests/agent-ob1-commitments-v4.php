@@ -174,6 +174,12 @@ try{
     canvas_pipeline_check($afterCleanup===$archivedPost&&!isset($archivedContext['specialist_copy_v1'])
         &&str_contains($view(),'no longer current')&&$alert()===null,
         'The original schedule wording survives eight days while model history and push still require current evidence');
+    $pdo->exec("SAVEPOINT policy_change");
+    $pdo->exec("UPDATE agent_memory_items SET metadata_json=json_set(metadata_json,'$.revision','".str_repeat('f',32)."') WHERE memory_type='initiative_policy' AND user_agent_id=7");
+    canvas_pipeline_check(vp3_specialist_post_diagnostic_v1($pdo,$owner,7,11,$post)['display']==='retired'
+        &&vp3_coordination_chat_history_v1($pdo,$owner,7,11,[$post],true)[0]===$archivedPost,
+        'authorized OB1 advice remains historical after a settings change');
+    $pdo->exec("ROLLBACK TO policy_change; RELEASE policy_change");
     $wrongGrant=$copy;
     $wrongGrant['role_revision']=str_repeat('0',64);
     $oldContext=array_replace($savedContext,['specialist_copy_v1'=>vp3_specialist_save_copy_v1($pastEvent,$wrongGrant)]);

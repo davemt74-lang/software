@@ -288,6 +288,7 @@ canvas_pipeline_check(($staleResult['receipt']['source_refresh']??'')==='queued'
 $next=canvas_pipeline_runs('initiative.prepare');$fresh=end($next);
 $replacement=json_decode($fresh['goal'],true,32,JSON_THROW_ON_ERROR);
 canvas_pipeline_check($fresh['id']>$stale&&($replacement['brainstorm_rebuild']??0)===1&&$replacement['report']===false
+    &&($replacement['replaces_run_id']??null)===$stale
     &&vp3_brainstorm_schedule_v1($pdo,$owner,$binding)==='already_handled','one private replacement per revision');
 foreach([2,3] as $depth){
     $pdo->prepare('UPDATE agent_memory_items SET memory_text=? WHERE id=?')->execute(['Changed again '.$depth,$id]);

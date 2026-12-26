@@ -131,6 +131,14 @@ try {
     if(request.method()==='POST') mutations.push(url.pathname);
     if(url.pathname==='/api/cognitive-presentation-v510.php'){
       if(url.searchParams.get('action')==='initiative_diagnostics'){
+        if(url.searchParams.get('scope')==='role_report'){
+          assert.equal(request.method(),'GET');
+          const more=url.searchParams.has('runs'),role=url.searchParams.get('role');
+          return route.fulfill({json:{ok:true,report:{agent_id:2,conversation_id:59,role,scope:'9'.repeat(24),state:'ready',
+            observed:Math.floor(Date.now()/1000),records:[],rows:[{id:'workflow:'+(more?70:111),run_id:more?70:111,
+              title:'Inspect '+role,state:'completed',receipt:true,created_epoch:1700000000,updated_epoch:1700000030,pickup_seconds:12,
+              delivery:'private',secret:'PRIVATE_BODY'}],next:more?null:{stamp:'9'.repeat(24),runs:111,steps:-1,journal:-1}}}});
+        }
         reads.push(url);
         if(url.searchParams.get('scope')==='assessment' && fault!==403){
           return route.fulfill({json:{ok:true,checkpoint:{agent_id:2,conversation_id:wrong?61:59,
@@ -381,13 +389,13 @@ try {
     assert.ok(await page.evaluate(()=>window.originalDDD.isConnected && window.originalDDD.closest('dialog').open),type);
   }
   const sections=[];
-  async function suite(name,run) {
+  async function suite(name,run,expected=10) {
     let count=0;
     const check=(value,message)=>{ assert.ok(value,name+' · '+message);count++; };
     await run(check);
-    assert.equal(count,10,'Verification count for '+name);
+    assert.equal(count,expected,'Verification count for '+name);
     sections.push([name,count]);
-    console.log('PASS '+name+' · '+count+'/10');
+    console.log('PASS '+name+' · '+count+'/'+expected);
   }
   const dashboard=locator('.ddd-viz'),title=locator('.ddd-objective strong');
   const active=()=>locator('.ddd-tile[data-state=working]').count();
@@ -641,6 +649,39 @@ try {
     check(reads.length===before && !mutations.length,'replay triggers no work or network');
     if (process.env.DDD_QA) await page.screenshot({path:process.env.DDD_QA+'/playback.png'});
   });
+  await suite('Every specialist and OB1 · normal and icon views',async check=>{
+    await refresh();await page.setViewportSize({width:1440,height:900});
+    const report=locator('.ddd-role'),dismiss=report.locator('[data-r=close]');
+    for(const expanded of [false,true]){
+      if(expanded)await click('expand');
+      for(const [id,expected] of Object.entries({...labels,ob1:'OB1'})){
+        const tile=locator('.ddd-tile[data-id="'+id+'"]');
+        await tile.evaluate((t,icon)=>{
+          const target=icon?t.querySelector('svg'):t;
+          t.focus({preventScroll:true});target.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+        },expanded);
+        check(await report.isVisible()&&await text('#ddd-role-title')===expected,'report '+id+' expanded='+expanded);
+        if(id==='tasks'||id==='ob1'){
+          for(let i=0;i<8;i++)await report.locator('[data-r=tab'+i+']').click();
+          assert.doesNotMatch(await report.innerText(),/SECRET_|PRIVATE_BODY/);
+          await report.locator('[data-r=tab4]').click();
+          await report.getByText(/fbe876a5140c/).first().waitFor();
+          await page.keyboard.press('Escape');
+        }else await dismiss.click();
+        await report.waitFor({state:'hidden'});
+      }
+      if(expanded)await click('expand');
+    }
+    await page.setViewportSize({width:390,height:844});await draws();await click('expand');
+    await locator('.ddd-tile[data-id=tasks]').tap();
+    for(let i=0;i<8;i++){
+      await report.locator('[data-r=tab'+i+']').click();
+      const fits=await report.evaluate(r=>r.scrollWidth<=innerWidth&&r.offsetHeight<=innerHeight&&r.querySelector('.dr-content').scrollWidth<=innerWidth);
+      check(fits,'mobile tab '+i+' fits');
+      if(process.env.DDD_QA&&[0,4,6].includes(i))await page.screenshot({path:process.env.DDD_QA+'/role-'+i+'.png'});
+    }
+    await dismiss.click();await click('expand');await page.setViewportSize({width:1536,height:1024});await draws();
+  },2*(Object.keys(labels).length+1)+8);
   await suite('Ticker, activity and reports',async check=>{
     await page.evaluate(()=>fetch('/api/phone-workspace-v1.php?action=state&token=SECRET_QUERY',{headers:{Authorization:'SECRET_HEADER'}}));
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('.ddd-bubble strong')).some(n=>n.textContent==='Phone'));
@@ -659,7 +700,12 @@ try {
     await click('expand');check(!await locator('.ddd-info').isVisible(),'expand');
     await click('expand');
     await locator('.ddd-tile[data-id=coding]').click();
-    check((await text('#initiativeDebugDetailTitle'))==='Coding','specialist diagnostics');
+    check(await locator('.ddd-role[open]').count()===1&&await text('#ddd-role-title')==='Coding','full screen specialist diagnostics');
+    await locator('[data-r="tab2"]').click();await locator('[data-r="older"]').click();
+    await locator('.ddd-role').getByText(/workflow:70/).first().waitFor();
+    assert.ok((await text('.dr-content')).includes('workflow:111')&&!(await text('.dr-content')).includes('PRIVATE_BODY'),'paged role history keeps earlier results and removes payloads');
+    await locator('[data-r="tab7"]').click();await locator('[data-r="classic"]').click();
+    assert.ok((await text('#initiativeDebugDetailTitle'))==='Coding','classic specialist diagnostics');
     await locator('.ddd-return').click();await locator('[data-initiative-debug-copy]').click();
     const copied=await page.evaluate(()=>window.report);
     assert.match(copied,/Admin interval: 5 min · verified/);
@@ -1092,7 +1138,7 @@ try {
   });
   await suite('Recovery verification',async check=>{
     const verified=async id=>{await issue(id);const value=await detailText();await dismiss();return value;};
-    const ok={run_id:207,at:when(67),specialist:'brainstorm',model_provider:'openai',key_source:'account',kind:'preparation'};
+    const ok={run_id:207,at:when(67),specialist:'brainstorm',step:denied.step,model_provider:'openai',key_source:'account',kind:'preparation'};
     proof=[{...ok,at:when(38)}];await refresh();
     check(!(await verified(204)).includes('Credential verified'),'old receipt ignored');
     proof=[{...ok,key_source:'installation'}];await refresh();
@@ -1105,6 +1151,10 @@ try {
     check((await verified(204)).includes('Credential verified'),'matched provider and key source');
     check((await report()).includes('Credential verified: Run 207'),'proof in export');
     check(!(await verified(202)).includes('Recovery verified'),'provider cannot clear stale assessment');
+    const unrelated=await verified(204);
+    assert.match(unrelated,/Later activity/);assert.doesNotMatch(unrelated,/Recovery verified/);
+    proof=[{...ok,replaces_run_id:204}];await refresh();
+    assert.match(await verified(204),/Recovery verified/);
     completedReview={run_id:208,at:when(72),outcome:'idle'};outcomeRun={...completedReview,status:'completed'};await refresh();
     check((await verified(202)).includes('Run 208'),'new verified assessment clears stale input');
     await click('recovery');

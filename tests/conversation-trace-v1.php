@@ -54,4 +54,23 @@ $events=$trace->response(['ok'=>true])['conversation_trace_v1']['events'];
 $check(count($events)<=48&&end($events)['reason']==='truncated','Trace unbounded');
 $events=$start()->response(['replayed'=>true,'conversation_trace_v1'=>$data]+$payload)['conversation_trace_v1']['events'];
 $check(count($events)===2&&end($events)['reason']==='replayed','Prior work presented as current');
+require_once __DIR__.'/../includes/agent-specialist-catalog-v1.php';
+foreach([...array_keys(vp3_specialist_catalog_v1()),'ob1'] as $role){
+    $t=$start();
+    $t->begin('planner',['attempt'=>2]);$t->end('planner');
+    $t->begin('route');$t->end('route','ok',['route'=>'vp3_cloud']);
+    $t->specialist($role);
+    $roleEvents=$t->response(['ok'=>true,'execution'=>['source'=>'vp3_cloud']])['conversation_trace_v1']['events'];
+    $check(array_column($roleEvents,'specialist')===[$role],'Missing canonical role '.$role);
+    $check(array_column($roleEvents,'attempt')===[2]&&array_column($roleEvents,'stage')===
+        ['server.request','server.planner','server.route','server.specialist','server.execution','server.done'],'Planning, measured routing and completion must be distinct');
+}
+foreach(['email.read'=>'gmail','calendar.manage'=>'planning','reminders.manage'=>'tasks','topic.research'=>'research','artist.research'=>'research','photos.library.read'=>'media'] as $name=>$role){
+    $events=$start()->response(['ok'=>true,'tool_receipt'=>['contract'=>'vp3.tool-receipt.v1','capability'=>$name]])['conversation_trace_v1']['events'];
+    $check(array_column($events,'specialist')===[$role],'Missing alias '.$name);
+}
+foreach(['blocked'=>'skipped','clarification_required'=>'skipped','failed'=>'error'] as $status=>$expected){
+    $events=$start()->response(['ok'=>true,'tool_receipt'=>['contract'=>'vp3.tool-receipt.v1','capability'=>'images.generate','status'=>$status]])['conversation_trace_v1']['events'];
+    $check($events[1]['status']===$expected&&$events[2]['status']===$expected,'Misleading success for '.$status);
+}
 echo "PASS conversation trace, $checks checks\n";

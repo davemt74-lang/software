@@ -138,7 +138,7 @@ function vp3_top_of_mind_media_href_v1(int $agentId,int $conversationId,int $mes
     return url('/chat.php?agent='.($agentId?:'system').'&conversation_id='.$conversationId.'&message_id='.$messageId);
 }
 
-function vp3_top_of_mind_gmail_v1(PDO $pdo,array $user,int $agentId,DateTimeImmutable $now,bool $includeResults=true): ?array
+function vp3_top_of_mind_gmail_v1(PDO $pdo,array $user,int $agentId,DateTimeImmutable $now,bool $includeResults=true,array &$issues=[]): ?array
 {
     try{
         if(!table_exists('agent_connection_gmail_inbox_v1'))return null;
@@ -164,34 +164,36 @@ function vp3_top_of_mind_gmail_v1(PDO $pdo,array $user,int $agentId,DateTimeImmu
         }
         return $monitor;
     }catch(PDOException $error){
+        $issues['gmail']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
         return null;
     }
 }
 
 /** Keep Calendar scoped to Chat and show verified YouTube activity for the owner. */
-function vp3_top_of_mind_chat_context_v1(PDO $pdo,array $user,int $agentId,int $conversationId,int $now,?array $principal=null): array
+function vp3_top_of_mind_chat_context_v1(PDO $pdo,array $user,int $agentId,int $conversationId,int $now,?array $principal=null,array &$issues=[]): array
 {
     require_once __DIR__.'/agent-calendar-prep-v1.php';
     require_once __DIR__.'/agent-connection-youtube-chat-v1.php';
     $context=['calendar'=>[],'music'=>null,'youtube_search'=>null,'artist_research'=>null,'topic_research'=>null];
-    $gmail=vp3_top_of_mind_gmail_v1($pdo,$user,$agentId,new DateTimeImmutable('@'.$now));
+    $gmail=vp3_top_of_mind_gmail_v1($pdo,$user,$agentId,new DateTimeImmutable('@'.$now),issues:$issues);
     if($gmail!==null)$context['gmail_inbox']=$gmail;
     if($principal!==null){
         require_once __DIR__.'/agent-gmail-workspace-context-v1.php';
         try{$context['gmail_workspace']=agent_gmail_workspace_context_v1($pdo,$user,$principal,$conversationId,$now);}
-        catch(PDOException $error){}
+        catch(PDOException $error){$issues['gmail']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];}
     }
     if($conversationId>0&&$principal!==null){
         require_once __DIR__.'/agent-transcript-focus-v1.php';
         try{
             $recording=vp3_transcript_focus_view_v1($pdo,$user,$principal,$conversationId,new DateTimeImmutable('@'.$now));
             if($recording!==null)$context['recording']=$recording;
-        }catch(PDOException $error){}catch(RuntimeException $error){if($error->getCode()!==503)throw $error;}
+        }catch(PDOException $error){$issues['transcripts']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];}catch(RuntimeException $error){if($error->getCode()!==503)throw $error;$issues['transcripts']='verification_unavailable';}
     }
     try{
         if($conversationId>0)$context['calendar']=array_slice(vp3_calendar_prep_today_v1($pdo,$user,$agentId,$conversationId,new DateTimeImmutable('@'.$now)),0,1);
-    }catch(PDOException $error){}catch(RuntimeException $error){
+    }catch(PDOException $error){$issues['calendar']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];}catch(RuntimeException $error){
         if($error->getCode()!==503)throw $error;
+        $issues['calendar']='verification_unavailable';
     }
     try{
         $records=agent_connection_youtube_activity_records_v1($pdo,(int)$user['id'],$agentId,$now);
@@ -217,11 +219,12 @@ function vp3_top_of_mind_chat_context_v1(PDO $pdo,array $user,int $agentId,int $
                 'played_at'=>gmdate(DATE_ATOM,$video['played_at']),'chat_url'=>vp3_top_of_mind_media_href_v1($agentId,$cid,$mid)];
             break;
         }
-    }catch(PDOException $error){}
+    }catch(PDOException $error){$issues['youtube']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];}
     require_once __DIR__.'/agent-activity-media-v1.php';
     try{
         $context['youtube_activity']=vp3_agent_activity_youtube_playlist_v1($pdo,$user,$agentId,$conversationId,$now);
     }catch(RuntimeException $error){
+        $issues['youtube']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
         $context['youtube_activity']=['status'=>'unavailable','searches'=>[],'played'=>[]];
     }
     if($principal!==null){
@@ -230,7 +233,7 @@ function vp3_top_of_mind_chat_context_v1(PDO $pdo,array $user,int $agentId,int $
         $mediaScope=['user'=>$user,'principal'=>$principal,'agent_id'=>$agentId,'conversation_id'=>$conversationId];
         $nativeListening=[];
         try{$nativeListening=vp3_agent_activity_native_listening_v1($user);}
-        catch(PDOException){}
+        catch(PDOException $error){$issues['media']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];}
         $context['recent_listening']=vp3_media_recent_listening_v1($pdo,$mediaScope,$instant,$nativeListening);
         $context['media_findings']=[];
         try{
@@ -245,7 +248,7 @@ function vp3_top_of_mind_chat_context_v1(PDO $pdo,array $user,int $agentId,int $
             $context['media_findings']=array_values(array_map(static fn(array $item):array=>
                 ['id'=>$item['ref']]+array_intersect_key($item,$fields),$lead+$media));
         }
-        catch(RuntimeException){}
+        catch(RuntimeException $error){$issues['media']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];}
         $listeningFinding=vp3_media_recent_play_finding_v1(array_values(array_filter($context['recent_listening'],
             static fn(array $play):bool=>($play['actions'][0]['kind']??null)==='stoneward_history')));
         if($listeningFinding!==null)$context['media_findings'][]=$listeningFinding;
@@ -254,7 +257,7 @@ function vp3_top_of_mind_chat_context_v1(PDO $pdo,array $user,int $agentId,int $
         $key=$kind.'_research';
         try{
             $context[$key]=vp3_top_of_mind_research_result_v1($pdo,(int)$user['id'],$agentId,$now,$kind);
-        }catch(PDOException $error){}
+        }catch(PDOException $error){$issues['research']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];}
     }
     return $context;
 }
@@ -308,16 +311,17 @@ function vp3_top_of_mind_interest_v1(array $source): array
 }
 
 /** Exact requested Agent, current saved policy and authorized sources only. */
-function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationId=0,bool $exactChat=false): array
+function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationId=0,bool $exactChat=false,?string &$stage=null): array
 {
     if($agentId<0||$conversationId<0||(int)($user['id']??0)<1||vp3_participant_scope_v1()!==null){
         throw new RuntimeException('Top of Mind is unavailable for this context.',403);
     }
-    return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$agentId,$conversationId,$exactChat):array{
+    return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$agentId,$conversationId,$exactChat,&$stage):array{
         $agent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$agentId);
         $principal=vp3_agent_chat_principal_v380($user,$agent);
         $live=vp3_capability_live_user_v1($pdo,$user,$principal,[],null);
         if(!has_permission('account.access',$live)||!has_permission('chat.access',$live))throw new RuntimeException('Agent access changed.',403);
+        $stage='policy';
         $policy=vp3_initiative_policy_v1($live,$agentId);
         $cid=$exactChat||$conversationId>0?$conversationId:(is_int($policy['conversation_id']??null)?$policy['conversation_id']:0);
         $now=time();
@@ -333,55 +337,71 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
             ($policy['enabled']??null)===false=>'paused',
             default=>'ready',
         };
-        $finish=static function(array $out,array $live)use($pdo,$principal,$agentId,$cid,$policy,$now,$exactChat):array{
-            $out+=vp3_top_of_mind_chat_context_v1($pdo,$live,$agentId,$cid,$now,$principal);
+        $finish=static function(array $out,array $live)use($pdo,$principal,$agentId,$cid,$policy,$now,$exactChat,&$stage):array{
+            $issues=$out['report_issues']??[];
+            $stage='context';
+            $out+=vp3_work_projection_v1('context',static function()use($pdo,$live,$agentId,$cid,$now,$principal,&$issues){
+                return vp3_top_of_mind_chat_context_v1($pdo,$live,$agentId,$cid,$now,$principal,$issues);
+            },$issues)??[];
             if($exactChat&&$cid>0){
-                require_once __DIR__.'/agent-video-specialist-v1.php';
-                $out['video_submissions']=vp3_top_of_mind_video_signals_v1($pdo,$live,$principal,$agentId,$cid);
-                if (function_exists('knowledge_retrieval_v162_owner_session') && knowledge_retrieval_v162_owner_session($live,$principal)) {
-                    require_once __DIR__.'/video-export-chat-v1.php';
-                    $exports=vp3_video_export_chat_updates_v1($pdo,$live,$agentId,$cid,false);
-                    $out['video_exports']=array_map(static function(array $export):array {
-                        unset($export['speech'],$export['actions']);
-                        return $export;
-                    },$exports);
-                    require_once __DIR__.'/production-desk-schema-v1.php';
-                    if (vp3_desk_video_review_chat_receipts_v1($pdo,(int)$live['id'],$agentId,$cid)) {
-                        require_once __DIR__.'/production-video-review-chat-v1.php';
-                        $reviews=vp3_desk_video_review_chat_updates_v1($pdo,$live,$agentId,$cid,false);
-                        $unique=[];
-                        foreach ($reviews as $review) {
-                            $action=$review['actions'][2]??null;
-                            if (($action['type']??null)!=='production_video_review'||isset($unique[$action['id']])) continue;
-                            unset($review['speech'],$review['actions']);
-                            $unique[$action['id']]=$review;
+                $stage='video';
+                $out+=vp3_work_projection_v1('video',static function()use($pdo,$live,$principal,$agentId,$cid){
+                    $video=[];
+                    require_once __DIR__.'/agent-video-specialist-v1.php';
+                    $video['video_submissions']=vp3_top_of_mind_video_signals_v1($pdo,$live,$principal,$agentId,$cid);
+                    if (function_exists('knowledge_retrieval_v162_owner_session') && knowledge_retrieval_v162_owner_session($live,$principal)) {
+                        require_once __DIR__.'/video-export-chat-v1.php';
+                        $exports=vp3_video_export_chat_updates_v1($pdo,$live,$agentId,$cid,false);
+                        $video['video_exports']=array_map(static function(array $export):array {
+                            unset($export['speech'],$export['actions']);
+                            return $export;
+                        },$exports);
+                        require_once __DIR__.'/production-desk-schema-v1.php';
+                        if (vp3_desk_video_review_chat_receipts_v1($pdo,(int)$live['id'],$agentId,$cid)) {
+                            require_once __DIR__.'/production-video-review-chat-v1.php';
+                            $reviews=vp3_desk_video_review_chat_updates_v1($pdo,$live,$agentId,$cid,false);
+                            $unique=[];
+                            foreach ($reviews as $review) {
+                                $action=$review['actions'][2]??null;
+                                if (($action['type']??null)!=='production_video_review'||isset($unique[$action['id']])) continue;
+                                unset($review['speech'],$review['actions']);
+                                $unique[$action['id']]=$review;
+                            }
+                            $video['production_video_reviews']=array_values($unique);
                         }
-                        $out['production_video_reviews']=array_values($unique);
                     }
-                }
+                    return $video;
+                },$issues)??[];
             }
-            $health=$out['state']==='ready'?vp3_initiative_worker_health_v1($pdo,$live,$agentId,$cid)
+            $stage='worker';
+            $health=$out['state']==='ready'?(vp3_work_projection_v1('worker',
+                static fn()=>vp3_initiative_worker_health_v1($pdo,$live,$agentId,$cid),$issues)??['state'=>'unavailable','active_jobs'=>[]])
                 :['state'=>$out['state'],'active_jobs'=>[]];
             if(!empty($health['enabled']) && isset($health['runner_state'])){
                 $out['background_worker']=['state'=>$health['runner_state'],'last_success_at'=>$health['runner_last_success_at']??''];
             }
-            $out['specialists']=vp3_top_of_mind_specialists_v1($pdo,$live,$principal,$agentId,$cid,$policy,$health,$out['gmail_inbox']??null,
-                $now,$out['items'],includeEngagements:true,includeTranscriptReports:true,privateChat:$exactChat);
+            $stage='specialists';
+            $specialistIssues=[];
+            $out['specialists']=vp3_work_projection_v1('specialists',static function()use($pdo,$live,$principal,$agentId,$cid,$policy,$health,$out,$now,$exactChat,&$specialistIssues){
+                return vp3_top_of_mind_specialists_v1($pdo,$live,$principal,$agentId,$cid,$policy,$health,$out['gmail_inbox']??null,
+                    $now,$out['items'],includeEngagements:true,includeTranscriptReports:true,privateChat:$exactChat,issues:$specialistIssues);
+            },$issues)??[];
+            if($specialistIssues)$out['specialist_issues']=$specialistIssues;
+            $stage='coordination';
             $focus='';
             if($exactChat&&$out['state']==='ready'&&function_exists('knowledge_retrieval_v162_owner_session')
                 &&knowledge_retrieval_v162_owner_session($live,$principal)){
                 require_once __DIR__.'/agent-discovery-v1.php';
-                $discovery=vp3_discovery_read_v1($pdo,$live,$policy);
+                $discovery=vp3_work_projection_v1('discovery',static fn()=>vp3_discovery_read_v1($pdo,$live,$policy),$issues);
                 if($discovery!==null){
                     $focus=vp3_discovery_context_v1($discovery,$now)['focus']??'';
                     $out['discovery']=['focus'=>$focus,'ready'=>!empty($discovery['body']['trial'])&&($discovery['body']['trial']['expires']??0)>$now];
                 }
-                try{$out['catchup']=vp3_decision_catchup_v1($pdo,(int)$live['id'],$agentId,$cid);}
-                catch(PDOException){$out['catchup']=[];}
+                $out['catchup']=vp3_work_projection_v1('catchup',static fn()=>vp3_decision_catchup_v1($pdo,(int)$live['id'],$agentId,$cid),$issues)??[];
             }
             if($out['state']==='ready'&&$cid>0&&$cid===($policy['conversation_id']??null)){
                 require_once __DIR__.'/agent-owner-experience-v6.php';
-                $out['owner_review']=vp3_owner_read_v6($pdo,$live,$policy);
+                $out['owner_review']=vp3_work_projection_v1('owner_review',static fn()=>vp3_owner_read_v6($pdo,$live,$policy),$issues);
                 foreach($out['owner_review']['phone']??[] as $i=>$phone){
                     $out['owner_review']['phone'][$i]['chat_url']=vp3_top_of_mind_media_href_v1($agentId,$cid,$phone['message']);
                 }
@@ -402,14 +422,18 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
                 require_once __DIR__.'/music-performance-v1.php';
                 // All other collectors have finished. Polling only projects
                 // an existing reviewed report under current source authority.
-                try{$performance=vp3_music_performance_latest_reviewed_v1($pdo,$live,$agentId,$cid);}
-                catch(Throwable){$performance=null;}
-                $out['music_performance_v1']=vp3_music_performance_latest_guard_v1($pdo,$live,$agentId,$cid,$performance);
+                $stage='music';
+                $out['music_performance_v1']=vp3_work_projection_v1('music',static function()use($pdo,$live,$agentId,$cid){
+                    $performance=vp3_music_performance_latest_reviewed_v1($pdo,$live,$agentId,$cid);
+                    return vp3_music_performance_latest_guard_v1($pdo,$live,$agentId,$cid,$performance);
+                },$issues);
             }
+            if($issues)$out['report_issues']=$issues;
             return $out;
         };
         if($out['state']!=='ready')return $finish($out,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$policy);
+        $stage='workflows';
         $byId=[];
         foreach(array_merge(vp3_initiative_runtime_runs_v1($pdo,(int)$live['id'],$agentId,$policy,false,true),
             vp3_initiative_runtime_runs_v1($pdo,(int)$live['id'],$agentId,$policy,true),
@@ -453,6 +477,7 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
         }
         // One bounded source projection for the request, not one full account
         // projection per historical run. Never cache authority between polls.
+        $stage='evidence';
         $coverage=[];
         $current=$selected?vp3_initiative_evidence_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),
             !empty($policy['screen_enabled'])&&$sessions!==[],array_values(array_unique($sessions)),$coverage,array_keys($selected),$agentId):[];
@@ -554,6 +579,7 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
                 $out['coverage']['initiative']='limited';
             }
         }
+        $stage='recheck';
         $fresh=vp3_initiative_runtime_context_v1($pdo,$live,$agentId,$cid);
         if($fresh['policy']!==$policy)throw new RuntimeException('Agent work scope changed.',409);
         // Recheck the bounded union using the latest account/Agent principal
@@ -596,7 +622,10 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
             $out['items'][]=$item;
         }
         if(count($out['items'])!==$before)$out['coverage']['initiative']='limited';
-        $finding=vp3_top_of_mind_latest_finding_v1($pdo,$fresh['user'],$policy,$byId,$now);
+        $stage='coordination';
+        $issues=[];
+        $finding=vp3_work_projection_v1('coordination',static fn()=>vp3_top_of_mind_latest_finding_v1($pdo,$fresh['user'],$policy,$byId,$now),$issues);
+        if($issues)$out['report_issues']=$issues;
         if($finding!==null)$out['coordination_finding']=$finding;
         return $finish($out,$fresh['user']);
     });

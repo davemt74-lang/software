@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/fixtures/profile-visitor-speech-pa4a.php';
 require_once dirname(__DIR__).'/includes/profile-main-feed-v1.php';
+require_once dirname(__DIR__).'/includes/agent-initiative-engagement-status-v1.php';
+function pmf_diagnostics():array{return vp3_initiative_engagement_cards_v1(db(),ps_owner(),7,11);}
 
 $checks=0;
 function pmf_check(bool $ok,string $message): void
@@ -37,6 +39,20 @@ foreach([false,true] as $open){
     $cards=pmf_cards();
     pmf_check(count($cards)===2&&array_unique(array_map('intval',array_column($cards,'conversation_id')))===[11],'One arrival, one visitor message, only in the private Main Feed');
     [$arrivalId,$chatId]=array_map('intval',array_column($cards,'id'));
+    $timezone=date_default_timezone_get();
+    try{
+        date_default_timezone_set('America/Phoenix');
+        $p->exec('PRAGMA query_only=ON');
+        $diagnostic=pmf_diagnostics();
+        $at=$p->query('SELECT created_at FROM chat_messages WHERE id='.$arrivalId)->fetchColumn();
+        pmf_check(array_column($diagnostic,'kind')===['conversation','announcement']
+            &&$diagnostic[1]===['specialist'=>'profile','display'=>'saved_marker','kind'=>'announcement',
+                'message_id'=>$arrivalId,'at'=>str_replace(' ','T',$at).'+00:00']
+            &&$diagnostic[0]['message_id']===$chatId&&!preg_match('/Visitor A|schedule a tour|item_id|token|credential/',json_encode($diagnostic)),
+            'Diagnostic cards preserve the exact UTC marker, including before any specialist review, without visitor content');
+        pmf_check(!vp3_initiative_engagement_cards_v1($p,ps_owner(),8,11)
+            &&!vp3_initiative_engagement_cards_v1($p,['id'=>4],7,11),'No Profile diagnostics across owner or agent boundaries');
+    }finally{$p->exec('PRAGMA query_only=OFF');date_default_timezone_set($timezone);}
     pmf_check((int)$page['chat_message_id']===$arrivalId&&(int)$reloaded['chat_message_id']===$arrivalId,'Reloading a profile reuses the saved arrival');
     pmf_check(!str_contains(json_encode($cards),'schedule a tour')&&!str_contains(json_encode($cards),'Visitor A'),'Chat markers contain neither raw visitor text nor names');
     pmf_check($turn['state']===($open?'awaiting_delivery':'agent_ready')&&$turn['acknowledged_at_ms']===null&&$turn['pickup_deadline_ms']===null,'Posting never claims attention or starts a pickup timer');
@@ -56,9 +72,11 @@ foreach([false,true] as $open){
     pmf_check(ps_native_card($message['item'],false)['turn']['visitor_label']==='Visitor','Live Chat also honors revoked visitor identity');
     pmf_presence(true,3,'dnd');
     pmf_check(pmf_source($arrivalId)===null&&pmf_source($chatId)===null,'Do Not Disturb suppresses interruptions');
+    pmf_check(pmf_diagnostics()===$diagnostic,'Do Not Disturb cannot remove authorized saved receipts from DDD');
     pmf_presence(true,4);
     pmf_check(!vp3_profile_main_feed_source_v1($p,1,8,12,$chatId)&&!vp3_profile_main_feed_source_v1($p,4,9,13,$chatId),'Wrong agent and foreign owner cannot resolve a marker');
     $p->exec('UPDATE chat_conversations SET is_shared=1 WHERE id=11');
+    pmf_check(!pmf_diagnostics(),'A shared Chat cannot display private diagnostic cards');
     pmf_check(pmf_source($arrivalId)===null&&pmf_source($chatId)===null,'Sharing the original destination invalidates queued alerts');
     $p->exec('UPDATE chat_conversations SET is_shared=0 WHERE id=11');
     $p->exec('UPDATE agent_main_feeds_v1 SET conversation_id=12 WHERE owner_user_id=1');
@@ -66,8 +84,10 @@ foreach([false,true] as $open){
     $p->exec('UPDATE agent_main_feeds_v1 SET conversation_id=11 WHERE owner_user_id=1');
     $p->exec('INSERT INTO user_blocks(blocker_user_id,blocked_user_id) VALUES(1,2)');
     pmf_check(!pmf_source($arrivalId)&&!pmf_source($chatId),'A block suppresses both sources');
+    pmf_check(!pmf_diagnostics(),'A current block withholds both visitor receipts from DDD');
     $p->exec('DELETE FROM user_blocks');
     $p->exec("UPDATE profile_agent_messages SET message='Edited after admission' WHERE sender_type='visitor'");
+    pmf_check(array_column(pmf_diagnostics(),'kind')===['announcement'],'Tampering hides the affected visitor receipt only');
     pmf_check(!pmf_source($chatId),'Tampering with accepted visitor text invalidates the card source');
 }
 
@@ -76,6 +96,7 @@ $agentOnly=ps_message('What are your hours?','agent',ps_context(2));
 $items=ps_state()['items'];
 $cards=pmf_cards();
 pmf_check(count($cards)===1&&pmf_source((int)$cards[0]['id'])['card']['visitor_message']==='What are your hours?','Explicit Agent chat produces a single readable message');
+pmf_check(array_column(pmf_diagnostics(),'kind')===['conversation'],'Agent-only visitor messages are conversations, not arrivals');
 pmf_check(!array_filter(array_column($items,'automatic_delivery_allowed'))&&pa3_count('profile_agent_handoff_deliveries_pa3')===0,'Agent-only chat does not ring the owner or duplicate the first message as an arrival');
 pmf_check((int)ps_delivery($agentOnly['item'])['chat_message_id']===(int)$cards[0]['id']&&count(pmf_cards())===1,'Manual review reuses the Agent-only message');
 
@@ -106,6 +127,7 @@ foreach(['audio','video'] as $mode){
     $call=pa3c_offer('visitor',$ctx,$mode);
     $cards=pmf_cards();$id=(int)$cards[0]['id'];
     pmf_check(count($cards)===1&&pmf_source($id)['call']['mode']===$mode,'Incoming '.$mode.' call posts before any client poll');
+    pmf_check(array_column(pmf_diagnostics(),'kind')===['call'],'Call receipts reuse the exact protected Chat destination');
     pmf_check(pmf_source($id)['card']['visitor_label']==='Visitor A','Call identifies current disclosed visitor');
     $p->exec('UPDATE user_profiles SET share_visit_identity=0 WHERE user_id=2');
     pmf_check(pmf_source($id)['card']['visitor_label']==='A visitor','Call identity disclosure is rechecked before push');
@@ -114,6 +136,7 @@ foreach(['audio','video'] as $mode){
     $p->exec('DELETE FROM profile_agent_handoff_presence_pa3');
     pmf_check(pmf_source($id)['kind']==='call','Closing Chat after the offer preserves the call alert');
     $p->exec('UPDATE user_profiles SET profile_agent_enabled=0 WHERE user_id=1');
+    pmf_check(!pmf_diagnostics(),'Profile revocation hides prior call receipts from DDD');
     pmf_check(!pmf_source($id),'Disabling the profile revokes the queued call');
 }
 ps_reset();

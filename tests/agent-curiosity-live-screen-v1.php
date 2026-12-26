@@ -85,6 +85,43 @@ $failed=vp3_initiative_execute_v1(db(),$user,scope_claim($user,$replacement),sta
 },null,false);
 curiosity_live_check(!$failed['ok']&&vp3_curiosity_analysis_report_v1(db(),$user,$binding)===null,
     'Replacing a share during inference fences the prior result even when the visible description is identical');
+$rows=array_filter(scope_runs(1,17,'initiative.prepare'),static fn(array $row):bool=>(json_decode($row['goal'],true)['tool']??null)==='curiosity.analyze');
+$new=end($rows);$goal=json_decode($new['goal'],true);
+$old=agent_workflow_row_v1400(db(),1,$replacement);
+$failure=vp3_initiative_runtime_failure_v1(db(),1,$old,false);
+curiosity_live_check(($failed['receipt']['source_refresh']??'')==='queued'&&!isset($failed['receipt']['replacement_run_id'])
+    &&($goal['replaces_run_id']??null)===$replacement&&($goal['curiosity_rebuild']??null)===1
+    &&($failure['changed_source']??null)==='curiosity_analysis'
+    &&in_array($failure['change_checkpoint']??null,['before_save','recheck'],true)
+    &&!str_contains(json_encode($failure),'THIRD_CURRENT_EMAIL_PAGE')
+    &&vp3_curiosity_analysis_schedule_v1(db(),$user,$binding)==='already_handled',
+    'A changed source is safely named, a fresh private successor is linked, and concurrent review is coalesced');
+$paid=0;
+$success=vp3_initiative_execute_v1(db(),$user,scope_claim($user,(int)$new['id']),static function(string $prompt)use(&$paid):string{
+    ++$paid;
+    curiosity_live_check(!str_contains($prompt,'An identical-looking replacement must not authenticate'),
+        'The new model receives only the fresh snapshot, never rejected output');
+    return json_encode(['draft'=>'The current observation leaves the date open.']);
+},null,false);
+$work=array_column(vp3_initiative_verified_work_v2(db(),1,scope_runs(1,17,'initiative.prepare')),null,'run_id');
+curiosity_live_check($success['ok']&&$paid===1&&($work[$new['id']]['replaces_run_id']??null)===$replacement
+    &&!isset($work[$run]['replaces_run_id'])&&count(scope_messages())===$beforeMessages,
+    'Only the exact successful replacement has verified predecessor evidence');
+$publish('FOURTH CURRENT ANALYSIS');
+curiosity_live_check(vp3_curiosity_analysis_schedule_v1(db(),$user,$binding)==='queued',
+    'an independent fresh source schedules a new private review');
+for($depth=1;$depth<=3;$depth++){
+    $rows=array_filter(scope_runs(1,17,'initiative.prepare'),static fn(array $row):bool=>(json_decode($row['goal'],true)['tool']??null)==='curiosity.analyze');
+    $next=(int)end($rows)['id'];
+    $publish('SOURCE CHANGE '.$depth);
+    $discard=vp3_initiative_execute_v1(db(),$user,scope_claim($user,$next),static function()use(&$paid):string{
+        ++$paid;return '{}';
+    },null,false);
+    curiosity_live_check(!$discard['ok']&&$paid===1&&($discard['receipt']['source_refresh']??'')===($depth===3?'held_for_new_brief':'queued'),
+        'rapid preflight changes are bounded and never send a stale request');
+}
+curiosity_live_check(vp3_curiosity_analysis_schedule_v1(db(),$user,$binding)==='held_for_new_brief',
+    'ordinary sweeps cannot restart an exhausted chain on identical evidence');
 $publish();db()->exec("UPDATE agent_compute_preferences SET preference='homeserver_only' WHERE user_id=1");
 curiosity_live_check(vp3_curiosity_live_screen_v1(db(),$user,$binding)===null,
     'An unavailable transient local route cannot silently authorize Cloud processing of the shared page');

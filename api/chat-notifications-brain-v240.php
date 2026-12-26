@@ -314,71 +314,73 @@ function chat_notifications_v240_state(array $user, PDO $pdo, int $agentId=0, bo
     }
 
     $brainAllowed = personal_capability_has_v242('agent_brain.access', $user);
-    $brain = $brainAllowed && agent_brain_schema_ready() ? agent_brain_summary($user) : [
+    $readerIssues=[];
+    $read=vp3_activity_optional_reader_v1($readerIssues);
+    $brain = $brainAllowed ? $read('summary',static fn()=>agent_brain_schema_ready()?agent_brain_summary($user):[]) : [
         'archive_count'=>0,'memory_count'=>0,'themes'=>[],'dates'=>[],'files'=>[],'recent'=>[]
     ];
     $workingContext = $brainAllowed && function_exists('vp3_cognitive_context_activity_projection_v2420')
-        ? vp3_cognitive_context_activity_projection_v2420($pdo, $user, $namespace)
+        ? $read('workingContext',static fn()=>vp3_cognitive_context_activity_projection_v2420($pdo, $user, $namespace))
         : ['build'=>'','agent_namespace'=>$namespace,'mode'=>'unavailable','live_session'=>null,'counts'=>[],'attention'=>['ready'=>false]];
     $turnState = $brainAllowed && function_exists('vp3_cognitive_turn_latest_state_v2430')
-        ? vp3_cognitive_turn_latest_state_v2430($pdo, $user, $namespace)
+        ? $read('turnState',static fn()=>vp3_cognitive_turn_latest_state_v2430($pdo, $user, $namespace))
         : [];
     $continuity = $brainAllowed && function_exists('vp3_cognitive_continuity_activity_projection_v2440')
-        ? vp3_cognitive_continuity_activity_projection_v2440($pdo, $user, $namespace)
+        ? $read('continuity',static fn()=>vp3_cognitive_continuity_activity_projection_v2440($pdo, $user, $namespace))
         : ['build'=>'','agent_namespace'=>$namespace,'focus'=>null,'items'=>[],'counts'=>[],'waiting_for_user'=>0,'open_count'=>0];
     $followthrough = $brainAllowed && function_exists('vp3_cognitive_followthrough_activity_projection_v2450')
-        ? vp3_cognitive_followthrough_activity_projection_v2450($pdo, $user, $namespace)
+        ? $read('followthrough',static fn()=>vp3_cognitive_followthrough_activity_projection_v2450($pdo, $user, $namespace))
         : ['build'=>'','focus'=>null,'items'=>[],'counts'=>[],'projection_only'=>true];
     $supervision = $brainAllowed && function_exists('vp3_cognitive_supervision_activity_projection_v2460')
-        ? vp3_cognitive_supervision_activity_projection_v2460($pdo, $user, $namespace)
+        ? $read('supervision',static fn()=>vp3_cognitive_supervision_activity_projection_v2460($pdo, $user, $namespace))
         : ['build'=>'','focus'=>null,'issues'=>[],'counts'=>[],'projection_only'=>true];
     $autonomy = $brainAllowed && function_exists('vp3_cognitive_autonomy_activity_projection_v2470')
-        ? vp3_cognitive_autonomy_activity_projection_v2470($pdo, $user, $namespace)
+        ? $read('autonomy',static fn()=>vp3_cognitive_autonomy_activity_projection_v2470($pdo, $user, $namespace))
         : ['build'=>'','focus'=>null,'items'=>[],'counts'=>[],'projection_only'=>true];
     $portfolio = $brainAllowed && function_exists('vp3_cognitive_portfolio_activity_projection_v2480')
-        ? vp3_cognitive_portfolio_activity_projection_v2480($pdo, $user, $namespace)
+        ? $read('portfolio',static fn()=>vp3_cognitive_portfolio_activity_projection_v2480($pdo, $user, $namespace))
         : ['build'=>'','focus'=>null,'items'=>[],'counts'=>[],'capacity'=>[],'projection_only'=>true];
     $forecast = $brainAllowed && function_exists('vp3_cognitive_forecast_activity_projection_v2490')
-        ? vp3_cognitive_forecast_activity_projection_v2490($pdo, $user, $namespace)
+        ? $read('forecast',static fn()=>vp3_cognitive_forecast_activity_projection_v2490($pdo, $user, $namespace))
         : ['build'=>'','focus'=>null,'items'=>[],'counts'=>[],'conflicts'=>[],'projection_only'=>true];
     $optimization = $brainAllowed && function_exists('vp3_cognitive_optimization_activity_projection_v2510')
-        ? vp3_cognitive_optimization_activity_projection_v2510($pdo, $user, $namespace)
+        ? $read('optimization',static fn()=>vp3_cognitive_optimization_activity_projection_v2510($pdo, $user, $namespace))
         : ['build'=>'','recommended_strategy'=>'','focus'=>null,'items'=>[],'scenarios'=>[],'counts'=>[],'projection_only'=>true];
     $resourceBudget = $brainAllowed && function_exists('vp3_cognitive_resource_activity_projection_v2520')
-        ? vp3_cognitive_resource_activity_projection_v2520($pdo, $user, $namespace)
+        ? $read('resourceBudget',static fn()=>vp3_cognitive_resource_activity_projection_v2520($pdo, $user, $namespace))
         : ['build'=>'','focus'=>null,'reservations'=>[],'executors'=>[],'counts'=>[],'projection_only'=>true];
     $replanning = $brainAllowed && function_exists('vp3_cognitive_replanning_activity_projection_v2530')
-        ? vp3_cognitive_replanning_activity_projection_v2530($pdo, $user, $namespace)
+        ? $read('replanning',static fn()=>vp3_cognitive_replanning_activity_projection_v2530($pdo, $user, $namespace))
         : ['build'=>'','health'=>'unavailable','replan_needed'=>false,'focus'=>null,'issues'=>[],'changes'=>[],'counts'=>[],'projection_only'=>true];
     $commitmentProtection = $brainAllowed && function_exists('vp3_cognitive_commitment_activity_projection_v2540')
-        ? vp3_cognitive_commitment_activity_projection_v2540($pdo, $user, $namespace)
+        ? $read('commitmentProtection',static fn()=>vp3_cognitive_commitment_activity_projection_v2540($pdo, $user, $namespace))
         : ['build'=>'','focus'=>null,'commitments'=>[],'counts'=>[],'projection_only'=>true];
     $economics = $brainAllowed && function_exists('vp3_cognitive_economics_activity_projection_v2550')
-        ? vp3_cognitive_economics_activity_projection_v2550($pdo, $user, $namespace)
+        ? $read('economics',static fn()=>vp3_cognitive_economics_activity_projection_v2550($pdo, $user, $namespace))
         : ['build'=>'','focus'=>null,'goals'=>[],'usage'=>[],'quota'=>[],'counts'=>[],'projection_only'=>true];
     $budgetGovernance = $brainAllowed && function_exists('vp3_cognitive_budget_activity_projection_v2560')
-        ? vp3_cognitive_budget_activity_projection_v2560($pdo, $user, $namespace)
+        ? $read('budgetGovernance',static fn()=>vp3_cognitive_budget_activity_projection_v2560($pdo, $user, $namespace))
         : ['build'=>'','configured'=>false,'focus'=>null,'policies'=>[],'held_goals'=>[],'counts'=>[],'manage_url'=>'','projection_only'=>false];
     $valueRoi = $brainAllowed && function_exists('vp3_cognitive_value_activity_projection_v2570')
-        ? vp3_cognitive_value_activity_projection_v2570($pdo, $user, $namespace)
+        ? $read('valueRoi',static fn()=>vp3_cognitive_value_activity_projection_v2570($pdo, $user, $namespace))
         : ['build'=>'','configured'=>false,'focus'=>null,'goals'=>[],'profiles'=>[],'counts'=>[],'calibration'=>[],'manage_url'=>'','projection_only'=>false];
     $decisionCalibration = $brainAllowed && function_exists('vp3_cognitive_decision_activity_projection_v2580')
-        ? vp3_cognitive_decision_activity_projection_v2580($pdo, $user, $namespace, [
+        ? $read('decisionCalibration',static fn()=>vp3_cognitive_decision_activity_projection_v2580($pdo, $user, $namespace, [
             'portfolio'=>$portfolio,'forecast'=>$forecast,'resource_budget'=>$resourceBudget,
             'replanning'=>$replanning,'value_roi'=>$valueRoi,
-        ])
+        ]))
         : ['build'=>'','ready'=>false,'calibration'=>[],'accuracy'=>[],'recent'=>[],'manage_url'=>''];
     $currentState = $brainAllowed && function_exists('vp3_cognitive_current_state_projection_v2590')
-        ? vp3_cognitive_current_state_projection_v2590($pdo, $user, $namespace)
+        ? $read('currentState',static fn()=>vp3_cognitive_current_state_projection_v2590($pdo, $user, $namespace))
         : ['build'=>'','ready'=>false,'session'=>[],'activity'=>[],'domains'=>[],'recent'=>[],'attention_candidate'=>null,'counts'=>[]];
     $currentStatePresentation = $brainAllowed && function_exists('vp3_cognitive_presentation_from_current_state_v2590')
-        ? vp3_cognitive_presentation_from_current_state_v2590($currentState)
+        ? $read('currentStatePresentation',static fn()=>vp3_cognitive_presentation_from_current_state_v2590($currentState))
         : [];
     $entityGraph = $brainAllowed && function_exists('vp3_cognitive_entity_graph_projection_v2610')
-        ? vp3_cognitive_entity_graph_projection_v2610($pdo, $user, $namespace)
+        ? $read('entityGraph',static fn()=>vp3_cognitive_entity_graph_projection_v2610($pdo, $user, $namespace))
         : ['build'=>'','ready'=>false,'counts'=>[],'domain_counts'=>[],'diagnostics'=>[],'authority'=>[],'privacy'=>[]];
     $entityGraphPresentation = $brainAllowed && function_exists('vp3_cognitive_entity_graph_presentation_v2610')
-        ? vp3_cognitive_entity_graph_presentation_v2610($entityGraph)
+        ? $read('entityGraphPresentation',static fn()=>vp3_cognitive_entity_graph_presentation_v2610($entityGraph))
         : [];
     $live = is_array($workingContext['live_session'] ?? null) ? $workingContext['live_session'] : null;
     $activity = $live ? [
@@ -387,16 +389,16 @@ function chat_notifications_v240_state(array $user, PDO $pdo, int $agentId=0, bo
         'task_title'=>trim((string)($live['context_key'] ?? '')) ?: 'Agent Chat',
         'context_key'=>(string)($live['context_key'] ?? ''),
         'last_activity_at'=>(string)($live['last_activity_at'] ?? ''),
-    ] : ($agentId < 1 && $brainAllowed ? agent_activity_v94_snapshot($user, 'chat', []) : [
+    ] : ($agentId < 1 && $brainAllowed ? $read('session',static fn()=>agent_activity_v94_snapshot($user, 'chat', []),['state'=>'unavailable']) : [
         'state'=>'idle','surface'=>'chat','task_title'=>'Agent Chat'
     ]);
     $activityStream=vp3_activity_situations_v1($pdo,$user,$namespace);
     $youtubeHistory=null;
     if ($includeYoutubeHistory && $brainAllowed) {
         require_once dirname(__DIR__).'/includes/agent-connection-youtube-activity-v1.php';
-        $youtubeHistory=vp3_youtube_activity_v1($pdo,$user,$agentId);
+        $youtubeHistory=$read('youtube',static fn()=>vp3_youtube_activity_v1($pdo,$user,$agentId));
     }
-    return [
+    $state=[
         'ok'=>true,
         'agent_voice_enabled'=>member_agent_voice_enabled($user),
         'agent_namespace'=>$namespace,
@@ -447,16 +449,18 @@ function chat_notifications_v240_state(array $user, PDO $pdo, int $agentId=0, bo
                 'authority'=>$entityGraph['authority']??[],'privacy'=>$entityGraph['privacy']??[],
             ],
             'entity_graph_presentation'=>$entityGraphPresentation,
-            'priorities'=>$brainAllowed ? chat_notifications_v313_brain_priorities($user, $pdo) : [],
-            'operations'=>$brainAllowed ? chat_notifications_v240_brain_operations($user, 60) : [],
-            'events'=>$brainAllowed ? chat_notifications_v240_activity_events($pdo, $userId, 50) : [],
-            'eyes_events'=>$brainAllowed && function_exists('vp3_eyes_recent') ? vp3_eyes_recent($pdo,$user,30) : [],
+            'priorities'=>$brainAllowed ? $read('priorities',static fn()=>chat_notifications_v313_brain_priorities($user, $pdo)) : [],
+            'operations'=>$brainAllowed ? $read('operations',static fn()=>chat_notifications_v240_brain_operations($user, 60)) : [],
+            'events'=>$brainAllowed ? $read('events',static fn()=>chat_notifications_v240_activity_events($pdo, $userId, 50)) : [],
+            'eyes_events'=>$brainAllowed && function_exists('vp3_eyes_recent') ? $read('eyes_events',static fn()=>vp3_eyes_recent($pdo,$user,30)) : [],
         ],
         'history'=>$brainAllowed && function_exists('vp3_cognitive_context_history_rows_v2420')
-            ? vp3_cognitive_context_history_rows_v2420($pdo, $user, $namespace, 60, includeProactive:false)
+            ? $read('history',static fn()=>vp3_cognitive_context_history_rows_v2420($pdo, $user, $namespace, 60, includeProactive:false))
             : [],
         'youtube_history'=>$youtubeHistory,
     ];
+    if($readerIssues)$state['reader_issues']=$readerIssues;
+    return $state;
 }
 
 function chat_notifications_v240_attention_rows(array $user, int $afterId): array
@@ -863,6 +867,9 @@ try {
 } catch (DomainException $e) {
     chat_notifications_v240_json(['ok'=>false,'error'=>$e->getMessage()], 400);
 } catch (Throwable $e) {
+    if($action==='state'&&$method==='GET'&&in_array($e->getCode(),[401,403,404,409,419,422],true)){
+        chat_notifications_v240_json(['ok'=>false,'error'=>'Your activity context changed. Reload Chat.'],403);
+    }
     error_log('Stonefellow notification brain drawer v240 error: ' . $e->getMessage());
     chat_notifications_v240_json(['ok'=>false,'complete'=>false,'counts'=>null,'voice_allowed'=>false,'error'=>'Activity Center is temporarily unavailable.'], 503);
 }

@@ -14,12 +14,12 @@ final class Vp3ConversationTraceV1
     private bool $token=false;
     private bool $overflow=false;
     private const STAGES=['request','session','history','calendar','planner','context','memory','knowledge',
-        'route','specialist','answer','provider','token','persist','done','error'];
+        'route','execution','specialist','answer','provider','token','persist','done','error'];
     private const REASONS=['plain_chat','invalid_plan','provider_unavailable','provider_timeout','provider_failed',
         'incomplete_response','empty_response','rate_limited','authentication','authorization','usage_limit',
         'homeserver_unavailable','homeserver_not_paired','homeserver_offline','relay_unreachable','timeout',
         'local_retrieval','request_failed','access_changed','session_changed','invalid_request','unavailable',
-        'storage','replayed','tool_failed','interrupted','truncated','no_access','tool_receipt'];
+        'storage','replayed','tool_failed','tool_blocked','clarification_required','interrupted','truncated','no_access','tool_receipt'];
     public static function start():void
     {
         if(($_SERVER['HTTP_X_VP3_CONVERSATION_TRACE']??null)!=='1')return;
@@ -54,6 +54,7 @@ final class Vp3ConversationTraceV1
             .'(?:llama|mistral|gemma|qwen|deepseek|phi)[-0-9.]*)(?:-(?:nano|mini|pro|turbo|latest|preview|chat|'
             .'luna|terra|sol|opus|sonnet|haiku|instruct|\d{4}-\d{2}-\d{2}|\d{8}))*(:[0-9.]+b)?\z/iD',$model
         ))$safe['model']=$model;
+        if(in_array($meta['attempt']??null,[1,2],true))$safe['attempt']=$meta['attempt'];
         return $safe;
     }
 
@@ -106,7 +107,7 @@ final class Vp3ConversationTraceV1
         try{$this->specialist(vp3_initiative_goal_specialist_v1($goal));}catch(Throwable){}
     }
 
-    public function specialist(mixed $role,bool $fromReceipt=false):void
+    public function specialist(mixed $role,bool $fromReceipt=false,string $status='ok'):void
     {
         if(!is_string($role))return;
         if(!in_array($role,['production','tasks','planning','research','brainstorm','education','curiosity','profile',
@@ -114,7 +115,7 @@ final class Vp3ConversationTraceV1
             'canvas','mission','connected-sites','advertising','marketing','hardware','commerce','eyes','location',
             'operator','development','ob1'],true))return;
         if(count($this->events)>=self::LIMIT-2){$this->overflow=true;return;}
-        $event=['stage'=>'server.specialist','at_ms'=>$this->ms(),'specialist'=>$role,'status'=>'ok'];
+        $event=['stage'=>'server.specialist','at_ms'=>$this->ms(),'specialist'=>$role,'status'=>in_array($status,['ok','skipped','error'],true)?$status:'error'];
         if($fromReceipt)$event['reason']='tool_receipt';
         $this->events[]=$event;
     }
@@ -123,24 +124,30 @@ final class Vp3ConversationTraceV1
     {
         $execution=is_array($payload['execution']??null)?$payload['execution']:[];
         $receipt=is_array($payload['tool_receipt']??null)?$payload['tool_receipt']:[];
+        $receiptReason=match($receipt['status']??null){
+            'failed'=>'tool_failed','blocked'=>'tool_blocked','clarification_required'=>'clarification_required',default=>null
+        };
+        $receiptStatus=$receiptReason===null?'ok':($receiptReason==='tool_failed'?'error':'skipped');
         if(($receipt['contract']??null)==='vp3.tool-receipt.v1'&&is_string($receipt['capability']??null)){
             // Tool ownership is distinct from an explicitly selected participant.
-            $role=match(explode('.',$receipt['capability'],2)[0]){
-                'images'=>'image-generator','tasks'=>'tasks','scheduling','team_scheduling'=>'planning',
-                'gmail'=>'gmail','github'=>'github','transcripts'=>'transcripts','video'=>'video',
+            $prefix=explode('.',$receipt['capability'],2)[0];
+            $role=match($prefix){
+                'images'=>'image-generator','reminders','tasks'=>'tasks','calendar','scheduling','team_scheduling'=>'planning',
+                'email','gmail'=>'gmail','github'=>'github','transcripts'=>'transcripts','video'=>'video',
                 'music','tv','media','youtube'=>'media','profile'=>'profile','operator'=>'operator',
-                'location'=>'location','research'=>'research','commerce'=>'commerce',default=>null
+                'location'=>'location','research'=>'research','commerce'=>'commerce',
+                'artist','topic'=>in_array($receipt['capability'],['artist.research','topic.research'],true)?'research':null,
+                'photos'=>'media',default=>null
             };
-            $this->specialist($role,true);
+            $this->specialist($role,true,$receiptStatus);
         }
         if(!$execution&&!$receipt)return;
         $reason=$execution['failure_class']??null;
         if(!$reason||$reason==='none')$reason=$execution['fallback_reason']??null;
-        $failed=($receipt['status']??null)==='failed';
-        $this->begin('route');
-        $this->end('route',$failed?'error':(!empty($execution['fallback_used'])?'fallback':'ok'),[
+        $this->begin('execution');
+        $this->end('execution',$receiptStatus!=='ok'?$receiptStatus:(!empty($execution['fallback_used'])?'fallback':'ok'),[
             'route'=>$execution['source']??($receipt?'vp3_tool':null),
-            'reason'=>$failed?'tool_failed':$reason,
+            'reason'=>$receiptReason??$reason,
             'provider'=>$execution['provider']??null,'model'=>$execution['model']??null
         ]);
     }

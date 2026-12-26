@@ -176,6 +176,25 @@
   let processing=false;
   let speaking=false;
   let textBusy=false;
+  // Fetch resolves at headers. The originating Chat turn owns microphone
+  // suspension through response decoding, rendering and composer recovery.
+  let typedTurn=null;
+  function beginTypedTurn(id){
+    typedTurn=id;textBusy=true;resetPendingFinal();
+    if(voiceOn){stopRecognition('text-send',true);setAgentState('thinking');}
+  }
+  function finishTypedTurn(id){
+    if(typedTurn!==id)return;
+    typedTurn=null;textBusy=false;
+    if(voiceOn&&!speaking&&!processing&&!bargeCapturing){
+      recognition=null;scheduleListening(120,'text-send-end');
+    }
+  }
+  document.addEventListener('stonefellow:chat-turn',({detail})=>{
+    if(!Number.isSafeInteger(detail?.turn)||detail.voice)return;
+    if(detail.state==='pending')beginTypedTurn(detail.turn);
+    else if(detail.state==='ready'||detail.state==='cancelled')finishTypedTurn(detail.turn);
+  });
   let voiceSubmitPending=false;
   let queuedTranscript='';
   let activeRequest=null;
@@ -1311,8 +1330,11 @@
         return await handleVoiceApiFetch(inputArg,init,payload||{},Boolean(proactive));
       }
       if(init.signal?.aborted)throw new DOMException('Chat request cancelled.','AbortError');
-      textBusy=true;resetPendingFinal();if(voiceOn)stopRecognition('text-send',true);
-      try{return await nativeFetch(inputArg,init);}finally{textBusy=false;if(voiceOn&&!speaking&&!processing&&!bargeCapturing){recognition=null;scheduleListening(120,'text-send-end');}}
+      if(typedTurn!==null)return await nativeFetch(inputArg,init);
+      // Legacy callers outside the composer have no turn lifecycle.
+      const fallback=Symbol('text-send');
+      beginTypedTurn(fallback);
+      try{return await nativeFetch(inputArg,init);}finally{finishTypedTurn(fallback);}
     }catch(error){
       if(voiceTurn&&dispatch!==voiceDispatchGeneration)return interruptedVoiceResponse();
       if(voiceTurn&&!activeRequest){

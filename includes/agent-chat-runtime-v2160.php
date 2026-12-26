@@ -1457,7 +1457,9 @@ if(!empty($toolResult['handled'])){
         require_once __DIR__.'/agent-chat-model-v1.php';
         $serviceContext+=vp3_chat_choice_v1($pdo,$user,$activeAgentId,$input['chat_model_v1'],$participantActor);
     }
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('route');
     $runtimePlan=vp3_agent_runtime_plan_v420($pdo,$user,$activeAgentId,'chat',$serviceContext);
+    ($GLOBALS['vp3_conversation_trace_v1']??null)?->end('route','ok',['route'=>$runtimePlan['route']??null]);
     if($gmailCapture!==null&&$currentAuthority)$currentAuthority();
     // Native playback and other tools finish issuing their session-bound
     // grants above. A plain reply can now wait for inference without blocking Chat.

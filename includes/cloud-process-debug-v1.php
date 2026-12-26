@@ -18,7 +18,8 @@ final class Vp3CloudProcessV1
     private static bool $page=false;
     private const MARKERS=['opening','identity','features','account','gates','runtime','maintenance_begin',
         'runtime_jobs','commerce','referrals','cognition','outcomes','radar','signal_scan','owner_lock','owner_locked',
-        'account_read','session_rechecked','activity_saved','eyes_write','eyes_saved','eyes_memory','adoption','notices','diagnostic_core','specialist_read'];
+        'account_read','session_rechecked','activity_saved','eyes_write','eyes_saved','eyes_memory','adoption','notices','diagnostic_core','specialist_read',
+        'speech_lookup','speech_access','speech_lock','speech_locked','speech_append','speech_project','speech_verify','speech_complete'];
     public static function canView():bool
     {
         if(!function_exists('current_user')||!function_exists('user_has_role')||!function_exists('has_permission'))return false;
@@ -196,7 +197,7 @@ final class Vp3CloudProcessV1
         $keys??=is_file(__DIR__.'/cloud-action-names-v1.php')?require __DIR__.'/cloud-action-names-v1.php':[];
         return isset($keys[$value])?$value:'';
     }
-    private static function build():string
+    public static function build():string
     {
         $path=dirname(__DIR__).'/VP3_RELEASE.json';
         if(!is_file($path)||!is_readable($path))return '';

@@ -71,13 +71,16 @@ function vp3_specialist_event_record_v1(PDO $db,int $owner,string $family,string
     }
 }
 
-function vp3_specialist_event_scope_v1(PDO $db,array $row): array
+/** Revision changes may retire actions without revoking the owner's delivered wording.
+ * Only the display reader can opt into the earlier revision on the same active destination. */
+function vp3_specialist_event_scope_v1(PDO $db,array $row,bool $display=false,?bool &$retired=null): array
 {
     $owner=(int)$row['owner_id'];$agent=(int)$row['agent_id'];$cid=(int)$row['chat_id'];
     $scope=vp3_private_owner_chat_scope_v1($db,['id'=>$owner],$agent,$cid,$db->inTransaction(),true);
     require_once __DIR__.'/agent-initiative-v1.php';
     $policy=vp3_initiative_policy_v1($scope['user'],$agent);
-    if(($policy['enabled']??null)!==true||$policy['conversation_id']!==$cid||$policy['revision']!==$row['policy_revision'])
+    $retired=($policy['revision']??null)!==$row['policy_revision'];
+    if(($policy['enabled']??null)!==true||($policy['conversation_id']??null)!==$cid||($retired&&!$display))
         throw new RuntimeException('Initiative destination changed.',403);
     require_once __DIR__.'/agent-specialist-runtime-v1.php';
     if($row['kind']==='ob1_adjustment'&&$row['specialist']==='ob1'){
@@ -103,7 +106,11 @@ function vp3_specialist_event_task_v1(PDO $db,array $row,bool $past=false): ?arr
 function vp3_specialist_event_chat_v1(PDO $db,array $row,string $text,array $display=[]): int
 {
     $metadata=['source'=>'specialist_event_v1','specialist_event_id'=>(int)$row['id'],'skip_brain_archive'=>true];
-    if($display&&($sealed=vp3_specialist_save_copy_v1($row,$display))!==null)$metadata['specialist_copy_v1']=$sealed;
+    if($display){
+        $sealed=vp3_specialist_save_copy_v1($row,$display,$issue);
+        if($sealed!==null)$metadata['specialist_copy_v1']=$sealed;
+        else $metadata['specialist_copy_issue_v1']=$issue;
+    }
     if($row['kind']==='opportunity')$metadata['priority_opportunity']=true;
     if($row['kind']==='ob1_adjustment')$metadata['priority_adjustment']=true;
     if(vp3_owner_interruption_v6($row)&&vp3_owner_ready_v6($db)){
@@ -284,20 +291,28 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
     $row=$q->fetch(PDO::FETCH_ASSOC);
     if(!$row||!in_array($row['state'],['posted','recovered'],true)){$past=true;return $hidden;}
     try{
-        vp3_specialist_event_scope_v1($db,$row);
+        $scope=vp3_specialist_event_scope_v1($db,$row,$display,$retired);
+        if($display)$user=$scope['user'];
+        if($retired){
+            $past=true;
+            if($row['state']==='recovered')return 'Past update · Specialist catch-up was available in this Chat.';
+            if($row['kind']==='finding_due')return 'Past update · A deferred finding reached its review time.';
+        }
         if($row['state']==='recovered')return 'Specialist catch-up · Review activity that was still current when delivery resumed. '
             .url('/specialist-engagements.php?'.http_build_query(['agent_id'=>$agent,'conversation_id'=>$chat]));
         if($row['kind']==='opportunity'){
             require_once __DIR__.'/agent-opportunity-board.php';
             // One board read per display batch. Every event is still scoped
             // and matched individually. Keep all non-display consumers live.
-            if($display){
+            if($retired&&array_key_exists('specialist_copy_v1',$context)){
+                $card=null;
+            }elseif($display){
                 if($opportunities===null){
                     $published=[];
                     $board=vp3_opportunity_board($db,$user,$agent,$chat,$published);
                     $opportunities=[$board['alerts']?$board['items']:[],$published];
                 }
-                $card=vp3_opportunity_match_event_v1($row,$opportunities[0]);
+                $card=$retired?null:vp3_opportunity_match_event_v1($row,$opportunities[0]);
             }else $card=vp3_opportunity_event_card($db,$row,$user);
             // Project actions from the live card, including for announcements
             // saved before the image button existed. Never infer them from prose.
@@ -317,7 +332,7 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
             $past=true;
             if(!vp3_owner_opportunity_allowed_v6($db,$row,$user))return $hidden;
             $copy=vp3_specialist_read_copy_v1($row,$context);
-            $old=vp3_opportunity_match_event_v1($row,$opportunities[1]);
+            $old=vp3_opportunity_match_event_v1($row,$opportunities[1]??[]);
             if($old&&!array_key_exists('specialist_copy_v1',$context))return "Past update · Brainstorm\n".vp3_specialist_opportunity_text_v1($old);
             if($copy){
                 try{
@@ -331,7 +346,7 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
             return 'Past update · Brainstorm posted a high-priority opportunity in this Chat. Its original details could not be verified.';
         }
         if($row['kind']==='report_decision'){
-            $text=vp3_attention_text_v8($db,$row,$user,time());
+            $text=$retired?null:vp3_attention_text_v8($db,$row,$user,time());
             if($text!==null)return $text;
             if(!$display)return $hidden;
             $past=true;
@@ -340,7 +355,7 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
         }
         if($row['kind']==='ob1_adjustment'){
             if(!$display)return vp3_ob1_history_v4($db,$row,$user);
-            $current=vp3_ob1_advice_current_v4($db,$row,$user,false);
+            $current=$retired?null:vp3_ob1_advice_current_v4($db,$row,$user,false);
             if($current!==null)return $current;
             $past=true;
             $old=array_key_exists('specialist_copy_v1',$context)?vp3_ob1_saved_advice_v4($db,$row,$user,$context)
@@ -350,7 +365,10 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
         if($row['kind']==='test')return $post['message'];
         if($row['kind']==='finding_due')return 'A deferred finding reached its review time. '.url('/agent-finding-report.php?'.http_build_query([
             'agent_id'=>$agent,'conversation_id'=>$chat,'specialist'=>$row['specialist']])).'#finding-'.explode('/',$row['source_key'])[0];
-        if($row['kind']==='assignment'&&($task=vp3_specialist_event_task_v1($db,$row)))return 'Production assigned you “'.$task['title'].'”. '.$task['url'];
+        if(!$retired&&$row['kind']==='assignment'&&($task=vp3_specialist_event_task_v1($db,$row))){
+            $copy=$display?vp3_specialist_read_copy_v1($row,$context):null;
+            return 'Production assigned you “'.($copy['title']??$task['title']).'”. '.$task['url'];
+        }
         if($display&&$row['kind']==='assignment'){
             $past=true;
             $task=vp3_specialist_event_task_v1($db,$row,true);

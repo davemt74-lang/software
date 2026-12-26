@@ -15,7 +15,7 @@ function chatFunction(name){
  assert(start>=0&&end>start,'Production Chat helper exists: '+name);return source.slice(start,end+4)+'\n';
 }
 const presenter=section('  function recoveryStatus(', '  function leaveChat(');
-const helpers=['bindStoredMessagePa3','initiativeIdentityMatchesV1','validInitiativeReplyV1','initiativeReplyForSendV1',
+const helpers=['imageRequestHint','openTurnTrace','traceFailure','bindStoredMessagePa3','initiativeIdentityMatchesV1','validInitiativeReplyV1','initiativeReplyForSendV1',
  'showParkedReplyAfterSend','bindFoodMonsterResultIcon','bindGmailResultTime','bindPrivateGmailDisplayV1','applyInitiativeFollowthroughV1',
  'bindTaskControlsV1','bindCoordinationReplyV1','bindInitiativeActionV1','bindMeetingActionV1','bindResearchCanvasV1','bindMediaResearchV1','messageElement','addMessage','addTyping',
  'catchUpSourceLinks','publicResearchSourceLinks','attachAudioTracking'].map(chatFunction).join('');
@@ -39,7 +39,7 @@ function fixture(){
   gmailCaptureDraft:null,
   voiceMode:false,voiceSpeaking:false,
   setTimeout(fn,ms){const id=++sequence;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),
-  keepDraft(text,id=42){if(text)drafts.set(id,text);else drafts.delete(id);},autoSize(){},showStop(){},setChatCanvasView(){},
+  recoveryDrafts(){return {};},keepDraft(text,id=42){if(text)drafts.set(id,text);else drafts.delete(id);},autoSize(){},showStop(){},setChatCanvasView(){},
   rememberConversation(){},refreshHistory:async()=>{},
   api:async(payload,signal)=>{calls++;return reply(payload,signal);},
  };

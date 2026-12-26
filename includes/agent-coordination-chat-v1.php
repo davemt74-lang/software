@@ -47,7 +47,7 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
             // Model inputs, voice, image approvals and push continue to require live proof.
             unset($context['image_opportunity_v1'],$context['specialist_history_v1']);
             $row['message']=vp3_specialist_event_history_v1($pdo,$user,$agent,$conversation,$row,$context,$image,$displayCallbackQuotes,$past,$opportunities);
-            unset($context['specialist_copy_v1']);
+            unset($context['specialist_copy_v1'],$context['specialist_copy_issue_v1']);
             if($past){
                 $context=['source'=>'specialist_event_v1','skip_brain_archive'=>true,'specialist_history_v1'=>true];
             }

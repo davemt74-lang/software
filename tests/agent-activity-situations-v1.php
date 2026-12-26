@@ -108,6 +108,15 @@ function situation_json(array $stream): string{return json_encode($stream,JSON_T
 
 $before=(int)$pdo->query('SELECT total_changes()')->fetchColumn();
 $pdo->exec('PRAGMA query_only=ON');
+$issues=[];
+$read=vp3_activity_optional_reader_v1($issues);
+$failed=$read('session',static fn()=>throw new PDOException('secret'),['state'=>'unavailable']);
+$healthy=$read('summary',static fn()=>['memory_count'=>4]);
+situation_check($healthy['memory_count']===4&&$failed['state']==='unavailable'&&$issues===['session'=>'storage_error'],
+    'one independent panel failure is redacted and another still renders');
+try{$read('session',static fn()=>throw new RuntimeException('access revoked',403));$denied=false;}
+catch(RuntimeException $error){$denied=$error->getCode()===403;}
+situation_check($denied,'activity scope changes invalidate the entire response');
 $stream=vp3_activity_situations_v1($pdo,$user,'system',$now);
 $linked=situation_with_source($stream,'notifications');
 situation_check($stream['complete']&&$stream['agent_namespace']==='system'&&$linked!==null,
@@ -224,10 +233,50 @@ situation_check($readSupport['task:201']['revision']!==$supported['task:201']['r
     &&$readSupport['task:201']['canonical_source_revision']===$evidence['task:201']['revision'],
     'a changed supporting source fences the augmented snapshot without changing the task’s canonical revision');
 $pdo->exec('ROLLBACK TO supporting_revision; RELEASE supporting_revision');
+$pdo->exec('SAVEPOINT reader_pages');
+$pdo->exec('DELETE FROM notifications;DELETE FROM agent_memory_items;DELETE FROM agent_chat_archive');
+foreach(range(1,33) as $n){
+    foreach([0,1] as $skip){
+        $id=1000+2*$n+$skip;
+        $message->execute([$id,42,'PRIVATE_HISTORY_MESSAGE',$skip?'{"skip_brain_archive":true}':'{}',$stamp]);
+        $archive->execute([$id,null,42,$id,'PRIVATE_ARCHIVED_TEXT',$stamp,$stamp]);
+        $memory->execute([$id,null,'Next task',$skip?'{"conversation_id":43}':'{"conversation_id":42}',$id,$stamp,$stamp]);
+        $notification->execute([$id,'Follow-up','/chat.php',$id,$stamp]);
+    }
+    if($n<31)continue;
+    $page=vp3_activity_situations_v1($pdo,$user,'system',$now);
+    foreach(['brain','history','notifications'] as $name){
+        $info=$page['read_status'][$name];
+        situation_check($info['rows']===min(32,$n)&&$info['state']===($n>32?'limited':'ready')
+            &&$info['reason']===($n>32?'more_items':''),"$name checks the next eligible item at $n rows with tied timestamps");
+    }
+}
+$pdo->exec('ROLLBACK TO reader_pages; RELEASE reader_pages');
+$pdo->exec('SAVEPOINT eyes_page');
+$pdo->exec('DELETE FROM agent_event_inbox');
+foreach(range(1,33) as $n){
+    $add=static function(int $id,string $payload,string $at)use($eyes,$session):void{
+        $eyes->execute([$id,$payload,$at,$at,$session,'page-'.$id]);
+    };
+    $add(10*$n,'{"agent_namespace":"agent:7"}',$stamp);
+    $add(10*$n+1,'{"agent_namespace":"agent:7"}','2001-01-01 00:00:00');
+    $add(10*$n+2,'{"agent_namespace":"agent:8"}',$stamp);
+    $add(10*$n+3,'broken_json',$stamp);
+    if($n<31)continue;
+    [$state,$signals,$why]=vp3_activity_situation_eyes_v1($pdo,$user,['agent_id'=>7],'agent:7',$now);
+    situation_check(count($signals)===min($n,32)&&count(array_unique(array_column($signals,'source_id')))===count($signals)
+        &&$state===($n>32?'limited':'ready')&&$why===($n>32?'more_items':''),
+        "Eyes reports accurate coverage for $n eligible rows across expired, invalid and other-agent rows");
+}
+foreach(range(400,710) as $id)$add($id,'{"agent_namespace":"agent:8"}',$stamp);
+[$state,$signals]=vp3_activity_situation_eyes_v1($pdo,$user,['agent_id'=>7],'agent:7',$now);
+situation_check(count($signals)===32&&$signals[0]['source_id']==='330','foreign rows do not consume the scoped scan budget');
+$pdo->exec('ROLLBACK TO eyes_page; RELEASE eyes_page');
 $pdo->exec('SAVEPOINT eyes_unavailable');
 $pdo->exec('ALTER TABLE agent_event_inbox RENAME TO unavailable_eyes_inbox');
 $missing=vp3_activity_situations_v1($pdo,$user,'system',$now);
 situation_check(!$missing['complete']&&$missing['coverage']['eyes']==='unavailable'
+    &&$missing['read_status']['eyes']['reason']==='source_missing'&&$missing['read_status']['brain']['rows']>0
     &&situation_with_source($missing,'notifications')!==null&&situation_with_source($missing,'eyes')===null,
     'a missing Eyes source is reported unavailable while current authorized work remains visible');
 $pdo->exec('ROLLBACK TO eyes_unavailable; RELEASE eyes_unavailable');

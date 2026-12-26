@@ -53,7 +53,7 @@ final class Vp3InitiativePublicSearchUnavailableV1 extends RuntimeException
         // cannot recover this assignment. A temporary transport failure can.
         return !in_array($this->failure,['provider_refused','missing_extension'],true);
     }
-    public function __construct(public readonly string $failure='unverified_page')
+    public function __construct(public readonly string $failure='unverified_page',public readonly ?int $retryAfter=null)
     {
         parent::__construct('Public search is temporarily unavailable.',503);
     }
@@ -63,7 +63,14 @@ final class Vp3InitiativeOfficeReportFormatV1 extends Vp3InitiativeModelDiagnost
 {
     public const CODES=['invalid_json','object_required','unexpected_fields','invalid_disposition','missing_draft','invalid_draft','output_too_large','response_empty'];
 
-    public function __construct(public readonly string $format,?Throwable $previous=null)
+    public static function fields(mixed $mode,mixed $field):array
+    {
+        if(!in_array($mode,['office_review','office_agent_task','office_entry_review'],true))return [];
+        return ['report_schema'=>$mode.'.v1']+(in_array($field,['heading','action','other_mode','unknown'],true)?['report_field'=>$field]:[]);
+    }
+
+    public function __construct(public readonly string $format,?Throwable $previous=null,
+        public readonly ?string $mode=null,public readonly ?string $field=null)
     {
         parent::__construct(match($format){
             'output_too_large'=>'response_too_large',
@@ -99,6 +106,19 @@ function vp3_initiative_model_diagnostic_text_v1(mixed $code): ?string
         'homeserver_unavailable'=>'HomeServer did not complete the AI request.',
         default=>null,
     };
+}
+
+/**
+ * Only explicit rolled-back transactions and lock waits are eligible. A generic
+ * database error, lost connection, schema mismatch or duplicate is not proof that
+ * replaying a statement is safe. Callers also guard the phase and prior effects.
+ */
+function vp3_initiative_lock_failure_v1(Throwable $error):bool
+{
+    if(!$error instanceof PDOException)return false;
+    $state=$error->errorInfo[0]??(string)$error->getCode();
+    $number=(int)($error->errorInfo[1]??0);
+    return in_array($number,[1205,1213,3572],true)||($number===0&&$state==='40001');
 }
 
 /** The saved snapshot is no longer the current source of truth. */

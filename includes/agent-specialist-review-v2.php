@@ -303,6 +303,21 @@ function vp3_review_finish_v2(array &$row,string $lease,array $result,int $now):
     $old=is_array($row['recent_checks']??null)?$row['recent_checks']:[];
     $row['recent_checks']=array_slice(array_merge([['at'=>$now,'ms'=>(int)($result['elapsed_ms']??0),
         'coverage'=>$row['coverage'],'found'=>$row['found'],'failure'=>$row['reader_fault']??$row['coordination_fault']??null]],$old),0,5);
+    // A partial inspection can contain fresh, actionable work. Track its
+    // fingerprint separately from verified coverage. Cursor movement alone
+    // never starts a new assessment and a failed reader cannot grant access.
+    unset($row['partial_changed']);
+    if($result['coverage']==='limited'&&$result['found']>0&&empty($result['more_records'])
+        &&empty($result['reader_fault'])&&empty($result['coordination_fault'])
+        &&empty($result['coverage_detail']['pages'])){
+        if(($row['partial_evidence']??null)!==$result['evidence']){
+            $row['partial_changed']=true;
+            $row['partial_evidence']=$result['evidence'];
+            $row['partial_epoch']=$now;
+        }
+    }elseif($result['coverage']==='ready'){
+        unset($row['partial_evidence'],$row['partial_epoch']);
+    }
     unset($row['coverage_detail']);
     if($result['coverage']!=='ready'){
         $detail=vp3_review_detail_v7($result['coverage_detail']??[]);
@@ -325,6 +340,10 @@ function vp3_review_finish_v2(array &$row,string $lease,array $result,int $now):
     if($result['coverage']==='limited'&&!empty($result['more_records'])){
         $row['failures']=0;
         $row['retry_epoch']=$now+30;
+    }
+    if(!empty($row['partial_changed'])){
+        // Recheck changed inputs even after repeated incomplete scans.
+        $row['retry_epoch']=min($row['retry_epoch'],$now+60);
     }
     // A failed recheck cannot re-offer stale material as a fresh handoff.
     $row['handoff']=$result['coverage']!=='unavailable';
@@ -595,6 +614,8 @@ function vp3_review_handoffs_v2(PDO $pdo,array $user,array $policy):array
         $state['due'][]=$id;
         // Hand changed evidence to the executive on this worker pass. Exact
         // batch identity and the existing pending-plan fence prevent replays.
+        if($row['handoff']&&$row['coverage']==='limited'&&!empty($row['partial_changed'])
+            &&($row['partial_epoch']??0)>=$row['attempt_epoch'])$state['inspection_due']=true;
         if($row['handoff']&&$row['coverage']==='ready'
             &&in_array($row['reflection']['reason']??null,['changed_evidence','check_progress','recover_interrupted'],true)
             &&($row['reflection']['at']??null)===$row['checked_epoch']){
