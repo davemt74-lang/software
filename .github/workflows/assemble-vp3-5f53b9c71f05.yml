@@ -1,0 +1,94 @@
+name: VP3 Cloud ZIP for 5f53b9c71f05
+on:
+  push:
+    branches: [vp3-cloud-deploy-5f53b9c71f05]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'davemt74-lang/software' && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      PACKAGE: VP3-Cloud-Full-5f53b9c7.zip
+      EXPECTED: 2ad852c91de9a344dfbd15ac2096870c1fb5b5e187ecc1929161ab5ff4245a12
+      TAG: vp3-cloud-engagement-5f53b9c71f05
+      SOURCE: 5f53b9c71f0524c502f74a36228a0bbb00e10c27
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the Cloud files and reproduce the exact development ZIP
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          manifest = pathlib.Path('VP3_RELEASE_MANIFEST.json')
+          assert hashlib.sha256(manifest.read_bytes()).hexdigest() == 'd6dcde10f5cfd63f1d51e98d7dd64ea2bd44f51d7bb903d904af948ab0aa1d6f'
+          catalog = json.loads(manifest.read_bytes())
+          assert catalog['commit'] == os.environ['SOURCE']
+          assert catalog['repository'] == 'davemt74-lang/software'
+          assert catalog['file_count'] == len(catalog['files']) == 4295
+          names = {manifest.name}
+          for item in catalog['files']:
+              path = pathlib.Path(item['path'])
+              assert not path.is_absolute() and '..' not in path.parts and not path.is_symlink()
+              assert path.parts[0] not in {'config.php', '.env', 'private', 'uploads', '.git', '.github', 'tests'}
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == item['sha256'], path
+              names.add(item['path'])
+          assert len(names) == 4296
+          # Match the original package order, metadata and compression.
+          with zipfile.ZipFile(os.environ['PACKAGE'], 'x', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+              for name in sorted(names):
+                  stamp = (2026, 12, 26, 14, 43, 0)
+                  info = zipfile.ZipInfo(name, date_time=stamp)
+                  info.create_system = 3
+                  info.external_attr = 0o100644 << 16
+                  archive.writestr(info, pathlib.Path(name).read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+          print('Verified all', len(names), 'files')
+          PY
+          echo "$EXPECTED  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish the verified OB1 and specialist engagement development ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<RELEASE_NOTES
+          **VP3-Cloud-Full-5f53b9c7.zip** is the complete, directly extractable VP3 Cloud development build from 5f53b9c71f0524c502f74a36228a0bbb00e10c27.
+
+          Choose the named ZIP under Assets. Extract it into the existing VP3 Cloud directory. The archive preserves the paths for configuration, private data and uploads. No database upgrade is needed from bd6bcb38bcea.
+
+          ### Six fixes
+
+          Routine OB1 reviews share one pending assessment. A missing Mission no longer blocks independent verified work. The worker rotates overdue assignments and can recover a rolled-back save without another model request.
+
+          New questions in the private Chat require a verified finding. Commerce requires a matching payment for refund questions and allows an hour for overdue fulfillment. Existing notification settings and delivery rules are unchanged. DDD shows the decision and reason for recent findings.
+
+          ### Controlled acceptance checks
+
+          Each score counts ten checks on the development build. Live hosting performance and the 24-hour test are outside these scores.
+
+          | Area | Score | Checks |
+          | --- | --- | --- |
+          | Mission verification | 10/10 | Bounded discovery, Off-page record, Partial outage, Strict recheck, Empty plan rejected, Stale job rejected, Capability dependency retained, Owner isolation, No private data exposed, Report-only fallback |
+          | OB1 review consolidation | 10/10 | Owner selection, Repeat sweeps, One durable wake, Deferred inputs, Existing jobs retained, Backoff, Separate obligations, Long delays, Expired leases, Drain and resume |
+          | Fair pickup | 10/10 | Overdue queue mix, Closed worker, Exact assignment, Read-only checks, OB1 turn, Urgent priority, Paused jobs, Blocked dependencies, Full roster, Age order |
+          | Assignment and save recovery | 10/10 | Reuse model response, One receipt, Replay safety, Lock timeout, Lost connection, Retry cap, Outer transaction, Live lease preserved, Expired lease recovery, Lease loss |
+          | Proactive Chat | 10/10 | Verified progress, Owner priority, Quiet hours, Receipt gate, Short delay ignored, Prior build reconsidered, Draft suppression, Native post, Replay, Revision deduplication |
+          | DDD delivery evidence | 10/10 | Decision and run, No private text, Scope, Posted count, Missing receipt, Posted status, Spacing, Mission cause, Rejected mismatch, Save recovery |
+
+          [Regression checks](https://github.com/davemt74-lang/software/actions/runs/51962904270) · [Team and browser tests](https://github.com/davemt74-lang/software/actions/runs/51962904034)
+
+          SHA-256 2ad852c91de9a344dfbd15ac2096870c1fb5b5e187ecc1929161ab5ff4245a12
+          RELEASE_NOTES
+          gh release create "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE" --prerelease --latest=false \
+            --title 'VP3 Cloud · OB1 and specialist engagement · 5f53b9c71f05' \
+            --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Download the public release asset and verify every byte
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/verified.zip" 'https://github.com/davemt74-lang/software/releases/download/vp3-cloud-engagement-5f53b9c71f05/VP3-Cloud-Full-5f53b9c7.zip'
+          cmp "$PACKAGE" "$RUNNER_TEMP/verified.zip"
+          sha256sum "$RUNNER_TEMP/verified.zip"
