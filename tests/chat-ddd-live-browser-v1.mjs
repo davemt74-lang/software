@@ -199,8 +199,19 @@ async function runNativeLoop(){
     assert.equal(await report.locator('[data-r=loop-role]').count(),29);
     assert.equal(await report.locator('.dr-content .dr-card').count(),loop.exchanges.length+2+
       loop.management.assignments.length+loop.management.actions.length);
-    assert.equal(loop.management.at,loop.at);
-    assert.equal(Object.values(loop.roles).filter(r=>r.review_at===loop.at).length,29);
+    // A timer can turn several times in one UTC minute. OB1 reviews the
+    // committed productivity checkpoint, while live counters keep advancing.
+    const reviewed=loop.management.at;
+    assert.equal(reviewed,loop.productivity.coverage.last);
+    assert.equal(reviewed,loop.productivity.management.at);
+    assert.ok(reviewed<=loop.at&&Math.floor(reviewed/60)===Math.floor(loop.at/60));
+    assert.equal(loop.management.behind,reviewed<loop.at);
+    assert.equal((await report.innerText()).includes('Previous worker turn'),reviewed<loop.at);
+    for(const [role,row] of Object.entries(loop.roles)){
+      assert.equal(row.review_at,reviewed,role+' has the latest committed review');
+      assert.equal(row.review_at,loop.productivity.management.reviews[role].at);
+    }
+    console.log('PASS checkpoint · '+presence+' · worker '+loop.at+' · OB1 '+reviewed+' · 29 matching reviews');
     assert.match(await report.innerText(),/Local rule/);
     assert.match(await report.innerText(),/Latest OB1 model receipt/);
     const [download]=await Promise.all([page.waitForEvent('download'),report.locator('[data-r=export]').click()]);

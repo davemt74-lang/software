@@ -206,6 +206,9 @@ try {
       for(let i=0;i<60&&held.length<2;i++)await wait(50);
       assert.deepEqual([...held].sort(),['/chat-media-v86.css','/chat-youtube-v1.js']);
       assert.equal(await page.evaluate(()=>document.readyState),'complete');
+      const loaded=await page.evaluate(()=>Math.round(performance.getEntriesByType('navigation')[0].loadEventEnd));
+      assert.ok(loaded>0&&loaded<5000,'Browser load should finish within five seconds, even with pending verification');
+      console.log(JSON.stringify({width,trial,loadEventEnd:loaded}));
       assert.equal(specialists,1,'one independent specialist batch after first paint');
       release();
       await page.waitForFunction(()=>typeof window.VP3_CHAT_YOUTUBE_V1?.command==='function',null,{timeout:6500});
