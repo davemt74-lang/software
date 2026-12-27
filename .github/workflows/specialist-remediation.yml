@@ -52,6 +52,7 @@ on:
       - 'includes/agent-specialist-management-v1.php'
       - 'includes/agent-specialist-discovery-v5.php'
       - 'includes/profile-analytics-period-v1.php'
+      - 'includes/profile-analytics-authority-v1.php'
       - 'includes/profile-commerce-followthrough-v1.php'
       - 'tests/agent-worker-cadence-v8.php'
       - 'includes/agent-owner-experience-v6.php'
@@ -133,6 +134,7 @@ on:
       - 'includes/agent-specialist-management-v1.php'
       - 'includes/agent-specialist-discovery-v5.php'
       - 'includes/profile-analytics-period-v1.php'
+      - 'includes/profile-analytics-authority-v1.php'
       - 'includes/profile-commerce-followthrough-v1.php'
       - 'tests/agent-worker-cadence-v8.php'
       - 'includes/agent-owner-experience-v6.php'
@@ -326,7 +328,8 @@ jobs:
           VP3_INITIATIVE_VOICE_MYSQL_USER: root
           VP3_INITIATIVE_VOICE_MYSQL_PASSWORD: disposable
         run: |
-          for suite in agent-specialist-work-cycle-mysql-v1 agent-connection-gmail-inbox-v1 agent-connection-gmail-inbox-initial-v1 phone-push-events-v1 phone-agent-workspace-sources-v1 \
+          for suite in profile-analytics-authority-v1 profile-analytics-period-v1 profile-commerce-followthrough-v1 \
+            agent-specialist-work-cycle-mysql-v1 agent-connection-gmail-inbox-v1 agent-connection-gmail-inbox-initial-v1 phone-push-events-v1 phone-agent-workspace-sources-v1 \
             agent-specialist-invitations-v1 specialist-invitations-pipeline-v1 agent-group-e-refund-mysql-v5 agent-initiative-voice-mysql; do
             php -d allow_url_fopen=0 "tests/$suite.php"
           done

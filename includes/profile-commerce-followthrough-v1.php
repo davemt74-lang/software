@@ -77,7 +77,12 @@ function vp3_profile_commerce_publication_v1(PDO $pdo,array $scope,string $id): 
         ||!preg_match('/\A[a-f0-9]{64}\z/D',(string)$promotion['source_sha256']))throw new RuntimeException('The saved creative source could not be verified.',409);
     $draftRows=vp3_profile_analytics_rows_v1($pdo,'SELECT draft_json FROM agent_commerce_marketing_drafts_v1 WHERE owner_user_id=? AND product_id=? AND request_key=?',[$owner,(int)$pub['product_id'],$pub['draft_key']],true);
     $draft=count($draftRows)===1?vp3_profile_analytics_json_v1($draftRows[0]['draft_json']):null;
-    $source=vp3_profile_analytics_rows_v1($pdo,'SELECT id,user_id,media_type,mime_type FROM user_media_assets WHERE id=?',[(int)$pub['source_asset_id']],true)[0]??null;
+    try{
+        $source=vp3_profile_analytics_rows_v1($pdo,'SELECT id,user_id,media_type,mime_type FROM user_media_assets WHERE id=?',[(int)$pub['source_asset_id']],true)[0]??null;
+    }catch(PDOException $error){
+        if(!vp3_profile_snapshot_changed_v11($pdo,$error))throw $error;
+        throw new RuntimeException('The exact draft and original image are unavailable.',409,$error);
+    }
     if(!$draft||($draft['product_id']??null)!==(int)$pub['product_id']||($draft['asset_id']??null)!==(int)$pub['source_asset_id']
         ||($draft['asset_sha256']??null)!==$promotion['source_sha256']||!$source||(int)$source['user_id']!==$owner||$source['media_type']!=='photo')
         throw new RuntimeException('The exact draft and original image are unavailable.',409);

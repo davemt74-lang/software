@@ -100,6 +100,8 @@ jobs:
           python3 -B tests/ddd-tests-http-v10.py
           node tests/ddd-tests-v10.mjs
           node tests/chat-ddd-live-browser-v1.mjs --engagement-tests
+      - name: Verify 29 roles before exit, with Chromium closed and after reopening
+        run: node tests/chat-ddd-live-browser-v1.mjs --native-loop
       - name: Check the live DDD panel independently on the Cloud workflow runtime
         run: node tests/chat-ddd-live-browser-v1.mjs
   phone-camera:

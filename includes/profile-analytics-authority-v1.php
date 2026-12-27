@@ -24,6 +24,15 @@ function vp3_profile_analytics_retryable_v1(Throwable $error): bool
         ||in_array((int)($error->errorInfo[1]??0),[1205,1213],true));
 }
 
+/** MariaDB strict snapshots can reject a current read of a changed row.
+ * A stale snapshot can neither authorize access nor verify a revision. */
+function vp3_profile_snapshot_changed_v11(PDO $pdo,Throwable $error): bool
+{
+    return $error instanceof PDOException&&(int)($error->errorInfo[1]??0)===1020
+        &&!vp3_profile_analytics_retryable_v1($error)&&$pdo->inTransaction()
+        &&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+}
+
 /** Current canonical authority, without ending or changing a caller transaction. */
 function vp3_profile_analytics_authority_current_v1(PDO $pdo,array $scope,bool $requireProfile=true,array $extraPermissions=[]): array
 {
@@ -40,6 +49,7 @@ function vp3_profile_analytics_authority_current_v1(PDO $pdo,array $scope,bool $
         ||($principal['kind']??null)!==($aid>0?'user_agent':'system')
         ||(int)($principal['agent_id']??0)!==$aid
         ||($aid>0&&(int)($principal['owner_user_id']??0)!==$owner))$denied();
+    $checkingAuthority=false;
     try{
         if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
             $required=['users','user_account_types','user_agents','chat_conversations','settings','permissions','role_permissions'];
@@ -48,6 +58,7 @@ function vp3_profile_analytics_authority_current_v1(PDO $pdo,array $scope,bool $
             if(count($engines)!==count($required))throw new RuntimeException('Profile analytics permission storage is incomplete.',503);
             foreach($engines as $engine)if(strtoupper((string)$engine['ENGINE'])!=='INNODB')throw new RuntimeException('Profile analytics permissions need transactional storage.',503);
         }
+        $checkingAuthority=true;
         $user=vp3_profile_analytics_rows_v1($pdo,'SELECT * FROM users WHERE id=?',[$owner],true)[0]??null;
         if(!$user||(int)($user['is_active']??0)!==1)$denied();
         $primary=(string)($user['role']??'');$roles=valid_role($primary)?[$primary]:[];
@@ -105,6 +116,7 @@ function vp3_profile_analytics_authority_current_v1(PDO $pdo,array $scope,bool $
         return $scope;
     }catch(Throwable $error){
         if(vp3_profile_analytics_retryable_v1($error))throw $error;
+        if($checkingAuthority&&vp3_profile_snapshot_changed_v11($pdo,$error))$denied();
         if($error instanceof RuntimeException&&in_array($error->getCode(),[403,503],true))throw $error;
         throw new RuntimeException('Profile analytics permissions are temporarily unavailable.',503,$error);
     }
