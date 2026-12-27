@@ -68,7 +68,7 @@ function music_catalog_check_song_revision(PDO $pdo,int $workspaceId,array $exis
 }
 
 /** Shared catalog/metadata writer for Add Track, the artist CMS and workspace. */
-function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,string $action,array $input,array $files=[],?MusicIntakeVerifiedAssetsV1 $staged=null): int
+function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,string $action,array $input,array $files=[],?MusicIntakeVerifiedAssetsV1 $staged=null,?Closure $onCreate=null): int
 {
     // Only the server-created, session-locked intake object can reach this seam.
     // Ordinary multipart callers still pass the existing upload provenance gate.
@@ -121,7 +121,7 @@ function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,
             $newCover=$staged!==null?$staged->store('artwork'):artist_media_v182_store_photo($files['cover_file']??[],$workspaceId);
         }
         $transaction=$staged!==null?[$staged,'transaction']:'music_catalog_transaction';
-        $result=$transaction($pdo,$workspaceId,function()use($pdo,$workspaceId,$user,$kind,$action,$input,$id,$title,$description,$genre,$visibility,$newAudio,$newCover,$requestKey,$payloadHash,$staged,&$replayed):int{
+        $result=$transaction($pdo,$workspaceId,function()use($pdo,$workspaceId,$user,$kind,$action,$input,$id,$title,$description,$genre,$visibility,$newAudio,$newCover,$requestKey,$payloadHash,$staged,&$replayed,$onCreate):int{
             // Current membership is checked under the workspace write lock, including replays.
             if($staged!==null)$user=$staged->currentUser($pdo,$workspaceId,$user);
             if(!music_workspace_resources_v330_can_manage($pdo,$workspaceId,$kind==='track'?'tracks':'albums',$user))throw new RuntimeException('Workspace access changed.',403);
@@ -205,6 +205,9 @@ function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,
                     $pdo->prepare('UPDATE tracks SET album=? WHERE workspace_id=? AND album_id=?')->execute([$title,$workspaceId,$sourceAlbumId]);
                 }
             }
+            // A trusted server integration can authorize and record a new track in
+            // the same transaction. A rejection rolls back the catalog and upload.
+            if($onCreate!==null&&$kind==='track'&&$action==='save'&&$existing===null)$onCreate($id);
             if($requestKey!=='')$pdo->prepare('INSERT INTO music_catalog_requests_v1 (workspace_id,user_id,request_key,payload_hash,catalog_track_id) VALUES (?,?,?,?,?)')->execute([$workspaceId,(int)$user['id'],$requestKey,$payloadHash,$id]);
             if($staged!==null)$staged->recordReceipt($pdo,$workspaceId,$user,$id);
             return $id;

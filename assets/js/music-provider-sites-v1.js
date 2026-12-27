@@ -7,7 +7,7 @@
   const workspace = Number(root.dataset.workspace);
   const protocol = 'vp3_music_provider_v1';
   let sites = [], selectedSite = null, selected = new Set(), items = [], unavailableItems = [], nextOffset = null, search = '';
-  let busy = false, pending = null, readGeneration = 0;
+  let busy = false, pending = null, readGeneration = 0, publishing = null;
   const credential = () => 'vmp1_' + Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
   const message = (text, error = false) => {
     byId('Status').textContent = text;
@@ -73,6 +73,9 @@
       catch { message('Your change was saved, but the view could not refresh. Refresh sites to read the saved state.', true); }
     } catch (error) {
       message(error.message, true);
+      if (input.action === 'publishing.update' && selectedSite?.site_id === input.site_id) {
+        showPublishing(null, error.message + (error.retryable ? ' Use Retry last request above.' : ' Refresh sites to check access.'));
+      }
       if (error.retryable) byId('Retry').hidden = false;
       else pending = null;
     } finally { setBusy(false); }
@@ -133,8 +136,46 @@
     byId('LoadMore').hidden = nextOffset === null;
     updateCount();renderUnavailable();
   };
-  const renderDetail = () => {
+  const showPublishing = (status, notice = '') => {
+    publishing = null;
+    const toggle = byId('PublishingToggle'), badge = byId('PublishingStatus'), info = byId('PublishingInfo');
+    toggle.hidden = true;
+    badge.className = 'music-sites-badge';
+    if (!status) {
+      badge.textContent = notice ? 'Unavailable' : 'Checking access…';
+      info.textContent = notice;
+      return;
+    }
+    if (selectedSite?.site_id !== status.site_id || selectedSite.revision !== status.site_revision) {
+      showPublishing(null, 'This connection changed. Refresh sites to see its current permissions.');
+      return;
+    }
+    publishing = status;
+    badge.textContent = status.enabled ? 'Publishing on' : status.configured ? 'Publishing suspended' : 'Publishing off';
+    if (status.enabled || status.configured) badge.classList.add(status.enabled ? 'active' : 'pending');
+    if (!status.available) info.textContent = 'Reconnect this site and verify its production address to enable publishing.';
+    else if (status.configured && !status.enabled) info.textContent = 'The manager who approved this connection no longer has access. Turn publishing off and enable it again to renew approval.';
+    else info.textContent = status.enabled
+      ? 'This site can add public songs to your VP3 catalog. Turning publishing off leaves existing songs and streams in place.'
+      : 'Let the site administrator add public songs to your VP3 catalog, one at a time. Choose songs for streaming separately.';
+    toggle.hidden = !status.available && !status.configured;
+    toggle.className = 'music-sites-button ' + (status.configured ? 'danger' : 'primary');
+    toggle.textContent = status.configured ? 'Disable publishing' : 'Enable publishing';
+  };
+  const loadPublishing = async site => {
+    if (site.environment !== 'production') return showPublishing(null, 'Staging sites cannot publish songs to VP3.');
+    if (site.status !== 'active') return showPublishing(null, 'Verify a production site to enable publishing. Reconnecting resets this permission.');
+    try {
+      const data = await request({action: 'publishing.status', site_id: site.site_id});
+      if (selectedSite === site) showPublishing(data.publishing);
+    } catch (error) {
+      if (selectedSite === site) showPublishing(null, error.message);
+    }
+  };
+  const renderDetail = (loading = false) => {
     if (!selectedSite) return;
+    showPublishing(null);
+    if (!loading) loadPublishing(selectedSite);
     byId('Detail').hidden = false;
     byId('DetailTitle').textContent = selectedSite.label;
     byId('DetailOrigin').textContent = selectedSite.origin;
@@ -174,7 +215,7 @@
     setBusy(true);
     selectedSite = site;selected = new Set();items = [];unavailableItems = [];nextOffset = null;search = '';
     byId('SearchText').value = '';
-    renderDetail();renderCatalog();
+    renderDetail(true);renderCatalog();
     try {
       const data = await request({action: 'catalog.read', site_id: site.site_id, offset: 0, limit: 50, search: ''});
       // Keep the owner's verification details; the catalog response is the safe
@@ -183,7 +224,7 @@
       selected = new Set(data.recording_ids);items = data.items;nextOffset = data.next_offset;
       renderDetail();renderCatalog();await loadUnavailable();message('Review this site’s songs and connection settings.');
       byId('Detail').scrollIntoView({behavior: 'smooth', block: 'start'});
-    } catch (error) { message(error.message, true); }
+    } catch (error) { message(error.message, true); if (selectedSite === site) loadPublishing(site); }
     finally { setBusy(false); }
   };
   const refresh = async () => {
@@ -231,6 +272,16 @@
   });
   byId('HideCredential').addEventListener('click', () => {byId('Credential').value = '';byId('Secret').hidden = true;});
   byId('Verify').addEventListener('click', () => lifecycle('site.verify'));
+  byId('PublishingToggle').addEventListener('click', () => {
+    if (busy || !selectedSite || !publishing || publishing.site_id !== selectedSite.site_id) return;
+    const enabled = !publishing.configured;
+    if (enabled && !confirm('Allow ' + selectedSite.origin + ' to add public songs to this VP3 workspace? Existing songs and streaming selections stay unchanged.')) return;
+    mutate({action: 'publishing.update', site_id: selectedSite.site_id, request_id: crypto.randomUUID(),
+      expected_revision: selectedSite.revision, expected_publishing_revision: publishing.revision, enabled}, data => {
+      if (selectedSite?.site_id === data.publishing.site_id) showPublishing(data.publishing);
+      message('Publishing access saved. Review the current status in Site settings.');
+    });
+  });
   byId('Rotate').addEventListener('click', () => {
     if (!confirm('Reconnect this site? Current streams stop, and the site will need its new credential and a fresh verification.')) return;
     const secret = credential();lifecycle('site.rotate', {credential: secret}, secret);

@@ -197,6 +197,7 @@ function music_provider_v1_install(PDO $pdo): array
     $driver=(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
     if ($driver==='sqlite') $pdo->exec('PRAGMA foreign_keys=ON');
     foreach (music_provider_v1_schema_statements($driver) as $sql) $pdo->exec($sql);
+    music_provider_publish_install($pdo);
     $insert=$driver==='sqlite'?'INSERT OR IGNORE INTO music_provider_settings_v1(id,installation_id,signing_key,created_ms) VALUES(1,?,?,?)'
         :'INSERT INTO music_provider_settings_v1(id,installation_id,signing_key,created_ms) VALUES(1,?,?,?) ON DUPLICATE KEY UPDATE id=id';
     $pdo->prepare($insert)->execute([music_song_metadata_v1_uuid(),bin2hex(random_bytes(32)),music_provider_v1_now()]);
@@ -218,4 +219,5 @@ function music_provider_v1_report(PDO $pdo): array
 }
 
 require_once __DIR__.'/music-provider-management-v1.php';
+require_once __DIR__.'/music-provider-publishing-grant-v1.php';
 require_once __DIR__.'/music-provider-playback-v1.php';

@@ -1,0 +1,132 @@
+<?php
+declare(strict_types=1);
+
+define('MUSIC_PROVIDER_MANAGEMENT_TEST_LIBRARY_ONLY', true);
+require_once __DIR__.'/music-provider-management-v1.php';
+require_once dirname(__DIR__).'/includes/music-site-connect-v1.php';
+
+function music_site_connect_test_run(): void
+{
+    $pdo = db();
+    $now = 1800000000000;
+    $origin = 'https://artist.example.test';
+    $query = ['origin'=>$origin, 'request'=>bin2hex(random_bytes(32))];
+    $start = static fn(array $q): array => music_site_connect_v1_start($q, intdiv($now, 1000));
+    $request = $start($query);
+    $equal = 'music_provider_management_test_equal';
+    $reject = 'music_provider_management_test_rejects';
+    $equal(str_contains(json_encode($request), $query['request']), false, 'Raw pairing nonce retained');
+    $equal($request['request_hash'], hash('sha256', $query['request']), 'Verification code digest');
+    foreach (['http://artist.example.test', $origin.'/', $origin.':443', $origin.'/api/private.php', 'https://127.0.0.1'] as $bad) {
+        $reject(static fn()=>$start(['origin'=>$bad]+$query), 422, 'Noncanonical origin');
+    }
+    $reject(static fn()=>$start(['request'=>str_repeat('A',64)]+$query), 422, 'Malformed request');
+    $reject(static fn()=>$start(['redirect'=>'https://other.example.test']+$query), 422, 'Untrusted redirect');
+
+    music_listening_test_seed();
+    music_song_metadata_v1_install($pdo);
+    music_provider_v1_install($pdo);
+    $review = static fn(array $request, int $uid=11): array =>
+        music_site_connect_v1_review($pdo, ['id'=>$uid, 'role'=>'customer'], $request, $now);
+    if (!music_provider_publish_schema_ready($pdo)) $reject(static fn()=>$review($request), 503, 'Unupgraded pairing');
+    music_provider_publish_install($pdo);
+    $reject(static fn()=>$review(['expires_at'=>1800000000]+$request), 410, 'Expired session');
+    $reject(static fn()=>$review($request, 13), 403, 'Producer offered access');
+    $form = $review($request);
+    $equal(array_keys($form['workspaces']), [1], 'Foreign workspace offered');
+    $credentials = static fn(): string => 'vmp1_'.bin2hex(random_bytes(32));
+    $token = $credentials();
+    $makeProof = static fn(array $req, string $secret): array => [
+        'ok'=>true, 'protocol'=>'vp3_music_pair_v1', 'origin'=>$req['origin'],
+        'provider_url'=>music_provider_v1_base_url().'/api/music-provider-v1.php',
+        'request_hash'=>$req['request_hash'], 'credential_hash'=>hash('sha256', $secret),
+        'expires_at'=>$req['expires_at'],
+    ];
+    $proof = $makeProof($request, $token);
+    $approve = static function (array $form, array|Closure $response, array $changes=[], int $uid=11) use ($pdo, $now): array {
+        return music_site_connect_v1_approve($pdo, $uid, $form,
+            $changes+['form_id'=>$form['form_id'], 'workspace_id'=>'1', 'action'=>'approve', 'confirm'=>'1'],
+            ['now_ms'=>$now, 'verify_request'=>$response instanceof Closure ? $response : static fn()=>$response]);
+    };
+    $before = music_listening_test_snapshot();
+    $reject(static fn()=>$approve($form, $proof, ['workspace_id'=>'2']), 409, 'Foreign workspace submitted');
+    $reject(static fn()=>$approve($form, $proof, ['form_id'=>'stale']), 403, 'Stale tab');
+    $reject(static fn()=>$approve($form, $proof, ['confirm'=>'0']), 403, 'Missing consent');
+    $reject(static fn()=>$approve($form, $proof, ['action'=>'cancel']), 403, 'Cancelled approval');
+    $reject(static fn()=>$approve($form, $proof, [], 12), 403, 'Account changed');
+    foreach ([
+        ['protocol'=>'other'], ['ok'=>false], ['request_hash'=>str_repeat('a',64)], ['credential_hash'=>'invalid'],
+        ['provider_url'=>'https://example.test/api/music-provider-v1.php'], ['origin'=>'https://other.example.test'],
+        ['request'=>$query['request']], ['credential'=>$token],
+    ] as $bad) $reject(static fn()=>$approve($form, $bad+$proof), 422, 'Mismatched site response');
+    foreach ([1800000000,1800000601] as $expiry) {
+        $reject(static fn()=>$approve($form, ['expires_at'=>$expiry]+$proof), 410, 'Invalid proof lifetime');
+    }
+    $equal(music_listening_test_snapshot(), $before, 'Rejected proofs changed the database');
+
+    $manage = $review($request, 12);
+    $reject(static fn()=>$approve($manage, static function () use ($pdo, $proof) {
+        $pdo->exec("UPDATE artist_team_members SET team_role='producer' WHERE member_user_id=12");
+        return $proof;
+    }, [], 12), 409, 'Manager removed during verification');
+    $pdo->exec("UPDATE artist_team_members SET team_role='manager' WHERE member_user_id=12");
+
+    // Force failure at the last write. The verified site, grant and token must all roll back.
+    $pdo->exec("CREATE TRIGGER deny_pair BEFORE INSERT ON music_provider_management_receipts_v1 BEGIN SELECT RAISE(ABORT,'stop'); END");
+    try {
+        $approve($form, $proof, ['publish'=>'1']);
+        throw new RuntimeException('Receipt failure ignored');
+    } catch (PDOException $e) {
+        if (!str_contains($e->getMessage(),'stop')) throw $e;
+    }
+    $pdo->exec('DROP TRIGGER deny_pair');
+    $equal(music_listening_test_snapshot(), $before, 'Failed approval left partial writes');
+
+    $result = $approve($form, $proof);
+    $site = music_provider_v1_authenticate($pdo, $token, $now);
+    $siteId = $result['site_id'];
+    $equal([$site['site_id'],$site['status'],$site['environment']], [$siteId,'active','production'], 'Unverified connection');
+    $equal(music_provider_publish_grant($pdo, $site), null, 'Publishing enabled without permission');
+    $equal(str_contains(json_encode(music_listening_test_snapshot()), $token), false, 'Raw credential persisted');
+    $reject(static fn()=>$review($request,12), 403, 'Another manager offered reconnect');
+    $replay = $review($request,14);
+    $reject(static fn()=>$approve($replay, $makeProof($request, $credentials()), ['workspace_id'=>'2'], 14),
+        409, 'Nonce reused in second workspace', 'request_conflict');
+
+    $recording = $pdo->query('SELECT recording_id FROM music_recordings_v1 WHERE catalog_track_id=10')->fetchColumn();
+    music_provider_management_test_owner(['action'=>'selection.update','site_id'=>$siteId,'request_id'=>music_song_metadata_v1_uuid(),
+        'expected_selection_revision'=>0,'recording_ids'=>[$recording]]);
+    $fresh = static fn()=>$start(['origin'=>$origin, 'request'=>bin2hex(random_bytes(32))]);
+    $again = $fresh();
+    $rotation = $review($again);
+    $newToken = $credentials();
+    $newProof = $makeProof($again, $newToken);
+    $reject(static fn()=>$approve($rotation, $newProof), 422, 'Implicit reconnect');
+    $reject(static fn()=>$approve($rotation, $makeProof($again, $token), ['reconnect'=>'1']), 409, 'Reused token', 'credential_conflict');
+    $rotated = $approve($rotation, $newProof, ['reconnect'=>'1', 'publish'=>'1']);
+    $equal([$rotated['site_id'],$rotated['revision']], [$siteId,2], 'Rotation did not preserve connection');
+    $equal(music_provider_v1_selection($pdo, $siteId), [$recording], 'Rotation lost selection');
+    $reject(static fn()=>music_provider_v1_authenticate($pdo, $token, $now), 401, 'Old credential still active');
+    $newSite = music_provider_v1_authenticate($pdo, $newToken, $now);
+    $equal(music_provider_publish_grant($pdo, $newSite) !== null, true, 'Authorized publishing missing');
+    $off = $fresh();
+    $offToken = $credentials();
+    $approve($review($off), $makeProof($off, $offToken), ['reconnect'=>'1']);
+    $equal(music_provider_publish_grant($pdo, music_provider_v1_authenticate($pdo, $offToken, $now)), null, 'Grant survived unchecked reconnect');
+    $revoked = $fresh();
+    $reviewed = $review($revoked);
+    $reject(static fn()=>$approve($reviewed, static function () use ($siteId, $makeProof, $revoked, $credentials) {
+        music_provider_management_test_owner(['action'=>'site.revoke','request_id'=>music_song_metadata_v1_uuid(),
+            'site_id'=>$siteId, 'expected_revision'=>3]);
+        return $makeProof($revoked, $credentials());
+    }, ['reconnect'=>'1']), 409, 'Revocation during verification ignored');
+    $reject(static fn()=>$review($revoked), 403, 'Revoked reconnect offered');
+    $equal(music_provider_v1_site($pdo, $siteId)['status'], 'revoked', 'Revoked site reactivated');
+}
+
+try {
+    music_site_connect_test_run();
+    echo "MUSIC_SITE_CONNECT_V1=PASS proof, workspace, consent, replay, rollback, rotation, revocation, publishing and selection\n";
+} finally {
+    music_listening_test_clean_files(STONEFELLOW_ROOT);
+}
