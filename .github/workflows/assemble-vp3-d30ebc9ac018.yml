@@ -1,0 +1,99 @@
+name: VP3 Cloud ZIP for d30ebc9ac018
+on:
+  push:
+    branches: [vp3-cloud-deploy-d30ebc9ac018]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'davemt74-lang/software' && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      PACKAGE: VP3-Cloud-Full-d30ebc9a.zip
+      EXPECTED: 09882b3bc768d7f2128349a20b200f4003bd7b2ed65ed286a9a121187e8c47d9
+      TAG: vp3-cloud-scheduling-d30ebc9ac018
+      SOURCE: d30ebc9ac018873f26a9e350da847ae92211a6b9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the Cloud files and reproduce the exact development ZIP
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          manifest = pathlib.Path('VP3_RELEASE_MANIFEST.json')
+          assert hashlib.sha256(manifest.read_bytes()).hexdigest() == 'a72fd2a7a43a12d834257bc56cb83ab97a2c2af54019f26d3729317a1deffbf6'
+          catalog = json.loads(manifest.read_bytes())
+          assert catalog['commit'] == os.environ['SOURCE']
+          assert catalog['repository'] == 'davemt74-lang/software'
+          assert catalog['file_count'] == len(catalog['files']) == 4302
+          names = {manifest.name}
+          for item in catalog['files']:
+              path = pathlib.Path(item['path'])
+              assert not path.is_absolute() and '..' not in path.parts and not path.is_symlink()
+              assert path.parts[0] not in {'config.php', '.env', 'private', 'uploads', '.git', '.github', 'tests'}
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == item['sha256'], path
+              names.add(item['path'])
+          assert len(names) == 4303
+          # Match the original package order, metadata and compression.
+          with zipfile.ZipFile(os.environ['PACKAGE'], 'x', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+              for name in sorted(names):
+                  stamp = (2026, 12, 27, 15, 27, 0)
+                  info = zipfile.ZipInfo(name, date_time=stamp)
+                  info.create_system = 3
+                  info.external_attr = 0o100644 << 16
+                  archive.writestr(info, pathlib.Path(name).read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+          print('Verified all', len(names), 'files')
+          PY
+          echo "$EXPECTED  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish the verified specialist scheduling development ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'RELEASE_NOTES'
+          **VP3-Cloud-Full-d30ebc9a.zip** is the full, directly extractable Cloud development package for [commit d30ebc9ac018](https://github.com/davemt74-lang/software/commit/d30ebc9ac018873f26a9e350da847ae92211a6b9).
+
+          Use the attached VP3 Cloud ZIP for deployment. Keep the existing configuration and uploads. No database migration is required from the preceding development release.
+
+          ### Local acceptance results
+
+          The ten local checks for each change consist of four shared checks and six listed in each row. The shared checks cover full-team operation with Chat open, independent progress with the browser closed, duplicate-free replay, and an installable package matching the source manifest.
+
+          | Change | Score | Six targeted checks |
+          | --- | --- | --- |
+          | Independent discovery | 10/10 | Six due categories in one visit, fresh reservations skipped, stalled reservations recovered, new binding isolation, mixed priorities, distinct specialist selection |
+          | OB1 planning | 10/10 | Independent second plan, bounded third plan, no repeated sources, backoff isolation, eight report slots, eight assignment slots |
+          | Worker dispatch | 10/10 | Slow lease bypass, extra eligible jobs, four-lease ceiling, owner isolation, busy-slot recovery, retry time honored |
+          | Finding verification | 10/10 | Rotated evidence, moved Mission, revised source, withdrawn access, expired proof, no private design in Chat |
+          | Chat and worker timing | 10/10 | Separate due times, immediate worker pass after Chat, same-clock throttling, unchanged Chat checkpoint, shared source deduplication, binding reset |
+          | Main Feed recovery | 10/10 | Held backlog, stale result, learning wake-up, expired trials skipped, failed hardware retest, disabled role skipped |
+          | Deadline ordering | 10/10 | Imminent item ahead of 33 older jobs, expired boost removed, higher priority preserved, owner override preserved, local time conversion, vague dates rejected |
+          | DDD reporting | 10/10 | Shared question label, separate Chat and worker timing, office queue reasons, inspection eligibility, claim expiration, private detail filtering |
+
+          The scores describe controlled local acceptance checks. Live hosting performance and device push delivery are unverified.
+
+          In each Chat state all 28 specialists and OB1 passed 116 decision cases and 812 directed comparisons. All 29 messages in each channel test were saved and replayed without duplicates. With Chromium closed the independent worker advanced all 29 roles, created one handoff and completed eight. No real devices were used.
+
+          Four full-team rehearsals covered normal delivery and owner quiet hours in each Chat state. Each matched 70 of 70 inspection receipts. In each state there was one due question, zero questions during quiet hours and zero repeat posts.
+
+          ### Notification coverage
+
+          With all specialists enabled and Ask selected where supported, 25 specialists generated onboarding questions. All 25 qualified for a Main Feed alert in both Chat states. GitHub and Operator have Watch-only rules here. Annotation supports Watch and Report. Other events have separate eligibility checks, including Operator callbacks. Ordinary private review questions from Commerce, Missions, Agent Development, Hardware, Production and Video remain Chat-only. The checks used saved posts and local eligibility decisions without sending device alerts.
+
+          [Full-team and baseline results](https://github.com/davemt74-lang/software/actions/runs/52130041904) · [Scheduling and Chat checks](https://github.com/davemt74-lang/software/actions/runs/52130041976)
+
+          The release keeps the existing notification rules. It does not merge into main, deploy to the live site or start the 24-hour test.
+
+          SHA-256 09882b3bc768d7f2128349a20b200f4003bd7b2ed65ed286a9a121187e8c47d9
+          RELEASE_NOTES
+          gh release create "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --prerelease --latest=false --title 'VP3 Cloud · Specialist scheduling · d30ebc9ac018' --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Download the public release asset and verify every byte
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/verified.zip" 'https://github.com/davemt74-lang/software/releases/download/vp3-cloud-scheduling-d30ebc9ac018/VP3-Cloud-Full-d30ebc9a.zip'
+          cmp "$PACKAGE" "$RUNNER_TEMP/verified.zip"
+          sha256sum "$RUNNER_TEMP/verified.zip"
