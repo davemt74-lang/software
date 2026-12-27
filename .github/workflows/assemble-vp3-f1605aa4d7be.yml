@@ -1,0 +1,104 @@
+name: VP3 Cloud ZIP for f1605aa4d7be
+on:
+  push:
+    branches: [vp3-cloud-deploy-f1605aa4d7be]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'davemt74-lang/software' && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      PACKAGE: VP3-Cloud-Full-f1605aa4.zip
+      EXPECTED: 16cc146c4dbee6947cb3bfb2e0eb347b5aece8045114f9f864876ecdb5f93c02
+      TAG: vp3-cloud-engagement-f1605aa4d7be
+      SOURCE: f1605aa4d7befa1eed4f85bbc14b64193d07aebf
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the Cloud files and reproduce the exact development ZIP
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          manifest = pathlib.Path('VP3_RELEASE_MANIFEST.json')
+          assert hashlib.sha256(manifest.read_bytes()).hexdigest() == 'b67cc3ff987cfb8db0b223c09ecf30ae7acbf330b14ad5e0ef2254ea51b3bd3c'
+          catalog = json.loads(manifest.read_bytes())
+          assert catalog['commit'] == os.environ['SOURCE']
+          assert catalog['repository'] == 'davemt74-lang/software'
+          assert catalog['file_count'] == len(catalog['files']) == 4299
+          names = {manifest.name}
+          for item in catalog['files']:
+              path = pathlib.Path(item['path'])
+              assert not path.is_absolute() and '..' not in path.parts and not path.is_symlink()
+              assert path.parts[0] not in {'config.php', '.env', 'private', 'uploads', '.git', '.github', 'tests'}
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == item['sha256'], path
+              names.add(item['path'])
+          assert len(names) == 4300
+          # Match the original package order, metadata and compression.
+          with zipfile.ZipFile(os.environ['PACKAGE'], 'x', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+              for name in sorted(names):
+                  stamp = (2026, 12, 26, 23, 12, 0)
+                  info = zipfile.ZipInfo(name, date_time=stamp)
+                  info.create_system = 3
+                  info.external_attr = 0o100644 << 16
+                  archive.writestr(info, pathlib.Path(name).read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+          print('Verified all', len(names), 'files')
+          PY
+          echo "$EXPECTED  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish the verified OB1 and specialist engagement development ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<RELEASE_NOTES
+          **VP3-Cloud-Full-f1605aa4.zip** is the complete, directly extractable VP3 Cloud development build from [commit f1605aa4d7be](https://github.com/davemt74-lang/software/commit/f1605aa4d7befa1eed4f85bbc14b64193d07aebf).
+
+          Choose the named ZIP under Assets and extract it over your existing VP3 Cloud installation. The archive preserves the paths for configuration, private data and uploads. No database upgrade is needed from 5f53b9c71f05.
+
+          ### Fourteen fixes
+
+          Each score reflects all listed controlled checks passing (165 checks across 14 areas), with at least ten per area. The checks use disposable accounts, synthetic cases and controlled model responses. Scores do not measure live hosting performance or the quality of a live model.
+
+          | Area | Score | Checks | What changed |
+          | --- | --- | ---: | --- |
+          | OB1 decision quality | 10/10 | 12 | Distinguish validated decisions, invalid replies, missing reviews and omitted contracts. |
+          | Independent work | 10/10 | 10 | Allow two pending assignments per discovery category and one admission per visit across six categories. |
+          | Specialist engagement | 10/10 | 10 | Preserve deadlines, the oldest report, watch-only settings and role-specific routes. |
+          | Question spacing | 10/10 | 10 | Allow unrelated replies and digests. Preserve quiet time, drafts, a 15-second burst guard and five-minute same-subject spacing. |
+          | Duplicate questions | 10/10 | 10 | Match authorized subjects and material changes. Reuse existing Mission approval routes. |
+          | Personality and memory | 10/10 | 13 | Use current, permitted presentation preferences during planning and private drafting. |
+          | OB1 follow-through | 10/10 | 10 | Separate review counts from validated decisions, work outcomes and verified posts. |
+          | Repair safety | 10/10 | 13 | Keep prior holds and verification requests while accepting independent work. |
+          | Paused Missions | 10/10 | 10 | Reserve the paused subject without blocking another Mission. |
+          | Office work | 10/10 | 10 | Rotate tasks, lists and reminders independently with a limit per category. |
+          | Completed results | 10/10 | 13 | Keep verified results visible behind a backlog and rotate the open sample. |
+          | Finding replies | 10/10 | 21 | Link the saved answer to the original private question without approving a tool action. |
+          | Owner choices | 10/10 | 13 | Preserve an earlier decline when the owner views another revision. |
+          | Settled decisions | 10/10 | 10 | Retire settled questions and retry temporary holds. |
+
+          ### Combined verification
+
+          All 28 specialists and OB1 were checked with Chat open and closed. Two additional full rotations with controlled model responses restored 29 of 29 validated decisions in each presence state. Each of the four full-team runs matched 70 of 70 inspection receipts, with separate delivery and quiet cases. In both presence states, the team passed 116 review cases, 812 directed comparisons, 14 specialist pairs in both directions and 29 verified message replays without duplicates.
+
+          With Chromium closed, the independent worker advanced all 29 roles, created one handoff and completed eight. GitHub passed all 75 baseline cases. The DDD browser suite passed 359 checks. The local MariaDB engine passed 12 prepared-statement checks against synthetic tables in offline mode.
+
+          Notification behavior is unchanged. The 24-hour test remains on hold. This prerelease does not change main or deploy to the live site.
+
+          [Phase 7 short rehearsal](https://github.com/davemt74-lang/software/actions/runs/52067715496) · [VP3 specialist queue and Chat decisions](https://github.com/davemt74-lang/software/actions/runs/52067715515) · [Specialist remediation](https://github.com/davemt74-lang/software/actions/runs/52067715512)
+
+          SHA-256 16cc146c4dbee6947cb3bfb2e0eb347b5aece8045114f9f864876ecdb5f93c02
+          RELEASE_NOTES
+          gh release create "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE" --prerelease --latest=false \
+            --title 'VP3 Cloud · OB1 and specialist engagement · f1605aa4d7be' \
+            --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Download the public release asset and verify every byte
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/verified.zip" 'https://github.com/davemt74-lang/software/releases/download/vp3-cloud-engagement-f1605aa4d7be/VP3-Cloud-Full-f1605aa4.zip'
+          cmp "$PACKAGE" "$RUNNER_TEMP/verified.zip"
+          sha256sum "$RUNNER_TEMP/verified.zip"
