@@ -29,9 +29,16 @@ function vp3_initiative_delivery_sweep_v1(PDO $db,int $limit):int{
     $GLOBALS['order'][]='replies';
     return 0;
 }
+function agent_job_window_v2(string $key,?int $next=null):int{
+    static $window=[];
+    $previous=$window[$key]??0;
+    if($next!==null)$window[$key]=$next;
+    return $previous;
+}
 function agent_job_fair_owners_v2(...$args):array{return [['owner_user_id'=>1]];}
 function agent_cognitive_loop_v310_user(int $id):array{return ['id'=>$id];}
-function agent_worker_cloud_execute_once_v1910(PDO $db,array $user,int $limit,?callable $authorize,?array $only=null,?string &$role=null):array{
+function agent_worker_cloud_execute_once_v1910(PDO $db,array $user,int $limit,?callable $authorize,?array $only=null,?string &$role=null,?int &$age=null):array{
+    $age=($only===null?12:87);
     if(in_array($GLOBALS['scenario'],['extra','overlap'],true)){
         if($only===null)$role='tasks';
         else{
@@ -79,6 +86,28 @@ try{
         if($scenario==='extra'&&($cycle['independent_claims']!==2||$cycle['cloud_completed']!==3))throw new LogicException('Counts');
         echo "PASS minute cycle $scenario\n";
     }
+    $start=123_000_000_000;
+    foreach([[0,8,2],[1,9,2],[7,15,2],[8,16,1],[15,23,1],[21,25,1],[25,25,0],[45,25,0]] as [$elapsed,$until,$budget]){
+        $actual=agent_worker_admission_v11($start,$start+$elapsed*1_000_000_000);
+        if($actual!==[$start+$until*1_000_000_000,$budget])throw new LogicException('Wrong admission window');
+    }
+    $owners=[91=>['tasks'],12=>['gmail'],54=>['ob1']];
+    foreach([91,12,54,91] as $owner){
+        $pick=agent_worker_independent_order_v11($owners);
+        if(array_key_first($pick)!==$owner||$pick!=$owners)throw new LogicException('Skipped owner or lost exclusion');
+    }
+    $order=[];$scenario='extra';$short=agent_worker_runner_lock_v1910('cloud');
+    $stats=['cloud_completed'=>0,'failed'=>0];
+    [$until,$slots]=agent_worker_admission_v11(hrtime(true)-12_000_000_000,hrtime(true));
+    agent_worker_independent_rounds_v9($db,$short,[1=>['tasks']],$until,$stats,$slots);
+    if($order!==['gmail']||$stats['independent_claims']!==1||$stats['oldest_claim_seconds']!==87||
+        $stats['role_claims']!==1||$stats['independent_stop']!=='limit')throw new LogicException('Slow primary starved the second role');
+    $db->beginTransaction();
+    agent_worker_independent_rounds_v9($db,$short,[1=>['tasks']],$until,$stats);
+    $db->rollBack();
+    if($order!==['gmail']||$stats['independent_stop']!=='transaction')throw new LogicException('Dispatched during a transaction');
+    fclose($short);
+    echo "PASS admission deadlines, bounded extra turn, preserved exclusions, age, transactions and owner rotation\n";
     $scenario='overlap';
     $yielded=false;
     $order=[];

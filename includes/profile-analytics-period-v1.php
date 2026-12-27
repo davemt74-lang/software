@@ -45,7 +45,15 @@ function vp3_profile_analytics_table_v1(PDO $pdo,string $table): bool
 }
 function vp3_profile_analytics_tables_v1(PDO $pdo,array $tables): bool
 {
-    foreach($tables as $table)if(!vp3_profile_analytics_table_v1($pdo,$table))return false;return true;
+    // One current catalog read per group. Do not remember missing or present
+    // tables across groups, transactions, migrations or worker turns.
+    $tables=array_values(array_unique($tables));
+    if(!$tables)return true;
+    $marks=implode(',',array_fill(0,count($tables),'?'));
+    $sql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
+        ?"SELECT TABLE_NAME AS table_id FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($marks)"
+        :"SELECT name AS table_id FROM sqlite_master WHERE type='table' AND name IN ($marks)";
+    return !array_diff($tables,array_column(vp3_profile_analytics_rows_v1($pdo,$sql,$tables),'table_id'));
 }
 function vp3_profile_analytics_window_key_v1(?int $stamp,array $window): ?string
 {
@@ -581,7 +589,32 @@ function vp3_profile_analytics_attempt_v1(array $attempt,array $order,string $am
     return false;
 }
 
-function vp3_profile_analytics_commerce_v1(PDO $pdo,int $owner,array $window,array $history,?array $exactOrderIds=null,array $orderNotBefore=[]): array
+/**
+ * One authorized publication read verifies orders, then checks checkout and
+ * payment proof against the same locked rows. No reusable process or request
+ * cache. The object never leaves that read and is discarded before the final
+ * authority and publication recheck. Receipt identity maps stay owner-wide.
+ */
+final class Vp3ProfileOrderRowsV11
+{
+    private array $rows=[];
+    public function __construct(private PDO $connection,private int $owner){}
+    public function read(PDO $pdo,int $owner,string $key):array
+    {
+        if($pdo!==$this->connection||$owner!==$this->owner)
+            throw new LogicException('Order source scope changed.');
+        $sql=match($key){
+            'orders'=>'SELECT * FROM agent_commerce_orders_v800 WHERE owner_user_id=? ORDER BY id',
+            'items'=>'SELECT i.* FROM agent_commerce_order_items_v800 i JOIN agent_commerce_orders_v800 o ON o.id=i.order_id WHERE o.owner_user_id=? ORDER BY i.id',
+            'products'=>'SELECT id,owner_user_id FROM agent_commerce_products_v800 WHERE owner_user_id=? ORDER BY id',
+            'attempts'=>'SELECT a.* FROM agent_commerce_checkout_attempts_v800 a JOIN agent_commerce_orders_v800 o ON o.id=a.order_id WHERE o.owner_user_id=? ORDER BY a.id',
+        };
+        if(!$pdo->inTransaction())return vp3_profile_analytics_rows_v1($pdo,$sql,[$owner],true);
+        return $this->rows[$key]??=vp3_profile_analytics_rows_v1($pdo,$sql,[$owner],true);
+    }
+}
+
+function vp3_profile_analytics_commerce_v1(PDO $pdo,int $owner,array $window,array $history,?array $exactOrderIds=null,array $orderNotBefore=[],?Vp3ProfileOrderRowsV11 $orderRows=null): array
 {
     $selection=null;
     if($exactOrderIds!==null){
@@ -604,7 +637,8 @@ function vp3_profile_analytics_commerce_v1(PDO $pdo,int $owner,array $window,arr
     // account.access was freshly proved under the owner/grant locks. There is no
     // invented "commerce.access" permission. Every contributing object still
     // needs its exact current owned order/product/merchant lineage below.
-    $orders=vp3_profile_analytics_rows_v1($pdo,'SELECT * FROM agent_commerce_orders_v800 WHERE owner_user_id=? ORDER BY id',[$owner],true);
+    $orderRows??=new Vp3ProfileOrderRowsV11($pdo,$owner);
+    $orders=$orderRows->read($pdo,$owner,'orders');
     $selectionMissing=false;
     if($selection!==null){
         $orders=array_values(array_filter($orders,static fn(array $row):bool=>isset($selection[(int)$row['id']])));
@@ -612,9 +646,9 @@ function vp3_profile_analytics_commerce_v1(PDO $pdo,int $owner,array $window,arr
     }
     // Keep owner-wide receipt identity maps below: a duplicate external ID on
     // another order cannot be hidden by selecting a narrower publication.
-    $items=vp3_profile_analytics_rows_v1($pdo,'SELECT i.* FROM agent_commerce_order_items_v800 i JOIN agent_commerce_orders_v800 o ON o.id=i.order_id WHERE o.owner_user_id=? ORDER BY i.id',[$owner],true);
-    $products=vp3_profile_analytics_rows_v1($pdo,'SELECT id,owner_user_id FROM agent_commerce_products_v800 WHERE owner_user_id=? ORDER BY id',[$owner],true);
-    $attempts=vp3_profile_analytics_rows_v1($pdo,'SELECT a.* FROM agent_commerce_checkout_attempts_v800 a JOIN agent_commerce_orders_v800 o ON o.id=a.order_id WHERE o.owner_user_id=? ORDER BY a.id',[$owner],true);
+    $items=$orderRows->read($pdo,$owner,'items');
+    $products=$orderRows->read($pdo,$owner,'products');
+    $attempts=$orderRows->read($pdo,$owner,'attempts');
     $payments=vp3_profile_analytics_rows_v1($pdo,'SELECT p.* FROM agent_commerce_payments_v800 p JOIN agent_commerce_orders_v800 o ON o.id=p.order_id WHERE o.owner_user_id=? ORDER BY p.id',[$owner],true);
     $refunds=vp3_profile_analytics_rows_v1($pdo,'SELECT r.* FROM agent_commerce_refunds_v800 r JOIN agent_commerce_orders_v800 o ON o.id=r.order_id WHERE o.owner_user_id=? ORDER BY r.id',[$owner],true);
     $itemMap=[];$productMap=[];$orderMap=[];$attemptMap=[];$paymentMap=[];$paidMap=[];$paymentIdentity=[];$refundIdentity=[];

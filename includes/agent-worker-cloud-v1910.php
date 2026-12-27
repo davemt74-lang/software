@@ -90,9 +90,9 @@ function agent_worker_cloud_result_v1910(PDO $pdo,array $user,array $claim,bool 
 }
 
 function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=25,?callable $onAuthorized=null,
-    ?array $onlyRoles=null,?string &$servedRole=null): array
+    ?array $onlyRoles=null,?string &$servedRole=null,?int &$claimAge=null): array
 {
-    $servedRole=null;
+    $servedRole=$claimAge=null;
     $poll=agent_worker_cloud_poll_v1910($pdo,$user,$limit,$onlyRoles);
     $claim=is_array($poll['claim']??null)?$poll['claim']:null;
     if(!$claim)return ['ok'=>!empty($poll['ok']),'reason'=>(string)($poll['reason']??'no_work'),'receipt'=>null,'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
@@ -124,6 +124,9 @@ function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=2
         require_once __DIR__.'/agent-initiative-v1.php';
         require_once __DIR__.'/agent-initiative-fairness-v1.php';
         $servedRole=vp3_initiative_fair_role_v1($run);
+        $created=(string)($run['created_at']??'');
+        $epoch=$created!==''?strtotime($created.' UTC'):false;
+        if($epoch!==false&&$epoch>0&&$epoch<=time())$claimAge=time()-$epoch;
         $started=hrtime(true);
         $execution=vp3_initiative_execute_v1($pdo,$user,$claim);
         if(PHP_SAPI==='cli'&&defined('VP3_CLOUD_RUNNER_ACTIVE_V1')&&is_file(__DIR__.'/ddd-windows-v10.php')){

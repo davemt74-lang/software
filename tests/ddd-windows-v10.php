@@ -164,6 +164,32 @@ foreach($starts as $mode=>$start){
 }
 scope_check($report['comparable'],'Full matched durations and worker evidence enable a comparison');
 $pair=$load();$openId=$pair['runs']['open']['id'];$closedId=$pair['runs']['closed']['id'];
+$visits=$pair;
+$visits['active']=$visits['runs']['closed'];
+$worker=&$visits['active'];
+$worker['outcome']='running';$worker['interval']=300;
+foreach(['loops','sweeps','jobs','first_progress','last_progress','longest_progress_gap','first_worker','last_worker'] as $field)$worker[$field]=0;
+$workerStart=$worker['start'];
+$observe=static function()use(&$visits,$anchor,$settings):array{
+    $copy=$visits;
+    $copy['runs']['closed']=array_replace($visits['active'],['outcome'=>'complete']);
+    unset($copy['active']);
+    return vp3_ddd_public_v10($copy,$anchor,$settings);
+};
+vp3_ddd_tick_v10($visits,$workerStart+10,'sweeps',0,17);
+scope_check(!$observe()['comparable']&&$observe()['runs']->closed['worker_observed']&&!$observe()['runs']->closed['worker_progress'],
+    'A single owner visit cannot establish independent execution');
+vp3_ddd_tick_v10($visits,$workerStart+11,'jobs',0,17,'',123);
+scope_check(!$observe()['comparable']&&$observe()['runs']->closed['jobs']===0,'An unbound job cannot certify independent progress');
+vp3_ddd_tick_v10($visits,$workerStart+15,'loops',170,17,$revision);
+scope_check($observe()['comparable']&&!$observe()['runs']->closed['regular_progress']
+    &&$observe()['runs']->closed['progress_gap']===1785,'One scoped cycle qualifies for comparison while silence at the end remains visible');
+for($sec=315;$sec<1800;$sec+=300)vp3_ddd_tick_v10($visits,$workerStart+$sec,'jobs',170,17,$revision,80);
+scope_check($observe()['runs']->closed['regular_progress']&&$observe()['runs']->closed['progress_gap']===300,
+    'Scoped cycles and timed jobs establish cadence across a full window');
+$legacy=$pair;unset($legacy['runs']['closed']['first_progress'],$legacy['runs']['closed']['last_progress'],$legacy['runs']['closed']['interval']);
+$prior=vp3_ddd_public_v10($legacy,$anchor,$settings);
+scope_check($prior['comparable']&&$prior['runs']->closed['progress_gap']===null,'A pre-upgrade checkpoint retains its cycle count without inventing cadence');
 $receipt($starts['open']+20,'inserted after freeze');
 scope_check((array)$control()['runs']===(array)$report['runs'],'Frozen reports never recompute from late inserts');
 foreach([['closed','first_worker',0],['open','beats',0],['closed','minutes',45],['open','outcome','interrupted']] as [$mode,$field,$value]){

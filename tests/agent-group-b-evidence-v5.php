@@ -425,16 +425,17 @@ scope_check($firstPage['limited']&&$middlePage['limited']&&!$lastPage['limited']
 $changedPool=$many;
 $changedPool['task:1000']['revision']=hash('sha256','corrected after inspection');
 $resetPage=$advance($changedPool,$middlePage);
-scope_check($resetPage['limited']&&$advance($changedPool,$resetPage)['limited']
-    &&!$advance($changedPool,$advance($changedPool,$resetPage))['limited'],
-    'an edited earlier brief restarts coverage, retaining the position for fair discovery');
+$rechecked=$advance($changedPool,$resetPage);
+scope_check($resetPage['limited']&&$resetPage['scan']['counts']['tasks']===4
+    &&!$rechecked['limited']&&isset($rechecked['items']['task:1000']),
+    'an edit invalidates its own revision while retaining current credit for the four unchanged tasks');
 $scopeChanged=vp3_brainstorm_review_page_v5($many,$middlePage['positions'],$middlePage['scan'],hash('sha256','new epoch'));
 $missingPosition=$middlePage;unset($missingPosition['positions']['tasks']);
 $expired=$middlePage;$expired['scan']['at']-=361;
-$atGap=static function(int $gap)use($middlePage):array{
+$atGap=static function(int $gap)use($middlePage,$epoch):array{
     $page=$middlePage;
     $page['scan']['at']-=$gap;
-    $page['scan']['seal']=vp3_role_hash_v3([$page['signature'],$page['positions'],$page['scan']['counts'],$page['scan']['at']]);
+    $page['scan']['seal']=vp3_role_hash_v3([$epoch,$page['positions'],$page['scan']['counts'],$page['scan']['seen'],$page['scan']['at']]);
     return $page;
 };
 scope_check(!$advance($many,$atGap(900))['limited']&&$advance($many,$atGap(VP3_INSPECTION_TTL_V7))['limited']

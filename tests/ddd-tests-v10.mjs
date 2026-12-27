@@ -62,14 +62,18 @@ function metrics(mode,from,to){
       push_attempted:i<3?1:0,push_accepted:i<3?1:0,push_displayed:i<2?1:0,push_opened:i===0?1:0,
       calls:active?2:0,measured:active?2:0,tokens:active?1800:null,cost_micros:active?12500:null,
       latency_ms:active?1450:null,tokens_per_result:active?(closed?1800:900):null,
-      pickup_seconds:active?12:null,success_pct:active?100:null,last_at:to-30});
+      pickup_seconds:active?12:null,success_pct:active?100:null,last_at:to-30,
+      proactive:i===1?1:0,requested:i===2?1:0,native:i===0?1:0,outputs:i&&active?1:0,
+      availability:'enabled',hold_reasons:i===0?{quiet:1}:{},
+      observation:{reason:'queued_work',at:to-75,next:to-30},
+      review:{outcome:'no_assignment',basis:'deadline',next:'verify',at:to-50}});
     r.events=r.inspections+r.reviews+r.completed+r.handoffs+r.posted;
     return [id,r];
   }));
   const totals=Object.fromEntries([...counts,'tokens','cost_micros'].map(key=>
     [key,Object.values(rows).reduce((n,row)=>n+(row[key]??0),0)]));
   Object.assign(totals,{latency_ms:1450,tokens_per_result:closed?1800:900,pickup_seconds:12,success_pct:100,last_at:to-30});
-  return {start:from,end:to,roles:rows,totals,issues:[],partial:false};
+  return {start:from,end:to,roles:rows,totals,issues:[],partial:false,unlinked_assistant:4};
 }
 function run(mode,minutes=30){
   const closed=mode==='closed';
@@ -78,6 +82,7 @@ function run(mode,minutes=30){
     last_chat:closed?from-90:end-5,beats:closed?0:30,hidden:0,max_gap:closed?0:61,
     loops:4,sweeps:3,jobs:22,worker_ms:8500,first_worker:from+13,last_worker:end-30,
     longest_worker_gap:600,outcome:'complete',reason:'',settings_match:true,worker_observed:true,
+    worker_progress:true,first_progress:from+21,last_progress:end-30,regular_progress:true,progress_gap:600,interval:900,
     elapsed:minutes*60,sampled:end,metrics:metrics(mode,from,end)};
 }
 const empty=()=>({now:start,active:null,runs:{},comparable:false,last_issue:null,grace:90});
@@ -245,6 +250,8 @@ async function exercise(browser,width,height){
     const primary=modal.locator('details[data-key=ob1]');
     await primary.locator('summary').click();
     assert.ok(await primary.evaluate(el=>el.open));
+    await primary.locator('.ddt-role-note').waitFor();
+    assert.match(await primary.innerText(),/Task waiting.*Next evaluation due.*deadline.*Quiet hours/);
     await primary.evaluate(el=>el.scrollIntoView({block:'start'}));
     await shot('role');
     await refresh();
@@ -267,6 +274,11 @@ async function exercise(browser,width,height){
     const text=await copy();
     assert.equal(text,await report(),'Copied evidence and main DDD results agree');
     assert.match(text,/Attempts \| Accepted \| Shown \| Opened \| Push failures/);
+    assert.match(text,/Proactive posts \| Requested posts \| Other native posts \| Origin unknown/);
+    assert.match(text,/Other assistant messages 4/);
+    assert.match(text,/Positive decisions \| Marked useful/);
+    assert.match(text,/Repeated progress verified/);
+    assert.match(text,/Quiet hours × 1/);
     assert.ok(text.includes('Total | 112 | 88 | 112 | 22 | 22 | 11'),'Closed totals include actual verified results');
     assert.match(text,/closed/i);
     assert.match(text,/open/i);
@@ -299,6 +311,14 @@ async function exercise(browser,width,height){
     mock.state.runs.closed.worker_observed=false;
     await refresh();
     assert.match(await modal.innerText(),/No server worker was observed/);
+    mock.state=pair();
+    mock.state.comparable=false;
+    Object.assign(mock.state.runs.closed,{worker_progress:false,regular_progress:null,first_progress:0,last_progress:0,
+      jobs:0,loops:0,sweeps:1,progress_gap:null});
+    mock.state.runs.open.hidden=mock.state.runs.open.beats;
+    await refresh();
+    assert.match(await modal.innerText(),/Visit only/);
+    assert.match(await copy(),/All Chat signals were hidden/);
     mock.state=pair();
     for(const sample of Object.values(mock.state.runs)){
       const role=sample.metrics.roles.development;

@@ -6,6 +6,7 @@ define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
 require dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/ddd-windows-v10.php';
 require_once dirname(__DIR__).'/includes/agent-loop-v1.php';
+require_once dirname(__DIR__).'/includes/schema-metadata.php';
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: private, no-store');
 header('X-Content-Type-Options: nosniff');
@@ -40,8 +41,8 @@ if($_GET||$_FILES||array_diff(array_keys($_POST),['action','owner','agent','chat
 if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
 try{
     $db=db();
-    $data=vp3_initiative_in_scope_v1($user,$agent,static fn()=>vp3_ddd_tests_v10($db,$user,$agent,$chat,
-        $action,$mode,(int)$minutes,$id));
+    $data=schema_metadata_review_v1($db,static fn()=>vp3_initiative_in_scope_v1($user,$agent,
+        static fn()=>vp3_ddd_tests_v10($db,$user,$agent,$chat,$action,$mode,(int)$minutes,$id)));
     vp3_ddd_tests_reply_v10(200,compact('agent','chat','data')+['owner'=>(int)$user['id']]);
 }catch(Throwable $error){
     $code=(int)$error->getCode();

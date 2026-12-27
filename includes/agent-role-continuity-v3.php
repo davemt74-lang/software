@@ -200,14 +200,18 @@ function vp3_ob1_report_order_v4(array $keys,array $native,PDO $db,array $scope,
 }
 
 /** Select exact IDs in durable arrival order. A failed run consumes none. */
-function vp3_role_select_v3(PDO $db,array $user,array $policy,array $native,array $epochs,string $reader,int $limit=2):array
+function vp3_role_select_v3(PDO $db,array $user,array $policy,array $native,array $epochs,string $reader,int $limit=2,?array &$prior=null):array
 {
     if(!in_array($reader,['mind','ob1'],true))throw new LogicException('Invalid report reader.');
     $batch=[];
     foreach(vp3_role_rows_v3($db,vp3_role_scope_v3($user,$policy),'report',time()) as $row){
         $key=$row['evidence'];$id=$row['role_id'];
-        if($row[$reader.'_epoch']||$row['status']!=='verified'||($epochs[$id]??null)!==$row['authority']
-            ||!isset($native[$key])||vp3_role_report_id_v3($native[$key])!==$id)continue;
+        if($row['status']!=='verified'||($epochs[$id]??null)!==$row['authority'])continue;
+        if($row[$reader.'_epoch']){
+            if($prior!==null&&$reader==='ob1'&&$row['run_id']>0)$prior[$key]=$row['entry_key'];
+            continue;
+        }
+        if(!isset($native[$key])||vp3_role_report_id_v3($native[$key])!==$id)continue;
         $batch[$key]=$row['entry_key'];
     }
     if($limit<1)return [];
@@ -242,7 +246,8 @@ function vp3_role_plan_reports_v3(PDO $db,array $user,array $policy,array $epoch
             vp3_role_stage_v3($db,$live,$policy,['report_keys'=>$native],time());
         });
     }
-    $selected=$native?vp3_role_select_v3($db,$user,$policy,$native,$epochs,'ob1',VP3_OB1_REPORTS_V9):[];
+    $prior=[];
+    $selected=$native?vp3_role_select_v3($db,$user,$policy,$native,$epochs,'ob1',VP3_OB1_REPORTS_V9,$prior):[];
     if($selected)$selected=array_intersect_key($selected,array_flip(vp3_ob1_report_batch_v9(array_keys($selected),$native)));
     if($only!==null){
         if(!$selected)throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
@@ -257,6 +262,29 @@ function vp3_role_plan_reports_v3(PDO $db,array $user,array $policy,array $epoch
         if(!in_array($report,$authority['report_keys'],true))$out[]=$report;
     }
     foreach($selected as $key=>$entry)$out[]=$native[$key];
+    // A related report may have arrived after the first assessment. Match
+    // the prior scoped receipt only to a freshly read, content-addressed row.
+    // These contextual rows never enter $selected or advance a reader again.
+    unset($authority['comparison_context']);
+    if($selected&&$prior){
+        $priorNative=array_filter(array_intersect_key($authority['report_keys'],$prior),
+            static function($row,$key)use($authority,$epochs,$prior,$user,$policy){
+                $role=vp3_role_report_id_v3($row);
+                return isset($epochs[$role])&&($authority['coverage'][$role]??null)!=='unavailable'
+                    &&vp3_role_hash_v3($row)===$key
+                    &&vp3_role_hash_v3([vp3_role_scope_v3($user,$policy),$role,'report',$key,$epochs[$role]])===$prior[$key];
+            },ARRAY_FILTER_USE_BOTH);
+        $partners=vp3_ob1_report_partners_v11(array_keys($selected),array_keys($priorNative),$native+$priorNative);
+        foreach($partners as $key){
+            // Keep each native row byte-for-byte intact for downstream
+            // receipt matching. Transport hints live outside the report.
+            if(count($out)>=12)break;
+            $context=$priorNative[$key];
+            if(strlen(json_encode([...$out,$context],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES))>24000)continue;
+            $authority['comparison_context'][$key]=$prior[$key];
+            $out[]=$context;
+        }
+    }
     // Recheck only authorities that informed the request. Another role's
     // changing report belongs to a different reservation.
     $used=array_fill_keys(array_map('vp3_role_report_id_v3',$out),true);
@@ -269,19 +297,21 @@ function vp3_role_plan_reports_v3(PDO $db,array $user,array $policy,array $epoch
     return $out;
 }
 
-function vp3_role_check_reports_v3(PDO $db,array $user,array $policy,array $selected,bool $recheckNative):void
+function vp3_role_check_reports_v3(PDO $db,array $user,array $policy,array $selected,bool $recheckNative,array $context=[]):void
 {
     // The journal position is bookkeeping. A current native receipt and its consent remain mandatory.
     if($recheckNative){
         $current=[];
         vp3_initiative_specialist_reports_v1($db,$user,$policy,[],$current,true);
-        if(array_diff_key($selected,$current['report_keys']))throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
+        if(array_diff_key($selected+$context,$current['report_keys']))throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
     }
-    $active=[];
+    $active=$prior=[];
     foreach(vp3_role_rows_v3($db,vp3_role_scope_v3($user,$policy),'report',time()) as $row){
-        if($row['status']==='verified'&&!$row['ob1_epoch'])$active[$row['evidence']]=$row['entry_key'];
+        if($row['status']!=='verified')continue;
+        if(!$row['ob1_epoch'])$active[$row['evidence']]=$row['entry_key'];
+        elseif($row['run_id']>0)$prior[$row['evidence']]=$row['entry_key'];
     }
-    if(array_diff_assoc($selected,$active))throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
+    if(array_diff_assoc($selected,$active)||array_diff_assoc($context,$prior))throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
 }
 
 function vp3_role_assessed_v3(PDO $db,array $user,array $policy,int $run,array $epochs,array $selected,

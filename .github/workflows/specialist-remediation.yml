@@ -46,6 +46,13 @@ on:
       - 'includes/agent-report-attention-v8.php'
       - 'agent-worker-v1910.php'
       - 'tests/specialist-minute-v8.php'
+      - 'tests/*-v11.php'
+      - 'tests/ddd-polling-v11.cjs'
+      - 'includes/agent-worker-cloud-v1910.php'
+      - 'includes/agent-specialist-management-v1.php'
+      - 'includes/agent-specialist-discovery-v5.php'
+      - 'includes/profile-analytics-period-v1.php'
+      - 'includes/profile-commerce-followthrough-v1.php'
       - 'tests/agent-worker-cadence-v8.php'
       - 'includes/agent-owner-experience-v6.php'
       - 'tests/specialist-pace-v8.php'
@@ -120,6 +127,13 @@ on:
       - 'includes/agent-report-attention-v8.php'
       - 'agent-worker-v1910.php'
       - 'tests/specialist-minute-v8.php'
+      - 'tests/*-v11.php'
+      - 'tests/ddd-polling-v11.cjs'
+      - 'includes/agent-worker-cloud-v1910.php'
+      - 'includes/agent-specialist-management-v1.php'
+      - 'includes/agent-specialist-discovery-v5.php'
+      - 'includes/profile-analytics-period-v1.php'
+      - 'includes/profile-commerce-followthrough-v1.php'
       - 'tests/agent-worker-cadence-v8.php'
       - 'includes/agent-owner-experience-v6.php'
       - 'tests/specialist-pace-v8.php'
@@ -187,6 +201,13 @@ jobs:
           php -d allow_url_fopen=0 tests/ob1-next-steps-v10.php --open
           php -d allow_url_fopen=0 tests/ob1-next-steps-v10.php --closed
           php -d allow_url_fopen=0 tests/agent-analysis-efficiency-v10.php
+      - name: Check database budgets, dashboard refresh and cross-batch decisions
+        run: |
+          node tests/ddd-polling-v11.cjs
+          for mode in open closed; do
+            php -d allow_url_fopen=0 tests/agent-read-cost-v11.php "--$mode"
+            php -d allow_url_fopen=0 tests/ob1-review-v11.php "--$mode"
+          done
       - name: Verify independent scheduling, evidence recovery and deadlines
         run: |
           php -d allow_url_fopen=0 tests/agent-scheduler-dispatch-v9.php

@@ -6,10 +6,11 @@ declare(strict_types=1);
  * sent to this model, plus the server's source proofs. A suggestion cannot add
  * a tool, start an assignment, count as a review or acknowledge a handoff.
  */
-function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now):array
+function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$vetoes=null,bool $compareOnly=false):array
 {
     $limit=min(8,$packet['budget']['max_jobs']??0);
-    if($limit<1||!vp3_review_accessible_v8($packet,'ob1'))return [];
+    $vetoes=[];
+    if(($limit<1&&!$compareOnly)||!vp3_review_accessible_v8($packet,'ob1'))return [];
     $packet['evidence']=vp3_review_bound_sources_v8($packet['evidence']??[],$evidence);
     $items=vp3_review_observations_v8($packet);
     $occupied=$menu=$ranked=$observations=[];
@@ -38,8 +39,8 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now):array
         if(!in_array($gap,['none','conflict'],true))continue;
         // Compare only current, eligible observations. Reserve room for
         // conflicting facts even when they cannot ground an assignment.
-        if($role!=='ob1'&&count($observations[$role]??[])<3)$observations[$role][]=[$ref,$item,$origins];
-        if($report||$gap!=='none'||!isset($menu[$ref])||array_intersect_key($occupied,array_flip($origins))
+        if($role!=='ob1')$observations[$role][]=[$ref,$item,$origins];
+        if($compareOnly||$report||$gap!=='none'||!isset($menu[$ref])||array_intersect_key($occupied,array_flip($origins))
             ||in_array($item['kind']??null,['account_readiness','scheduling_readiness','calendar_readiness',
                 'product_readiness','business_readiness','creative_starter'],true))continue;
         if(!empty($packet['evidence_disagreements'])&&!vp3_review_eligible_v5($packet['evidence_disagreements'],['primary'=>$ref]))continue;
@@ -47,10 +48,15 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now):array
         $ranked[$ref]=[$due?:PHP_INT_MAX,($item['priority']??'')==='high'?0:1,count($ranked),$role,$origins];
     }
     $out=[];
-    $pairs=vp3_ob1_peer_options_v10($observations,$packet['review_contract']['optional_comparisons']['pairs']??[]);
-    foreach($pairs as $pair){
-        if(!in_array($pair['check'],[...VP3_PEER_CONFLICTS_V8,'setup_margin','replacement_choice','verify_resolution'],true))continue;
-        unset($ranked[$pair['source']],$ranked[$pair['peer_source']]);
+    // Detect conflicts before allocating comparison slots. A second projection
+    // cannot evade a restriction, and the same role may still have other work.
+    $blocked=[];
+    $pairs=vp3_ob1_peer_options_v10($observations,$packet['review_contract']['optional_comparisons']['pairs']??[],$blocked);
+    if($blocked)foreach($items as $ref=>$item){
+        if(str_starts_with((string)$ref,'@report:'))continue;
+        if(!array_intersect_key($blocked,array_flip(vp3_peer_origins_v8((string)$ref,$item))))continue;
+        $vetoes[]=['source'=>$ref,'next'=>'verify'];
+        unset($ranked[$ref]);
     }
     if($ranked){
         asort($ranked);
@@ -64,6 +70,7 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now):array
         if($picks)$out['consider_by_source_role']=$picks;
     }
     if($pairs)$out['compare']=$pairs;
+    if($compareOnly)return $pairs?['compare'=>$pairs,'instructions'=>'Compare only these independent current reports. No assignments or opportunities.']:[];
     if($out)$out['instructions']='Check these current leads first. The queue is a sample. Confirm a useful unmet need and a valid tool before assigning. '
         .'Keep held inputs out of dependent work. Advance unrelated evidence even for the same specialist. '
         .'Compare separate observations only where they bear on one decision. Resolve conflicts before relying on them. Suggestions confer no permission.';
@@ -73,20 +80,37 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now):array
 /** Only suggest pairs the existing two-source validator can actually check.
  * Historical handoff offers retain their slots. Each role participates
  * in at most one comparison as reviewer or advisor. */
-function vp3_ob1_peer_options_v10(array $observations,array $existing):array
+function vp3_ob1_peer_options_v10(array $observations,array $existing,?array &$blocked=null):array
 {
     $left=VP3_PEER_LIMIT_V8-count($existing);
-    if($left<1)return [];
-    $busy=$ranked=$pairs=[];
+    $blocked=$busy=$ranked=$pairs=[];
     foreach($existing as $pair)$busy[$pair['from']]=$busy[$pair['to']]=true;
-    foreach($observations as $to=>$sources)foreach($observations as $from=>$advisors){
-        if($from===$to||isset($busy[$to])||isset($busy[$from]))continue;
-        foreach($sources as [$ref,$a,$origin])foreach($advisors as [$other,$b,$proof]){
+    // Only rows with a join field used by vp3_peer_relation_v8 can match.
+    // Avoid a full quadratic scan of unrelated tasks and inventory.
+    $join=[];
+    foreach($observations as $role=>$sources)foreach($sources as [$ref,$a,$origin]){
+        foreach(['event_ref','order_ref','request_ref','occasion_ref','document_ref','occurrence_id',
+            'project_ref','site_ref','offer_key','device_ref','pull_request'] as $field){
+            if(is_string($a[$field]??null)||is_int($a[$field]??null))$join[$field][$a[$field]][$ref]=[$role,$a,$origin];
+        }
+        if(!empty($a['disputed']))$join['disputed'][0][$ref]=[$role,$a,$origin];
+    }
+    $checked=[];
+    foreach($join as $groups)foreach($groups as $group){
+        foreach($group as $ref=>[$to,$a,$origin])foreach($group as $other=>[$from,$b,$proof]){
+            if($from===$to||isset($checked[$ref][$other]))continue;
+            $checked[$ref][$other]=true;
             if(array_intersect($origin,$proof))continue;
             $relation=vp3_peer_relation_v8($to,$from,$a,$b);
             if($relation==='unlinked')continue;
             $rank=in_array($relation,VP3_PEER_CONFLICTS_V8,true)?0:($relation==='related'?2:1);
-            $ranked[]=[$rank,$to,$from,$ref,$other,$relation];
+            if($rank===0||in_array($relation,['setup_margin','replacement_choice','verify_resolution'],true))
+                $blocked+=array_fill_keys([...$origin,...$proof],true);
+            if($left<1||isset($busy[$to])||isset($busy[$from]))continue;
+            // Only the strongest example per direction can use a slot.
+            $key=$to.'/'.$from;
+            $row=[$rank,$to,$from,$ref,$other,$relation];
+            if(!isset($ranked[$key])||$row<$ranked[$key])$ranked[$key]=$row;
         }
     }
     sort($ranked);

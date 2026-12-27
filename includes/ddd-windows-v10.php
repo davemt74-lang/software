@@ -47,7 +47,7 @@ function vp3_ddd_store_v10(int $owner,callable $work,bool $create=false):mixed
     }finally{fclose($lock);}
 }
 
-function vp3_ddd_begin_v10(array &$state,array $scope,string $access,string $settings,string $mode,int $minutes,int $now):void
+function vp3_ddd_begin_v10(array &$state,array $scope,string $access,string $settings,string $mode,int $minutes,int $now,int $interval=0):void
 {
     if(!in_array($mode,['open','closed'],true)||!in_array($minutes,[30,35,40,45],true))
         throw new InvalidArgumentException('Unknown test.',422);
@@ -58,6 +58,7 @@ function vp3_ddd_begin_v10(array &$state,array $scope,string $access,string $set
         'agent'=>$scope[1],'chat'=>$scope[2],'revision'=>$scope[3],'settings'=>$settings,
         'start'=>$start,'end'=>$start+$minutes*60,'last_chat'=>$now,'beats'=>0,'hidden'=>0,'max_gap'=>0,
         'loops'=>0,'sweeps'=>0,'jobs'=>0,'worker_ms'=>0,'first_worker'=>0,'last_worker'=>0,'longest_worker_gap'=>0,
+        'interval'=>$interval,'first_progress'=>0,'last_progress'=>0,'longest_progress_gap'=>0,
         'outcome'=>'running','reason'=>''];
 }
 
@@ -98,10 +99,18 @@ function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat
     }
     if($now<$r['start']||!in_array($event,['loops','sweeps','jobs'],true)||$agent!==$r['agent']
         ||($chat>0&&$chat!==$r['chat'])||($revision!==''&&$revision!==$r['revision']))return;
+    if($event!=='sweeps'&&($chat!==$r['chat']||$revision!==$r['revision']))return;
     if(!$r['first_worker'])$r['first_worker']=$now;
     if($r['last_worker'])$r['longest_worker_gap']=max($r['longest_worker_gap'],$now-$r['last_worker']);
     $r['last_worker']=max($r['last_worker'],$now);$r[$event]++;
     if($event==='jobs')$r['worker_ms']+=max(0,$ms);
+    // A sweep visit says nothing about whether this binding committed a
+    // cycle or ran an initiative job. Keep independent time series.
+    if($event!=='sweeps'&&isset($r['first_progress'])){
+        if(!$r['first_progress'])$r['first_progress']=$now;
+        if($r['last_progress'])$r['longest_progress_gap']=max($r['longest_progress_gap'],$now-$r['last_progress']);
+        $r['last_progress']=max($r['last_progress'],$now);
+    }
 }
 
 // Heartbeats and workers must remain available during upgrades or a disk outage.
@@ -124,6 +133,15 @@ function vp3_ddd_public_v10(array $state,int $now,string $settings):array
         if($r['mode']==='closed'&&$r['outcome']==='running'&&$now<$r['start'])$r['outcome']='armed';
         $r['elapsed']=max(0,min($now,$r['end'])-$r['start']);
         $r['worker_observed']=$r['first_worker']>0;
+        $r['worker_progress']=$r['worker_observed']&&(!empty($r['first_progress'])
+            ||(!isset($r['first_progress'])&&($r['loops']||$r['jobs'])));
+        $r['progress_gap']=!empty($r['first_progress'])?max($r['first_progress']-$r['start'],$r['longest_progress_gap'],
+            $r['start']+$r['elapsed']-$r['last_progress']):null;
+        // Only certify repeated coverage against a known configured cadence.
+        // A single legitimate cycle can still be compared as a limited sample.
+        $interval=$r['interval']??0;
+        $r['regular_progress']=$interval&&$r['progress_gap']!==null
+            ?($r['last_progress']-$r['first_progress']>=max(1,$interval-3)&&$r['progress_gap']<=$interval+30):null;
         return $r;
     };
     $runs=[];
@@ -132,7 +150,7 @@ function vp3_ddd_public_v10(array $state,int $now,string $settings):array
     $comparable=isset($runs['open'],$runs['closed'])&&$runs['open']['minutes']===$runs['closed']['minutes']
         &&$runs['open']['settings_match']&&$runs['closed']['settings_match']
         &&$runs['open']['outcome']==='complete'&&$runs['closed']['outcome']==='complete'
-        &&$runs['closed']['worker_observed']&&$runs['open']['beats']>0
+        &&$runs['closed']['worker_progress']&&$runs['open']['beats']>0
         &&empty($runs['open']['metrics']['partial'])&&empty($runs['closed']['metrics']['partial'])
         &&isset($runs['open']['metrics']['totals'],$runs['closed']['metrics']['totals']);
     return ['now'=>$now,'active'=>$active,'runs'=>(object)$runs,'comparable'=>$comparable,
@@ -155,15 +173,15 @@ function vp3_ddd_test_scope_v10(PDO $db,array $user,int $agent,int $chat):array
     $interval=vp3_worker_interval_read_v1($dir);
     $settings=vp3_role_hash_v3([$policy,$rules['revision']??'', $interval['revision']??null,
         $interval['seconds']??null,$interval['timer']??null]);
-    return [$live,$policy,$scope,$access,$settings];
+    return [$live,$policy,$scope,$access,$settings,$interval['seconds']??0];
 }
 
 function vp3_ddd_tests_v10(PDO $db,array $user,int $agent,int $chat,string $action,string $mode,int $minutes,string $id):array
 {
-    [$live,$policy,$scope,$access,$settings]=vp3_ddd_test_scope_v10($db,$user,$agent,$chat);
+    [$live,$policy,$scope,$access,$settings,$interval]=vp3_ddd_test_scope_v10($db,$user,$agent,$chat);
     $owner=(int)$user['id'];
     $now=time();
-    $state=vp3_ddd_store_v10($owner,static function(array &$s)use($access,$scope,$settings,$now,$mode,$minutes,$id,$action){
+    $state=vp3_ddd_store_v10($owner,static function(array &$s)use($access,$scope,$settings,$now,$mode,$minutes,$id,$action,$interval){
         vp3_ddd_tick_v10($s,$now);
         if(isset($s['active'])&&($s['access']??null)!==$access){
             $other=$s['active'];
@@ -186,7 +204,7 @@ function vp3_ddd_tests_v10(PDO $db,array $user,int $agent,int $chat,string $acti
             unset($s['active']);$s['last_issue']='cancelled';
         }elseif($action==='start'){
             if(($s['runs'][$mode]['id']??'')!==$id)throw new RuntimeException('Test changed.',409);
-            vp3_ddd_begin_v10($s,$scope,$access,$settings,$mode,$minutes,$now);
+            vp3_ddd_begin_v10($s,$scope,$access,$settings,$mode,$minutes,$now,$interval);
             unset($s['last_issue']);
         }
         return $s;

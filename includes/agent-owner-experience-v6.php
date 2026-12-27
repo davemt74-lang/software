@@ -104,8 +104,8 @@ function vp3_owner_rows_v6(PDO $db,array $scope,int $now,?string $key=null,int $
     $schedule=schema_metadata_table_exists($db,'vp3_ob1_decisions_v4');
     $columns=$schedule?'b.disposition,b.callback_state':'NULL AS disposition,NULL AS callback_state';
     $attention=vp3_attention_ready_v8($db);
-    $columns.=$attention?',a.disposition AS attention,a.basis AS attention_reason,a.due_epoch AS reconsider_at,a.deadline_epoch AS deadline'
-        :',NULL AS attention,NULL AS attention_reason,0 AS reconsider_at,0 AS deadline';
+    $columns.=$attention?',a.disposition AS attention,a.basis AS attention_reason,a.due_epoch AS reconsider_at,a.deadline_epoch AS deadline,a.reviewed_epoch AS attention_reviewed'
+        :',NULL AS attention,NULL AS attention_reason,0 AS reconsider_at,0 AS deadline,0 AS attention_reviewed';
     $q=$db->prepare("SELECT d.*,j.entry_key AS verified_entry,$columns
         FROM vp3_owner_decisions_v6 d
         LEFT JOIN vp3_role_journal_v3 j ON d.kind='report' AND j.entry_key=d.report_id

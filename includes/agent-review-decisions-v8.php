@@ -212,24 +212,71 @@ function vp3_review_safe_v8(array $rows):array
     return $out;
 }
 
+/** Encode repeated, identical rules once for this request only. The model
+ * still gets every role, assignment, source, preference, route, permission
+ * and tool restriction. Never replace or inherit a different instruction.
+ * The caller retains the original full packet for validation and receipts. */
+function vp3_review_compact_v11(array $packet):array
+{
+    $roles=$contracts=[];
+    foreach($packet['specialists']??[] as $id=>$row){
+        $cooperation=$row['cooperation']??null;
+        $model_budget=$row['operating_outline']['budget']['model_budget']??null;
+        if($id==='ob1'||!is_string($cooperation)||!is_string($model_budget))continue;
+        $key=serialize([$cooperation,$model_budget]);
+        $roles[$key][]=$id;
+    }
+    foreach($roles as $ids){
+        if(count($ids)<3)continue;
+        $row=$packet['specialists'][$ids[0]];
+        $packet['shared_specialist_instructions'][]=['applies_to'=>$ids,'cooperation'=>$row['cooperation'],
+            'model_budget'=>$row['operating_outline']['budget']['model_budget']];
+        foreach($ids as $id)unset($packet['specialists'][$id]['cooperation'],
+            $packet['specialists'][$id]['operating_outline']['budget']['model_budget']);
+    }
+    // The execution contract still lives in the tool registry. Keep all
+    // identity, authority, source filters and callability fields in place.
+    $fields=array_flip(['execution','readiness','cost','retention','confirmation','verification','source_binding']);
+    foreach($packet['tools']??[] as $id=>$tool){
+        $contract=$tool['tool_contract']??null;
+        if(!is_array($contract)||($contract['authority']??null)!==false||($contract['id']??null)!==$id)continue;
+        $terms=array_intersect_key($contract,$fields);
+        $key=serialize($terms);
+        if(strlen($key)>=160)$contracts[$key][]=$id;
+    }
+    foreach($contracts as $ids){
+        if(count($ids)<2)continue;
+        $label='terms_'.(1+count($packet['shared_tool_terms']??[]));
+        $packet['shared_tool_terms'][$label]=array_intersect_key($packet['tools'][$ids[0]]['tool_contract'],$fields);
+        foreach($ids as $id){
+            $contract=array_diff_key($packet['tools'][$id]['tool_contract'],$fields);
+            if(isset($contract['description'])&&$contract['description']===($packet['tools'][$id]['description']??null))
+                unset($contract['description']);
+            $packet['tools'][$id]['tool_contract']=$contract+['shared_terms'=>$label];
+        }
+    }
+    return $packet;
+}
+
 /** A near-limit request may omit optional reporting. Never shorten the owner's instructions or remove a tool fence. */
 function vp3_review_prompt_v8(array &$packet):string
 {
-    try{return vp3_role_prompt_v3($packet);}
+    $wire=vp3_review_compact_v11($packet);
+    try{return vp3_role_prompt_v3($wire);}
     catch(Vp3RoleContextLimitV3 $error){
         if(!isset($packet['review_contract']))throw $error;
         if(isset($packet['review_contract']['next_steps'])){
-            unset($packet['review_contract']['next_steps']);
-            try{return vp3_role_prompt_v3($packet);}catch(Vp3RoleContextLimitV3){}
+            unset($packet['review_contract']['next_steps'],$wire['review_contract']['next_steps']);
+            try{return vp3_role_prompt_v3($wire);}catch(Vp3RoleContextLimitV3){}
         }
         // Keep the compact review contract when only the explanatory criteria
         // exceeded the limit. Server-side checks still apply to those reviews.
-        unset($packet['review_contract']['criteria']);
-        try{return vp3_role_prompt_v3($packet);}
+        unset($packet['review_contract']['criteria'],$wire['review_contract']['criteria']);
+        try{return vp3_role_prompt_v3($wire);}
         catch(Vp3RoleContextLimitV3 $overflow){unset($packet['review_contract']);}
         foreach(array_keys($packet['specialists']) as $id)unset($packet['specialists'][$id]['review_access']);
         unset($packet['specialists']['ob1']['operating_outline']);
-        return vp3_role_prompt_v3($packet);
+        return vp3_role_prompt_v3(vp3_review_compact_v11($packet));
     }
 }
 

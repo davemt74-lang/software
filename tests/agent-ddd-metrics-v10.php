@@ -91,6 +91,72 @@ scope_check($tasks['push_queued']===1&&$tasks['push_attempted']===1&&$tasks['pus
     &&$tasks['push_opened']===0,'Verified browser attempts, acceptance, display and open are separate from subscription tests');
 scope_check($read($start,$end)===$data&&$before===$pdo->query('SELECT total_changes()')->fetchColumn()
     &&!str_contains(json_encode($data),$secret),'Repeated reads are identical, contain no private data and perform zero writes');
+scope_check($tasks['proactive']===1&&$tasks['requested']===0&&$tasks['outputs']===1
+    &&$tasks['positive']===1&&$tasks['useful']===1&&$tasks['prior_feedback']===0
+    &&$data['roles']['ob1']['outputs']===0,'One automatic post, one useful decision and no draft credit for planner completion');
+scope_check($team['validated']===0&&$team['no_assignment']===29&&count(array_filter(array_column($data['roles'],'review')))===29,
+    'Receipt reads without model decisions remain unvalidated for every role');
+$pdo->exec('SAVEPOINT requested');
+$stored=json_decode($pdo->query("SELECT goal FROM agent_workflow_runs WHERE id=$child")->fetchColumn(),true);
+foreach(['owner_canvas_start','followthrough','followup','owner_continuation'] as $marker){
+    $pdo->prepare("UPDATE agent_workflow_runs SET goal=? WHERE id=?")->execute([json_encode([$marker=>['id'=>2]]+$stored),$child]);
+    $requested=$read($start,$end)['roles']['tasks'];
+    scope_check($requested['requested']===1&&$requested['posted']===1&&$requested['proactive']===0,
+        "Server origin $marker excludes a requested post from initiative counts");
+}
+$pdo->exec('ROLLBACK TO requested; RELEASE requested');
+$pdo->exec('SAVEPOINT outcomes');
+$pdo->exec("UPDATE vp3_owner_decisions_v6 SET version_no=10,created_epoch=$start-5 WHERE decision_id='$key'");
+$addFeedback=$pdo->prepare('INSERT INTO vp3_owner_feedback_v6 VALUES(?,?,?,?,0)');
+foreach(['accept','performed','decline','unhelpful','snooze','correct','dismiss','seen','useful'] as $i=>$feedback)
+    $addFeedback->execute([$key,$i+3,$feedback,$at+2]);
+$outcomes=$read($start,$end)['roles']['tasks'];
+scope_check($outcomes['feedback']===8&&$outcomes['prior_feedback']===8&&$outcomes['positive']===1
+    &&$outcomes['useful']===1&&$outcomes['accepted']===1&&$outcomes['performed']===1&&$outcomes['declined']===1
+    &&$outcomes['corrected']===1&&$outcomes['snoozed']===1&&$outcomes['dismissed']===1&&$outcomes['unhelpful']===1,
+    'Eight explicit older-work responses, one positive decision, no credit for views or a future version');
+$pdo->exec('ROLLBACK TO outcomes; RELEASE outcomes');
+$pdo->exec('SAVEPOINT native');
+$addMessage->execute([null,'assistant',$secret,$wall($at+1)]);$native=(int)$pdo->lastInsertId();
+$addMessage->execute([null,'assistant',$secret,$wall($at+2)]);$unlinked=(int)$pdo->lastInsertId();
+$pdo->prepare('UPDATE chat_messages SET context_json=? WHERE id=?')->execute([json_encode(['specialist'=>'operator']),$unlinked]);
+$insertNative=$pdo->prepare("INSERT INTO vp3_specialist_events_v1
+    (owner_id,agent_id,chat_id,policy_revision,specialist,kind,source_key,dedupe,state,created_epoch,message_id)
+    VALUES(1,17,170,?,'operator','voicemail',?,?,'posted',?,?)");
+$insertNative->execute([$scope[3],$secret,hash('sha256','native'),$at,$native]);
+$insertNative->execute([str_repeat('d',32),$secret,hash('sha256','bad-feed'),$at,$unlinked]);
+$sample=$read($start,$end);
+scope_check($sample['roles']['operator']['native']===1&&$sample['totals']['posted']===$team['posted']+1
+    &&$sample['unlinked_assistant']===$data['unlinked_assistant']+1&&!str_contains(json_encode($sample),$secret),
+    'Native event recovers an independently verified message. A context label and another binding never count');
+vp3_role_record_v3($pdo,$scope,'operator','event','same-post',vp3_role_hash_v3($scope),hash('sha256','native'),
+    'delivered',1,$at,$at,$end+5000,0,$native);
+scope_check($read($start,$end)['roles']['operator']['native']===1,'Native and journal links to a single post remain deduplicated');
+$pdo->exec('ROLLBACK TO native; RELEASE native');
+$pdo->exec('SAVEPOINT attention');
+$report=vp3_role_record_v3($pdo,$scope,'commerce','report','report-item',$epochs['commerce'],hash('sha256','report'),
+    'verified',1,$at,$at,$end+3600,$plan);
+vp3_role_accept_v3($pdo,$scope,[$report],'ob1',$at+1,$plan);
+$decision=vp3_owner_record_v6($pdo,$scope,'commerce','report',$report,'new-topic',$epochs['commerce'],'buyer_followup',
+    'normal',$at+1,$end+3600,$plan);
+$pdo->prepare("INSERT INTO vp3_report_attention_v8 VALUES(?,'held','quiet',?,0,0,0,0)")->execute([$decision,$at+2]);
+$quiet=$read($start,$end)['roles']['commerce'];
+scope_check($quiet['held_decisions']===1&&$quiet['held']===0&&$quiet['hold_reasons']===['quiet'=>1]
+    &&$quiet['findings']>0,'A deferred Commerce report identifies quiet hours independently of pending drafts');
+scope_check($read($start,$at+2)['roles']['commerce']['held_decisions']===0,'A later hold cannot rewrite an earlier window');
+$pdo->prepare("UPDATE vp3_report_attention_v8 SET basis=? WHERE decision_id=?")->execute([$secret,$decision]);
+$sample=$read($start,$end);
+scope_check(!str_contains(json_encode($sample),$secret)&&$sample['roles']['commerce']['hold_reasons']===['other_hold'=>1],
+    'A nonstandard hold cannot expose private text');
+$pdo->prepare("UPDATE vp3_report_attention_v8 SET disposition='pending',basis='composing' WHERE decision_id=?")->execute([$decision]);
+$pdo->prepare("INSERT INTO vp3_specialist_events_v1
+    (owner_id,agent_id,chat_id,policy_revision,specialist,kind,source_key,dedupe,state,created_epoch,checked_epoch,next_epoch)
+    VALUES(1,17,170,?,'commerce','report_decision',?,?,'pending',?,?,?)")
+    ->execute([$scope[3],$report,hash('sha256','pending-check'),$at,$at+4,$at+64]);
+$deferred=$read($at+3,$end)['roles']['commerce'];
+scope_check($deferred['held_decisions']===1&&$deferred['hold_reasons']===['composing'=>1]&&$deferred['next_hold_check']===$at+64,
+    'A pending deadline held by a busy Chat uses the checked event time and exact recorded retry');
+$pdo->exec('ROLLBACK TO attention; RELEASE attention');
 $left=$read($start,$at);$right=$read($at,$end);
 foreach(['posted','replies','completed','reviews','events','responses','received','resolved','handoffs','calls','push_accepted'] as $field)
     scope_check($left['totals'][$field]+$right['totals'][$field]===$team[$field],"Half-open windows partition $field exactly");
@@ -163,4 +229,7 @@ vp3_specialist_management_update_v1($pdo,$one,'tasks',$policy['revision'],['enab
 $revoked=$read($start,$end);
 scope_check(!$revoked['roles']['tasks']['eligible']&&$revoked['roles']['tasks']['events']===null
     &&$revoked['totals']['posted']===0&&$revoked['totals']['calls']===0,'Revocation hides historical activity and removes it from totals');
+scope_check($revoked['roles']['tasks']['availability']==='disabled'&&$revoked['roles']['tasks']['hold_reasons']===null
+    &&$revoked['roles']['tasks']['observation']===null&&$revoked['roles']['tasks']['positive']===null,
+    'An ineligible role explains its availability without exposing historical reasons');
 echo "PASS interval metrics, $checks checks across all 29 roles.\n";

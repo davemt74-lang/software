@@ -3128,12 +3128,40 @@
     }
   }
 
+  // Only secondary diagnostic panels use this short-lived page-local sample.
+  // Worker, queue, role status and active work always come from the new read.
+  function debugOptionalRead(current,automatic,now) {
+    const prior=current.snapshot;
+    if (!automatic || current.readFailed || current.inspectOptional || !prior?.initiative?.enabled ||
+        !/^[a-f0-9]{24}$/.test(prior.report_scope || '') || !prior.release ||
+        !prior.initiative.policy_revision || !prior.gmail || !prior.learning || !prior.marketing ||
+        !Number.isFinite(current.optionalStarted) || now<current.optionalStarted ||
+        now-current.optionalStarted>=30000) return null;
+    return prior;
+  }
+
+  function debugReuseOptional(previous,next,started,now) {
+    if (!previous || next.remaining!=='extras' || now<started || !(now-started<30000) ||
+        !next.initiative?.enabled || previous.agent_id!==next.agent_id ||
+        previous.conversation_id!==next.conversation_id || previous.release!==next.release ||
+        previous.report_scope!==next.report_scope ||
+        previous.initiative.policy_revision!==next.initiative.policy_revision) return false;
+    const at=previous.optional_observed_at || previous.observed_at;
+    const age=Date.parse(next.observed_at)-Date.parse(at);
+    if (!Number.isFinite(age) || age<0 || age>=30000) return false;
+    // Never transplant the old activity or lease, or advance the section clock.
+    Object.assign(next,{marketing:previous.marketing,gmail:previous.gmail,learning:previous.learning,optional_observed_at:at});
+    delete next.remaining;
+    return true;
+  }
+
   async function refreshInitiativeDebug(current, automatic = false) {
     if (window.VP3PageLeavingV1?.()) return;
     if (!canRefreshInitiativeDebug(current) || current.request || !requireCurrentConfiguration()) return;
-    if(current.selected==='operator')void window.VP3PhoneWorkspaceV1?.refresh?.();
     const requestedAt = performance.now();
     if (automatic && current.refreshDue && requestedAt < current.refreshDue) return;
+    if(current.selected==='operator')void window.VP3PhoneWorkspaceV1?.refresh?.();
+    const previous=debugOptionalRead(current,automatic,requestedAt);
     window.clearTimeout(current.refreshTimer);
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(),8000);
@@ -3154,10 +3182,10 @@
     let received = false, scopeMismatch = false;
     try {
       const url = endpoint('initiative_diagnostics');
-      if(!current.snapshot||current.readFailed)url.searchParams.set('parts','overview');
+      if(!current.snapshot||current.readFailed||previous)url.searchParams.set('parts','overview');
       url.searchParams.set('conversation_id',String(current.conversationId));
       const {status,data} = await readUntilCancelled(controller.signal,async () => {
-        const response = await fetch(url,{credentials:'same-origin',cache:'no-store',priority:'high',signal:controller.signal,
+        const response = await fetch(url,{credentials:'same-origin',cache:'no-store',priority:automatic?'low':'high',signal:controller.signal,
           headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
         return {status:response.status,data:response.ok ? await presentationResponse(response,controller.signal) : null};
       });
@@ -3195,6 +3223,11 @@
       current.activityObservation = {serverAt,started:requestedAt};
       current.readStatus = '';
       received = true;
+      if(!current.inspectOptional && debugReuseOptional(previous,snapshot,current.optionalStarted,performance.now())){
+        current.readStatus='Gmail, learning and marketing last sampled '+initiativeDebugTime(snapshot.optional_observed_at)+'. Refresh to sample now.';
+        return;
+      }
+      current.optionalStarted=null;
       if(snapshot.remaining==='extras'){
         window.clearTimeout(early);
         current.readFailed=false;
@@ -3218,8 +3251,10 @@
         if(gmail&&snapshot.engagement)(snapshot.engagement.specialist_activity??={}).gmail=gmail;
         Object.assign(snapshot,{marketing:extra.marketing,learning:extra.learning,gmail:extra.gmail});
         delete snapshot.remaining;
+        snapshot.optional_observed_at=extra.observed_at;
         current.readStatus='';
       }
+      current.optionalStarted=requestedAt;
     } catch (error) {
       if(received&&canRefreshInitiativeDebug(current))current.readStatus='Overview ready. Optional reports delayed. Retrying automatically.';
       else if (canRefreshInitiativeDebug(current)) current.readStatus = controller.signal.aborted
@@ -3519,6 +3554,9 @@
       tile.append(name,state,description);
       tile.addEventListener('click',() => {
         current.selected = id;
+        // Explicit inspection opts into full refreshes while this detail is selected.
+        current.inspectOptional=['gmail','marketing','education','curiosity','research'].includes(id);
+        if(current.inspectOptional && current.snapshot?.optional_observed_at)void refreshInitiativeDebug(current);
         if(id==='operator')void window.VP3PhoneWorkspaceV1?.refresh?.().then(()=>{if(initiativeDebug===current)updateInitiativeDebug();});
         updateInitiativeDebug();
         if (window.matchMedia('(max-width: 58rem)').matches) {

@@ -30,6 +30,38 @@ function vp3_ob1_deadline_v9(array $evidence,int $now,array $reports=[]):int
     return $earliest===PHP_INT_MAX?0:$earliest;
 }
 
+/** Native, revision-bound comparisons only. The scheduler already owns an
+ * authorized snapshot. Never match labels, free text or the same projection.
+ * Limit the search to the current batch against the remaining inbox. */
+function vp3_ob1_report_partners_v11(array $batch,array $candidates,array $native):array
+{
+    if(!$batch||!$candidates)return [];
+    require_once __DIR__.'/agent-review-peers-v8.php';
+    $seen=$links=[];
+    foreach($batch as $key){
+        $a=$native[$key];
+        if(($a['state']??null)!=='ready'||empty($a['source_revision']))continue;
+        $to=vp3_role_report_id_v3($a);
+        $origin=vp3_peer_origins_v8('@report:1',$a);
+        if(!$origin)continue;
+        foreach($candidates as $other){
+            if(isset($seen[$other])||!isset($native[$other]))continue;
+            $b=$native[$other];
+            $from=vp3_role_report_id_v3($b);
+            if($from===$to||($b['state']??null)!=='ready'||empty($b['source_revision']))continue;
+            if(vp3_peer_relation_v8($to,$from,$a,$b)==='unlinked'
+                &&vp3_peer_relation_v8($from,$to,$b,$a)==='unlinked')continue;
+            $proof=vp3_peer_origins_v8('@report:2',$b);
+            if(!$proof||array_intersect($origin,$proof))continue;
+            $seen[$other]=true;
+            $links[$key]=$other;
+            if(count($links)>=VP3_PEER_LIMIT_V8)return $links;
+            break;
+        }
+    }
+    return $links;
+}
+
 /** Preserve the existing urgent choice and oldest unread receipt. Fill the
  * extra places with different specialists before taking repeat reports. */
 function vp3_ob1_report_batch_v9(array $keys,array $native):array
@@ -51,6 +83,23 @@ function vp3_ob1_report_batch_v9(array $keys,array $native):array
         if(count($batch)>=2&&$bytes+$size>24000)continue;
         $bytes+=$size;
         $batch[]=$key;
+    }
+    // Pull an exact partner into the same assessment when possible.
+    // Never replace the first two, a previously linked report, or the anchor.
+    // A displaced tail remains unacknowledged and keeps its inbox age.
+    $links=vp3_ob1_report_partners_v11($batch,array_diff($keys,$batch),$native);
+    $protected=array_fill_keys([...array_slice($batch,0,2),...array_keys($links)],true);
+    foreach($links as $anchor=>$partner){
+        $size=strlen(json_encode($native[$partner],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+        foreach(array_reverse($batch,true) as $index=>$key){
+            if(isset($protected[$key]))continue;
+            $before=strlen(json_encode($native[$key],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+            if($bytes-$before+$size>24000)continue;
+            $batch[$index]=$partner;
+            $protected[$partner]=true;
+            $bytes+=$size-$before;
+            break;
+        }
     }
     return $batch;
 }

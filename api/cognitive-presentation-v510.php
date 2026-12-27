@@ -177,76 +177,88 @@ try{
         $part=$input['parts']??'all';
         if(!in_array($part,['all','overview','extras'],true))
             vp3_cognitive_presentation_api_json_v510(422,['ok'=>false,'error'=>'invalid_parts']);
-        $diagnostics=['agent_id'=>$agentId,'conversation_id'=>$liveConversationId,'release'=>$build];
-        if($part!=='extras'){
-            $health=vp3_initiative_worker_health_v1($pdo,$user,$agentId,$liveConversationId,includeProgress:true);
-            try{
-                require_once dirname(__DIR__).'/includes/agent-loop-v1.php';
-                $diagnostics['loop']=vp3_initiative_in_scope_v1($user,$agentId,
-                    static fn()=>vp3_agent_loop_diagnostics_v1($pdo,$user,$agentId,$liveConversationId,time()));
-            }catch(Throwable $error){
-                $diagnostics['loop']=['status'=>'unavailable','fault'=>$error instanceof PDOException?'database':'scope_or_checkpoint'];
-            }
-            if(class_exists('Vp3CloudProcessV1',false)){
-                Vp3CloudProcessV1::stage('diagnostic_core');
-                if(Vp3CloudProcessV1::canView()&&isset($health['minute_schedule'])&&function_exists('vp3_runner_readiness_v1')){
-                    $health['minute_schedule']['runner']=vp3_runner_readiness_v1(agent_runtime_v125_root().'/workers',time());
+        // Cache only verified schema probes for this individual read. A new
+        // HTTP request always rechecks all grants and optional installations.
+        require_once dirname(__DIR__).'/includes/schema-metadata.php';
+        $diagnostics=schema_metadata_review_v1($pdo,static function()use($pdo,$user,$agentId,$liveConversationId,$part,$build,$pageBinding):array{
+            $diagnostics=['agent_id'=>$agentId,'conversation_id'=>$liveConversationId,'release'=>$build];
+            if($part!=='extras'){
+                $health=vp3_initiative_worker_health_v1($pdo,$user,$agentId,$liveConversationId,includeProgress:true);
+                try{
+                    require_once dirname(__DIR__).'/includes/agent-loop-v1.php';
+                    $fingerprint=null;
+                    $observe=static function(array $scope,array $epochs)use(&$fingerprint,$pageBinding):void{
+                        ksort($epochs);
+                        $fingerprint=substr(hash_hmac('sha256',json_encode([$scope,$epochs],JSON_THROW_ON_ERROR),$pageBinding),0,24);
+                    };
+                    $diagnostics['loop']=vp3_initiative_in_scope_v1($user,$agentId,
+                        static fn()=>vp3_agent_loop_diagnostics_v1($pdo,$user,$agentId,$liveConversationId,time(),$observe));
+                    if($fingerprint!==null)$diagnostics['report_scope']=$fingerprint;
+                }catch(Throwable $error){
+                    $diagnostics['loop']=['status'=>'unavailable','fault'=>$error instanceof PDOException?'database':'scope_or_checkpoint'];
                 }
+                if(class_exists('Vp3CloudProcessV1',false)){
+                    Vp3CloudProcessV1::stage('diagnostic_core');
+                    if(Vp3CloudProcessV1::canView()&&isset($health['minute_schedule'])&&function_exists('vp3_runner_readiness_v1')){
+                        $health['minute_schedule']['runner']=vp3_runner_readiness_v1(agent_runtime_v125_root().'/workers',time());
+                    }
+                }
+                try{
+                    require_once dirname(__DIR__).'/includes/agent-initiative-eyes-v1.php';
+                    $eyes=vp3_initiative_eyes_status_v1($pdo,$user,['agent_id'=>$agentId,'conversation_id'=>$liveConversationId]);
+                }catch(Throwable $error){
+                    vp3_initiative_engagement_trace_v1('initiative.eyes_status_unavailable',$error);
+                    $eyes=['decision'=>'unavailable'];
+                }
+                try{
+                    $engagement=vp3_initiative_engagement_status_v1($pdo,$user,$agentId,$liveConversationId,$health);
+                    $engagement['specialist_jobs']=vp3_initiative_engagement_specialist_jobs_v1($engagement,$health,time());
+                }catch(Throwable $error){
+                    vp3_initiative_engagement_trace_v1('initiative.engagement_unavailable',$error);
+                    $engagement=['state'=>'unavailable'];
+                }
+                if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('specialist_read');
+                $diagnostics+=['initiative'=>$health,'engagement'=>$engagement,'eyes'=>$eyes,
+                    'processes'=>method_exists('Vp3CloudProcessV1','report')?Vp3CloudProcessV1::report():null];
+                if($part==='overview')$diagnostics['remaining']='extras';
+            }else{
+                // Repeat the live account/agent/conversation gate. The browser
+                // must also reject a late response for a superseded revision.
+                $context=vp3_initiative_in_scope_v1($user,$agentId,
+                    static fn()=>vp3_initiative_runtime_context_v1($pdo,$user,$agentId,$liveConversationId));
+                $diagnostics['revision']=(string)($context['policy']['revision']??'');
             }
-            try{
-                require_once dirname(__DIR__).'/includes/agent-initiative-eyes-v1.php';
-                $eyes=vp3_initiative_eyes_status_v1($pdo,$user,['agent_id'=>$agentId,'conversation_id'=>$liveConversationId]);
-            }catch(Throwable $error){
-                vp3_initiative_engagement_trace_v1('initiative.eyes_status_unavailable',$error);
-                $eyes=['decision'=>'unavailable'];
+            if($part!=='overview'){
+                try{
+                    require_once dirname(__DIR__).'/includes/agent-activity-scope-v1.php';
+                    require_once dirname(__DIR__).'/includes/agent-marketing-review-v1.php';
+                    $marketingScope=vp3_agent_activity_scope_v1($pdo,$user,$agentId,$liveConversationId);
+                    $marketing=vp3_marketing_review_v1($pdo,$marketingScope,new DateTimeImmutable('now',new DateTimeZone('UTC')),includeArtifacts:true);
+                }catch(Throwable $error){
+                    vp3_initiative_engagement_trace_v1('initiative.marketing_status_unavailable',$error);
+                    $marketing=['coverage'=>'unavailable','campaigns'=>[]];
+                }
+                try{
+                    $gmail=agent_connection_gmail_diagnostics_v1($pdo,$user,$agentId,$liveConversationId);
+                }catch(Throwable $error){
+                    vp3_initiative_engagement_trace_v1('initiative.gmail_unavailable',$error);
+                    $gmail=['state'=>'unavailable'];
+                }
+                if(isset($gmail['activity'])){
+                    $diagnostics['engagement']['specialist_activity']['gmail']=$gmail['activity'];
+                    unset($gmail['activity']);
+                }
+                try{
+                    require_once dirname(__DIR__).'/includes/agent-initiative-learning-v1.php';
+                    $learning=vp3_learning_diagnostics_v1($pdo,$user,$agentId,$liveConversationId);
+                }catch(Throwable $e){
+                    $learning=['state'=>'unavailable','reviews'=>[]];
+                }
+                $diagnostics+=['marketing'=>$marketing,'gmail'=>$gmail,'learning'=>$learning];
             }
-            try{
-                $engagement=vp3_initiative_engagement_status_v1($pdo,$user,$agentId,$liveConversationId,$health);
-                $engagement['specialist_jobs']=vp3_initiative_engagement_specialist_jobs_v1($engagement,$health,time());
-            }catch(Throwable $error){
-                vp3_initiative_engagement_trace_v1('initiative.engagement_unavailable',$error);
-                $engagement=['state'=>'unavailable'];
-            }
-            if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('specialist_read');
-            $diagnostics+=['initiative'=>$health,'engagement'=>$engagement,'eyes'=>$eyes,
-                'processes'=>method_exists('Vp3CloudProcessV1','report')?Vp3CloudProcessV1::report():null];
-            if($part==='overview')$diagnostics['remaining']='extras';
-        }else{
-            // Repeat the live account/agent/conversation gate. The browser
-            // must also reject a late response for a superseded revision.
-            $context=vp3_initiative_in_scope_v1($user,$agentId,
-                static fn()=>vp3_initiative_runtime_context_v1($pdo,$user,$agentId,$liveConversationId));
-            $diagnostics['revision']=(string)($context['policy']['revision']??'');
-        }
-        if($part!=='overview'){
-            try{
-                require_once dirname(__DIR__).'/includes/agent-activity-scope-v1.php';
-                require_once dirname(__DIR__).'/includes/agent-marketing-review-v1.php';
-                $marketingScope=vp3_agent_activity_scope_v1($pdo,$user,$agentId,$liveConversationId);
-                $marketing=vp3_marketing_review_v1($pdo,$marketingScope,new DateTimeImmutable('now',new DateTimeZone('UTC')),includeArtifacts:true);
-            }catch(Throwable $error){
-                vp3_initiative_engagement_trace_v1('initiative.marketing_status_unavailable',$error);
-                $marketing=['coverage'=>'unavailable','campaigns'=>[]];
-            }
-            try{
-                $gmail=agent_connection_gmail_diagnostics_v1($pdo,$user,$agentId,$liveConversationId);
-            }catch(Throwable $error){
-                vp3_initiative_engagement_trace_v1('initiative.gmail_unavailable',$error);
-                $gmail=['state'=>'unavailable'];
-            }
-            if(isset($gmail['activity'])){
-                $diagnostics['engagement']['specialist_activity']['gmail']=$gmail['activity'];
-                unset($gmail['activity']);
-            }
-            try{
-                require_once dirname(__DIR__).'/includes/agent-initiative-learning-v1.php';
-                $learning=vp3_learning_diagnostics_v1($pdo,$user,$agentId,$liveConversationId);
-            }catch(Throwable $e){
-                $learning=['state'=>'unavailable','reviews'=>[]];
-            }
-            $diagnostics+=['marketing'=>$marketing,'gmail'=>$gmail,'learning'=>$learning];
-        }
-        $diagnostics['observed_at']=gmdate(DATE_ATOM);
+            $diagnostics['observed_at']=gmdate(DATE_ATOM);
+            return $diagnostics;
+        });
         vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'diagnostics'=>$diagnostics]);
     }
     $initiativeActions=['initiative_tick','initiative_setting','voice_candidates','voice_claim','voice_finish'];

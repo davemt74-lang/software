@@ -13,18 +13,30 @@ const VP3_LOOP_WINDOW_V1=86400;
 const VP3_LOOP_COVERAGE_V1=['ready','limited','queue_only','unconfigured','unavailable','unknown'];
 
 /** A checkpoint is private telemetry and work hints. Neither it nor a link confers a grant. */
-function vp3_loop_scope_v1(PDO $db,array $user,array $policy):array
+function vp3_loop_scope_v1(PDO $db,array $user,array $policy,?array &$unavailable=null):array
 {
     $live=vp3_initiative_access_v1($db,$user,$policy);
     $scope=vp3_role_scope_v3($live,$policy);
     if($db!==db()||vp3_agent_memory_scope_current_v410($live)!==$scope[1])
         throw new RuntimeException('Invalid loop owner.',403);
     vp3_private_owner_chat_scope_v1($db,$live,$scope[1],$scope[2],false,true);
-    $grants=array_filter(vp3_specialist_cycle_access_v1($db,$live),static fn($g)=>!empty($g['allowed']));
+    $roster=vp3_specialist_cycle_access_v1($db,$live);
+    $grants=array_filter($roster,static fn($g)=>!empty($g['allowed']));
     $epochs=['ob1'=>vp3_role_epoch_v3($live,'ob1')];
     foreach($grants as $id=>$g){
         try{$epochs[$id]=vp3_role_epoch_v3($live,$id,$g);}
         catch(RuntimeException $e){unset($grants[$id]);}
+    }
+    if(func_num_args()>3){
+        $unavailable=[];
+        foreach(array_diff_key($roster,$grants) as $id=>$row){
+            $unavailable[$id]=match($row['reason']??''){
+                'on_request','on_request_only'=>'on_request',
+                'user_disabled','owner_disabled'=>'disabled',
+                'slots_exceeded','no_extra_slots'=>'no_slot',
+                default=>'access_unavailable'
+            };
+        }
     }
     return [$live,$scope,$grants,$epochs];
 }
@@ -396,13 +408,16 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
 
 /** Read only. Regenerate descriptions from packaged codes. Never return the
  * private fingerprints, permission generations, user content or work payloads. */
-function vp3_agent_loop_diagnostics_v1(PDO $db,array $user,int $agent,int $cid,int $now):array
+function vp3_agent_loop_diagnostics_v1(PDO $db,array $user,int $agent,int $cid,int $now,?callable $observeAccess=null):array
 {
     $policy=vp3_initiative_policy_v1($user,$agent);
     if(empty($policy['enabled']))return ['status'=>'off'];
     if(($policy['conversation_id']??null)!==$cid||vp3_initiative_binding_agent_v1($policy)!==$agent)
         return ['status'=>'unavailable'];
     [, $scope,,$epochs]=vp3_loop_scope_v1($db,$user,$policy);
+    // The dashboard may invalidate its own earlier optional section. Never
+    // return grants, claim tokens or raw epochs as part of the public view.
+    if($observeAccess!==null)$observeAccess($scope,$epochs);
     $state=vp3_loop_load_v1($db,$scope,$epochs);
     if(!$state)return ['status'=>'pending']+vp3_loop_worker_hint_v1($now);
     $labels=vp3_loop_labels_v1();

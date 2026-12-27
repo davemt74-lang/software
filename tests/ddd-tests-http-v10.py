@@ -35,6 +35,17 @@ $pdo->exec("ATTACH ':memory:' AS information_schema;
     CREATE TABLE information_schema.statistics AS
     SELECT 'main' table_schema,tbl_name table_name,name index_name FROM main.sqlite_master WHERE type='index';
     PRAGMA query_only=ON");
+// Count successful prepared SELECTs. No query text or values leave the test.
+class Vp3DddHttpCountV11 extends PDOStatement {
+    public static int $reads=0;
+    protected function __construct(){}
+    public function execute(?array $params=null):bool{
+        $ok=parent::execute($params);
+        if($ok && preg_match('/^\\s*SELECT\\b/i',$this->queryString)) ++self::$reads;
+        return $ok;
+    }
+}
+$pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS,[Vp3DddHttpCountV11::class,[]]);
 return $config;
 """
 SESSION = """
@@ -45,6 +56,14 @@ $_SESSION=['user_id'=>1,'auth_password_fingerprint'=>auth_password_fingerprint(1
 echo json_encode([session_name().'='.session_id(),csrf_token(),vp3_catch_up_page_binding_v1(['id'=>1])]);
 """
 ROUTER = """<?php
+if(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/api/cognitive-presentation-v510.php'){
+    register_shutdown_function(static function(){
+        if(session_status()===PHP_SESSION_ACTIVE && http_response_code()===200) error_log('Session lock retained');
+        file_put_contents(__DIR__.'/reads',Vp3DddHttpCountV11::$reads);
+    });
+    require __DIR__.'/api/cognitive-presentation-v510.php';
+    exit;
+}
 if(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)!=='/api/ddd-tests-v10.php'){http_response_code(404);exit;}
 register_shutdown_function(static function(){
     if(!defined('VP3_SPECIALIST_USAGE_READ_ONLY')||!VP3_SPECIALIST_USAGE_READ_ONLY)error_log('Unexpected maintenance');
@@ -66,6 +85,7 @@ def exercise(directory):
     shutil.copytree(SOURCE/'includes', directory/'includes')
     (directory/'api').mkdir()
     shutil.copyfile(SOURCE/ENDPOINT[1:], directory/ENDPOINT[1:])
+    shutil.copyfile(SOURCE/'api/cognitive-presentation-v510.php',directory/'api/cognitive-presentation-v510.php')
     (directory/'config.php').write_text(CONFIG)
     (directory/'router.php').write_text(ROUTER)
     database = directory/'native.sqlite'
@@ -123,6 +143,27 @@ def exercise(directory):
         finally:
             connection.close()
 
+    def dashboard(parts, page=binding):
+        counts=directory/'reads'
+        counts.unlink(missing_ok=True)
+        connection=HTTPConnection('127.0.0.1',port,timeout=30)
+        try:
+            url='/api/cognitive-presentation-v510.php?action=initiative_diagnostics&agent_id=17&conversation_id=170&parts='+parts
+            connection.request('GET',url,headers={'Cookie':cookie, 'X-VP3-Working-Attention':page})
+            response=connection.getresponse()
+            data=json.loads(response.read())
+            if page!=binding:
+                check(response.status==403 and 'diagnostics' not in data,'Earlier dashboard crossed a page binding')
+                return
+            check(response.status==200 and 'no-store' in response.getheader('Cache-Control',''),'Unprotected DDD snapshot')
+            for _ in range(100):
+                if counts.exists() and counts.stat().st_size:
+                    break
+                time.sleep(.005)
+            return data['diagnostics'],int(counts.read_text())
+        finally:
+            connection.close()
+
     with log.open('wb') as stream:
         server = subprocess.Popen([*php,'-S',f'127.0.0.1:{port}','router.php'],env=env,cwd=directory,
                                   stdout=stream,stderr=stream)
@@ -133,6 +174,18 @@ def exercise(directory):
                         break
                 except OSError:
                     time.sleep(.025)
+            full,full_cost=dashboard('all')
+            core,core_cost=dashboard('overview')
+            extra,extra_cost=dashboard('extras')
+            check(0<core_cost<full_cost<380 and 0<extra_cost<150,'Unexpected dashboard query budget')
+            check(len(full['report_scope'])==24 and core['report_scope']==full['report_scope'] and
+                  full['initiative']['policy_revision']==core['initiative']['policy_revision']==extra['revision'],
+                  'Unstable account or revision')
+            check(len(core['engagement']['role_reviews']['roles'])==28 and core['remaining']=='extras' and
+                  all(k in full and k in extra and k not in core for k in ['gmail','marketing','learning']),
+                  'Lost roles or loaded optional sections during automatic refresh')
+            dashboard('all','changed')
+            print(f'DDD_REFRESH_V11=PASS all={full_cost} overview={core_cost} extras={extra_cost} prepared reads')
             call(405,method='GET')
             for values in [dict(session=''),dict(page=''),dict(page='wrong'),dict(owner='2'),
                            dict(agent='18'),dict(chat='171'),dict(agent='19',chat='190')]:

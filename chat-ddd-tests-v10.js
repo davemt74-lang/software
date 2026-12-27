@@ -10,14 +10,43 @@ const reasons={
 };
 const fields={
   inspections:'Inspections',reviews:'OB1 reviews',acknowledgments:'OB1 reads',assignments:'Assigned',started:'Started',
-  completed:'Completed',failed:'Failed',retries:'Retries',held:'Held',private:'Private results',superseded:'Superseded',
+  completed:'Completed',failed:'Failed',retries:'Retries',held:'Held drafts',private:'Private drafts',superseded:'Superseded',
   storage_contention:'Database contention',source_changed:'Source changed',source_unverified:'Source unverified',
   handoffs:'Sent to peers',received:'Received',resolved:'Resolved',posted:'Feed posts',responses:'Owner responses',
   replies:'Replies',feedback:'Feedback',success_pct:'Completion %',pickup_seconds:'Median pickup (s)',calls:'Model calls',
-  measured:'Calls with usage',tokens:'Tokens',tokens_per_result:'Tokens per result',cost_micros:'Cost (USD)',
+  measured:'Calls with usage',tokens:'Tokens',tokens_per_result:'Tokens per job',cost_micros:'Cost (USD)',
   latency_ms:'Mean model time (ms)',push_queued:'Push queued',push_attempted:'Attempts',push_accepted:'Accepted',
-  push_displayed:'Shown',push_opened:'Opened',push_failed:'Push failures',events:'Recorded events',last_at:'Last event'
+  push_displayed:'Shown',push_opened:'Opened',push_failed:'Push failures',events:'Recorded events',last_at:'Last event',
+  proactive:'Proactive posts',requested:'Requested posts',native:'Other native posts',unknown_origin:'Origin unknown',
+  findings:'New verified reports',limited:'Partial checks',validated:'Validated reviews',no_assignment:'No assignment',
+  review_holds:'Hold or verify',decisions:'New decisions',held_decisions:'Held decisions',private_decisions:'Private decisions',
+  proposals:'Pending decisions',outputs:'Drafts prepared',positive:'Positive decisions',useful:'Marked useful',
+  accepted:'Owner accepted',performed:'Action taken',declined:'Declined',unhelpful:'Unhelpful',corrected:'Corrected',
+  dismissed:'Dismissed',snoozed:'Snoozed',prior_feedback:'Feedback on older work'
 };
+const highlights=['findings','validated','outputs','proactive','requested','held_decisions','positive','declined'];
+const descriptions={
+  on_request:'On request only',disabled:'Disabled',no_slot:'No specialist slot',access_unavailable:'Access unavailable',
+  ready:'Inspection complete',limited:'More source pages remain',queue_only:'Queue checked only',
+  unconfigured:'Source not configured',source_missing:'Source unavailable',partial_source:'Partial source check',
+  expired_work:'Work lease expired',changed_source:'Source changed',cleared_source:'No items remain',
+  new_report:'Specialist report awaiting review',peer_input:'Peer requested a check',step_finished:'Work step finished',
+  queued_work:'Task waiting',active_work:'Task in progress',review_due:'Check due',paused_work:'Tasks paused',
+  no_change:'No new evidence or pending work',composing:'Busy Chat',quiet:'Quiet hours',deferred:'Deferred',
+  awaiting_evidence:'Waiting for evidence',question_spacing:'Question spacing',other_hold:'Other hold'
+};
+const explain=key=>descriptions[key]||String(key||'unknown').replaceAll('_',' ');
+function detail(row){
+  if(!row.eligible)return explain(row.availability||'access_unavailable');
+  const facts=[],o=row.observation,v=row.review;
+  if(o)facts.push(explain(o.reason)+' at '+date(o.at)+(o.next?' · Next evaluation due '+date(o.next):''));
+  if(v)facts.push('OB1 · '+explain(v.outcome)+(v.basis?' · '+explain(v.basis)+' · '+explain(v.next):' · decision unverified')+' at '+date(v.at));
+  const holds=Object.entries(row.hold_reasons||{}).map(([k,n])=>explain(k)+' × '+n);
+  if(holds.length)facts.push('Holds · '+holds.join(', '));
+  if(row.next_hold_check)facts.push('Earliest scheduled hold check '+date(row.next_hold_check));
+  if(!facts.length&&row.events===0)facts.push('No in-window activity recorded. Check worker visits and source availability.');
+  return facts.join(' · ');
+}
 const short=['inspections','reviews','completed','posted'];
 const el=(tag,cls='',text='')=>{
   const node=document.createElement(tag);node.className=cls;node.textContent=text;return node;
@@ -34,6 +63,11 @@ function warnings(r){
   const out=[];
   if(!r.settings_match)out.push('Worker or coordination settings changed. Retest using the same settings.');
   if(r.mode==='closed'&&!r.worker_observed&&r.outcome==='complete')out.push('Unverified independent work. No server worker was observed.');
+  if(r.mode==='closed'&&r.worker_observed&&r.worker_progress===false&&r.outcome==='complete')
+    out.push('Visit only. No committed cycle or timed job was verified for this Main Feed.');
+  if(r.regular_progress===false&&r.outcome==='complete')
+    out.push('Repeated progress at the configured interval was unconfirmed. Check the gaps between cycles and jobs.');
+  if(r.mode==='open'&&r.beats&&r.hidden===r.beats)out.push('All Chat signals were hidden. Foreground use is unverified.');
   if(r.metrics?.partial)out.push('Partial evidence · '+(r.metrics.issues||[]).map(k=>k.replaceAll('_',' ')).join(', '));
   if(r.metrics&&Object.values(r.metrics.roles).some(row=>!row.eligible))out.push('Some roles were outside this Chat’s permissions.');
   return out;
@@ -45,13 +79,28 @@ function coverage(r){
 function proof(r){
   const first=r.first_worker,last=r.last_worker,end=r.start+r.elapsed;
   const gap=first?duration(Math.max(first-r.start,r.longest_worker_gap,end-last)):'—';
-  return [
+  const facts=[
     r.mode==='open'?r.beats+' Chat signals · '+r.hidden+' hidden · longest gap '+duration(r.max_gap):
       'Last Chat signal '+date(r.last_chat)+' · 90s quiet period',
     r.loops+' worker cycles · '+r.sweeps+' sweep visits · '+r.jobs+' timed jobs · '+r.worker_ms+' ms total',
     'First worker '+date(first)+' · Last '+date(last)+' · Longest silence '+gap
   ];
+  if(r.worker_progress&&r.worker_observed){
+    facts.push((r.interval?'Configured interval '+duration(r.interval):'Interval unavailable')+
+      ' · Longest cycle or job gap '+(Number.isFinite(r.progress_gap)?duration(r.progress_gap):'—')+
+      (r.regular_progress?' · Repeated progress verified':''));
+    if(r.first_progress)facts.push('First cycle or job '+date(r.first_progress)+' · Last '+date(r.last_progress));
+  }
+  return facts;
 }
+function activity(r){
+  const m=r.metrics,t=m.totals;
+  const roles=Object.values(m.roles).filter(x=>x.eligible);
+  const count=k=>Number.isFinite(t[k])?roles.filter(x=>x[k]>0).length:'—';
+  return 'Roles with activity '+coverage(r)+' · With prepared drafts '+count('outputs')+
+    ' · With proactive posts '+count('proactive')+' · Other assistant messages '+val(m,'unlinked_assistant');
+}
+const guide='Proactive posts come from background jobs or verified independent findings. Requested posts include owner follow-ups. Other assistant messages have no verified team link and may include ordinary replies. Positive decisions count each item once if marked useful, accepted or acted on. Holds show the latest retained state recorded in the window. Job counts include assessments with no action.';
 const note='A closed test measures absence of Chat signals. It cannot verify browser shutdown. Push acceptance does not prove display. — means unavailable or inapplicable.';
 function comparison(data){
   const {open,closed}=data.runs;
@@ -61,16 +110,16 @@ function comparison(data){
   return 'Matched '+open.minutes+' minute windows. Differences show closed minus open. Workload may vary.';
 }
 function summary(data){
-  const lines=['DDD · Engagement tests',comparison(data),note];
+  const lines=['DDD · Engagement tests',comparison(data),guide,note];
   if(reasons[data.last_issue])lines.push(reasons[data.last_issue]);
   for(const r of [data.active,data.runs.open,data.runs.closed].filter(Boolean)){
     lines.push('',modes[r.mode]+' · '+r.outcome+' · '+r.minutes+' min · '+date(r.start)+' – '+date(r.end),
       ...proof(r),...warnings(r));
     if(!r.metrics)continue;
-    lines.push('Measured through '+date(r.metrics.end)+' · Roles with activity '+coverage(r),
-      ['Role',...Object.values(fields)].join(' | '));
+    lines.push('Measured through '+date(r.metrics.end)+' · '+activity(r),
+      ['Role',...Object.values(fields),'Last observation and holds'].join(' | '));
     for(const row of [{...r.metrics.totals,label:'Total',eligible:true},...Object.values(r.metrics.roles)]){
-      lines.push(row.label+' | '+(row.eligible?Object.keys(fields).map(k=>val(row,k)).join(' | '):'Unavailable'));
+      lines.push(row.label+' | '+(row.eligible?Object.keys(fields).map(k=>val(row,k)).join(' | '):'Unavailable')+' | '+detail(row));
     }
   }
   return lines.join('\n');
@@ -154,7 +203,14 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
       head.append(el('strong','',label));
       for(const k of short)head.append(el('span','',rows.map(r=>val(r,k)).join(' / ')));
       d.append(head);
-      const fill=()=>{if(d.open&&d.children.length===1)d.append(stats(rows,Object.keys(fields),compare));};
+      const fill=()=>{
+        if(!d.open||d.children.length!==1)return;
+        rows.forEach((row,i)=>{
+          const text=detail(row);
+          if(text)d.append(el('p','ddt-role-note',(compare?(i?'Closed':'Open')+' · ':'')+text));
+        });
+        if(rows.some(row=>row.eligible))d.append(stats(rows,Object.keys(fields),compare));
+      };
       d.ontoggle=fill;fill();return d;
     };
     const block=document.createDocumentFragment();
@@ -164,13 +220,13 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
         el('p','ddt-dates',date(r.start)+' – '+date(r.end)),
         el('p','ddt-facts',proof(r).join('\n')));
       for(const warning of warnings(r))block.append(el('p','ddt-warn',warning));
-      if(r.metrics)block.append(el('p','ddt-info',coverage(r)+' roles with activity · Measured through '+date(r.metrics.end)));
+      if(r.metrics)block.append(el('p','ddt-info',activity(r)+' · Measured through '+date(r.metrics.end)));
     }
     if(runs.length===(compare?2:1)&&runs.every(r=>r.metrics)){
       const rows=runs.map(r=>r.metrics.totals);
-      if(compare)block.append(stats(rows,Object.keys(fields),true));
+      if(compare)block.append(stats(rows,[...highlights,...Object.keys(fields).filter(key=>!highlights.includes(key))],true));
       else {
-        block.append(stats(rows,['inspections','completed','posted','responses','handoffs','resolved','retries','failed']));
+        block.append(stats(rows,highlights));
         const more=el('details','ddt-more');more.dataset.key='all';more.open=expanded.has('all');
         more.append(el('summary','','All metrics and push evidence'),stats(rows,Object.keys(fields)));block.append(more);
       }
@@ -181,7 +237,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
         block.append(summaryRow(role.label+(role.eligible?'':' · Unavailable'),key,runs.map(r=>r.metrics.roles[key])));
       }
     }
-    if(runs.length)block.append(el('p','ddt-caption','Completed counts verified jobs, including private drafts. Push counts cover linked Main Feed records. '+note));
+    if(runs.length)block.append(el('p','ddt-caption',guide+' Push counts cover linked Main Feed records. '+note));
     if(!runs.length&&!error&&!request){
       block.append(el('h3','','What this test records'));
       for(const [title,detail] of [

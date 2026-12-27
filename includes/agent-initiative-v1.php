@@ -880,7 +880,7 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
         vp3_initiative_specialist_reports_v1($pdo,$live,$policy,[],$reportAuthority,true);
         $reportKeys=array_keys($reportAuthority['report_keys']);
     }
-    $receiptBatch=[];
+    $receiptBatch=$priorReports=[];
     if(isset($reportAuthority)&&vp3_role_ready_v3($pdo)){
         // Commit receipt independently. A busy planner or a later scheduling rollback cannot erase it.
         require_once __DIR__.'/agent-initiative-followthrough-v1.php';
@@ -890,6 +890,9 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
             return vp3_role_stage_v3($pdo,$current,$policy,$reportAuthority,time());
         });
         $receiptBatch=vp3_ob1_report_batch_v9($reportKeys,$reportAuthority['report_keys']);
+        // Preserve the difference before subtracting in-flight reservations.
+        // Only a current, scoped journal receipt can actually supply context.
+        $priorReports=array_diff(array_keys($reportAuthority['report_keys']),$reportKeys);
         // This cheap prefilter must include fresh inspections. Under the owner
         // lock, review_handoffs rechecks authority and distinguishes an urgent
         // change from a routine inspection still inside the batching interval.
@@ -989,7 +992,10 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
             // retry. Exact repeats retain one wake without moving the clock.
             if($pending)$evidence=vp3_ob1_fresh_sources_v9($evidence,$pending);
             $brief=!$evidence&&vp3_role_ready_v3($pdo)
-                &&(($inspectionDue&&isset($specialistCycle['inspection_batch']))||count($receiptBatch)>1);
+                &&(($inspectionDue&&isset($specialistCycle['inspection_batch']))||count($receiptBatch)>1
+                    // A lone new report can need the same comparison as a full
+                    // batch. Keep this a read-only turn with no job budget.
+                    ||($receiptBatch&&$priorReports&&vp3_ob1_report_partners_v11($receiptBatch,$priorReports,$reportAuthority['report_keys'])));
             if($pending&&!$evidence&&!$reportKeys&&!$brief){
                 vp3_initiative_brainstorm_wake_changed_v1($pdo,(int)$live['id'],$policy);
                 $pdo->commit();
@@ -2411,7 +2417,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     }
                     if($reportOnly!==null)vp3_initiative_specialist_report_only_v1($pdo,$live,$binding,$reportOnly);
                     elseif($specialistReports)vp3_initiative_specialist_reports_current_v1($pdo,$live,$binding,$specialistAuthority);
-                    if($readReports)vp3_role_check_reports_v3($pdo,$live,$binding,$readReports,$reportOnly===null);
+                    if($readReports)vp3_role_check_reports_v3($pdo,$live,$binding,$readReports,$reportOnly===null,$specialistAuthority['comparison_context']??[]);
                     $checkLease();
                 }catch(Vp3InitiativeSourceProofUnavailableV1 $error){
                     // A later repair or Cloud fallback can follow an already attempted request.
@@ -2564,6 +2570,12 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 .'Return no job when context, permission, ready tools, budget or useful evidence are missing. Resting is a truthful outcome.';
             if($specialistReports){
                 $request['specialist_reports']=$specialistReports;
+                if(!empty($specialistAuthority['comparison_context'])){
+                    $priorCount=count($specialistAuthority['comparison_context']);
+                    $request['comparison_context_only']=array_map(static fn($index)=>'@report:'.$index,
+                        range(count($specialistReports)-$priorCount+1,count($specialistReports)));
+                    $request['comparison_rule']='The comparison_context_only reports were already reviewed. Compare them with the new observations only. They do not justify new work or a repeated finding on their own.';
+                }
                 if(array_filter($specialistReports,static fn($r)=>!empty($r['connected_review']))){
                     require_once __DIR__.'/agent-specialist-connected-v5.php';
                     $request['connected_review']=vp3_connected_verification_v5($specialistReports);
@@ -2642,9 +2654,22 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     .'Use a listed report boolean. Each additional ref must be valid context for that exact tool. '
                     .'Never use a private aggregate brief as supporting context. Omit assignments with no suitable group.';
             }
-            if(!$canvasDiscovery&&!$brief&&$reportOnly===null){
+            if(!$canvasDiscovery&&$reportOnly===null){
                 require_once __DIR__.'/agent-ob1-next-steps-v10.php';
-                $steps=vp3_ob1_next_steps_v10($request,$evidence,time());
+                $steps=vp3_ob1_next_steps_v10($request,$evidence,time(),$preservedVetoes,$brief);
+                if($preservedVetoes){
+                    // Keep server restrictions independent of provider suggestions,
+                    // request size fallback, missing reviews and optional repairs.
+                    $blocked=array_column($preservedVetoes,'source');
+                    $request['verify_before_use']=$blocked;
+                    $request['executive_duties'].=' Do not use verify_before_use references as primary or supporting evidence for jobs or opportunities.';
+                    if(isset($request['assignment_menu'])){
+                        foreach($request['assignment_menu'] as &$group)
+                            $group['primary']=array_values(array_diff($group['primary'],$blocked));
+                        unset($group);
+                        $request['assignment_menu']=array_values(array_filter($request['assignment_menu'],static fn($group)=>$group['primary']));
+                    }
+                }
                 if($steps)$request['review_contract']['next_steps']=$steps;
             }
             $assessment=vp3_ai_with_budget_v1(55,static function()use($request,$infer,$verifySources,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback,&$reviewTrace,&$preservedVetoes):array{
@@ -2662,7 +2687,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                         $plan=vp3_initiative_assessment_v1($answer,$evidence,$allowed,$tools,$input['specialist_reports']??[]);
                         return $canvasDiscovery?vp3_initiative_canvas_assessment_v1($plan):$plan+['review_checks'=>$checks];
                     }catch(InvalidArgumentException|JsonException $error){
-                        if(!$canvasDiscovery&&!isset($input['source_repair']))$preservedVetoes=vp3_review_vetoes_v2($checks);
+                        if(!$canvasDiscovery&&!isset($input['source_repair']))$preservedVetoes+=vp3_review_vetoes_v2($checks);
                         $rejection=new Vp3InitiativeInvalidAssessmentV1($error,strlen($answer));
                         if(in_array($rejection->sourceIssue,['source_policy','duplicate_assignment'],true)){
                             if(!$canvasDiscovery&&isset($input['source_repair'])&&($input['budget']['max_jobs']??0)>0){
@@ -2874,7 +2899,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         if($planning)vp3_initiative_check_guidance_v2($pdo,$live,$binding,$original,$creativeFeedback,$direction);
         if($reportOnly!==null)vp3_initiative_specialist_report_only_v1($pdo,$live,$binding,$reportOnly);
         elseif($finding!==null||$readReports)vp3_initiative_specialist_reports_current_v1($pdo,$live,$binding,$specialistAuthority,$changes);
-        if($readReports)vp3_role_check_reports_v3($pdo,$live,$binding,$readReports,$reportOnly===null);
+        if($readReports)vp3_role_check_reports_v3($pdo,$live,$binding,$readReports,$reportOnly===null,$specialistAuthority['comparison_context']??[]);
         if($changes?->changedAfterRequest()){
             $changes->reconcile($payload,$evidence,$jobs,$opportunities,$finding);
             $sources=$payload['sources'];
