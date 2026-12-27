@@ -17,6 +17,9 @@ function music_site_connect_test_run(): void
     $reject = 'music_provider_management_test_rejects';
     $equal(str_contains(json_encode($request), $query['request']), false, 'Raw pairing nonce retained');
     $equal($request['request_hash'], hash('sha256', $query['request']), 'Verification code digest');
+    $equal($request['popup'], false, 'Ordinary tab requested automatic close');
+    $equal($start($query+['popup'=>'1']), ['popup'=>true]+$request, 'Popup changed the proof');
+    $reject(static fn()=>$start($query+['popup'=>'other']), 422, 'Unknown launch mode');
     foreach (['http://artist.example.test', $origin.'/', $origin.':443', $origin.'/api/private.php', 'https://127.0.0.1'] as $bad) {
         $reject(static fn()=>$start(['origin'=>$bad]+$query), 422, 'Noncanonical origin');
     }
@@ -26,14 +29,23 @@ function music_site_connect_test_run(): void
     music_listening_test_seed();
     music_song_metadata_v1_install($pdo);
     music_provider_v1_install($pdo);
-    $review = static fn(array $request, int $uid=11): array =>
-        music_site_connect_v1_review($pdo, ['id'=>$uid, 'role'=>'customer'], $request, $now);
+    $review = static fn(array $request, int $uid=11, int $active=0): array =>
+        music_site_connect_v1_review($pdo, ['id'=>$uid, 'role'=>'customer'], $request, $now, $active);
     if (!music_provider_publish_schema_ready($pdo)) $reject(static fn()=>$review($request), 503, 'Unupgraded pairing');
     music_provider_publish_install($pdo);
     $reject(static fn()=>$review(['expires_at'=>1800000000]+$request), 410, 'Expired session');
     $reject(static fn()=>$review($request, 13), 403, 'Producer offered access');
     $form = $review($request);
     $equal(array_keys($form['workspaces']), [1], 'Foreign workspace offered');
+    $equal($form['preferred'], 1, 'Only eligible workspace should be automatic');
+    $equal($form['workspaces'][1]['name'], 'First Studio', 'Real workspace name unavailable');
+    $equal($review($request,11,2)['preferred'], 1, 'Ineligible active workspace selected');
+    $pdo->exec("INSERT INTO artist_team_members VALUES(14,11,'manager'),(14,12,'manager')");
+    $equal($review($request)['preferred'], 1, 'Single owned workspace did not win over managed');
+    $equal($review($request,11,2)['preferred'], 2, 'Eligible active workspace was ignored');
+    $equal($review($request,12)['preferred'], null, 'Ambiguous managed workspace silently selected');
+    $equal($review($request,12,2)['preferred'], 2, 'Manager active workspace was ignored');
+    $pdo->exec("DELETE FROM artist_team_members WHERE artist_user_id=14");
     $credentials = static fn(): string => 'vmp1_'.bin2hex(random_bytes(32));
     $token = $credentials();
     $makeProof = static fn(array $req, string $secret): array => [
@@ -53,6 +65,8 @@ function music_site_connect_test_run(): void
     $reject(static fn()=>$approve($form, $proof, ['form_id'=>'stale']), 403, 'Stale tab');
     $reject(static fn()=>$approve($form, $proof, ['confirm'=>'0']), 403, 'Missing consent');
     $reject(static fn()=>$approve($form, $proof, ['action'=>'cancel']), 403, 'Cancelled approval');
+    $reject(static fn()=>$approve($form, $proof, ['action'=>'reconnect']), 409, 'Reconnect with no matching site');
+    $reject(static fn()=>$approve($form, $proof, ['action'=>'']), 403, 'Missing approval action');
     $reject(static fn()=>$approve($form, $proof, [], 12), 403, 'Account changed');
     foreach ([
         ['protocol'=>'other'], ['ok'=>false], ['request_hash'=>str_repeat('a',64)], ['credential_hash'=>'invalid'],
@@ -82,7 +96,11 @@ function music_site_connect_test_run(): void
     $pdo->exec('DROP TRIGGER deny_pair');
     $equal(music_listening_test_snapshot(), $before, 'Failed approval left partial writes');
 
-    $result = $approve($form, $proof);
+    $approveButton = static fn(array $f,array $reply,string $action,array $extras=[]): array =>
+        music_site_connect_v1_approve($pdo, 11, $f,
+            ['form_id'=>$f['form_id'],'workspace_id'=>'1','action'=>$action]+$extras,
+            ['now_ms'=>$now,'verify_request'=>static fn()=>$reply]);
+    $result = $approveButton($form, $proof, 'connect');
     $site = music_provider_v1_authenticate($pdo, $token, $now);
     $siteId = $result['site_id'];
     $equal([$site['site_id'],$site['status'],$site['environment']], [$siteId,'active','production'], 'Unverified connection');
@@ -99,11 +117,15 @@ function music_site_connect_test_run(): void
     $fresh = static fn()=>$start(['origin'=>$origin, 'request'=>bin2hex(random_bytes(32))]);
     $again = $fresh();
     $rotation = $review($again);
+    $pdo->exec("INSERT INTO artist_team_members VALUES(14,11,'manager')");
+    $equal($review($again,11,2)['preferred'], 1, 'Exact prior site should win over active workspace');
+    $pdo->exec("DELETE FROM artist_team_members WHERE artist_user_id=14");
     $newToken = $credentials();
     $newProof = $makeProof($again, $newToken);
     $reject(static fn()=>$approve($rotation, $newProof), 422, 'Implicit reconnect');
+    $reject(static fn()=>$approveButton($rotation, $newProof, 'connect'), 422, 'Connect action rotated an active site');
     $reject(static fn()=>$approve($rotation, $makeProof($again, $token), ['reconnect'=>'1']), 409, 'Reused token', 'credential_conflict');
-    $rotated = $approve($rotation, $newProof, ['reconnect'=>'1', 'publish'=>'1']);
+    $rotated = $approveButton($rotation, $newProof, 'reconnect', ['publish'=>'1']);
     $equal([$rotated['site_id'],$rotated['revision']], [$siteId,2], 'Rotation did not preserve connection');
     $equal(music_provider_v1_selection($pdo, $siteId), [$recording], 'Rotation lost selection');
     $reject(static fn()=>music_provider_v1_authenticate($pdo, $token, $now), 401, 'Old credential still active');

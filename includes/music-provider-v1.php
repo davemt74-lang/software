@@ -42,7 +42,17 @@ function music_provider_v1_now(array $context = []): int
 function music_provider_v1_base_url(): string
 {
     global $config;
-    $base=rtrim((string)($config['site']['base_url']??''),'/');
+    $base=rtrim(trim((string)($config['site']['base_url']??'')),'/');
+    // Older installs shipped with an empty base_url. Only the official Cloud
+    // virtual host has a built-in HTTPS identity. Never interpolate request
+    // headers, including forwarded headers, into artwork, ticket or proof URLs.
+    $server=strtolower((string)($_SERVER['SERVER_NAME']??''));
+    $authority=strtolower((string)($_SERVER['HTTP_HOST']??$server));
+    if(in_array($server,['vp3.me','www.vp3.me'],true)
+        &&in_array($authority,['vp3.me','vp3.me:443','www.vp3.me','www.vp3.me:443'],true)
+        &&in_array(strtolower($base),['','vp3.me','www.vp3.me','http://vp3.me','http://www.vp3.me'],true)){
+        $base='https://vp3.me';
+    }
     $parts=parse_url($base);
     if (!$parts||strtolower((string)($parts['scheme']??''))!=='https'||empty($parts['host'])
         ||isset($parts['user'])||isset($parts['pass'])||isset($parts['query'])||isset($parts['fragment'])

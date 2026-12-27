@@ -60,7 +60,10 @@ try {
             $state = 'connected';
         }
     } else {
-        $pending = music_site_connect_v1_review($pdo, $user, $request, music_provider_v1_now());
+        $pending = music_site_connect_v1_review($pdo, $user, $request, music_provider_v1_now(),
+            (int)($_SESSION['music_workspace_id'] ?? 0));
+        $preferred = $pending['preferred'];
+        $reconnecting = $preferred !== null && $pending['workspaces'][$preferred]['snapshot']['site_id'] !== null;
         $_SESSION[$sessionKey] = $pending;
         $state = 'review';
     }
@@ -72,7 +75,7 @@ try {
     $message = 'VP3 could not finish the connection. Check Sites & streaming and try again from Stoneward.';
 }
 $title = match ($state) {
-    'review' => 'Connect Stoneward',
+    'review' => 'Connect Stoneward to VP3',
     'connected' => 'Site connected',
     'cancelled' => 'Connection cancelled',
     default => 'Connection unavailable',
@@ -100,12 +103,14 @@ article{border:1px solid #dce2ea;border-radius:20px;box-shadow:0 10px 28px #132b
 h1{font-size:clamp(26px,5vw,34px);letter-spacing:-.045em;line-height:1.12;margin:0 0 12px}
 p{margin:0 0 16px}
 .pair{background:#eef4fc;border:1px solid #d7e4f4;border-radius:12px;color:#163e70;padding:14px 16px;margin-bottom:16px}
-.pair strong{display:block;overflow-wrap:anywhere}
+.pair strong,.workspace strong{display:block;overflow-wrap:anywhere}
+.workspace{margin:0 0 16px}
+.workspace strong{font-size:18px;color:#17263b}
 code{font:bold 20px/1.25 ui-monospace,monospace;letter-spacing:.07em}
 label,small{display:block}
 label{font-size:14px;font-weight:650}
 small{font-weight:400;margin-top:3px}
-select{display:block;width:100%;border:1px solid #bcc7d6;border-radius:10px;padding:12px 8px;font:inherit;color:inherit;background:white;margin:6px 0 8px}
+select{display:block;width:100%;border:1px solid #bcc7d6;border-radius:10px;padding:12px 8px;font:inherit;font-size:16px;color:inherit;background:white;margin:6px 0 12px}
 .choice{display:flex;align-items:flex-start;gap:10px;margin:16px 0;cursor:pointer}
 input{flex:none;width:18px;height:18px;accent-color:#193d68;margin:2px 0}
 [hidden]{display:none}
@@ -120,10 +125,10 @@ input{flex:none;width:18px;height:18px;accent-color:#193d68;margin:2px 0}
 <header><div class="brand"><?= vp3_public_brand() ?></div>
 <?php if ($user): ?><span class="account">Signed in as <?= e($user['email'] ?? $user['display_name']) ?></span><?php endif; ?></header>
 <article>
-<p class="music-sites-kicker">Music workspace</p>
+<p class="music-sites-kicker">VP3 Connect</p>
 <h1><?= e($title) ?></h1>
 <?php if ($state === 'review'): ?>
-<p>Check the site and compare this code with the one in your Stoneward admin. Only approve a request you started.</p>
+<p>Confirm the site and code match your request in Stoneward.</p>
 <div class="pair">
 <div><small>Artist site</small><strong><?= e($request['origin']) ?></strong></div>
 <div><small>Verification code</small><code><?= e(strtoupper(substr($request['request_hash'], 0, 8))) ?></code></div>
@@ -131,30 +136,37 @@ input{flex:none;width:18px;height:18px;accent-color:#193d68;margin:2px 0}
 <form method="post" action="<?= e($path) ?>" autocomplete="off">
 <?= csrf_field() ?>
 <input type="hidden" name="form_id" value="<?= e($pending['form_id']) ?>">
-<label for="workspace">Connect to workspace</label>
+<?php if (count($pending['workspaces']) === 1): ?>
+<div class="workspace"><small>Music workspace</small><strong><?= e($pending['workspaces'][$preferred]['name']) ?></strong></div>
+<input type="hidden" name="workspace_id" value="<?= (int)$preferred ?>">
+<?php else: ?>
+<label for="workspace">Music workspace</label>
 <select id="workspace" name="workspace_id" required>
-<?php if (count($pending['workspaces']) > 1): ?><option value="">Choose a workspace</option><?php endif; ?>
+<?php if ($preferred === null): ?><option value="">Choose a workspace</option><?php endif; ?>
 <?php foreach ($pending['workspaces'] as $id=>$choice): $existing = $choice['snapshot']['site_id'] !== null; ?>
-<option value="<?= (int)$id ?>" data-reconnect="<?= $existing ? '1' : '0' ?>"><?= e($choice['name']) ?><?= $existing ? ' · Reconnect' : '' ?></option>
+<option value="<?= (int)$id ?>" data-reconnect="<?= $existing ? '1' : '0' ?>"<?= $id === $preferred ? ' selected' : '' ?>><?= e($choice['name']) ?><?= $existing ? ' · Connected' : '' ?></option>
 <?php endforeach; ?>
 </select>
-<small>Stoneward can browse public songs, select tracks for this site and stream them. You can revoke access in Sites &amp; streaming.</small>
-<label class="choice" id="replacement"><input type="checkbox" name="reconnect" value="1"><span>Replace the existing connection<small>Required for reconnecting. Your selected songs stay in place. The old credential and any previous publishing permission stop working.</small></span></label>
-<label class="choice"><input type="checkbox" name="publish" value="1"><span>Allow song publishing <small>Optional. Stoneward admins can send published audio and song details to this workspace for public streaming.</small></span></label>
-<label class="choice"><input type="checkbox" name="confirm" value="1" required><span>I recognize this site and the codes match.</span></label>
+<?php endif; ?>
+<p>Stoneward will be able to browse your public catalog, select songs and stream them on this site.</p>
+<p id="replacement"<?= $reconnecting ? '' : ' hidden' ?>>Reconnecting replaces this site's access and keeps your song selection. To keep publishing enabled, allow it again below.</p>
+<label class="choice"><input type="checkbox" name="publish" value="1"><span>Allow song publishing <small>Optional. Stoneward admins can publish recordings and credits to this workspace.</small></span></label>
+<small>You can revoke access in Sites &amp; streaming.</small>
 <div class="actions">
-<button class="music-sites-button primary" type="submit" name="action" value="approve" id="approve">Connect site</button>
+<button class="music-sites-button primary" type="submit" name="action" value="<?= $reconnecting ? 'reconnect' : 'connect' ?>" id="approve"><?= $reconnecting ? 'Reconnect site' : 'Connect site' ?></button>
 <button class="music-sites-button" type="submit" name="action" value="cancel" formnovalidate>Cancel</button>
 </div>
 </form>
+<?php if (count($pending['workspaces']) > 1): ?>
 <script nonce="<?= $nonce ?>">
 const workspace = document.getElementById('workspace');
 const replacement = document.getElementById('replacement');
+const approve = document.getElementById('approve');
 function showAccess() {
     const reconnect = workspace.selectedOptions[0]?.dataset.reconnect === '1';
     replacement.hidden = !reconnect;
-    replacement.querySelector('input').required = reconnect;
-    document.getElementById('approve').textContent = reconnect ? 'Reconnect site' : 'Connect site';
+    approve.value = reconnect ? 'reconnect' : 'connect';
+    approve.textContent = reconnect ? 'Reconnect site' : 'Connect site';
 }
 workspace.addEventListener('change', () => {
     document.querySelectorAll('input[type=checkbox]').forEach(input => input.checked = false);
@@ -162,6 +174,7 @@ workspace.addEventListener('change', () => {
 });
 showAccess();
 </script>
+<?php endif; ?>
 <?php else: ?>
 <?php if ($state === 'connected'): ?>
 <p><strong><?= e($request['origin']) ?></strong> is connected to <strong><?= e($pending['workspaces'][$workspaceId]['name']) ?></strong>. Song publishing is <?= $result['publishing'] ? 'enabled' : 'off' ?>.</p>
@@ -176,6 +189,9 @@ document.getElementById('close').addEventListener('click', function () {
     this.textContent = 'Close this tab to return';
     this.disabled = true;
 });
+<?php if ($state === 'connected' && !empty($request['popup'])): ?>
+window.setTimeout(() => window.close(), 800);
+<?php endif; ?>
 </script>
 <?php endif; ?>
 </article>

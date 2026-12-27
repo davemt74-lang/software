@@ -10,10 +10,12 @@ function music_site_connect_v1_start(array $query, int $now): array
     $origin = music_provider_v1_management_origin($query['origin'] ?? null);
     $request = $query['request'] ?? null;
     if ($origin !== $query['origin'] || !is_string($request) || !preg_match('/^[a-f0-9]{64}$/D', $request)
-        || array_diff(array_keys($query), ['origin', 'request'])) {
+        || (array_key_exists('popup', $query) && $query['popup'] !== '1')
+        || array_diff(array_keys($query), ['origin', 'request', 'popup'])) {
         music_provider_v1_error('invalid_request', 422, 'Open a new connection request from your Stoneward admin.');
     }
-    return ['origin'=>$origin, 'request_hash'=>hash('sha256', $request), 'expires_at'=>$now + 600];
+    return ['origin'=>$origin, 'request_hash'=>hash('sha256', $request), 'expires_at'=>$now + 600,
+        'popup'=>isset($query['popup'])];
 }
 
 function music_site_connect_v1_check(array $request, int $now): void
@@ -38,7 +40,18 @@ function music_site_connect_v1_workspace(PDO $pdo, int $workspaceId, int $userId
     return ['site_id'=>$site['site_id'], 'revision'=>(int)$site['revision'], 'publishing_revision'=>$access['revision']];
 }
 
-function music_site_connect_v1_review(PDO $pdo, array $user, array $request, int $nowMs): array
+/** Suggest only an eligible target. Never use the first row of an ambiguous workspace list. */
+function music_site_connect_v1_preferred(array $workspaces, int $active): ?int
+{
+    $existing = array_filter($workspaces, static fn(array $w): bool => $w['snapshot']['site_id'] !== null);
+    $targets = $existing ?: $workspaces;
+    if (count($targets) === 1) return array_key_first($targets);
+    if (isset($targets[$active])) return $active;
+    $owned = array_filter($targets, static fn(array $w): bool => $w['owner']);
+    return count($owned) === 1 ? array_key_first($owned) : null;
+}
+
+function music_site_connect_v1_review(PDO $pdo, array $user, array $request, int $nowMs, int $active=0): array
 {
     music_site_connect_v1_check($request, intdiv($nowMs, 1000));
     music_provider_v1_require_schema($pdo);
@@ -49,7 +62,8 @@ function music_site_connect_v1_review(PDO $pdo, array $user, array $request, int
         $id = (int)$workspace['id'];
         $snapshot = music_site_connect_v1_workspace($pdo, $id, (int)$user['id'], $request['origin'], $nowMs, false);
         if ($snapshot !== null) {
-            $workspaces[$id] = ['name'=>(string)$workspace['workspace_name'], 'snapshot'=>$snapshot];
+            $workspaces[$id] = ['name'=>trim((string)$workspace['workspace_name']) ?: 'Workspace #'.$id,
+                'owner'=>(int)$workspace['artist_user_id'] === (int)$user['id'], 'snapshot'=>$snapshot];
         }
     }
     if (!$workspaces) {
@@ -57,6 +71,7 @@ function music_site_connect_v1_review(PDO $pdo, array $user, array $request, int
     }
     return [
         'request'=>$request, 'user_id'=>(int)$user['id'], 'form_id'=>bin2hex(random_bytes(16)), 'workspaces'=>$workspaces,
+        'preferred'=>music_site_connect_v1_preferred($workspaces, $active),
     ];
 }
 
@@ -87,9 +102,12 @@ function music_site_connect_v1_proof(array $request, array $context): array
 /** Only called after native login, CSRF and explicit approval. The test adapter is never sourced from HTTP. */
 function music_site_connect_v1_approve(PDO $pdo, int $userId, array $review, array $input, array $context = []): array
 {
+    // New consent buttons describe the exact operation. Older open forms required separate checkboxes.
+    $action = $input['action'] ?? null;
+    $legacy = $action === 'approve' && ($input['confirm'] ?? null) === '1';
     if ($userId < 1 || ($review['user_id'] ?? 0) !== $userId || !is_string($input['form_id'] ?? null)
-        || !hash_equals($review['form_id'], $input['form_id']) || ($input['action'] ?? null) !== 'approve'
-        || ($input['confirm'] ?? null) !== '1') {
+        || !hash_equals($review['form_id'], $input['form_id'])
+        || (!$legacy && !in_array($action, ['connect','reconnect'], true))) {
         music_provider_v1_error('forbidden', 403, 'Review the latest request and confirm that the codes match.');
     }
     $request = $review['request'];
@@ -103,8 +121,11 @@ function music_site_connect_v1_approve(PDO $pdo, int $userId, array $review, arr
         music_provider_v1_error('site_conflict', 409, 'The workspace or connection changed. Review the site before connecting.');
     }
     $reconnect = $choice['snapshot']['site_id'] !== null;
-    if ($reconnect && ($input['reconnect'] ?? null) !== '1') {
+    if ($reconnect && $action !== 'reconnect' && !($legacy && ($input['reconnect'] ?? null) === '1')) {
         music_provider_v1_error('reconnect_required', 422, 'Confirm that you want to replace the current connection.');
+    }
+    if (!$reconnect && $action === 'reconnect') {
+        music_provider_v1_error('site_conflict', 409, 'This workspace has no existing connection to replace.');
     }
     $publish = ($input['publish'] ?? null) === '1';
     // Never hold the database transaction across a network request.

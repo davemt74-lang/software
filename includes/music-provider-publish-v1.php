@@ -171,7 +171,13 @@ function music_provider_publish_action(PDO $pdo,string $bearer,array $body,array
     music_provider_publish_require_schema($pdo);
     $grant=music_provider_publish_grant($pdo,$site);
     $base+=['enabled'=>$grant!==null,'grant_id'=>$grant['grant_id']??null];
-    if($mode==='connect.status')return $base+['recording_ids'=>music_provider_v1_selection($pdo,$site['site_id']),'streamable_ids'=>music_publish_streamable_ids($pdo,$site),'stats'=>music_publish_summary($pdo,$site)];
+    if($mode==='connect.status'){
+        $workspace=$pdo->prepare('SELECT workspace_name FROM artist_workspaces_v181 WHERE id=?');
+        $workspace->execute([$site['workspace_id']]);
+        return $base+['workspace_name'=>(string)$workspace->fetchColumn(),
+            'recording_ids'=>music_provider_v1_selection($pdo,$site['site_id']),
+            'streamable_ids'=>music_publish_streamable_ids($pdo,$site),'stats'=>music_publish_summary($pdo,$site)];
+    }
     if($mode==='publish.status'){
         if(!is_array($body['keys']??null))music_provider_v1_error('invalid_request',422,'Choose songs.');
         return $base+['publications'=>music_publish_receipts($pdo,$site,$body['keys'])];
