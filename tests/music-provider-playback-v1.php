@@ -84,6 +84,21 @@ function provider_playback_test_run(): void
     music_provider_v1_report($pdo);provider_playback_test_equal(music_listening_test_snapshot(),$installed,'Operational report wrote rows');
     $recordings=$pdo->query('SELECT catalog_track_id,recording_id FROM music_recordings_v1')->fetchAll(PDO::FETCH_KEY_PAIR);
     $site=provider_playback_test_site($clock,[$recordings[10],$recordings[11]]);
+    require_once dirname(__DIR__).'/includes/music-provider-publish-v1.php';
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
+        // Reproduce an older site's path collation alongside newer utf8mb4_unicode_ci assets.
+        $pdo->exec("ALTER TABLE artist_catalog_tracks_v181 MODIFY audio_path VARCHAR(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT ''");
+    }
+    $ready=music_publish_streamable_ids($pdo,$site);
+    sort($ready);
+    $expected=[$recordings[10],$recordings[11]];
+    sort($expected);
+    provider_playback_test_equal($ready,$expected,'Connect can read both selected paths across catalog collations');
+    $pdo->beginTransaction();
+    try{
+        $pdo->exec("UPDATE artist_catalog_tracks_v181 SET audio_path=UPPER(audio_path) WHERE id=10");
+        provider_playback_test_equal(music_publish_streamable_ids($pdo,$site),[$recordings[11]],'A case-only path change blocks only that recording');
+    }finally{$pdo->rollBack();}
     $begin=provider_playback_test_begin($site,$recordings[10]);
     $before=music_listening_test_snapshot();
     $pdo->beginTransaction();

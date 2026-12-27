@@ -36,16 +36,18 @@ function music_publish_receipts(PDO $pdo,array $site,array $keys): array {
 function music_publish_streamable_ids(PDO $pdo,array $site): array {
     $root=realpath(STONEFELLOW_ROOT.'/uploads');
     if(!$root)return [];
-    $q=$pdo->prepare("SELECT r.recording_id,a.byte_size,a.stored_path FROM music_provider_selections_v1 s
+    $q=$pdo->prepare("SELECT r.recording_id,a.byte_size,a.stored_path,t.audio_path FROM music_provider_selections_v1 s
         JOIN music_recordings_v1 r ON r.recording_id=s.recording_id AND r.workspace_id=? AND r.archived_at IS NULL
         JOIN artist_catalog_tracks_v181 t ON t.id=r.catalog_track_id AND t.workspace_id=r.workspace_id
         JOIN tracks b ON b.id=t.source_track_id AND b.workspace_id=r.workspace_id
         JOIN music_assets_v1 a ON a.recording_id=r.recording_id AND a.workspace_id=r.workspace_id AND a.asset_id=r.current_asset_id
         LEFT JOIN music_provider_publications_v1 p ON p.site_id=s.site_id AND p.recording_id=r.recording_id
         WHERE s.site_id=? AND t.visibility='public' AND t.is_published=1 AND b.visibility='public' AND b.is_published=1
-        AND a.stored_path=t.audio_path AND a.byte_size BETWEEN 1 AND 67108864 AND (p.asset_id IS NULL OR p.asset_id=a.asset_id)");
+        AND a.byte_size BETWEEN 1 AND 67108864 AND (p.asset_id IS NULL OR p.asset_id=a.asset_id)");
     $q->execute([$site['workspace_id'],$site['site_id']]);$ready=[];
     while($row=$q->fetch(PDO::FETCH_ASSOC)){
+        // Match playback's exact path check even when the legacy catalog uses a different collation.
+        if($row['stored_path']!==$row['audio_path'])continue;
         $path=music_media_local_path($row['stored_path']);
         if($path&&str_starts_with($path,$root.DIRECTORY_SEPARATOR)&&is_readable($path)&&filesize($path)===(int)$row['byte_size'])
             $ready[]=$row['recording_id'];

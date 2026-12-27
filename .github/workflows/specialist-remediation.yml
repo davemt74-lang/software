@@ -210,6 +210,7 @@ jobs:
           php -d allow_url_fopen=0 tests/music-site-connect-v1.php
           php -d allow_url_fopen=0 tests/music-provider-publishing-grant-v1.php
           php -d allow_url_fopen=0 tests/music-provider-publish-v1.php
+          php -d allow_url_fopen=0 tests/music-provider-playback-v1.php
       - name: Compare all directions with Chat open and closed
         run: |
           node tests/specialist-diagnostics-v8.cjs
@@ -330,6 +331,7 @@ jobs:
         image: mariadb:11.8
         env:
           MARIADB_ROOT_PASSWORD: disposable
+          MARIADB_DATABASE: vp3_music_test_connect
         ports:
           - 3306/tcp
         options: >-
@@ -344,6 +346,12 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, sodium
           coverage: none
+      - name: Check Connect playback with mixed catalog collations
+        env:
+          MUSIC_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=${{ job.services.mariadb.ports[3306] }};dbname=vp3_music_test_connect;charset=utf8mb4
+          MUSIC_TEST_MYSQL_USER: root
+          MUSIC_TEST_MYSQL_PASSWORD: disposable
+        run: php tests/music-provider-playback-mysql-v1.php
       - name: Check Gmail scan identity and encrypted requests with disposable accounts
         env:
           VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=${{ job.services.mariadb.ports[3306] }};charset=utf8mb4
