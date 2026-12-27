@@ -1,0 +1,202 @@
+<?php
+declare(strict_types=1);
+
+// Keep even the short-lived request nonce out of referrers, login, and application analytics.
+header('Referrer-Policy: no-referrer');
+$connectQuery = $_GET;
+$_GET = [];
+$_REQUEST = $_POST;
+$_SERVER['QUERY_STRING'] = '';
+$_SERVER['REQUEST_URI'] = explode('?', $_SERVER['REQUEST_URI'] ?? '/music-site-connect.php', 2)[0];
+require __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/music-site-connect-v1.php';
+require_once __DIR__.'/includes/vp3-public.php';
+
+$nonce = bin2hex(random_bytes(16));
+header('Cache-Control: private, no-store, max-age=0');
+header('X-Robots-Tag: noindex, nofollow');
+header('X-Frame-Options: DENY');
+header("Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; style-src 'self' 'nonce-$nonce'; script-src 'nonce-$nonce'");
+$path = url('/music-site-connect.php');
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$sessionKey = 'music_site_connect_v1';
+$state = 'error';
+$user = null;
+$message = '';
+try {
+    if (!in_array($method, ['GET', 'POST'], true)) {
+        header('Allow: GET, POST');
+        music_provider_v1_error('method', 405, 'Open this request from Stoneward.');
+    }
+    if ($method === 'GET' && $connectQuery) {
+        $request = music_site_connect_v1_start($connectQuery, time());
+        $_SESSION[$sessionKey] = ['request'=>$request];
+        redirect($path);
+    }
+    $pending = $_SESSION[$sessionKey] ?? [];
+    $request = $pending['request'] ?? [];
+    music_site_connect_v1_check($request, time());
+    if (!is_logged_in()) {
+        // VP3 consumes this fixed local destination once after native login.
+        // Keep the artist site, proof and return path out of the sign-in URL.
+        vp3_funnel_capture(['return_to'=>$path]);
+        redirect(url('/login.php'));
+    }
+    require_login();
+    $user = current_user();
+    $pdo = db();
+    if (!$pdo) music_provider_v1_error('unavailable', 503, 'The music workspace is temporarily unavailable.');
+    if ($method === 'POST') {
+        if ($connectQuery || !is_string($_POST['csrf_token'] ?? null) || !verify_csrf()
+            || ($pending['user_id'] ?? null) !== (int)$user['id'] || !is_string($_POST['form_id'] ?? null)
+            || !hash_equals($pending['form_id'] ?? '', $_POST['form_id'])) {
+            music_provider_v1_error('forbidden', 403, 'This form has changed. Review the latest request before connecting.');
+        }
+        unset($_SESSION[$sessionKey]);
+        session_write_close();
+        if (($_POST['action'] ?? '') === 'cancel') {
+            $state = 'cancelled';
+        } else {
+            $result = music_site_connect_v1_approve($pdo, (int)$user['id'], $pending, $_POST);
+            $workspaceId = (int)$_POST['workspace_id'];
+            $state = 'connected';
+        }
+    } else {
+        $pending = music_site_connect_v1_review($pdo, $user, $request, music_provider_v1_now(),
+            (int)($_SESSION['music_workspace_id'] ?? 0));
+        $preferred = $pending['preferred'];
+        $reconnecting = $preferred !== null && $pending['workspaces'][$preferred]['snapshot']['site_id'] !== null;
+        $_SESSION[$sessionKey] = $pending;
+        $state = 'review';
+    }
+} catch (MusicProviderV1Exception $error) {
+    http_response_code($error->httpStatus);
+    $message = $error->getMessage();
+} catch (Throwable) {
+    http_response_code(503);
+    $message = 'VP3 could not finish the connection. Check Sites & streaming and try again from Stoneward.';
+}
+$title = match ($state) {
+    'review' => 'Connect Stoneward to VP3',
+    'connected' => 'Site connected',
+    'cancelled' => 'Connection cancelled',
+    default => 'Connection unavailable',
+};
+?><!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title><?= e($title) ?> · VP3</title>
+<link rel="stylesheet" href="<?= e(url('/assets/css/music-provider-sites-v1.css')) ?>">
+<style nonce="<?= $nonce ?>">
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,sans-serif}
+main{max-width:610px;margin:auto;padding:clamp(20px,5vh,68px) 16px}
+header,.brand,.actions,.pair{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.pair{justify-content:space-between}
+header{margin-bottom:20px;padding:0 2px}
+.brand{font-size:22px;letter-spacing:-.05em;color:#17263b}
+.vp3-public-mark{display:grid;grid-template:repeat(2,8px)/repeat(2,8px);gap:3px;transform:rotate(45deg);margin:0 3px}
+.vp3-public-mark i{background:currentColor;border-radius:1px}
+.account,small,p{color:#516076;overflow-wrap:anywhere}
+.account,small{font-size:13px}
+article{border:1px solid #dce2ea;border-radius:20px;box-shadow:0 10px 28px #132b4908;background:white;padding:clamp(18px,4vw,32px)}
+h1{font-size:clamp(26px,5vw,34px);letter-spacing:-.045em;line-height:1.12;margin:0 0 12px}
+p{margin:0 0 16px}
+.pair{background:#eef4fc;border:1px solid #d7e4f4;border-radius:12px;color:#163e70;padding:14px 16px;margin-bottom:16px}
+.pair strong,.workspace strong{display:block;overflow-wrap:anywhere}
+.workspace{margin:0 0 16px}
+.workspace strong{font-size:18px;color:#17263b}
+code{font:bold 20px/1.25 ui-monospace,monospace;letter-spacing:.07em}
+label,small{display:block}
+label{font-size:14px;font-weight:650}
+small{font-weight:400;margin-top:3px}
+select{display:block;width:100%;border:1px solid #bcc7d6;border-radius:10px;padding:12px 8px;font:inherit;font-size:16px;color:inherit;background:white;margin:6px 0 12px}
+.choice{display:flex;align-items:flex-start;gap:10px;margin:16px 0;cursor:pointer}
+input{flex:none;width:18px;height:18px;accent-color:#193d68;margin:2px 0}
+[hidden]{display:none}
+.actions{border-top:1px solid #e1e6ed;padding-top:18px;margin-top:20px}
+.actions .music-sites-button{min-height:46px;font-size:14px}
+.actions .primary{flex:1}
+:focus-visible{outline:3px solid #2b6cc5;outline-offset:3px}
+</style>
+</head>
+<body class="music-provider-page">
+<main>
+<header><div class="brand"><?= vp3_public_brand() ?></div>
+<?php if ($user): ?><span class="account">Signed in as <?= e($user['email'] ?? $user['display_name']) ?></span><?php endif; ?></header>
+<article>
+<p class="music-sites-kicker">VP3 Connect</p>
+<h1><?= e($title) ?></h1>
+<?php if ($state === 'review'): ?>
+<p>Confirm the site and code match your request in Stoneward.</p>
+<div class="pair">
+<div><small>Artist site</small><strong><?= e($request['origin']) ?></strong></div>
+<div><small>Verification code</small><code><?= e(strtoupper(substr($request['request_hash'], 0, 8))) ?></code></div>
+</div>
+<form method="post" action="<?= e($path) ?>" autocomplete="off">
+<?= csrf_field() ?>
+<input type="hidden" name="form_id" value="<?= e($pending['form_id']) ?>">
+<?php if (count($pending['workspaces']) === 1): ?>
+<div class="workspace"><small>Music workspace</small><strong><?= e($pending['workspaces'][$preferred]['name']) ?></strong></div>
+<input type="hidden" name="workspace_id" value="<?= (int)$preferred ?>">
+<?php else: ?>
+<label for="workspace">Music workspace</label>
+<select id="workspace" name="workspace_id" required>
+<?php if ($preferred === null): ?><option value="">Choose a workspace</option><?php endif; ?>
+<?php foreach ($pending['workspaces'] as $id=>$choice): $existing = $choice['snapshot']['site_id'] !== null; ?>
+<option value="<?= (int)$id ?>" data-reconnect="<?= $existing ? '1' : '0' ?>"<?= $id === $preferred ? ' selected' : '' ?>><?= e($choice['name']) ?><?= $existing ? ' · Connected' : '' ?></option>
+<?php endforeach; ?>
+</select>
+<?php endif; ?>
+<p>Stoneward will be able to browse your public catalog, select songs and stream them on this site.</p>
+<p id="replacement"<?= $reconnecting ? '' : ' hidden' ?>>Reconnecting replaces this site's access and keeps your song selection. To keep publishing enabled, allow it again below.</p>
+<label class="choice"><input type="checkbox" name="publish" value="1"><span>Allow song publishing <small>Optional. Stoneward admins can publish recordings and credits to this workspace.</small></span></label>
+<small>You can revoke access in Sites &amp; streaming.</small>
+<div class="actions">
+<button class="music-sites-button primary" type="submit" name="action" value="<?= $reconnecting ? 'reconnect' : 'connect' ?>" id="approve"><?= $reconnecting ? 'Reconnect site' : 'Connect site' ?></button>
+<button class="music-sites-button" type="submit" name="action" value="cancel" formnovalidate>Cancel</button>
+</div>
+</form>
+<?php if (count($pending['workspaces']) > 1): ?>
+<script nonce="<?= $nonce ?>">
+const workspace = document.getElementById('workspace');
+const replacement = document.getElementById('replacement');
+const approve = document.getElementById('approve');
+function showAccess() {
+    const reconnect = workspace.selectedOptions[0]?.dataset.reconnect === '1';
+    replacement.hidden = !reconnect;
+    approve.value = reconnect ? 'reconnect' : 'connect';
+    approve.textContent = reconnect ? 'Reconnect site' : 'Connect site';
+}
+workspace.addEventListener('change', () => {
+    document.querySelectorAll('input[type=checkbox]').forEach(input => input.checked = false);
+    showAccess();
+});
+showAccess();
+</script>
+<?php endif; ?>
+<?php else: ?>
+<?php if ($state === 'connected'): ?>
+<p><strong><?= e($request['origin']) ?></strong> is connected to <strong><?= e($pending['workspaces'][$workspaceId]['name']) ?></strong>. Song publishing is <?= $result['publishing'] ? 'enabled' : 'off' ?>.</p>
+<?php elseif ($state === 'cancelled'): ?><p>No changes were made.</p>
+<?php else: ?><p role="alert"><?= e($message) ?></p><?php endif; ?>
+<p>You can close this tab and return to Stoneward.</p>
+<div class="actions"><button class="music-sites-button primary" type="button" id="close">Return to Stoneward</button>
+<?php if ($state === 'connected'): ?><a class="music-sites-button" href="<?= e(url('/music-sites.php?workspace='.$workspaceId)) ?>">Sites &amp; streaming</a><?php endif; ?></div>
+<script nonce="<?= $nonce ?>">
+document.getElementById('close').addEventListener('click', function () {
+    window.close();
+    this.textContent = 'Close this tab to return';
+    this.disabled = true;
+});
+<?php if ($state === 'connected' && !empty($request['popup'])): ?>
+window.setTimeout(() => window.close(), 800);
+<?php endif; ?>
+</script>
+<?php endif; ?>
+</article>
+</main>
+</body>
+</html>

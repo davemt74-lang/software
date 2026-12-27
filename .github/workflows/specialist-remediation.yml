@@ -3,6 +3,15 @@ on:
   push:
     branches: [vp3-specialist-remediation]
     paths:
+      - 'tests/music-provider-*.php'
+      - 'tests/music-site-connect-v1.php'
+      - 'includes/music-site-connect-v1.php'
+      - 'includes/music-provider-*.php'
+      - 'includes/music-catalog.php'
+      - 'api/music-provider-*.php'
+      - 'assets/js/music-provider-sites-v1.js'
+      - 'music-site-connect.php'
+      - 'music-sites.php'
       - 'tests/*-v9.php'
       - 'tests/*-v10.php'
       - 'includes/*-v10.php'
@@ -92,6 +101,15 @@ on:
       - 'tests/agent-team-rotation-v7.php'
   pull_request:
     paths:
+      - 'tests/music-provider-*.php'
+      - 'tests/music-site-connect-v1.php'
+      - 'includes/music-site-connect-v1.php'
+      - 'includes/music-provider-*.php'
+      - 'includes/music-catalog.php'
+      - 'api/music-provider-*.php'
+      - 'assets/js/music-provider-sites-v1.js'
+      - 'music-site-connect.php'
+      - 'music-sites.php'
       - '.github/workflows/specialist-remediation.yml'
       - 'includes/agent-review-*.php'
       - 'includes/agent-owner-*.php'
@@ -185,6 +203,13 @@ jobs:
           php-version: '8.3'
           extensions: pdo_sqlite, mbstring, dom, curl, sodium
           coverage: none
+      - name: Verify Stoneward Connect, publishing consent and recording imports
+        run: |
+          node --check assets/js/music-provider-sites-v1.js
+          php -d allow_url_fopen=0 tests/music-provider-origin-v1.php
+          php -d allow_url_fopen=0 tests/music-site-connect-v1.php
+          php -d allow_url_fopen=0 tests/music-provider-publishing-grant-v1.php
+          php -d allow_url_fopen=0 tests/music-provider-publish-v1.php
       - name: Compare all directions with Chat open and closed
         run: |
           node tests/specialist-diagnostics-v8.cjs
