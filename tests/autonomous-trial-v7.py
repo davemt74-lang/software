@@ -256,6 +256,44 @@ def host_probe(root, out):
     return dict(php=php.strip(), chromium=chrome.strip(), database='private SQLite', free_bytes=shutil.disk_usage(out).free)
 
 
+def confirmed_refreshes(records, workflow, final=True):
+    """Resolve only same-subject, zero-call retirements with one paid completion."""
+    pending, recovered, seen, receipts = {}, set(), set(), set()
+    for entry in records:
+        run, tool, ok = entry['run'], entry['tool'], entry['ok']
+        require(type(run) is int and run > 0 and run not in seen, 'Duplicate preparation')
+        seen.add(run)
+        link = entry.get('refresh')
+        if link is None:
+            require(ok is True, 'Unconfirmed preparation '+tool)
+            continue
+        parent, depth, receipt = link['parent'], link['depth'], link['receipt']
+        require(tool in ('curiosity.analyze','brainstorm.explore') and type(ok) is bool
+                and type(parent) is int and 0 <= parent < run and type(depth) is int
+                and type(receipt) is int and receipt > 0 and receipt not in receipts
+                and type(entry['calls']) is int and entry['calls']==int(ok)
+                and entry['reason']==('completed' if ok else 'initiative_unconfirmed')
+                and workflow.get(run)==('completed' if ok else 'failed')
+                and all(isinstance(link[k],str) and len(link[k])==64
+                        and all(c in '0123456789abcdef' for c in link[k]) for k in ('revision','scope')),
+                'Invalid analysis receipt')
+        receipts.add(receipt)
+        if parent:
+            prior = pending.pop(parent, None)
+            require(prior is not None and prior[0]==(tool,link['scope']), 'Unrelated replacement')
+            _, chain = prior
+        else:
+            chain = {}
+        require(depth==len(chain) and link['revision'] not in chain.values()
+                and (1 <= depth <= 2 if ok else depth < 2), 'Invalid analysis revision chain')
+        if ok:
+            recovered.update(chain)
+        else:
+            pending[run] = ((tool,link['scope']), {**chain,run:link['revision']})
+    require(not final or not pending, 'Unconfirmed replacement preparation')
+    return recovered
+
+
 def preflight(root, out, roles):
     host = host_probe(root, out)
     sample = Worker(root, out, 'preflight')
@@ -270,7 +308,10 @@ def preflight(root, out, roles):
     require(all(e['ok'] and e['native'] and (e['assessment'] if e['lane']=='ob1' else
                 e['lane']=='app_suggestions' and not e['assessment'] and not e['read'])
                 for t in turns for e in t['executive']), 'Unconfirmed planning receipt')
-    require(all(e['ok'] for t in turns for e in t['private']), 'Unconfirmed preparation')
+    workflow = {r['id']: r['status'] for t in turns for r in t['reconcile']}
+    recovered = confirmed_refreshes((e for t in turns for e in t['private']), workflow)
+    require(not any(status=='failed' and run not in recovered for run,status in workflow.items()),
+            'Unconfirmed preflight workflow')
     require(not any(t['chat_open'] for t in turns), 'Browser dependency')
     require(config['baseline'][1]==turns[-1]['totals'][1],'Unexpected primary message')
     require(max(t['worker_ms'] for t in turns) < LIMITS['worker_s'] * 1000, 'Insufficient headroom')
@@ -371,7 +412,7 @@ def review(out, live=False):
     windows = {str(w):{r:Counter() for r in roles} for w in BOUNDS[:-1]}
     secondary_times = defaultdict(list)
     calls = completed = 0
-    workflow, timings_ms, db_ms = {}, [], []
+    workflow, timings_ms, db_ms, preparations = {}, [], [], []
     latest_cpu = peak = 0
     latest = None
     kind = None
@@ -506,8 +547,8 @@ def review(out, live=False):
                             windows[w][r]['read']+=1
                 for x in value['private']:
                     calls+=x['calls']
-                    if not x['ok']:faults['unconfirmed '+x['tool']]+=1
-                    elif x['tool']=='connected-sites.scan':site_reads.append(t)
+                    preparations.append(x)
+                    if x['ok'] and x['tool']=='connected-sites.scan':site_reads.append(t)
                 if calls!=value['fixture_calls']:faults['fixture cost discrepancy']+=1
                 for entry in value['reconcile']:workflow[entry['id']]=entry['status']
                 if len(workflow)!=value['workflow_count']:faults['unexplained workflow removal']+=1
@@ -573,10 +614,15 @@ def review(out, live=False):
         require(json.loads((out/'pulse.json').read_bytes())==pulse,'Mismatched heartbeat')
         expected=dict(sequence=total-1,time=latest,seconds=last_t,kind=kind,last=prev)
         require(json.loads((out/'latest.json').read_bytes())==expected,'Missing or altered final pointer')
+    recovered = set()
+    try:
+        recovered = confirmed_refreshes(preparations, workflow, final=not live or rehearsal_end or end is not None)
+    except RuntimeError as error:
+        faults[str(error)]+=1
     elapsed=end if end else (samples[-1] if samples else 0)
     if not live:
         if not samples or samples[0]>LIMITS['worker_s'] or len(samples)!=DAY//PERIOD:faults['turn count']+=1
-        if any(s=='failed' for s in workflow.values()):faults['failed primary workflow']+=1
+        if any(s=='failed' and run not in recovered for run,s in workflow.items()):faults['failed primary workflow']+=1
         require(end and end>=DAY and kind=='end' and
                 datetime.fromisoformat(latest).timestamp()-first>=DAY,'Missing 24-hour closure')
         require(len(samples)==DAY//PERIOD,'Missing a scheduled turn')
@@ -622,7 +668,7 @@ def review(out, live=False):
                 oldest_heartbeat_gap=max(gap(samples),pulse['max_gap']),assessment_count=completed,opening_ack=opening,
                 opening_latest_ack=current_ack, superseded_before_read=replacements,
                 superseded_unread=sorted(outstanding), app_suggestion_plans=independent_plans,
-                workflow_balance=Counter(workflow.values()),max_worker_ms=max(timings_ms,default=0),
+                workflow_balance=Counter(workflow.values()),refreshed_attempts=len(recovered),max_worker_ms=max(timings_ms,default=0),
                 max_db_probe_ms=max(db_ms,default=0),peak_bytes=peak,cpu_seconds=latest_cpu,role_gaps=gaps,
                 secondary_gaps={r:gap(s) for r,s in secondary_times.items()},attempts=len(seen),unread=sorted(remaining),
                 missing_complete_read=missing,coverage_details=latest_details,approved_or_pending=active,provider_fixture_calls=calls,external_spend=0,

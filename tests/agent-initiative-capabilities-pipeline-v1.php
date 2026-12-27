@@ -80,7 +80,6 @@ function capability_pipeline_feed(array $user,int $agent,int $cid,int $run,strin
 }
 function capability_pipeline_plan(array $user,int $agent,string $tool,string $ref,string $title,?callable $during=null):array
 {
-    $before=count(scope_runs((int)$user['id'],$agent,'initiative.prepare'));
     $GLOBALS['scopeModel']=static function(string $prompt,string $protocol)use($tool,$ref,$during):string{
         if(!empty($GLOBALS['capabilityPipelineAnonymous']))capability_pipeline_check(current_user()===null,
             'anonymous worker planning does not impersonate a browser owner');
@@ -94,6 +93,9 @@ function capability_pipeline_plan(array $user,int $agent,string $tool,string $re
             'focus'=>'Prepare a useful private next step from the selected saved evidence.','report'=>true]]],JSON_THROW_ON_ERROR);
     };
     $plan=scope_make_plan($user,$agent,$title);
+    // Scheduling may also launch independent Curiosity and Brainstorm work.
+    // Count only what this model-selected plan adds during execution.
+    $before=count(scope_runs((int)$user['id'],$agent,'initiative.prepare'));
     $done=vp3_initiative_execute_v1(db(),$user,scope_claim($user,$plan),'initiative_scope_model_v1');
     capability_pipeline_check(!empty($done['ok'])&&count(scope_runs((int)$user['id'],$agent,'initiative.prepare'))===$before+1,
         'model-selected '.$tool.' queues exactly one canonical preparation');
@@ -660,7 +662,7 @@ capability_pipeline_check($GLOBALS['capabilityPipelineMissionWebReads']===$webRe
     'the Initiative reads actual completed Mission excerpts without rerunning research or treating its generated assessment as independent evidence');
 
 // The task tool is ready, but a transcript primary cannot be smuggled into it.
-capability_pipeline_reset($user,17,170);$before=count(scope_runs(1,17,'initiative.prepare'));$draftReached=false;
+capability_pipeline_reset($user,17,170);$draftReached=false;
 $GLOBALS['scopeModel']=static function(string $prompt,string $protocol)use(&$draftReached):string{
     if($protocol!=='vp3.initiative-plan.v1'){$draftReached=true;throw new LogicException('Mismatched leaf reached preparation.');}
     $input=json_decode($prompt,true,32,JSON_THROW_ON_ERROR);
@@ -669,6 +671,7 @@ $GLOBALS['scopeModel']=static function(string $prompt,string $protocol)use(&$dra
     return json_encode(['jobs'=>[['tool'=>'tasks.read','primary'=>'transcript:301','refs'=>['transcript:301'],'focus'=>'Wrong leaf primary','report'=>true]]],JSON_THROW_ON_ERROR);
 };
 $plan=scope_make_plan($user,17,'Reject a task tool bound to a transcript');
+$before=count(scope_runs(1,17,'initiative.prepare'));
 $failed=vp3_initiative_execute_v1(db(),$user,scope_claim($user,$plan),'initiative_scope_model_v1');
 capability_pipeline_check(empty($failed['ok'])&&!$draftReached&&count(scope_runs(1,17,'initiative.prepare'))===$before,
     'a model-selected leaf with the wrong source is rejected before any preparation queues');

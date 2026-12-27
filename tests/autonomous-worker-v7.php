@@ -183,6 +183,56 @@ function execute7(PDO $db,array $owner,array $claim):array {
         'assessment'=>$proof,'read'=>$acks,'provider'=>$model,'ms'=>round((hrtime(true)-$start)/1e6,2)];
 }
 
+// A lost snapshot stays a failed attempt. Only expose a link for a native
+// pre-inference refresh or its verified, private completion. No source text.
+function refresh7(PDO $db,array $owner,array $goal,array $claim,array $result,int $calls):array {
+    $creative=$goal['tool']==='brainstorm.explore';
+    $role=$creative?'brainstorm':'curiosity';
+    $lane=$creative?'brainstorm':'curiosity_analysis';
+    $ref=$role.'-context:1:17';
+    $revision=$goal['sources'][$ref]??null;
+    $policy=vp3_initiative_policy_v1($owner,17);
+    $parent=$goal['replaces_run_id']??0;
+    $depth=$goal[$role.'_rebuild']??0;
+    $ok=$result['ok']===true;
+    $receipt=$result['receipt']['receipt_id']??0;
+    check7((int)$owner['id']===1&&($goal['binding']??null)===$policy&&($goal['primary']??null)===$ref
+        &&($goal['opportunity_lane']??null)===$lane&&($goal['report']??null)===false
+        &&is_string($revision)&&preg_match('/^[a-f0-9]{64}$/D',$revision)
+        &&$goal['sources']===[$ref=>$revision]&&($goal['canonical_sources']??null)===$goal['sources']
+        &&is_int($depth)&&is_int($parent)&&$parent>=0&&($parent>0)===($depth>0)
+        &&$receipt>0&&($result['receipt']['duplicate']??null)===false,'Invalid analysis scope');
+    $q=$db->prepare("SELECT r.goal,a.error_class,a.result_json FROM agent_workflow_runs r
+        JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
+        JOIN agent_workflow_receipts p ON p.run_id=r.id AND p.action_id=a.id AND p.owner_user_id=r.owner_user_id
+        WHERE r.id=? AND a.id=? AND p.id=? AND r.owner_user_id=1 AND r.agent_id=17
+        AND r.source_kind='agent_initiative' AND r.capability_key='initiative.prepare' AND a.capability_key=r.capability_key
+        AND r.execution_target='cloud' AND a.execution_target='cloud' AND p.executor='cloud'
+        AND r.status=? AND r.status=a.status AND a.status=p.status AND a.completed_at IS NOT NULL
+        AND a.attempt_count=1 AND p.attempt_no=1 AND p.error_class=a.error_class AND p.result_json=a.result_json");
+    $q->execute([$claim['run_id'],$claim['action']['id'],$receipt,$ok?'completed':'failed']);
+    $row=$q->fetch(PDO::FETCH_ASSOC);
+    check7($row&&json_decode($row['goal'],true,32,JSON_THROW_ON_ERROR)===$goal,'Unmatched analysis receipt');
+    $proof=json_decode($row['result_json'],true,64,JSON_THROW_ON_ERROR);
+    if(!$ok){
+        check7($calls===0&&$row['error_class']==='initiative_unconfirmed'&&($result['receipt']['source_refresh']??null)==='queued'
+            &&($proof['failure_cause']??null)==='source_changed'&&($proof['changed_source']??null)===$lane
+            &&($proof['failure_phase']??null)==='sources'&&($proof['change_kind']??null)==='revised'
+            &&($proof['change_checkpoint']??null)==='collecting'
+            &&($proof['source_revision']??null)===substr(hash('sha256',json_encode($goal['sources'],JSON_THROW_ON_ERROR)),0,12),
+            'Unconfirmed analysis refresh');
+    }else{
+        $output=$proof['initiative_tool_result']['output']??[];
+        check7($calls===1&&$row['error_class']===''&&$parent>0&&(string)($proof['replaces_run_id']??'')===(string)$parent
+            &&($proof['initiative_delivery']??null)==='private'&&($proof['specialist_receipt']['specialist_key']??null)===$role
+            &&($output['context_ref']??null)===$ref&&($output['context_revision']??null)===$revision
+            &&($output['type']??null)===($creative?'initiative_brainstorm_report':'initiative_curiosity_analysis'),
+            'Unconfirmed replacement analysis');
+    }
+    return ['parent'=>$parent,'depth'=>$depth,'receipt'=>(int)$receipt,'revision'=>$revision,
+        'scope'=>hash('sha256',json_encode([$policy,$ref],JSON_THROW_ON_ERROR))];
+}
+
 function prepare7(PDO $db,array $owner):array {
     $records=[];
     $jobs=$db->query("SELECT id,goal FROM agent_workflow_runs WHERE owner_user_id=1 AND agent_id=17
@@ -213,8 +263,11 @@ function prepare7(PDO $db,array $owner):array {
                 return answer7(json_encode($answer,JSON_THROW_ON_ERROR));
             },allowDelivery:false,connectedSitesTransport:'trial_site_transport_v7');
         $verified=$tool==='connected-sites.scan'?trial_site_receipt_v7($db,$claim,$goal,$result):!empty($result['ok']);
-        $records[]=['run'=>(int)$job['id'],'tool'=>$tool,'calls'=>$calls,'ok'=>$verified,
+        $record=['run'=>(int)$job['id'],'tool'=>$tool,'calls'=>$calls,'ok'=>$verified,
             'reason'=>$result['reason']??'unknown'];
+        if(in_array($tool,['curiosity.analyze','brainstorm.explore'],true)&&(!$verified||isset($goal['replaces_run_id'])))
+            $record['refresh']=refresh7($db,$owner,$goal,$claim,$result,$calls);
+        $records[]=$record;
     }
     return $records;
 }
