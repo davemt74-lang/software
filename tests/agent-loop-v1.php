@@ -187,6 +187,11 @@ agent_brain_v122_upsert_system_memory($one,'initiative_sweep',VP3_LOOP_SUBJECT_V
 $hints=static fn($inputs,$when)=>vp3_loop_comparisons_v1($pdo,$scope,$auth,$catalog,$inputs,$when);
 scope_check(count($hints($inputs,$now+41))===1&&!$hints([$a=>$inputs[$a]],$now+41)&&!$hints($inputs,$now+700),
     'Optional OB1 comparisons require current independent evidence on both sides and expire');
+$cron=$final;
+$cron['origin']='cron';
+agent_brain_v122_upsert_system_memory($one,'initiative_sweep',VP3_LOOP_SUBJECT_V1,'Cron comparison test.',$cron);
+scope_check(count($hints($inputs,$now+940))===1&&!$hints([$a=>$inputs[$a]],$now+940)&&!$hints($inputs,$now+1020),
+    'The default cron comparison survives one 15-minute pass, requires both current inputs and still expires');
 $pdo->rollBack();
 // Three independent requests compete for two slots. A receipt for the
 // first two must never consume the third, even if a later model ran.

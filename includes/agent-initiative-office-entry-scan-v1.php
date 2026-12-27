@@ -55,12 +55,14 @@ function vp3_initiative_office_entry_schedule_v1(PDO $pdo,array $live,array $bin
             $outcome=$slots['full']?'capacity':'no_opportunity';
             $scanned=false;$unavailable=false;
             $kinds=['task','task-list','reminder'];
-            $rotation=$state['rotation']??0;
-            if(!is_int($rotation)||$rotation<0||$rotation>=count($kinds))$rotation=0;
-            $nextRotation=$rotation;
+            $checks=[];
+            foreach($kinds as $kind){
+                $checks[$kind]=['checked_at'=>$now,'state'=>'capacity'];
+                $verified=$state['checks'][$kind]['verified_at']??null;
+                if(is_int($verified)&&$verified>0&&$verified<=$now)$checks[$kind]['verified_at']=$verified;
+            }
             $before=is_array($state['before']??null)?array_intersect_key($state['before'],array_fill_keys($kinds,true)):[];
             if(!$slots['full']){
-                $nextRotation=($rotation+1)%count($kinds);
                 $sourceRevision=$json('?');
                 $completed=$pdo->prepare("SELECT r.id,r.goal,a.result_json,c.result_json AS receipt_json FROM agent_workflow_runs r
                     JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
@@ -74,23 +76,28 @@ function vp3_initiative_office_entry_schedule_v1(PDO $pdo,array $live,array $bin
                     WHERE r.owner_user_id=? AND $agentWhere
                     AND r.source_kind='agent_initiative' AND r.source_key=? AND r.capability_key='initiative.prepare'
                     AND r.execution_target='cloud' ORDER BY r.id DESC LIMIT 1");
-                for($offset=0;$offset<count($kinds);$offset++){
-                    $index=($rotation+$offset)%count($kinds);$kind=$kinds[$index];
+                // Independent cursors, capacity and outcomes. One eligible
+                // task cannot consume the visit for a list or reminder.
+                foreach($kinds as $kind){
                     if($slots['kinds'][$kind]>=VP3_DISCOVERY_PENDING_LIMIT_V2)continue;
+                    $checks[$kind]['state']='no_opportunity';
                     $cursor=$before[$kind]??null;
                     $cursor=is_int($cursor)&&$cursor>0?$cursor:null;
                     try{$ids=vp3_initiative_office_entry_scan_ids_v1($pdo,$scope,$kind,$cursor);}
-                    catch(PDOException $error){$unavailable=true;continue;}
+                    catch(PDOException $error){$checks[$kind]['state']='failed';$unavailable=true;continue;}
                     $scanned=true;
-                    if(!$ids){unset($before[$kind]);continue;}
+                    if(!$ids){unset($before[$kind]);$checks[$kind]['verified_at']=$now;continue;}
                     foreach($ids as $id){
                         $before[$kind]=(int)$id;
                         $ref=$kind.':'.$id;
-                        if(vp3_discovery_occupied_v2($slots,$ref)){$outcome='already_handled';continue;}
+                        if(vp3_discovery_occupied_v2($slots,$ref)){
+                            if($checks[$kind]['state']!=='failed')$checks[$kind]['state']='already_handled';
+                            continue;
+                        }
                         try{$source=vp3_initiative_office_entry_source_v1($pdo,$scope,$binding,$ref);}
-                        catch(RuntimeException|JsonException $error){$unavailable=true;continue;}
+                        catch(RuntimeException|JsonException $error){$checks[$kind]['state']='failed';$unavailable=true;continue;}
                         if($source===null)continue;
-                        $outcome='already_handled';
+                        if($checks[$kind]['state']!=='failed')$checks[$kind]['state']='already_handled';
                         $sourceKey=vp3_initiative_office_entry_key_v1($binding,$ref);
                         $selection=[$owner,...$agentParams,$sourceKey,'$.sources.'.json_encode($ref,JSON_THROW_ON_ERROR)];
                         $completed->execute([...$selection,$source['revision']]);
@@ -115,20 +122,33 @@ function vp3_initiative_office_entry_schedule_v1(PDO $pdo,array $live,array $bin
                         $hash=vp3_initiative_office_entry_hash_v1($binding,$ref,$source['revision'],$reviewed==='unclassified');
                         $classifiedWork=$work+['office_review_version'=>VP3_INITIATIVE_OFFICE_REVIEW_VERSION_V1];
                         if($reassessment)$classifiedWork['office_reassessment']=true;
-                        if(vp3_initiative_enqueue_v1($pdo,$scope['user'],'initiative.prepare',$classifiedWork,$hash)
+                        $raw=$kind==='reminder'?($source['record']['next_delivery_at']??null):($source['record']['due_at']??null);
+                        $deadline=0;
+                        if(!$source['closed']&&!$source['limited']&&empty($source['record']['after_completed_occurrence'])
+                            &&empty($source['record']['waiting_for_condition'])&&empty($source['record']['assigned_to_someone_else'])
+                            &&is_string($raw)&&strlen($raw)>10){
+                            require_once __DIR__.'/agent-catch-up-v1.php';
+                            $utc=new DateTimeImmutable('now',new DateTimeZone('UTC'));
+                            $zone=$kind==='task'?vp3_initiative_task_local_time_v1($pdo,$scope,$utc)->getTimezone():$utc->getTimezone();
+                            $deadline=vp3_catch_up_timestamp_v1($raw,$zone)??0;
+                        }
+                        if(vp3_initiative_enqueue_v1($pdo,$scope['user'],'initiative.prepare',$classifiedWork,$hash,deadline:$deadline)
                             ||vp3_initiative_recover_rejected_model_run_v1($pdo,$scope['user'],$classifiedWork,'initiative.prepare',$sourceKey,$hash)
                             ||vp3_initiative_recover_rejected_model_run_v1($pdo,$scope['user'],$work,'initiative.prepare',$sourceKey,$hash)
                             ||vp3_initiative_recover_office_report_v1($pdo,$scope['user'],$work,$sourceKey,$hash)){
-                            $outcome='queued';
-                            $nextRotation=($index+1)%count($kinds);
-                            break 2;
+                            $checks[$kind]['state']='queued';
+                            break;
                         }
                     }
+                    if($checks[$kind]['state']!=='failed')$checks[$kind]['verified_at']=$now;
                 }
+                $states=array_column($checks,'state');
+                if(in_array('queued',$states,true))$outcome='queued';
+                elseif(in_array('already_handled',$states,true))$outcome='already_handled';
             }
             if($unavailable&&$outcome!=='queued')$outcome='failed';
             $checkpoint=['conversation_id'=>$scope['conversation_id'],'revision'=>$binding['revision'],
-                'checked_at'=>$now,'state'=>$outcome,'rotation'=>$nextRotation,'before'=>$before];
+                'checked_at'=>$now,'state'=>$outcome,'checks'=>$checks,'before'=>$before];
             // Checking capacity alone cannot advance the last real scan timestamp.
             if($scanned&&$outcome!=='failed')$checkpoint['scanned_at']=$now;
             elseif(isset($state['scanned_at']))$checkpoint['scanned_at']=$state['scanned_at'];

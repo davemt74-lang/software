@@ -16,7 +16,7 @@ foreach($epochs as $id=>$epoch){
     $base['roles'][$id]=array_replace(vp3_loop_role_v1($epoch),['coverage'=>'ready','found'=>1,'proof'=>'revision']);
     $rows[$id]=['attempt_epoch'=>$now-60];
 }
-$checked=0;
+$checked=$silent=0;
 foreach(VP3_LOOP_LINKS_V1 as $role=>$partners){
     $loop=$base;
     $events=[];
@@ -55,6 +55,29 @@ foreach(VP3_LOOP_LINKS_V1 as $role=>$partners){
     $run($first,$now-4);
     if(count($loop['exchanges'])!==2||count($state['records'])!==2||end($state['records'])['status']!=='active')
         throw new RuntimeException("Alternative missing or replayed for $role");
+    // A missed response is not a proven failure. A later complete pass
+    // may move only its still-open private request to an eligible alternative.
+    $loop=$base;
+    $state=['scope'=>$scope,'epochs'=>$epochs,'cadence'=>120,'partial'=>true];
+    $run($first,$now-3700);
+    $request=reset($state['records']);
+    $oldKey=array_key_first($loop['exchanges']);
+    $state=vp3_mgmt_reconcile_v1($state,[],$now-1,false);
+    $run($other,$now);
+    scope_check(count($loop['exchanges'])===1&&$state['records'][$request['id']]['status']==='expired',
+        "$role has no reassignment on incomplete evidence");
+    $state['partial']=false;
+    $loop['roles'][$role]['proof']='newer';
+    $run($other,$now);
+    if(count($loop['exchanges'])!==1)throw new RuntimeException("Stale private request for $role");
+    $loop['roles'][$role]['proof']='revision';
+    $run($other,$now);
+    $run($other,$now+1);
+    if(count($loop['exchanges'])!==2||$loop['exchanges'][$oldKey]['outcome']!=='withdrawn'
+        ||$state['records'][$request['id']]['status']!=='expired'||!empty($state['records'][$request['id']]['proof'])
+        ||end($state['records'])['status']!=='active')throw new RuntimeException("Silent route failed for $role");
+    ++$silent;
     $checked++;
 }
 scope_check($checked===28,'28 failed requests select and dispatch a different authorized reviewer exactly once despite unrelated scans');
+scope_check($silent===28,'28 silent private consultations rerouted without failure credit or duplicate work');

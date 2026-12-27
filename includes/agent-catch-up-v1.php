@@ -167,7 +167,7 @@ function vp3_catch_up_tasks_v1(PDO $pdo,array $user,array $principal,DateTimeImm
         $items[]=vp3_catch_up_item_v1('task:'.(int)$row['id'],(string)$row['subject'],
             $urgent?'You marked this task urgent (10/10).':($meeting?'An approved meeting follow-up is due ':'This open task is due ').$local->format($dayOnly?'D, M j':'D, M j \a\t g:i A T').'.',
             $meeting?'Meeting follow-up':'Agent Brain tasks',$path,$urgent?95:70,$at)
-            +['_source_revision'=>hash('sha256',json_encode([array_diff_key($row,['last_seen_at'=>true]),$controls],JSON_THROW_ON_ERROR))];
+            +['_timed_task'=>is_string($due)&&!$dayOnly,'_source_revision'=>hash('sha256',json_encode([array_diff_key($row,['last_seen_at'=>true]),$controls],JSON_THROW_ON_ERROR))];
     }
     return [count($rows)>=100?'limited':'ready',$items];
 }
@@ -252,7 +252,7 @@ function vp3_catch_up_rewards_v1(PDO $pdo,array $user,DateTimeImmutable $now): a
 
 /** Collect authorized current records before each surface applies its presentation budget. */
 function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int $agentId=0,bool $includeWorkingSources=true,?DateTimeImmutable $now=null,bool $includeActiveMissions=false,int $conversationId=0,?array &$sourcePriorities=null,?array &$reminderDates=null,
-    ?array $missionRefs=null,?array &$missionProofs=null): array
+    ?array $missionRefs=null,?array &$missionProofs=null,?array &$sourceDeadlines=null): array
 {
     if(!in_array($scope,['all','office','commerce'],true)||$agentId<0||$conversationId<0||$conversationId>9007199254740991)throw new InvalidArgumentException('Invalid catch-up scope.');
     if((int)($user['id']??0)<1||!has_permission('chat.access',$user)||!has_permission('account.access',$user)
@@ -307,7 +307,9 @@ function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int
             &&isset($preparedStarts[$item['_calendar_event_id']][$item['time']])))continue;
         $sourceKinds[$item['id']]=$item['_source_kind'];
         if(isset($item['_scheduled_at'])&&is_array($reminderDates))$reminderDates[$item['id']]=$item['_scheduled_at'];
-        unset($item['_scheduled_at']);
+        if(is_array($sourceDeadlines)&&(!empty($item['_timed_task'])||in_array($item['_source_kind'],['meeting_prep','calendar'],true)))
+            $sourceDeadlines[$item['id']]=(int)$item['time'];
+        unset($item['_scheduled_at'],$item['_timed_task']);
         $revision=$item;
         unset($revision['priority'],$revision['_source_kind']);
         if(($revision['status']??'')==='active')unset($revision['time'],$revision['source_updated_at']);

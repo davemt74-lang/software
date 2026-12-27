@@ -148,7 +148,7 @@ $section='Office discovery';
 $pdo->exec("INSERT INTO agent_task_lists_v1 VALUES(410,1,17,'Research notes','notes',CURRENT_TIMESTAMP),(411,1,17,'Tax plan','tax',CURRENT_TIMESTAMP);
     INSERT INTO agent_reminders_v1(id,owner_user_id,title,timezone,start_local,recurrence,delivery,next_at,status,conversation_id,created_at,updated_at)
     VALUES(910,1,'Review notes','UTC',CURRENT_TIMESTAMP,'none','chat',CURRENT_TIMESTAMP,'active',170,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
-      (911,1,'Read report','UTC',CURRENT_TIMESTAMP,'none','chat',CURRENT_TIMESTAMP,'active',170,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);");
+      (911,1,'Read report','UTC',CURRENT_TIMESTAMP,'none','chat',datetime(CURRENT_TIMESTAMP,'+9 minutes'),'active',170,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);");
 
 $scan=static function()use($pdo,$one,$binding){
     $pdo->exec("UPDATE agent_memory_items SET metadata_json=json_set(metadata_json,'$.checked_at',1)
@@ -158,17 +158,22 @@ $scan=static function()use($pdo,$one,$binding){
 };
 $officeRows=static fn()=> $pdo->query("SELECT json_extract(goal,'$.primary') FROM agent_workflow_runs WHERE source_key LIKE 'office-entry:%' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
 $firstScan=$scan();
-$check($officeRows()===['task:3400']&&$firstScan['rotation']===1,'one eligible owner task per visit');
+$check($officeRows()===['task:3400','task-list:411','reminder:911']
+    &&array_column($firstScan['checks'],'state')===['queued','queued','queued']
+    &&(int)$pdo->query("SELECT COUNT(*) FROM agent_workflow_runs r JOIN agent_reminders_v1 m ON m.id=911
+        WHERE r.source_key LIKE 'office-entry:%' AND json_valid(r.goal) AND json_extract(r.goal,'$.primary')='reminder:911'
+        AND json_extract(r.goal,'$._deadline_v9')=CAST(strftime('%s',m.next_at) AS INTEGER)")->fetchColumn()===1,
+    'each kind gets its own admission on the first visit');
 vp3_initiative_schedule_office_entries_v1($pdo,$one,$binding);
-$check($officeRows()===['task:3400']&&!vp3_initiative_office_entry_scan_due_v1($one,$binding),
+$check(count($officeRows())===3&&!vp3_initiative_office_entry_scan_due_v1($one,$binding),
     'the thirty-second owner checkpoint prevents duplicate visits');
-$check($scan()['rotation']===2&&$officeRows()===['task:3400','task-list:411'],
+$filled=$scan();
+$check($filled['checks']['task-list']['state']==='queued'&&$officeRows()[4]==='task-list:410',
     'a waiting task leaves list discovery available');
-$check($scan()['rotation']===0&&$officeRows()[2]==='reminder:911',
+$check($filled['checks']['reminder']['state']==='queued'&&$officeRows()[5]==='reminder:910',
     'a waiting list and task leave reminder discovery available');
-$check($scan()['state']==='queued'&&$officeRows()[3]==='task:1002',
+$check($filled['checks']['task']['state']==='queued'&&$officeRows()[3]==='task:1002',
     'the next task can progress while the prior task is waiting');
-$scan();$filled=$scan();
 $check($officeRows()===['task:3400','task-list:411','reminder:911','task:1002','task-list:410','reminder:910'],
     'independent cursors cover each kind and exclude other owners and agents');
 $pdo->exec("UPDATE agent_memory_items SET metadata_json=json_set(metadata_json,'$.scanned_at',2)

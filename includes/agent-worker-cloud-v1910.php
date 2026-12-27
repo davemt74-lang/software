@@ -55,13 +55,13 @@ function agent_worker_cloud_active_row_v1910(PDO $pdo,array $user,array $claim,b
 }
 
 /** Canonical server-only Cloud poll for non-mutating distributed executors. */
-function agent_worker_cloud_poll_v1910(PDO $pdo,array $user,int $limit=25): array
+function agent_worker_cloud_poll_v1910(PDO $pdo,array $user,int $limit=25,?array $onlyRoles=null): array
 {
     $uid=(int)($user['id']??0);
     if($uid<1||!agent_job_engine_schema_ready_v1900($pdo))return ['ok'=>false,'reason'=>'job_engine_not_ready','claim'=>null,'recovery'=>['recovered'=>0,'failed'=>0],'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
     $limit=max(1,min(100,$limit));
-    $recovery=agent_job_recover_expired_v1900($pdo,$user,$limit);
-    $claim=agent_job_claim_next_v1900($pdo,$user,'cloud',agent_worker_cloud_worker_id_v1910($uid),$limit,$selection);
+    $recovery=$onlyRoles===null?agent_job_recover_expired_v1900($pdo,$user,$limit):['recovered'=>0,'failed'=>0];
+    $claim=agent_job_claim_next_v1900($pdo,$user,'cloud',agent_worker_cloud_worker_id_v1910($uid),$limit,$selection,$onlyRoles);
     if(!$claim)return ['ok'=>true,'reason'=>$selection,'claim'=>null,'recovery'=>$recovery,'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
     $row=agent_worker_cloud_active_row_v1910($pdo,$user,$claim);
     if(!$row){
@@ -89,9 +89,11 @@ function agent_worker_cloud_result_v1910(PDO $pdo,array $user,array $claim,bool 
     return agent_job_record_result_v1900($pdo,$user,$runId,$actionId,(string)($claim['lease_token']??''),'v1910-cloud-'.$runId.'-'.$actionId.'-'.$attempt,$success,$summary,$result,$errorClass,$retryable);
 }
 
-function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=25,?callable $onAuthorized=null): array
+function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=25,?callable $onAuthorized=null,
+    ?array $onlyRoles=null,?string &$servedRole=null): array
 {
-    $poll=agent_worker_cloud_poll_v1910($pdo,$user,$limit);
+    $servedRole=null;
+    $poll=agent_worker_cloud_poll_v1910($pdo,$user,$limit,$onlyRoles);
     $claim=is_array($poll['claim']??null)?$poll['claim']:null;
     if(!$claim)return ['ok'=>!empty($poll['ok']),'reason'=>(string)($poll['reason']??'no_work'),'receipt'=>null,'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
     $run=agent_worker_cloud_active_row_v1910($pdo,$user,$claim);
@@ -120,6 +122,8 @@ function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=2
     if(($run['source_kind']??'')==='agent_initiative'
         &&in_array($run['action_capability_key']??'',['initiative.plan','initiative.prepare'],true)){
         require_once __DIR__.'/agent-initiative-v1.php';
+        require_once __DIR__.'/agent-initiative-fairness-v1.php';
+        $servedRole=vp3_initiative_fair_role_v1($run);
         return vp3_initiative_execute_v1($pdo,$user,$claim);
     }
 

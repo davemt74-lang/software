@@ -4,8 +4,8 @@ declare(strict_types=1);
 const VP3_DISCOVERY_PENDING_LIMIT_V2=2;
 
 /**
- * One new assignment per visit. Leave room for a second independent subject
- * when the first is waiting on a worker or retry. Office rotates three separate
+ * One new assignment per lane or office kind per visit. Leave room for a second independent subject
+ * when the first is waiting on a worker or retry. Office checks three independent
  * kinds of work. Neither a paused subject nor a manual Mission consumes a slot.
  * Callers must repeat this read under the owner lock before admitting work.
  */

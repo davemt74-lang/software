@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-role-journal-v3.php';
+require_once __DIR__.'/agent-ob1-scheduling-v9.php';
 require_once __DIR__.'/agent-specialist-runtime-v1.php';
 require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
 
@@ -218,12 +219,20 @@ function vp3_role_select_v3(PDO $db,array $user,array $policy,array $native,arra
 }
 
 function vp3_role_plan_reports_v3(PDO $db,array $user,array $policy,array $epochs,array $reports,
-    array &$authority,?string $only,array &$selected):array
+    array &$authority,?string $only,array &$selected,?array $reserved=null):array
 {
     if(!vp3_role_ready_v3($db))return $reports;
     $native=$only!==null?[$only=>$reports[0]]:$authority['report_keys'];
     $native=array_filter($native,static fn($report)=>($authority['coverage'][vp3_role_report_id_v3($report)]??null)!=='unavailable');
-    if($native){
+    if($reserved!==null){
+        // An exact, scoped receipt reservation is only a filter. Never
+        // rehydrate a report or recover a lost permission from a digest.
+        if(!array_is_list($reserved)||count($reserved)>VP3_OB1_REPORTS_V9
+            ||array_filter($reserved,static fn($key)=>!is_string($key)||!preg_match('/^[a-f0-9]{64}$/D',$key)))
+            throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
+        $native=array_intersect_key($native,array_flip($reserved));
+    }
+    if($native&&$reserved===null){
         // Results may arrive after scheduling, including for previously queued jobs during an upgrade.
         // A partial page can add entries. It can never prove withdrawal of a different report.
         require_once __DIR__.'/agent-initiative-followthrough-v1.php';
@@ -233,7 +242,8 @@ function vp3_role_plan_reports_v3(PDO $db,array $user,array $policy,array $epoch
             vp3_role_stage_v3($db,$live,$policy,['report_keys'=>$native],time());
         });
     }
-    $selected=vp3_role_select_v3($db,$user,$policy,$native,$epochs,'ob1');
+    $selected=$native?vp3_role_select_v3($db,$user,$policy,$native,$epochs,'ob1',VP3_OB1_REPORTS_V9):[];
+    if($selected)$selected=array_intersect_key($selected,array_flip(vp3_ob1_report_batch_v9(array_keys($selected),$native)));
     if($only!==null){
         if(!$selected)throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
         return $reports;
@@ -247,6 +257,15 @@ function vp3_role_plan_reports_v3(PDO $db,array $user,array $policy,array $epoch
         if(!in_array($report,$authority['report_keys'],true))$out[]=$report;
     }
     foreach($selected as $key=>$entry)$out[]=$native[$key];
+    // Recheck only authorities that informed the request. Another role's
+    // changing report belongs to a different reservation.
+    $used=array_fill_keys(array_map('vp3_role_report_id_v3',$out),true);
+    if(!isset($used['research']))$authority['research']=[];
+    if(!isset($used['gmail']))$authority['gmail']=null;
+    // A private alternative belongs to the exact evidence disagreement.
+    // It can exist even when no board item or public report is eligible.
+    if(!isset($used['brainstorm']))unset($authority['brainstorm']);
+    if(!isset($used['curiosity']))unset($authority['curiosity_analysis'],$authority['curiosity_reply_drafts']);
     return $out;
 }
 

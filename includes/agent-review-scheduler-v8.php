@@ -80,7 +80,8 @@ function vp3_review_rounds_v8(PDO $pdo,array $targets,bool $worker=false):array
                 // this reservation, never a prior batch or a different owner.
                 $observations=[];$coordinationFault=null;
                 if($coordinate){
-                    if(!$claims&&!vp3_role_ready_v3($pdo))$observations=null;
+                    // Even without due inspections, this is the worker clock.
+                    // The commitment reader checks its own schema before use.
                     if(!vp3_initiative_schedule_coordination_v1($pdo,$live,$policy,failure:$failure,observations:$observations)){
                         $observations=[];
                         $coordinationFault=vp3_specialist_fault_public_v1(['stage'=>'coordination']+($failure??[]));

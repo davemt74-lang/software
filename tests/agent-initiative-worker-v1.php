@@ -123,6 +123,16 @@ function initiative_worker_new_report(array $user, string $title, callable $mode
     return (int) array_slice(initiative_worker_runs('initiative.prepare'), -1)[0]['id'];
 }
 
+// Keep independent creative discovery on its own recent checkpoint while
+// measuring exactly the Calendar parent, child, receipt and Chat status.
+function initiative_worker_checked_creative_v9(array $user):void
+{
+    $policy=vp3_initiative_policy_v1($user,0);
+    agent_brain_v122_upsert_system_memory($user,'initiative_sweep','opportunity-scheduling','Recent creative checks.',[
+        'conversation_id'=>$policy['conversation_id'],'revision'=>$policy['revision'],
+        'lanes'=>array_fill_keys(['brainstorm','curiosity_analysis'],['checked_at'=>time(),'state'=>'no_opportunity'])]);
+}
+
 $user = ['id'=>1,'is_active'=>1];
 $principal = vp3_agent_chat_principal_v380($user, null);
 $starts = gmdate('Y-m-d H:i:s', time()+600);
@@ -147,7 +157,7 @@ $GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['participant_id'=>8];
 initiative_worker_check(vp3_initiative_foreground_status_v1($pdo,$user,0,42)===['state'=>'unavailable'],
     'a participant scope cannot see owner Initiative status');
 unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);
-
+initiative_worker_checked_creative_v9($user);
 vp3_initiative_schedule_v1($pdo, $user);
 vp3_initiative_schedule_v1($pdo, $user);
 initiative_worker_expire_review();
@@ -181,6 +191,9 @@ $drafts = initiative_worker_runs('initiative.prepare');
 initiative_worker_check($planResult['ok'] && count($drafts)===1 && count(initiative_worker_receipts($planId))===1
     && initiative_worker_assistant_messages()===[], 'a plan queues one private preparation and one receipt without posting a report');
 $draftId = (int) $drafts[0]['id'];
+$child=json_decode($pdo->query("SELECT goal FROM agent_workflow_runs WHERE id=$draftId")->fetchColumn(),true);
+initiative_worker_check(($child['ob1_assessment_run_id']??0)===$planId&&($child['_deadline_v9']??0)===strtotime($starts),
+    'the sole preparation belongs to the assessed parent and inherits its verified event deadline');
 $draftClaim = initiative_worker_claim($user, $draftId);
 $draftResult = vp3_initiative_execute_v1($pdo, $user, $draftClaim, $draftModel);
 $messages = initiative_worker_assistant_messages();
@@ -254,6 +267,7 @@ initiative_worker_check(!$optedOut['ok'] && vp3_initiative_policy_v1($user)['ena
 vp3_initiative_chat_v1($pdo,$user,$principal,['conversation_id'=>42],'on',null);
 initiative_worker_check(vp3_initiative_foreground_status_v1($pdo,$user,0,42)===['state'=>'waiting_for_review'],
     'a new opt-in revision cannot inherit a prior sweep timestamp, failure, or private draft');
+initiative_worker_checked_creative_v9($user);
 $quietPlan = initiative_worker_new_review($user,'Low-value calendar event');
 $before = count(initiative_worker_runs('initiative.prepare'));
 $quiet = vp3_initiative_execute_v1($pdo,$user,initiative_worker_claim($user,$quietPlan),static fn()=>'{"jobs":[]}');
@@ -396,6 +410,7 @@ $screenPlanModel = static function (string $prompt,string $protocol) use ($scree
     return json_encode(['jobs'=>[['tool'=>'work.prepare_private','primary'=>$screenRef,'refs'=>[$screenRef],
         'focus'=>'Draft a private checklist follow-up','report'=>true]]],JSON_THROW_ON_ERROR);
 };
+initiative_worker_checked_creative_v9($user);
 $screenPlanCount = count(initiative_worker_runs('initiative.plan'));
 initiative_worker_expire_review();
 vp3_initiative_schedule_v1($pdo,$user);

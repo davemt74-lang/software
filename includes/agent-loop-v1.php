@@ -496,11 +496,22 @@ function vp3_loop_comparisons_v1(PDO $db,array $scope,array $epochs,array $catal
     // A successful assessment only consumes pairs actually put in that
     // request. A third, competing pair remains eligible on the next turn.
     $offered=vp3_loop_offers_v1($db,$scope,$epochs['ob1'],$now);
+    // This is only a window for suggesting a comparison. Never extend the
+    // validity of either source or consume a pair until a real review commits.
+    $lookback=600;
+    if(($state['origin']??null)==='cron'){
+        $cadence=900;
+        if(function_exists('agent_runtime_v125_root')){
+            require_once __DIR__.'/agent-worker-interval-v1.php';
+            $cadence=vp3_worker_interval_read_v1(agent_runtime_v125_root().'/workers')['seconds']??900;
+        }
+        $lookback=max($lookback,$cadence+75);
+    }
     $candidates=[];
     foreach($state['exchanges'] as $link){
         $from=$link['from'];$to=$link['to'];
         if(!isset(VP3_LOOP_LINKS_V1[$from][$to])||!in_array($link['outcome'],['changed','unchanged'],true)
-            ||$link['completed']<=$now-600||$link['completed']>$now)continue;
+            ||$link['completed']<=$now-$lookback||$link['completed']>$now)continue;
         $stamp=vp3_loop_offer_key_v1($scope,$link['id']);
         if(isset($offered[$stamp]))continue;
         if(isset($link['management_source'])){
@@ -517,7 +528,7 @@ function vp3_loop_comparisons_v1(PDO $db,array $scope,array $epochs,array $catal
         $mgmt=$state['management']??[];
         $score=($mgmt['until']??0)>$now?($mgmt['scores'][$from][$to]??50):50;
         $requested=($mgmt['consult'][$link['id']]??0)>$now;
-        $candidates[]=[$requested?0:1,$link['outcome']==='changed'?0:1,-$score,-$link['completed'],$from,$to,$link['id']];
+        $candidates[]=[$requested?0:1,$link['outcome']==='changed'?0:1,-$score,$link['completed'],$from,$to,$link['id']];
     }
     sort($candidates);
     $out=[];$used=[];

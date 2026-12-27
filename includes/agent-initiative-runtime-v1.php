@@ -96,8 +96,11 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
     // then interleave overdue reviews and preparations in creation order.
     $fair=$pending&&$claimableOnly&&!$coordinationOnly&&!$savedOnly&&$exactRun<1
         ?vp3_initiative_fair_order_v1($pdo,$uid,"r.status='approved' AND ($oldest+0)<=$agedCutoff"):'';
+    $deadline=$pending&&$claimableOnly&&$exactRun<1&&agent_job_control_ready_v1900($pdo)
+        ?vp3_deadline_priority_sql_v9($pdo):'0';
     $priority=$pending?"CASE
         WHEN r.status='executing' AND r.lease_expires_at>=UTC_TIMESTAMP() THEN 11
+        WHEN ($deadline)>10 THEN -($deadline)
         WHEN ($oldest+0)<=$agedCutoff THEN -1
         WHEN ".$value('$.followthrough')." IS NOT NULL THEN 0
         WHEN $lane='brainstorm' THEN CASE WHEN ($oldest+0)<=$briefCutoff THEN 7 ELSE 9 END
@@ -660,7 +663,13 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
             $review=agent_brain_v122_memory($live,'initiative_sweep','last-review')['metadata']??[];
             if(($review['conversation_id']??null)===$cid&&($review['revision']??null)===$policy['revision']){
                 $checked=strtotime((string)($review['checked_at']??''))?:0;
-                if($checked>0&&$checked<=time())$health['last_checked_at']=gmdate(DATE_ATOM,$checked);
+                if($checked>0&&$checked<=time()){
+                    $health['last_checked_at']=gmdate(DATE_ATOM,$checked);
+                    if($includeProgress){
+                        $health['routine_check_at']=gmdate(DATE_ATOM,$checked+300);
+                        $health['change_check_at']=gmdate(DATE_ATOM,$checked+30);
+                    }
+                }
             }
             $health['state']=$health['last_checked_at']!==''?'checked':'waiting';
             $health['reason']=match($runner['state']){

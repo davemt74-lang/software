@@ -85,3 +85,20 @@ assert.match(render(reviews,'tasks').join(),/Peer review · late/);
 reviews.decisions = null;
 assert.match(render(reviews, 'tasks').join(), /receipt unavailable/);
 console.log('SPECIALIST_DIAGNOSTICS_V8=PASS');
+
+// Shared formatter feeds the detail panel and the exported report.
+const schedule9=inspection({coverage:'ready',due:'2026-12-27T10:00:00Z',diagnostics:{phase:'inspecting',eligible_epoch:1798210800,
+  inspection_until:1798210890},discovery:{state:'waiting',checked_at:1798210800,due_at:1798210830,
+  chat_at:1798210790,chat_due_at:1798210820,worker_at:1798210800,worker_due_at:1798210830,
+  office:{task:{state:'capacity'},'task-list':{state:'queued'},reminder:{state:'no_opportunity'},secret:{state:'PRIVATE'}}}});
+const byLabel9=new Map(schedule9);
+assert.match(byLabel9.get('Discovery'),/Awaiting selection/);
+assert.match(byLabel9.get('Tasks'),/capacity/);
+assert.equal(byLabel9.get('Lists'),'Queued');
+assert.equal(byLabel9.get('Reminders'),'No new work found');
+assert.notEqual(byLabel9.get('Chat coordination'),byLabel9.get('Server coordination'));
+assert.ok(byLabel9.get('Inspection eligible from')&&byLabel9.get('Claim expires'));
+const hidden9=inspection({coverage:'ready',discovery:{state:'PRIVATE',worker_at:'PRIVATE',chat_at:-4,office:{task:{state:'PRIVATE'}}}});
+assert.doesNotMatch(JSON.stringify([hidden9,schedule9]),/PRIVATE/);
+assert.match(script,/shared_question:'Grouped with the same question from another specialist'/);
+console.log('SCHEDULER_DIAGNOSTICS_V9=PASS');

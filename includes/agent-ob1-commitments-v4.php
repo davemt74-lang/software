@@ -142,6 +142,16 @@ function vp3_ob1_callback_v4(PDO $db,array $user,array $policy,array $window):ar
     if($outcome==='none')return $none;
     return ['state'=>$outcome,'proof'=>vp3_role_hash_v3([$id,$due,$row['event_revision'],$row['revision'],$state])];
 }
+/** The departure may fall entirely between worker visits. Review the
+ * confirmed schedule one configured pass ahead. Missing configuration
+ * uses the same 15-minute estimate as worker diagnostics. */
+function vp3_ob1_departure_lead_v9():int
+{
+    if(!defined('STONEFELLOW_ROOT'))return 900;
+    require_once __DIR__.'/agent-worker-interval-v1.php';
+    return vp3_worker_interval_read_v1(STONEFELLOW_ROOT.'/private/runtime-v125/workers')['seconds']??900;
+}
+
 /** Build a fresh read-only judgment. Shared words are a possible connection, never an
  * assertion that the email changed an event. Required specialist notices stay independent.
  */
@@ -162,7 +172,8 @@ function vp3_ob1_judge_v4(PDO $db,array $user,array $binding,array $candidate,ar
     }
     $authority=vp3_role_hash_v3([$epochs,$call['proof']]);
     $id=vp3_role_hash_v3([$scope,$candidate['sources'],$authority]);
-    $urgent=$window['late']>0;
+    $window['review_at']=$window['depart']-vp3_ob1_departure_lead_v9();
+    $urgent=$now>=$window['review_at'];
     $reason=!$urgent?'time_remaining':(!$candidate['can_alert']?'private_rules':'setup_at_risk');
     return ['key'=>$id,'scope'=>$scope,'occurrence'=>vp3_role_hash_v3([$scope,$candidate['event'],$window['start']]),
         'authority'=>$authority,'role_revision'=>vp3_role_hash_v3($epochs),
@@ -202,7 +213,7 @@ function vp3_ob1_save_v4(PDO $db,array $decision,bool $allowDelivery,int $now):b
     $state=$post?'pending':'held';
     $reason=$decision['reason'];
     $id=$decision['occurrence'];
-    $due=$reason==='time_remaining'?max($now+30,min($window['depart']+1,$now+300)):$now+300;
+    $due=$reason==='time_remaining'?max($now+1,min($window['review_at'],$now+300)):$now+300;
     $q=$db->prepare("SELECT decision_key,disposition FROM vp3_ob1_decisions_v4 WHERE ".VP3_ROLE_WHERE_V3."
         AND occurrence_key=? AND decision_key<>? AND disposition<>'withdrawn'");
     $q->execute([...$scope,$id,$key]);
@@ -324,9 +335,10 @@ function vp3_ob1_target_v4(PDO $db,array $event):bool
 
 function vp3_ob1_advice_v4(int $minutes,string $callback,string $when=''):string
 {
-    $text='Check whether the venue update applies to your '.($when!==''?$when.' ':'').'appointment. '
-        .'Allowing for travel and the open setup task, you could finish '.$minutes.' minute'.($minutes===1?'':'s')
-        .' late. Could someone start setup while you travel?';
+    $text='Check whether the venue update applies to your '.($when!==''?$when.' ':'').'appointment. ';
+    $text.=$minutes===0?'It is almost time to leave to allow for travel and setup. Can you confirm the location before you go?'
+        :'Allowing for travel and the open setup task, you could finish '.$minutes.' minute'.($minutes===1?'':'s')
+            .' late. Could someone start setup while you travel?';
     if($callback==='choose_time')$text.=' A scheduled callback overlaps this window. Choose a new call time if needed.';
     if($callback==='unconfirmed')$text.=' A callback in this window has no confirmed outcome. Check its status before calling again.';
     return $text.' Sources · Tasks & Lists, Planning & Scheduling, Gmail'.($callback==='none'?'':', Operator').'.';
@@ -381,6 +393,7 @@ function vp3_ob1_advice_current_v4(PDO $db,array $event,array $user,bool $compac
             'unconfirmed'=>'Check the callback status before calling again.',
             default=>'Can someone start setup while you travel?',
         };
+        if((int)$row['late_minutes']===0)return 'Check the venue change for '.$when.'. Allow time for travel and setup. '.$action;
         return 'Check the venue change for '.$when.'. Setup could finish '.(int)$row['late_minutes'].' min late. '.$action;
     }
     return vp3_ob1_advice_v4((int)$row['late_minutes'],$row['callback_state'],$when);
@@ -404,7 +417,7 @@ function vp3_ob1_archived_advice_v4(PDO $db,array $event,array $user):?string
     if(!$row||!in_array($row['disposition'],['posted','withdrawn'],true)
         ||!in_array($row['reason'],['setup_at_risk','evidence_changed'],true)
         ||!in_array($row['callback_state'],['none','choose_time','unconfirmed'],true)
-        ||(int)$row['late_minutes']<1||(int)$row['late_minutes']>1440||(int)$row['expiry_epoch']<1)return null;
+        ||(int)$row['late_minutes']<0||(int)$row['late_minutes']>1440||(int)$row['expiry_epoch']<1)return null;
     $sources=json_decode($row['sources_json'],true,8);
     if(!is_array($sources)||count($sources)!==3
         ||vp3_role_hash_v3([$scope,$sources,$row['authority']])!==$event['source_key'])return null;
@@ -445,7 +458,7 @@ function vp3_ob1_saved_advice_v4(PDO $db,array $event,array $user,array $context
         ||(int)$event['owner_id']!==(int)$user['id']||($context['source']??null)!=='specialist_event_v1'
         ||($context['specialist_event_id']??null)!==(int)$event['id']||!vp3_ob1_target_v4($db,$event))return null;
     $copy=vp3_specialist_read_copy_v1($event,$context);
-    if(($copy['kind']??null)!=='ob1_schedule_v1'||!is_int($copy['minutes']??null)||$copy['minutes']<1||$copy['minutes']>1440
+    if(($copy['kind']??null)!=='ob1_schedule_v1'||!is_int($copy['minutes']??null)||$copy['minutes']<0||$copy['minutes']>1440
         ||!is_int($copy['start']??null)||$copy['start']<1||!is_string($copy['zone']??null)
         ||!in_array($copy['callback']??null,['none','choose_time','unconfirmed'],true))return null;
     $epochs=vp3_ob1_history_roles_v4($db,$user,$copy['callback']);

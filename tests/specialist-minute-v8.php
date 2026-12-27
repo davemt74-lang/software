@@ -31,7 +31,18 @@ function vp3_initiative_delivery_sweep_v1(PDO $db,int $limit):int{
 }
 function agent_job_fair_owners_v2(...$args):array{return [['owner_user_id'=>1]];}
 function agent_cognitive_loop_v310_user(int $id):array{return ['id'=>$id];}
-function agent_worker_cloud_execute_once_v1910(PDO $db,array $user,int $limit,?callable $authorize):array{
+function agent_worker_cloud_execute_once_v1910(PDO $db,array $user,int $limit,?callable $authorize,?array $only=null,?string &$role=null):array{
+    if(in_array($GLOBALS['scenario'],['extra','overlap'],true)){
+        if($only===null)$role='tasks';
+        else{
+            if(in_array('tasks',$only,true))throw new LogicException('Duplicate role admitted');
+            $role=in_array('gmail',$only,true)?'gmail':'planning';
+            if(!in_array($role,$only,true))throw new LogicException('Wrong role');
+        }
+        $GLOBALS['order'][]=$role;
+        if($authorize)$authorize();
+        return ['reason'=>'completed','ok'=>true];
+    }
     $GLOBALS['order'][]='dispatch';
     if($authorize)$authorize();
     if($GLOBALS['scenario']==='yield')$GLOBALS['rival']=agent_worker_runner_lock_v1910('cloud');
@@ -46,9 +57,15 @@ try{
         'agent-initiative-v1','request-performance','agent-initiative-followups-v1','specialist-events-v1'] as $file)
         file_put_contents($dir.'/includes/'.$file.'.php',"<?php\n");
     copy(dirname(__DIR__).'/agent-worker-v1910.php',$dir.'/worker.php');
+    foreach(['agent-initiative-fairness-v1','agent-specialist-catalog-v1'] as $module)
+        copy(dirname(__DIR__).'/includes/'.$module.'.php',$dir.'/includes/'.$module.'.php');
     require $dir.'/worker.php';
     $db=new PDO('sqlite::memory:');
+    $db->sqliteCreateFunction('UTC_TIMESTAMP',static fn()=>gmdate('Y-m-d H:i:s'));
+    $db->exec("CREATE TABLE agent_workflow_runs(owner_user_id INTEGER,source_kind TEXT,capability_key TEXT,
+        execution_target TEXT,status TEXT,goal TEXT,lease_expires_at TEXT)");
     foreach([
+        'extra'=>['planner','decisions','tasks','gmail','planning','decisions','replies'],
         'normal'=>['planner','decisions','dispatch','decisions','replies'],
         'busy'=>['planner','decisions'],
         'planning'=>['reviews','decisions','dispatch','decisions'],
@@ -59,8 +76,30 @@ try{
         $cycle=agent_worker_runner_cycle_v1910($db,'minute',12,static function()use(&$order){$order[]='released';});
         if(is_resource($rival))fclose($rival);
         if($cycle['failed']||$order!==['reminders','released',...$expected])throw new LogicException("$scenario ".json_encode($order));
+        if($scenario==='extra'&&($cycle['independent_claims']!==2||$cycle['cloud_completed']!==3))throw new LogicException('Counts');
         echo "PASS minute cycle $scenario\n";
     }
+    $scenario='overlap';
+    $yielded=false;
+    $order=[];
+    $runner=agent_worker_runner_lock_v1910('cloud');
+    $stats=['failed'=>0,'cloud_completed'=>0];
+    $db->prepare("INSERT INTO agent_workflow_runs VALUES(1,'agent_initiative','initiative.prepare','cloud',
+        'executing',?,datetime('now','+1 minute'))")->execute([json_encode(['_specialist_management'=>['id'=>'tasks']])]);
+    agent_worker_runner_dispatch_v2(1,$runner,static function($authorized)use($db,&$stats){
+        $authorized();
+        $second=agent_worker_runner_lock_v1910('cloud');
+        if(!$second)throw new LogicException('Runner did not yield');
+        agent_worker_independent_rounds_v9($db,$second,[1=>[]],hrtime(true)-1,$stats);
+        if($GLOBALS['order'])throw new LogicException('Budget overrun');
+        agent_worker_independent_rounds_v9($db,$second,[1=>[]],hrtime(true)+2_000_000_000,$stats);
+        fclose($second);
+        return [];
+    },$yielded);
+    if($yielded||$order!==['gmail','planning']||empty($stats['independent_overlap'])||$stats['independent_claims']!==2)
+        throw new LogicException('Independent overlap '.json_encode([$stats,$order]));
+    fclose($runner);
+    echo "PASS slow Tasks lease allows exactly two other roles within the dispatch budget\n";
 }finally{
     foreach(glob($dir.'/includes/*') as $file)unlink($file);
     rmdir($dir.'/includes');

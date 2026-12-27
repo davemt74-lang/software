@@ -487,7 +487,7 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
             $goal=json_decode((string)($run['goal']??''),true);
             $assessment=($run['capability_key']??'')==='initiative.plan';
             if(!is_array($goal)||!is_array($goal['sources']??null)
-                ||(!$goal['sources']&&(!$assessment||!is_string($goal['report_only']??null)))
+                ||(!$goal['sources']&&(!$assessment||(!is_string($goal['report_only']??null)&&($goal['ob1_brief_v9']??null)!==true)))
                 ||(!$assessment&&count($goal['sources'])>5))continue;
             try{
                 $officeEntry=($goal['office_entry']??null)===true;
@@ -526,7 +526,7 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
                     $objective='Agent Task · '.$task['title'];
                 }
                 $item=['run_id'=>(int)$run['id'],'state'=>$state,'kind'=>$assessment?'assessment':'preparation',
-                    'objective'=>$assessment?'Assess useful next steps':vp3_top_of_mind_text_v1($objective),
+                    'objective'=>$assessment?(!empty($goal['ob1_brief_v9'])?'Review specialist receipts':'Assess useful next steps'):vp3_top_of_mind_text_v1($objective),
                     'step'=>$state==='working'?($assessment?'Assessing the current situation':vp3_top_of_mind_text_v1($run['progress_message']??$action['label']??'',240)):'',
                     'progress'=>$state==='working'&&(int)($run['progress_percent']??0)>0?min(99,(int)$run['progress_percent']):null,
                     'observed_at'=>gmdate(DATE_ATOM,$now),'updated_at'=>vp3_top_of_mind_text_v1($run['updated_at']??$run['created_at']??'',40),

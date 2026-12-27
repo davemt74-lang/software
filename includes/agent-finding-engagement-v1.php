@@ -188,32 +188,12 @@ function vp3_engagement_duplicate_v2(PDO $db,array $scope,array $row,int $now,st
 
 /** Read only the relevant native adapter. The previous inspection cannot
  * authorize new content if the source or its permission has since changed. */
-function vp3_engagement_current_v1(PDO $db,array $user,array $policy,string $role,string $digest,int $now,?string &$choice=null):?string
+function vp3_engagement_current_v1(PDO $db,array $user,array $policy,array $decision,string $digest,int $now,?string &$choice=null,bool $advance=false):?string
 {
-    require_once __DIR__.'/agent-specialist-review-v2.php';
-    $coverage=[];
-    switch($role){
-        case 'commerce':
-            require_once __DIR__.'/agent-specialist-business-v5.php';
-            $reader='vp3_business_page_v5';break;
-        case 'mission':case 'development':
-            require_once __DIR__.'/agent-specialist-delivery-v5.php';
-            $reader='vp3_delivery_page_v5';break;
-        case 'hardware':
-            require_once __DIR__.'/agent-specialist-connected-v5.php';
-            $reader='vp3_connected_page_v5';break;
-        case 'production':case 'video':
-            require_once __DIR__.'/agent-specialist-creative-v5.php';
-            $reader='vp3_creative_page_v5';break;
-        default:return null;
-    }
-    $creative=$reader==='vp3_creative_page_v5';
-    $roles=$creative?['production','video']:[$role];
-    $reports=vp3_evidence_reports_v5($db,$user,$policy,$coverage,$roles,$reader);
-    if($creative)$reports=vp3_creative_decisions_v5($reports);
-    $item=$reports[$digest]??null;
-    if(!$item&&in_array('unavailable',$coverage,true))throw new RuntimeException('Waiting for source proof.',503);
-    if(!$item||($item['specialist']??null)!==$role||vp3_role_hash_v3($item)!==$digest)return null;
+    require_once __DIR__.'/agent-finding-proof-v9.php';
+    $role=$decision['role_id'];
+    $item=vp3_finding_source_v9($db,$user,$policy,$decision,$digest,$now,$advance);
+    if(!$item)return null;
     $text=vp3_engagement_prompt_v1($item,$now);
     if($text!==null)$choice=vp3_engagement_choice_v2($item);
     return $text!==null?vp3_specialist_catalog_v1()[$role]['label'].' · '.$text:null;
@@ -240,7 +220,7 @@ function vp3_engagement_delivery_v1(PDO $db,array $event,array $user,int $now):a
     $policy=vp3_initiative_policy_v1($user,$scope[1]);
     if(empty($policy['enabled'])||vp3_role_scope_v3($user,$policy)!==$scope)return ['destination_changed',0];
     if($hold=vp3_engagement_hold_v1($db,$scope,$row,$user,$now))return [$hold,0];
-    try{$text=vp3_engagement_current_v1($db,$user,$policy,$row['role_id'],$digest,$now,$choice);}
+    try{$text=vp3_engagement_current_v1($db,$user,$policy,$row,$digest,$now,$choice,true);}
     catch(RuntimeException $error){
         if($error instanceof PDOException||$error->getCode()!==503)throw $error;
         return ['awaiting_evidence',0];
@@ -270,7 +250,7 @@ function vp3_engagement_history_v1(PDO $db,array $event,array $user,array $post,
     if(!$digest||!in_array(vp3_owner_hold_v6($row,$now),['','private'],true)
         ||vp3_owner_corrections_v8($db,$scope,$user,[$row['decision_id']],$now))return null;
     $policy=vp3_initiative_policy_v1($user,$scope[1]);
-    try{$text=vp3_engagement_current_v1($db,$user,$policy,$row['role_id'],$digest,$now);}
+    try{$text=vp3_engagement_current_v1($db,$user,$policy,$row,$digest,$now);}
     catch(RuntimeException $error){
         if($error instanceof PDOException||$error->getCode()!==503)throw $error;
         return null;

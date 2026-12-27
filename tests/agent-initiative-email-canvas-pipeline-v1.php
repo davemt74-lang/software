@@ -125,9 +125,12 @@ function canvas_pipeline_email_prepare(array $owner, string $ref): int
     $discoveryPlans=static fn():array=>array_filter(canvas_pipeline_runs('initiative.plan'),
         static fn(array $run):bool=>(json_decode((string)$run['goal'],true)['opportunity_lane']??null)==='app_suggestions');
     $beforePlans = count($discoveryPlans());
-    $beforePreparations = count(canvas_pipeline_runs('initiative.prepare'));
+    // Independent discovery can queue other roles in the same sweep.
+    $appPreparations=static fn():array=>array_filter(canvas_pipeline_runs('initiative.prepare'),
+        static fn(array $run):bool=>(json_decode((string)$run['goal'],true)['opportunity_lane']??null)==='app_suggestions');
+    $beforePreparations = count($appPreparations());
     vp3_initiative_schedule_v1($pdo,$owner,7);
-    $preparations = canvas_pipeline_runs('initiative.prepare');
+    $preparations = $appPreparations();
     $prepared = (int)end($preparations)['id'];
     $goal=json_decode((string)end($preparations)['goal'],true,32,JSON_THROW_ON_ERROR);
     $binding=vp3_initiative_policy_v1($owner,7);

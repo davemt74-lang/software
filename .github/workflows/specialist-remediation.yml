@@ -3,6 +3,8 @@ on:
   push:
     branches: [vp3-specialist-remediation]
     paths:
+      - 'tests/*-v9.php'
+      - 'includes/*-v9.php'
       - 'tests/phase7/**'
       - 'tests/fixtures/autonomous-owner-v7.php'
       - '.github/workflows/specialist-phase7.yml'
@@ -178,6 +180,18 @@ jobs:
           php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --closed --trace
           php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --open --channels
           php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --closed --channels
+      - name: Verify independent scheduling, evidence recovery and deadlines
+        run: |
+          php -d allow_url_fopen=0 tests/agent-scheduler-dispatch-v9.php
+          php -d allow_url_fopen=0 tests/agent-independent-discovery-v9.php
+          php -d allow_url_fopen=0 tests/agent-ob1-commitments-v4.php --early-departure
+          php -d allow_url_fopen=0 tests/agent-finding-proof-v9.php --chat-open
+          php -d allow_url_fopen=0 tests/agent-finding-proof-v9.php
+          for mode in open closed; do
+            for suite in ob1-scheduling-v9 agent-hardware-page-recovery-v9 agent-delivery-recovery-v9; do
+              php -d allow_url_fopen=0 "tests/$suite.php" "--$mode"
+            done
+          done
       - name: Exercise native sources, work receipts and Chat controls
         run: |
           for suite in agent-coordination-routing-pipeline-v1 agent-coordination-scheduling-v1 agent-coordination-source-triggers-v1 \

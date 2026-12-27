@@ -86,7 +86,7 @@ function office_entry_fixture_due(): void
         AND memory_type='initiative_sweep' AND subject='office-entry-scan'");
     foreach($query->fetchAll(PDO::FETCH_ASSOC) as $row){
         $checkpoint=json_decode($row['metadata_json'],true,32,JSON_THROW_ON_ERROR);
-        $checkpoint['scanned_at']=time()-60;
+        $checkpoint['checked_at']=$checkpoint['scanned_at']=time()-60;
         db()->prepare('UPDATE agent_memory_items SET metadata_json=? WHERE id=?')
             ->execute([json_encode($checkpoint,JSON_THROW_ON_ERROR),$row['id']]);
     }

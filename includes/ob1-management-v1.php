@@ -7,7 +7,7 @@ require_once __DIR__.'/ddd-productivity-v1.php';
 // journal. Opening DDD or changing the displayed date range never schedules work.
 const VP3_MGMT_KEY_V1='ob1-productivity-management-v1';
 const VP3_MGMT_WINDOW_V1=86400;
-const VP3_MGMT_ACTIONS_V1=4;
+const VP3_MGMT_ACTIONS_V1=8;
 
 function vp3_mgmt_load_v1(PDO $db,array $scope,array $epochs):array
 {
@@ -189,10 +189,35 @@ function vp3_mgmt_controls_v1(array $state,array $loop,array $index,int $now):ar
     return $controls;
 }
 
+/** A timeout is not evidence of failure. A complete pass may redirect an
+ * exact, still-open private request once, while its source is current. */
+function vp3_mgmt_silent_v9(array $loop,array $record,int $now):?string
+{
+    if(($record['action']??null)!=='consult'||($record['status']??null)!=='expired'
+        ||empty($record['link'])||!empty($record['proof'])||empty($record['source'])
+        ||($record['until']??0)>$now||($record['resolved']??0)!==$record['until']
+        ||!vp3_mgmt_current_v1($loop,$record['role'],$record['source']))return null;
+    foreach($loop['exchanges'] as $id=>$edge){
+        if(($edge['management_source']??null)===$record['source']&&$edge['from']===$record['role']
+            &&$edge['to']===$record['peer']&&$edge['kind']==='request'&&!$edge['completed']
+            &&$edge['at']===$record['at']&&vp3_prod_id_v1($loop['scope'],'handoff',(string)$id)===$record['link'])
+            return (string)$id;
+    }
+    return null;
+}
+
 function vp3_mgmt_apply_v1(PDO $db,array &$loop,array $state,array $plans,array $index,array $owners,array $rows,int $now):array
 {
     $scope=$loop['scope'];
     $acted=$held=0;
+    if(count($plans)>VP3_MGMT_ACTIONS_V1){
+        $primary=$other=[];
+        foreach($plans as $item){
+            if(isset($primary[$item['role']]))$other[]=$item;
+            else $primary[$item['role']]=$item;
+        }
+        $plans=[...array_values($primary),...$other];
+    }
     foreach($plans as $plan){
         if($acted>=VP3_MGMT_ACTIONS_V1&&$held>=VP3_MGMT_ACTIONS_V1)break;
         $target=$plan['target'];$e=$index[$target]??null;
@@ -207,12 +232,15 @@ function vp3_mgmt_apply_v1(PDO $db,array &$loop,array $state,array $plans,array 
             default=>$target,
         };
         // Earlier builds keyed a consultation solely by revision. Keep their
-        // receipts authoritative, but let a proven failure try a different route.
+        // receipts authoritative, except when an exact route can be replaced.
+        $silent=null;
         if($action==='consult'){
             foreach($state['records']??[] as $past){
                 if($past['action']!=='consult'||$past['role']!==$role||($past['source']??null)!==$key
                     ||$past['status']==='held')continue;
-                if($past['status']!=='failed'||empty($past['proof'])||$past['peer']===$peer)continue 2;
+                if($past['peer']===$peer)continue 2;
+                if($past['status']==='failed'&&!empty($past['proof']))continue;
+                if(($state['partial']??true)||$silent!==null||($silent=vp3_mgmt_silent_v9($loop,$past,$now))===null)continue 2;
             }
         }
         $id=vp3_prod_id_v1($scope,'intervention',$role,$action,$key,in_array($action,['break_cycle','consult'],true)?(string)$peer:'');
@@ -237,7 +265,19 @@ function vp3_mgmt_apply_v1(PDO $db,array &$loop,array $state,array $plans,array 
             // must not suppress the actual intervention on the next pass.
             if(!$observe)$entry['id']=vp3_prod_id_v1($scope,'busy',$id);
             $held++;
-        }else $acted++;
+        }else{
+            if($silent!==null){
+                // Retire only the superseded request, after the alternative
+                // has been admitted. Neither peer gets completion credit.
+                $old=&$loop['exchanges'][$silent];
+                $old['outcome']='withdrawn';
+                $old['completed']=$now;
+                $recipient=&$loop['roles'][$old['to']];
+                $recipient['inbox']=max(0,$recipient['inbox']-1);
+                unset($old,$recipient);
+            }
+            $acted++;
+        }
         $state=vp3_mgmt_record_v1($state,$entry);
     }
     return $state;
@@ -314,11 +354,12 @@ function vp3_mgmt_tick_v1(PDO $db,array $live,array $policy,array $scope,array $
     $state['cadence']=vp3_prod_cadence_v1($loop);
     $state['prevented']=array_merge($state['prevented']??[],array_values($loop['management']['prevented']??[]));
     $state=vp3_mgmt_reconcile_v1($state,$events,$now,!$coverage['partial']);
-    // Exclude only the exact failed peer and revision from the next choice.
+    // Exclude the affected peer only for that exact revision.
     $routing=$loop;
     foreach($state['records']??[] as $record){
-        if($record['action']==='consult'&&$record['status']==='failed'&&!empty($record['proof'])
-            &&isset($record['source'],$record['peer']))
+        if($record['action']==='consult'&&isset($record['source'],$record['peer'])
+            &&(($record['status']==='failed'&&!empty($record['proof']))
+                ||(!$coverage['partial']&&vp3_mgmt_silent_v9($loop,$record,$now)!==null)))
             $routing['failed_routes'][$record['role']][$record['peer']][$record['source']]=true;
     }
     $decision=vp3_mgmt_rules_v1($routing,$events,$metrics,$state['learning']??[],$now);
@@ -400,7 +441,7 @@ function vp3_mgmt_focus_v1(PDO $db,array $live,array $scope,array $epochs,array 
             if(isset(VP3_LOOP_LINKS_V1[$role][$peer],$epochs[$peer])&&($catalog[$peer]['review_access']['review']??null)==='eligible')
                 $item['possible_reviewer']=$peer;
             $items[]=$item;
-            if(count($items)===3)break 2;
+            if(count($items)===VP3_MGMT_ACTIONS_V1)break 2;
             break;
         }
     }

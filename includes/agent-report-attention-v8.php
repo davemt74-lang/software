@@ -180,6 +180,10 @@ function vp3_attention_decide_v8(PDO $db,array $scope,array $item,string $key,in
             $disposition='held';$basis='delivery_unavailable';$due=$now+60;
         }
     }
+    if($disposition==='pending'){
+        require_once __DIR__.'/agent-finding-proof-v9.php';
+        vp3_finding_pin_v9($db,$scope,$row,$item,$now);
+    }
     if($due>=(int)$row['expiry_epoch'])$due=(int)$row['expiry_epoch'];
     $args=[$disposition,$basis,$now,$eligible,$due,$deadline,(int)($earlier['message_id']??0),$key];
     if($previous)$db->prepare('UPDATE vp3_report_attention_v8 SET disposition=?,basis=?,reviewed_epoch=?,
@@ -226,7 +230,7 @@ function vp3_attention_revisit_v8(PDO $db,array $scope,array $live,array $native
 
 /** Reopen the native inspection at the exact grant, agent, conversation,
  * report revision and deadline. Never use the subject or the brief in Chat. */
-function vp3_attention_text_v8(PDO $db,array $event,array $user,int $now,?array &$display=null):?string
+function vp3_attention_text_v8(PDO $db,array $event,array $user,int $now,?array &$display=null,bool $delivering=false):?string
 {
     $display=null;
     if(!vp3_attention_ready_v8($db)||!in_array($event['specialist'],['production','video'],true))return null;
@@ -251,12 +255,19 @@ function vp3_attention_text_v8(PDO $db,array $event,array $user,int $now,?array 
     if(empty($policy['enabled'])||vp3_role_scope_v3($user,$policy)!==$scope)return null;
     $access=vp3_specialist_runtime_access_v1($db,$user,$row['role_id'],true);
     if(empty($access['allowed'])||vp3_role_epoch_v3($user,$row['role_id'],$access)!==$row['authority'])return null;
-    $coverage=[];
-    $reports=vp3_creative_decisions_v5(vp3_creative_reports_v5($db,$user,$policy,$coverage));
-    $item=$reports[$receipt['evidence']]??null;
-    if(!$item){
-        if(in_array('unavailable',$coverage,true))throw new RuntimeException('Waiting for current capture proof.',503);
-        return null;
+    if($delivering&&!$row['message_id']){
+        require_once __DIR__.'/agent-finding-proof-v9.php';
+        $item=vp3_finding_source_v9($db,$user,$policy,$row,$receipt['evidence'],$now,true);
+        if(!$item)return null;
+    }else{
+        // Preserve the existing read-only alert, voice and history checks.
+        $coverage=[];
+        $reports=vp3_creative_decisions_v5(vp3_creative_reports_v5($db,$user,$policy,$coverage));
+        $item=$reports[$receipt['evidence']]??null;
+        if(!$item){
+            if(in_array('unavailable',$coverage,true))throw new RuntimeException('Waiting for current capture proof.',503);
+            return null;
+        }
     }
     [$choice,$deadline]=vp3_attention_facts_v8($item);
     if(!$choice||$deadline!==(int)$receipt['deadline_epoch']||$deadline>$now+3600)return null;

@@ -23,10 +23,12 @@ coordination_fixture_prepare_office($pdo,$owner,'task:601',title:'Set up power f
 coordination_fixture_gmail_setup($pdo,$owner,$mysql);
 $gmailRef=coordination_fixture_gmail_observe($pdo,$owner,1,'The vendor moved the launch rehearsal to a new venue.');
 $taskRef='office:task:601';
+$early=in_array('--early-departure',$argv??[],true);
+$setup=$early?16:30;
 $start=time()+2400;
 $utc=static fn(int $at)=>gmdate('Y-m-d H:i:s',$at);
 $pdo->prepare("UPDATE user_calendar_events SET description=?,start_at_utc=?,end_at_utc=?,timezone='America/Phoenix',recurrence='weekly'
-    WHERE id=701")->execute(["Travel 20 minutes\nSetup 30 min",$utc($start),$utc($start+3600)]);
+    WHERE id=701")->execute(["Travel 20 minutes\nSetup $setup min",$utc($start),$utc($start+3600)]);
 $calendarRef.='@'.gmdate('Ymd\THis\Z',$start);
 $pdo->prepare("INSERT INTO user_calendar_events VALUES(703,1,'Independent venue hold','Retain this hold','Room two',?,?,
     'UTC',0,'none',1,'user','','active',NULL,CURRENT_TIMESTAMP)")->execute([$utc($start+7200),$utc($start+9000)]);
@@ -46,8 +48,8 @@ $read=static fn()=>vp3_coordination_sources_v1($pdo,$owner,$binding,null,new Dat
 $items=$read()['items'];
 $tested=$items[$calendarRef]??[];
 $window=vp3_ob1_window_v4($tested,$now);
-canvas_pipeline_check(($window['late']??null)===10&&str_contains($window['local'],'MST')
-    &&isset($items['planning:calendar:event:703']),'travel plus setup finishes ten minutes late for one occurrence with the independent hold intact');
+canvas_pipeline_check(($window['late']??null)===($early?0:10)&&str_contains($window['local'],'MST')
+    &&isset($items['planning:calendar:event:703']),'travel plus setup uses the exact departure time for one occurrence with the independent hold intact');
 $evaluate=static function(int $at,bool $deliver=true)use($pdo,$owner,$binding,$read){
     return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$owner,$binding,$read,$at,$deliver){
         vp3_initiative_owner_lock_v1($pdo,$owner);
@@ -64,6 +66,11 @@ $head=end($beforePlans);
 canvas_pipeline_check((bool)$head,'a separate executive review is available to claim');
 canvas_pipeline_claim((int)$head['id']);
 $pdo->exec("DELETE FROM agent_memory_items WHERE memory_type='initiative_sweep' AND subject='coordination-scan'");
+if($early){
+    canvas_pipeline_check(vp3_initiative_schedule_coordination_v1($pdo,$owner,$binding,false,$outcome,allowDelivery:false)
+        &&$outcome!=='not_due'&&!$saved()&&vp3_coordination_scan_due_v1($owner,$binding,true),
+        'A foreground scan cannot postpone the upcoming worker commitment check');
+}
 vp3_initiative_schedule_v1($pdo,$owner,7);
 $received=vp3_role_rows_v3($pdo,vp3_role_scope_v3($owner,$binding),'report',time());
 canvas_pipeline_check(count(array_filter($received,static fn($r)=>$r['role_id']==='tasks'&&$r['mind_epoch']>0&&!$r['ob1_epoch']))===1,
@@ -101,6 +108,16 @@ $alerts=static fn(bool $on)=>vp3_initiative_in_scope_v1($owner,7,
 $alerts(false);
 canvas_pipeline_check(!$evaluate($now)&&$saved()[0]['reason']==='private_rules','the owner can silence executive suggestions independently of report access');
 $alerts(true);
+if($early){
+    $lead=vp3_ob1_departure_lead_v9();
+    $threshold=$window['depart']-$lead;
+    $earlier=vp3_ob1_candidates_v4($pdo,$owner,$binding,$items,$threshold-1);
+    $eligible=vp3_ob1_candidates_v4($pdo,$owner,$binding,$items,$threshold);
+    canvas_pipeline_check($lead===900&&$earlier&&!reset($earlier)['urgent']&&$eligible&&reset($eligible)['urgent']
+        &&$window['depart']-$now===240,'A warning can fit before departure, with the previous pass too early');
+    canvas_pipeline_check(!vp3_ob1_candidates_v4($pdo,$owner,$binding,$items,$start),
+        'The exact appointment start still expires the warning');
+}
 $handled=$evaluate($now);
 $again=$evaluate($now);
 $events=static fn()=>$pdo->query("SELECT * FROM vp3_specialist_events_v1 WHERE kind='ob1_adjustment' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
@@ -132,12 +149,14 @@ canvas_pipeline_check($stats['posted']===1&&array_sum(vp3_specialist_events_drai
 $post=coordination_fixture_message((int)$events()[0]['message_id']);
 $ownerPostedV6($post);
 $alert=static fn()=>vp3_ob1_advice_current_v4($pdo,$events()[0],$owner,true);
-canvas_pipeline_check(str_contains($alert(),'MST')&&str_contains($alert(),$saved()[0]['late_minutes'].' min late')
+canvas_pipeline_check(str_contains($alert(),'MST')&&($early?str_contains($alert(),'Allow time for travel and setup'):str_contains($alert(),$saved()[0]['late_minutes'].' min late'))
     &&mb_strlen('OB1 · '.$alert())<=160,'The short alert fits the current local appointment and predicted setup delay.');
 $view=static fn()=>vp3_specialist_event_history_v1($pdo,$owner,7,11,$post,json_decode($post['context_json'],true));
 canvas_pipeline_check(str_contains($view(),'MST')&&str_contains($view(),'Tasks & Lists, Planning & Scheduling, Gmail')&&!str_contains(json_encode($saved()),'vendor'),
     'the protected suggestion cites all three specialists without retaining the underlying correspondence');
 $postedAdvice=$view();
+if($early)canvas_pipeline_check(str_contains($postedAdvice,'before you go')&&!str_contains($postedAdvice,'late.'),
+    'An upcoming departure is never presented as a missed one');
 coordination_fixture_gmail_observe($pdo,$owner,2,'Correction. The launch rehearsal is at its original venue.');
 $evaluate($now+5);
 $ownerWithdrawnV6();

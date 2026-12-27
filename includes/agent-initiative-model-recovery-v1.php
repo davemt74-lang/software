@@ -14,6 +14,7 @@ function vp3_initiative_recovery_assignment_current_v1(PDO $pdo,array $user,mixe
         catch(RuntimeException $error){return false;}
         unset($saved['_role_guard_v3']);
     }
+    unset($saved['_deadline_v9']);
     $specialist=vp3_initiative_goal_specialist_v1($work);
     if($specialist===null||$specialist==='ob1')return $saved===$work;
     $stamp=$saved['_specialist_management']??null;

@@ -212,7 +212,8 @@ function vp3_response_waiting_candidate_v1(PDO $pdo):?array
     // A retired binding or hard hold can occupy an entire page. Always look
     // at the oldest page first, then rotate one extra bounded page on a miss.
     $window='initiative-waiting-jobs:'.$id;
-    $fair=vp3_initiative_fair_order_v1($pdo,$id,'1=1');
+    $deadline=agent_job_control_ready_v1900($pdo)?vp3_deadline_priority_sql_v9($pdo):'0';
+    $fair="CASE WHEN ($deadline)>10 THEN ($deadline) ELSE 10 END DESC, ".vp3_initiative_fair_order_v1($pdo,$id,'1=1');
     $policies=[];
     foreach([0,max(32,agent_job_window_v2($window))] as $offset){
         $q=$pdo->prepare("SELECT r.id,r.agent_id,r.status,r.goal FROM agent_workflow_runs r
@@ -328,6 +329,7 @@ function vp3_response_queue_v1(PDO $pdo,array $user,int $agent,array $policy,int
     $created=vp3_initiative_db_wall_epoch_sql_v1($pdo,'r.created_at');
     $unblocked=vp3_initiative_job_unblocked_sql_v1($pdo);
     $paused=agent_job_control_ready_v1900($pdo)?"TRIM(COALESCE(r.pause_requested_at,''))<>''":'0';
+    $rank=agent_job_control_ready_v1900($pdo)?vp3_deadline_priority_sql_v9($pdo):'0';
     $limit=count(vp3_agent_protocol_roles_v1());
     $q=$pdo->prepare("SELECT r.id,r.goal,r.capability_key,r.status,r.attempt_count,r.next_attempt_at,
         r.lease_expires_at,r.current_action_id,($paused) AS paused,$created AS created_epoch,
@@ -347,7 +349,7 @@ function vp3_response_queue_v1(PDO $pdo,array $user,int $agent,array $policy,int
             WHERE first_action.run_id=r.id AND first_action.owner_user_id=r.owner_user_id AND first_action.status='queued'
             ORDER BY first_action.sequence_no,first_action.id LIMIT 1)
         WHERE $scope AND r.status IN ('approved','executing')
-        ORDER BY held_order,r.created_at,r.id LIMIT ".($limit+1));
+        ORDER BY held_order,CASE WHEN ($rank)>10 THEN ($rank) ELSE 10 END DESC,r.created_at,r.id LIMIT ".($limit+1));
     $q->execute([$owner,(string)$agent,(string)$policy['conversation_id'],$policy['revision']]);
     $pending=$q->fetchAll(PDO::FETCH_ASSOC);
     $more=count($pending)>$limit;
@@ -387,7 +389,9 @@ function vp3_response_queue_v1(PDO $pdo,array $user,int $agent,array $policy,int
         $age=$queued>0&&$queued<=$now?$now-$queued:null;
         $wait=$reason==='due'&&$age!==null?$now-max($queued,$due):null;
         if($wait!==null)$oldest=max($oldest??0,$wait);
+        $deadline=json_decode($run['goal'],true)['_deadline_v9']??null;
         $rows[]=['run_id'=>$id,'specialist'=>vp3_initiative_runtime_job_specialist_v1($run),
+            'deadline_at'=>is_int($deadline)&&$deadline>0&&$deadline<100000000000?gmdate(DATE_ATOM,$deadline):null,
             'kind'=>$run['capability_key']==='initiative.plan'?'assessment':'preparation',
             'state'=>$run['status'],'reason'=>$reason,'attempts'=>(int)$run['attempt_count'],
             'age_seconds'=>$age,'due_seconds'=>$wait,'due_at'=>$due>$now?gmdate(DATE_ATOM,$due):null];

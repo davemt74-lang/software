@@ -12,7 +12,7 @@ function vp3_initiative_brainstorm_slot_v1(?DateTimeImmutable $now=null): int
 /** Stable object order, while retaining ordered arrays and all semantic fields. */
 function vp3_initiative_brainstorm_semantic_v1(array $payload): string
 {
-    unset($payload['reassessment_slot'],$payload['_role_guard_v3']);
+    unset($payload['reassessment_slot'],$payload['_role_guard_v3'],$payload['_deadline_v9']);
     $sort=static function(mixed $value)use(&$sort):mixed{
         if(!is_array($value))return $value;
         if(!array_is_list($value))ksort($value);

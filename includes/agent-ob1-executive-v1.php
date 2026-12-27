@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
 require_once __DIR__.'/agent-initiative-runtime-v1.php';
+require_once __DIR__.'/agent-ob1-scheduling-v9.php';
 
 /** Canonical child work only; the executive view owns no queue or copied report. */
 function vp3_ob1_executive_rows_v1(PDO $pdo,array $user,array $binding,?int $assessment=null,?array $runIds=null): array
@@ -92,13 +93,14 @@ function vp3_ob1_executive_revision_v1(PDO $pdo,array $user,array $binding): str
 }
 
 /** Detect work in the exact owner, Agent, Chat and policy scope. */
-function vp3_ob1_assessment_pending_v1(PDO $pdo,array $user,array $binding,bool $executingOnly=false,bool $routineOnly=false): bool
+function vp3_ob1_assessment_pending_v1(PDO $pdo,array $user,array $binding,bool $executingOnly=false,bool $routineOnly=false,?array &$goals=null): bool
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $value=static function(string $path)use($sqlite):string{
         $sql="JSON_EXTRACT(CASE WHEN JSON_VALID(r.goal) THEN r.goal ELSE '{}' END,'$path')";
         return $sqlite?$sql:"JSON_UNQUOTE($sql)";
     };
+    if($goals!==null)$goals=[];
     // An expired or orphaned execution must not suppress every subsequent
     // review. Lease recovery remains the responsibility of the job engine.
     $pending="(r.status='executing' AND r.lease_expires_at>=UTC_TIMESTAMP()
@@ -121,7 +123,8 @@ function vp3_ob1_assessment_pending_v1(PDO $pdo,array $user,array $binding,bool 
         }
         $pending.=" OR (r.status='approved' AND COALESCE(r.lease_owner,'')='' AND $ready)";
     }
-    $routine=$routineOnly?" AND ".$value('$.report_only')." IS NULL AND ".$value('$.selected_assessment_v1')." IS NULL":'';
+    $routine=$routineOnly?" AND ".$value('$.selected_assessment_v1')." IS NULL":'';
+    if($routineOnly&&$goals===null)$routine.=" AND ".$value('$.report_only')." IS NULL";
     $q=$pdo->prepare("SELECT r.id,r.status,r.goal FROM agent_workflow_runs r WHERE r.owner_user_id=?
         AND CAST(COALESCE(r.agent_id,0) AS CHAR)=? AND r.source_kind='agent_initiative'
         AND r.workflow_type='initiative'
@@ -137,18 +140,21 @@ function vp3_ob1_assessment_pending_v1(PDO $pdo,array $user,array $binding,bool 
         $goal=json_decode((string)$row['goal'],true);
         if(($goal['binding']??null)!==$binding)continue;
         if($routineOnly&&isset($goal['_role_guard_v3'])&&$goal['_role_guard_v3']!==vp3_role_guard_v3($user,$goal,'initiative.plan'))continue;
-        return true;
+        if($goals===null)return true;
+        $goals[(int)$row['id']]=$goal;
+        if(count($goals)>=VP3_OB1_PARALLEL_V9)break;
     }
-    return false;
+    return !empty($goals);
 }
 
 /** Under the owner lock, leave one durable wake for the next free sweep.
  * Staged reports and inspections stay in their own inboxes. Never overwrite a
  * queued payload or its assignment receipts with an unverified newer snapshot.
  * Missing checkpoints are already due. Explicit requests retain their own job. */
-function vp3_ob1_defer_automatic_v1(PDO $pdo,array $user,array $binding,?array $selectedRefs):bool
+function vp3_ob1_defer_automatic_v1(PDO $pdo,array $user,array $binding,?array $selectedRefs,?array &$pending=null):bool
 {
-    if($selectedRefs!==null||!vp3_ob1_assessment_pending_v1($pdo,$user,$binding,routineOnly:true))return false;
+    if($selectedRefs!==null||!vp3_ob1_assessment_pending_v1($pdo,$user,$binding,routineOnly:true,goals:$pending))return false;
+    if($pending!==null&&count($pending)<VP3_OB1_PARALLEL_V9)return false;
     vp3_initiative_brainstorm_wake_changed_v1($pdo,(int)$user['id'],$binding);
     return true;
 }

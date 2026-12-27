@@ -49,38 +49,47 @@ function vp3_initiative_opportunity_save_v1(array $user,array $policy,array $lan
     ])<1)throw new RuntimeException('The opportunity check could not be recorded.',503);
 }
 
-/** Reserve at most one due check. Source discovery and worker execution run outside this reservation. */
+/**
+ * Check every due source in one visit. Claim each lane immediately before its
+ * reader so that an interrupted check cannot use another source's turn. The
+ * owner lock fences concurrent Chat and cron checks, never the full batch.
+ */
 function vp3_initiative_schedule_opportunities_v1(PDO $pdo,array $user,array $policy): void
 {
-    if($pdo->inTransaction())return;
-    $now=time();
-    $lanes=vp3_initiative_opportunity_checkpoint_v1($user,$policy);
-    if(count($lanes)===count(VP3_INITIATIVE_OPPORTUNITY_LANES_V1)
-        &&min(array_column($lanes,'checked_at'))>$now-VP3_INITIATIVE_OPPORTUNITY_INTERVAL_V1)return;
-    $lane=null;
-    try{
-        $lane=vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$now):?string{
-            vp3_initiative_owner_lock_v1($pdo,$user);
-            $live=vp3_initiative_access_v1($pdo,$user,$policy);
-            $lanes=vp3_initiative_opportunity_checkpoint_v1($live,$policy);
-            $oldest=null;
-            foreach(VP3_INITIATIVE_OPPORTUNITY_LANES_V1 as $id){
-                $checked=$lanes[$id]['checked_at']??0;
-                if($checked<=$now-VP3_INITIATIVE_OPPORTUNITY_INTERVAL_V1
-                    &&($oldest===null||$checked<($lanes[$oldest]['checked_at']??0)))$oldest=$id;
+    if($pdo->inTransaction()||($policy['enabled']??false)!==true)return;
+    vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($policy),static function()use($pdo,$user,$policy):void{
+        $now=time();
+        $lanes=vp3_initiative_opportunity_checkpoint_v1($user,$policy);
+        $due=[];
+        foreach(VP3_INITIATIVE_OPPORTUNITY_LANES_V1 as $id){
+            $checked=$lanes[$id]['checked_at']??0;
+            if($now-$checked>=VP3_INITIATIVE_OPPORTUNITY_INTERVAL_V1)$due[$id]=$checked;
+        }
+        // Visit the oldest checks first in case this process runs out of time.
+        asort($due,SORT_NUMERIC);
+        foreach($due as $lane=>$checked){
+            try{
+                $claim=vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$lane):?int{
+                    vp3_initiative_owner_lock_v1($pdo,$user);
+                    $live=vp3_initiative_access_v1($pdo,$user,$policy);
+                    $lanes=vp3_initiative_opportunity_checkpoint_v1($live,$policy);
+                    $at=time();
+                    if($at-($lanes[$lane]['checked_at']??0)<VP3_INITIATIVE_OPPORTUNITY_INTERVAL_V1)return null;
+                    $lanes[$lane]=['checked_at'=>$at,'state'=>'checking']+array_intersect_key($lanes[$lane]??[],['verified_at'=>true]);
+                    vp3_initiative_opportunity_save_v1($live,$policy,$lanes);
+                    return $at;
+                });
+                if($claim!==null)vp3_initiative_check_opportunity_v9($pdo,$user,$policy,$lane,$claim);
+            }catch(Throwable $error){
+                if($pdo->inTransaction())throw $error;
+                vp3_initiative_opportunity_trace_v1($user,$lane,$error);
             }
-            if($oldest===null)return null;
-            $priorSuccess=$lanes[$oldest]['verified_at']??null;
-            $lanes[$oldest]=['checked_at'=>$now,'state'=>'checking'];
-            if($priorSuccess!==null)$lanes[$oldest]['verified_at']=$priorSuccess;
-            vp3_initiative_opportunity_save_v1($live,$policy,$lanes);
-            return $oldest;
-        });
-    }catch(Throwable $error){
-        vp3_initiative_opportunity_trace_v1($user,$lane,$error);
-        return;
-    }
-    if($lane===null)return;
+        }
+    });
+}
+
+function vp3_initiative_check_opportunity_v9(PDO $pdo,array $user,array $policy,string $lane,int $now):void
+{
     $failure=null;
     try{
         $laneFile=match($lane){
@@ -140,4 +149,57 @@ function vp3_initiative_opportunity_trace_v1(array $user,?string $lane,Throwable
             'user_id'=>(int)$user['id'],'lane'=>$lane,'error_class'=>get_class($error),
         ]);
     }
+}
+
+/** Bounded, read-only projection for DDD. A due time means eligible for a
+ * check, never a claim that a process will be running at that instant. */
+function vp3_discovery_timing_v9(array $user,array $policy,?array $scan=null,?array $lanes=null):array
+{
+    if(($policy['enabled']??false)!==true)return [];
+    require_once __DIR__.'/agent-coordination-schedule-v1.php';
+    require_once __DIR__.'/agent-initiative-office-entry-scan-v1.php';
+    return vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($policy),static function()use($user,$policy,$scan,$lanes):array{
+        $result=[];
+        $scan??=vp3_coordination_scan_checkpoint_v1($user,$policy);
+        $clockKeys=['worker_at','worker_due_at','chat_at','chat_due_at'];
+        $clocks=array_intersect_key($scan??[],array_fill_keys($clockKeys,true));
+        $checked=isset($scan['at'])?strtotime($scan['at']):false;
+        foreach($scan['specialists']??[] as $id=>$row){
+            $state=match(true){
+                !empty($row['queued'])=>'queued',
+                $row['coverage']==='unavailable'=>'failed',
+                $row['coverage']==='unconfigured'=>'unconfigured',
+                !empty($row['candidate_count'])=>'waiting',
+                $row['coverage']==='limited'=>'limited',
+                !empty($row['already_handled'])=>'already_handled',
+                default=>'no_opportunity',
+            };
+            $summary=['state'=>$state]+$clocks+array_intersect_key($row,array_flip(['queued','chat_matches','candidate_count']));
+            if($checked){
+                $summary['checked_at']=$checked;
+                $summary['due_at']=min($clocks['chat_due_at']??PHP_INT_MAX,$clocks['worker_due_at']??PHP_INT_MAX,$checked+30);
+                if($row['coverage']==='ready')$summary['verified_at']=$checked;
+            }
+            $result[$id]=$summary;
+        }
+        $lanes??=vp3_initiative_opportunity_checkpoint_v1($user,$policy);
+        foreach(['app_suggestions'=>'app-suggestions','research'=>'research','missions'=>'mission',
+            'media_images'=>'image-generator','curiosity_analysis'=>'curiosity','brainstorm'=>'brainstorm'] as $lane=>$id){
+            $check=$lanes[$lane]??null;
+            if(!$check)continue;
+            $result[$id]=['due_at'=>$check['checked_at']+VP3_INITIATIVE_OPPORTUNITY_INTERVAL_V1]+
+                array_intersect_key($check,array_flip(['checked_at','verified_at','state']))+array_diff_key($result[$id]??[],['verified_at'=>true]);
+        }
+        $office=vp3_initiative_office_entry_scan_state_v1($user,$policy);
+        foreach(['task','task-list','reminder'] as $kind){
+            $row=$office['checks'][$kind]??null;
+            if(!is_int($row['checked_at']??null)||$row['checked_at']<1||$row['checked_at']>time()
+                ||!in_array($row['state']??null,VP3_INITIATIVE_OPPORTUNITY_STATES_V1,true))continue;
+            $entry=['state'=>$row['state'],'checked_at'=>$row['checked_at'],'due_at'=>$row['checked_at']+30];
+            if(is_int($row['verified_at']??null)&&$row['verified_at']>0&&$row['verified_at']<=$row['checked_at'])
+                $entry['verified_at']=$row['verified_at'];
+            $result['tasks']['office'][$kind]=$entry;
+        }
+        return $result;
+    });
 }

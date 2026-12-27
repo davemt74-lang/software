@@ -99,7 +99,7 @@ function vp3_creative_feedback_response_v1(string $answer,array $feedback,array 
     if(!$plan instanceof stdClass)return $answer;
     foreach(['jobs'=>['tool','primary','refs','focus','report'],'opportunities'=>['tool','primary','refs','objective','rationale']] as $field=>$keys){
         if($ideasOnly&&$field==='jobs')continue;
-        $max=$field==='jobs'?vp3_initiative_limits_v1()['max_jobs']:($ideasOnly?3:8);
+        $max=$field==='jobs'?vp3_initiative_limits_v1($evidence)['max_jobs']:($ideasOnly?3:8);
         if(!is_array($plan->$field??null)||!array_is_list($plan->$field))continue;
         if(count($plan->$field)>$max)return $answer;
         $plan->$field=array_values(array_filter($plan->$field,static function(mixed $row)use($keys,$feedback,$evidence):bool{

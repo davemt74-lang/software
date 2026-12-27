@@ -72,3 +72,44 @@ function vp3_initiative_fair_claim_v1(int $owner,string $capability,string $role
     }
     agent_job_window_v2('initiative-fair-turn:'.$owner,$capability==='initiative.prepare'?1:0);
 }
+
+/** A native deadline can move through both bands while the queue waits.
+ * Never rewrite a stored priority or let an expired hint authorize a job.
+ * The caller supplies only internal aliases and priority expressions. */
+function vp3_deadline_priority_sql_v9(PDO $pdo,string $prefix='r.'):string
+{
+    $p=$prefix.'work_priority';
+    $g=$prefix.'goal';
+    $raw="JSON_EXTRACT(CASE WHEN JSON_VALID($g) THEN $g ELSE '{}' END,'$._deadline_v9')";
+    $epoch=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+        ?"CAST($raw AS INTEGER)":"CAST(JSON_UNQUOTE($raw) AS SIGNED)";
+    $now=time();
+    $ten=$now+600;
+    $hour=$now+3600;
+    return "CASE WHEN ".$prefix."source_kind='agent_initiative' AND ".$prefix."execution_target='cloud'
+        AND ".$prefix."capability_key IN ('initiative.plan','initiative.prepare') AND $p IN (10,14,18)
+        AND $epoch>0 THEN CASE WHEN $epoch<=$now THEN 10 WHEN $epoch<=$ten THEN 18 WHEN $epoch<=$hour THEN 14 ELSE 10 END
+        ELSE $p END";
+}
+
+/** Strictly supplemental work. The first round still services every task
+ * family. Extra turns are only for distinct autonomous specialists and OB1.
+ * Active leases count toward capacity even if they came from another runner. */
+function vp3_independent_roles_v9(PDO $pdo,int $owner,array $served,bool $requireActive=false):?array
+{
+    if($owner<1||$pdo->inTransaction())return null;
+    $q=$pdo->prepare("SELECT source_kind,capability_key,goal FROM agent_workflow_runs
+        WHERE owner_user_id=? AND status='executing' AND execution_target='cloud'
+        AND lease_expires_at>=UTC_TIMESTAMP() LIMIT 4");
+    $q->execute([$owner]);
+    $active=$q->fetchAll(PDO::FETCH_ASSOC);
+    if(count($active)>=4||($requireActive&&!$active))return null;
+    foreach($active as $run){
+        if($run['source_kind']!=='agent_initiative'
+            ||!in_array($run['capability_key'],['initiative.prepare','initiative.plan'],true))return null;
+        $served[]=vp3_initiative_fair_role_v1($run);
+    }
+    $served=array_unique($served);
+    if(!$served)return null;
+    return array_values(array_diff([...array_keys(vp3_specialist_catalog_v1()),'ob1'],$served));
+}

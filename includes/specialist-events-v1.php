@@ -161,7 +161,7 @@ function vp3_specialist_event_deliver_v1(PDO $db,array $row,array $scope): array
     $recovery=time()-(int)$row['created_epoch']>=900;
     switch($row['kind']){
         case 'report_decision':
-            $choice=vp3_attention_text_v8($db,$row,$scope['user'],time(),$display);
+            $choice=vp3_attention_text_v8($db,$row,$scope['user'],time(),$display,true);
             return $choice===null?['superseded',0]:['posted',vp3_specialist_event_chat_v1($db,$row,$choice,$display)];
         case 'ob1_adjustment':
             return vp3_ob1_deliver_v4($db,$row,$scope);
@@ -211,21 +211,59 @@ function vp3_specialist_minute_v8(PDO $db,int $limit,array &$counts):void
     }
 }
 
+/** Rank a bounded shortlist from the existing outbox. Fetch deadlines by
+ * primary key in bulk. These hints only set the visit order. The worker
+ * still locks each event and rechecks the live source, scope and holds. */
+function vp3_specialist_event_order_v9(PDO $db,bool $decisionsOnly,int $now):array
+{
+    $filter=$decisionsOnly?" AND kind IN ('report_decision','opportunity','ob1_adjustment','review_finding')":'';
+    $age=$now-120;
+    $rows=$db->query("SELECT id,owner_id,agent_id,chat_id,policy_revision,specialist,kind,source_key,created_epoch,
+        checked_epoch,next_epoch FROM vp3_specialist_events_v1 WHERE state='pending' AND next_epoch<=$now $filter
+        ORDER BY CASE WHEN kind IN ('report_decision','ob1_adjustment') THEN 0
+            WHEN kind='review_finding' AND created_epoch>$age THEN 2 ELSE 1 END,
+            CASE WHEN checked_epoch>0 THEN next_epoch ELSE created_epoch END,id LIMIT 48")->fetchAll(PDO::FETCH_ASSOC);
+    if(count($rows)<2)return array_column($rows,'id');
+    $reports=$adjustments=$deadlines=[];
+    foreach($rows as $row){
+        if($row['kind']==='report_decision')$reports[vp3_owner_event_id_v6($row)]=$row['id'];
+        if($row['kind']==='ob1_adjustment')$adjustments[$row['source_key']]=$row['id'];
+    }
+    foreach([[$reports,'vp3_report_attention_v8','decision_id','deadline_epoch'],
+             [$adjustments,'vp3_ob1_decisions_v4','decision_key','expiry_epoch']] as [$keys,$table,$id,$deadline]){
+        if(!$keys||!schema_metadata_table_exists($db,$table))continue;
+        $slots=implode(',',array_fill(0,count($keys),'?'));
+        $q=$db->prepare("SELECT $id,$deadline FROM $table WHERE $id IN ($slots) AND $deadline>?");
+        $q->execute([...array_keys($keys),$now]);
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $due)$deadlines[$keys[$due[$id]]]=(int)$due[$deadline];
+    }
+    $order=$visits=[];
+    foreach($rows as $row){
+        $id=$row['id'];
+        $deadline=$deadlines[$id]??PHP_INT_MAX;
+        $rank=$deadline<PHP_INT_MAX?0:($row['kind']==='review_finding'&&$row['created_epoch']>$age?2:1);
+        $owner=$row['owner_id'];
+        $visits[$rank][$owner]=($visits[$rank][$owner]??0)+1;
+        $order[$id]=[$rank,$deadline,$visits[$rank][$owner],$row['checked_epoch']?$row['next_epoch']:$row['created_epoch'],$id];
+    }
+    asort($order);
+    return array_keys($order);
+}
+
 function vp3_specialist_events_drain_v1(PDO $db,int $limit,bool $decisionsOnly=false): array
 {
     $stats=['posted'=>0,'recovered'=>0,'superseded'=>0,'retry'=>0];
     if(!schema_metadata_table_exists($db,'vp3_specialist_events_v1'))return $stats;
-    $filter=$decisionsOnly?" AND kind IN ('report_decision','opportunity','ob1_adjustment','review_finding')":'';
-    // Keep the existing ordered routes first. Rotate held findings behind
-    // newly eligible ones, so a quiet owner cannot monopolize a small batch.
-    $ids=$db->query("SELECT id FROM vp3_specialist_events_v1 WHERE state='pending' AND next_epoch<=".time()
-        .$filter." ORDER BY CASE WHEN kind='review_finding' THEN 1 ELSE 0 END,
-        CASE WHEN kind='review_finding' THEN next_epoch ELSE 0 END,id LIMIT ".max(1,min(30,$limit)))->fetchAll(PDO::FETCH_COLUMN);
-    foreach($ids as $id){
+    $limit=max(1,min(30,$limit));
+    // Holds and retired items do not consume posting slots. Bound the extra
+    // checks even when every owner is busy or in quiet hours.
+    $ids=vp3_specialist_event_order_v9($db,$decisionsOnly,time());
+    foreach(array_slice($ids,0,min(30,max(8,$limit*3))) as $id){
+        if($stats['posted']+$stats['recovered']>=$limit)break;
         $db->beginTransaction();
         try{
-            $q=$db->prepare("SELECT * FROM vp3_specialist_events_v1 WHERE id=? AND state='pending'".vp3_private_owner_chat_lock_v1($db,true));
-            $q->execute([$id]);$row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+            $q=$db->prepare("SELECT * FROM vp3_specialist_events_v1 WHERE id=? AND state='pending' AND next_epoch<=?".vp3_private_owner_chat_lock_v1($db,true));
+            $q->execute([$id,time()]);$row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
             if(!$row){$db->commit();continue;}
             try{
                 if($row['kind']==='ob1_adjustment'){
@@ -294,6 +332,16 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit,bool $decisionsOnly=f
                     [$state,$mid]=vp3_specialist_event_deliver_v1($db,$row,$scope);
                     if($mid>0)vp3_role_event_v3($db,$row,$mid);
                 }
+            }
+            catch(Vp3FindingPendingV9 $waiting){
+                // A deadline search may move across several pages. Persist
+                // its position without counting a failed delivery attempt.
+                $db->prepare("UPDATE vp3_report_attention_v8 SET basis='awaiting_evidence',reviewed_epoch=? WHERE decision_id=?")
+                    ->execute([time(),vp3_owner_event_id_v6($row)]);
+                $db->prepare("UPDATE vp3_specialist_events_v1 SET next_epoch=?,checked_epoch=? WHERE id=?")
+                    ->execute([time()+30,time(),$id]);
+                $db->commit();
+                continue;
             }
             catch(RuntimeException $error){
                 if(!in_array($error->getCode(),[403,404,410],true))throw $error;

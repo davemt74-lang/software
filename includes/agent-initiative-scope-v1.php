@@ -32,9 +32,22 @@ function vp3_initiative_principal_v1(PDO $pdo,array $user,int $agentId): array
 }
 
 /** max_jobs constrains OB1 selection. Independent source reviews have their own bounded batch. */
-function vp3_initiative_limits_v1(): array
+function vp3_initiative_limits_v1(array $evidence=[]): array
 {
-    $jobs=filter_var(getenv('VP3_INITIATIVE_MAX_JOBS')?:3,FILTER_VALIDATE_INT);
+    $setting=getenv('VP3_INITIATIVE_MAX_JOBS');
+    $jobs=filter_var($setting?:3,FILTER_VALIDATE_INT);
+    // Grow only on diverse, verified demand and only when the operator has
+    // not set a ceiling. Ordinary checks and the discovery budget stay at 3.
+    if(($setting===false||$setting==='')&&count($evidence)>3&&function_exists('vp3_initiative_source_specialist_v1')){
+        $roles=[];$catalog=vp3_specialist_catalog_v1();
+        foreach($evidence as $ref=>$row){
+            if(($row['ref']??null)!==$ref||empty($row['revision']))continue;
+            $id=vp3_initiative_source_specialist_v1($row);
+            if($id!==null&&isset($catalog[$id]))$roles[$id]=true;
+            if(count($roles)>=8)break;
+        }
+        $jobs=max(3,count($roles));
+    }
     return ['max_jobs'=>max(1,min(8,$jobs===false?3:$jobs)),
         'max_refs'=>5,'max_draft_chars'=>8000,'max_plan_bytes'=>24000,'max_draft_bytes'=>34000];
 }

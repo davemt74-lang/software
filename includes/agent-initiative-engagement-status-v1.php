@@ -59,15 +59,27 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
             try{
                 require_once __DIR__.'/agent-initiative-opportunity-schedule-v1.php';
                 $view['opportunity_checks']=[];
-                foreach(vp3_initiative_opportunity_checkpoint_v1($live,$policy) as $lane=>$check){
-                    $runs=vp3_initiative_runtime_runs_v1($pdo,$owner,$agentId,$policy,opportunityLane:$lane);
-                    $work=isset($runs[0])?vp3_initiative_engagement_preparation_v1($pdo,$owner,$runs[0]):null;
+                $lanes=vp3_initiative_opportunity_checkpoint_v1($live,$policy);
+                $jobs=vp3_initiative_latest_discoveries_v9($pdo,$owner,$agentId,$policy,array_keys($lanes));
+                foreach($lanes as $lane=>$check){
+                    $work=isset($jobs[$lane])?vp3_initiative_engagement_preparation_v1($pdo,$owner,$jobs[$lane]):null;
                     $view['opportunity_checks'][$lane]=['state'=>$check['state'],'at'=>gmdate(DATE_ATOM,$check['checked_at']),
                         'verified_at'=>isset($check['verified_at'])?gmdate(DATE_ATOM,$check['verified_at']):null,
                         'assignment'=>$work,'failure'=>$check['failure']??null];
                 }
             }catch(Throwable $error){
                 vp3_initiative_engagement_trace_v1('initiative.engagement_opportunity_checks_unavailable',$error);
+            }
+            try{
+                // Share the two scoped reads above. Only roles already admitted
+                // by the review access check may acquire timing details.
+                $timing=vp3_discovery_timing_v9($live,$policy,$view['specialist_scan']??[],$lanes??[]);
+                foreach($view['role_reviews']['roles']??[] as $role=>$review){
+                    if(!empty($timing[$role])&&($review['diagnostics']['phase']??'off')!=='off')
+                        $view['role_reviews']['roles'][$role]['discovery']=$timing[$role];
+                }
+            }catch(Throwable $error){
+                vp3_initiative_engagement_trace_v1('initiative.discovery_timing_unavailable',$error);
             }
             try{
                 require_once __DIR__.'/agent-coordination-rules-v1.php';
@@ -695,4 +707,27 @@ function vp3_initiative_engagement_preparation_v1(PDO $pdo,int $owner,array $run
         'opportunity_stage'=>$step==='image.prepare'&&($output['type']??null)==='initiative_image_concept'
             &&($output['status']??null)==='concept_ready'?'concept_ready':$stage,
         'message_id'=>$delivery==='delivered'&&$messageId!==false?$messageId:null];
+}
+
+/** One bounded result set for the six discovery cards. Aggregate IDs only,
+ * then recheck the complete decoded binding before displaying any job. */
+function vp3_initiative_latest_discoveries_v9(PDO $pdo,int $owner,int $agent,array $policy,array $lanes):array
+{
+    $lanes=array_values(array_intersect(VP3_INITIATIVE_OPPORTUNITY_LANES_V1,$lanes));
+    if(!$lanes)return [];
+    $lane=vp3_initiative_engagement_json_v1($pdo,'r.goal','opportunity_lane');
+    $marks=implode(',',array_fill(0,count($lanes),'?'));
+    $scope=vp3_initiative_queue_scope_sql_v1($pdo);
+    $checkpoint=vp3_initiative_db_wall_epoch_sql_v1($pdo,'COALESCE(j.updated_at,j.created_at)');
+    $q=$pdo->prepare("SELECT j.*,$checkpoint AS checkpoint_epoch FROM agent_workflow_runs j JOIN
+        (SELECT MAX(r.id) AS latest FROM agent_workflow_runs r
+         WHERE $scope AND $lane IN ($marks) GROUP BY $lane) d ON j.id=d.latest WHERE j.owner_user_id=?");
+    $q->execute([$owner,(string)$agent,(string)$policy['conversation_id'],$policy['revision'],...$lanes,$owner]);
+    $result=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $job){
+        $goal=json_decode($job['goal'],true);
+        if(($goal['binding']??null)===$policy&&in_array($goal['opportunity_lane']??null,$lanes,true))
+            $result[$goal['opportunity_lane']]=$job;
+    }
+    return $result;
 }

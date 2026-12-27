@@ -67,9 +67,15 @@ $curious=vp3_curiosity_analysis_snapshot_v1($pdo,$user,$policy);
 scope_check($brain['evidence_disagreements']===$reviews&&$curious['evidence_disagreements']===$reviews,
     'Brainstorm and Curiosity see the same private comparison as OB1');
 $before=count(scope_messages());
-$status=vp3_brainstorm_schedule_v1($pdo,$user,$policy);
+// An independent discovery can already have queued the earlier task context.
+$prior=vp3_initiative_runtime_runs_v1($pdo,1,17,$policy,pending:true,opportunityLane:'brainstorm');
+$priorIds=array_column($prior,'id');
+$added=static fn(array $runs)=>array_values(array_filter($runs,static fn($r)=>!in_array($r['id'],$priorIds,true)));
+$status=vp3_brainstorm_schedule_v1($pdo,$user,$policy,queuedRun:$newBrainstorm);
 $pending=vp3_initiative_runtime_runs_v1($pdo,1,17,$policy,pending:true,opportunityLane:'brainstorm');
-scope_check($status==='queued'&&count($pending)===1,'one Brainstorm job is available for the current source versions');
+scope_check(count($pending)===count($prior)+1&&count($pending)<=2,'Independent earlier lease retains its own slot');
+$pending=$added($pending);
+scope_check($status==='queued'&&count($pending)===1&&(int)$pending[0]['id']===$newBrainstorm,'one Brainstorm job is available for the current source versions');
 $claimed=scope_claim($user,(int)$pending[0]['id']);
 $eduClaim=['stamp'=>vp3_specialist_runtime_stamp_v1(vp3_specialist_runtime_access_v1($pdo,$user,'education',true))];
 $lessonRead=vp3_app_discovery_v5($pdo,$user,$policy,'education',$eduClaim);
@@ -140,8 +146,18 @@ $versions=array_column($current,'revision','ref');
 $goal=['binding'=>$policy,'sources'=>$versions,
     'canonical_sources'=>array_map(static fn($row)=>$row['canonical_source_revision']??$row['revision'],$current),
     'capability_sources'=>vp3_initiative_capability_source_map_v1($current,array_keys($current))];
+// Reserve the creative comparison separately. A larger automatic batch
+// would legitimately acknowledge the business finding in this first turn.
+$authority=[];
+vp3_initiative_specialist_reports_v1($pdo,$user,$policy,[],$authority,true);
+$keys=vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$authority){
+    vp3_initiative_owner_lock_v1($pdo,$user);
+    return vp3_role_stage_v3($pdo,$user,$policy,$authority,time());
+});
+$visualKeys=array_values(array_filter($keys,static fn($key)=>($authority['report_keys'][$key]['source_kind']??null)==='visual_brief'));
+scope_check(count($visualKeys)===1,'A real visual receipt is available for a dedicated review');
 $attempt=0;
-$queued=vp3_initiative_enqueue_v1($pdo,$user,'initiative.plan',$goal,hash('sha256','disputed-deposit'),$planner);
+$queued=vp3_initiative_enqueue_v1($pdo,$user,'initiative.plan',$goal+['ob1_reports_v9'=>$visualKeys],hash('sha256','disputed-deposit'),$planner);
 scope_check($queued,'OB1 queued its own assessment during the Brainstorm lease');
 $jobCount=count(scope_runs(1,17,'initiative.prepare'));
 $review=vp3_initiative_execute_v1($pdo,$user,scope_claim($user,$planner),
@@ -174,18 +190,20 @@ scope_check(($comparison['outcome']??null)==='dissent'&&$comparison['advisor']==
     &&$decisionRows['research']['inspection']['gap']==='conflict',
     'OB1 retains the precise native passage and speaker disagreement even when both reviews suggest proceeding');
 
-// Two bounded report slots were occupied. The business finding must survive for
+// The earlier receipt was reserved. The business finding must survive for
 // the next assessment, without a new public message or a completed Brainstorm job.
 $themeKey=array_key_first($themes);
 $reportsPending=vp3_role_rows_v3($pdo,vp3_role_scope_v3($user,$policy),'report',time());
 $businessPending=array_filter($reportsPending,static fn($row)=>$row['evidence']===$themeKey&&$row['mind_epoch']&&!$row['ob1_epoch']);
-scope_check(count($businessPending)===1,'Group E has one unread Top of Mind report after the two earlier receipts');
+scope_check(count($businessPending)===1,'Group E has one unread Top of Mind report after the creative-only reservation');
 $proposal='Compare earlier setup against a later start';
 // A new native ticket also changed Brainstorm's authorized input set. Its
 // first lease must refresh once, without disturbing the independent handoffs.
 $oldCalls=0;
 $stale=vp3_initiative_execute_v1($pdo,$user,$claimed,static function()use(&$oldCalls){$oldCalls++;return '{"jobs":[]}';},allowDelivery:false);
 $replacement=vp3_initiative_runtime_runs_v1($pdo,1,17,$policy,pending:true,opportunityLane:'brainstorm');
+scope_check(!array_diff($priorIds,array_column($replacement,'id')),'Earlier Brainstorm assignments remain untouched');
+$replacement=$added($replacement);
 scope_check(!$stale['ok']&&!$oldCalls&&($stale['receipt']['source_refresh']??null)==='queued'
     &&count($replacement)===1&&$linked()===$signals&&$delivery()===$initial,
     'new ticket evidence replaces only the outdated Brainstorm lease before inference');
@@ -205,7 +223,9 @@ $private=$authority['private_options'][vp3_role_hash_v3([$reviews[0]])]??[];
 scope_check($creative['ok']&&($private[0]['objective']??null)===$proposal&&!str_contains(json_encode($public),$proposal)
     &&vp3_brainstorm_report_v1($pdo,$user,$policy)===null&&count(scope_messages())===$before,
     'a conditional Brainstorm idea reaches private review but cannot become a board item or announcement');
-$again=vp3_initiative_enqueue_v1($pdo,$user,'initiative.plan',$goal,hash('sha256','private-options'),$second);
+$watchKeys=array_keys(array_filter($authority['report_keys'],static fn($item)=>($item['source_kind']??'')==='watch_health'));
+scope_check(count($watchKeys)===1,'A single native watch receipt joins the reserved business receipt');
+$again=vp3_initiative_enqueue_v1($pdo,$user,'initiative.plan',$goal+['ob1_reports_v9'=>[$themeKey,$watchKeys[0]]],hash('sha256','private-options'),$second);
 $received=false;
 $result=vp3_initiative_execute_v1($pdo,$user,scope_claim($user,$second),
     static function($prompt)use(&$received,$proposal){
@@ -227,9 +247,9 @@ $admitted=json_decode(end($afterJobs)['goal'],true);
 scope_check(count($afterJobs)===$jobCount+2&&array_keys($admitted['sources'])===['calendar:event:1']&&!$admitted['report'],
     'the unresolved disagreement does not block an independent private Planning assignment');
 
-// The existing two-slot planner should consider every report once while other work remains open.
+// Each independent reader must reach OB1 exactly once, including when the next batch can cover all seven.
 $receivedRoles=['github'];
-for($pass=0;$pass<4;$pass++){
+for($pass=0;$pass<4&&count($receivedRoles)<8;$pass++){
     scope_check(vp3_initiative_enqueue_v1($pdo,$user,'initiative.plan',$goal,hash('sha256','delivery-'.$pass),$roundId),
         'OB1 receives the next private handoff');
     $outcome=vp3_initiative_execute_v1($pdo,$user,scope_claim($user,$roundId),
@@ -252,7 +272,7 @@ for($pass=0;$pass<4;$pass++){
                     &&!str_contains($raw,'34.67893')&&!str_contains($raw,'PRIVATE PROTOTYPE'),
                     'OB1 has separate Group G evidence with no physical, capture or location authority');
             }
-            array_push($receivedRoles,...$roles);
+            array_push($receivedRoles,...array_intersect($roles,[...VP3_DELIVERY_ROLES_V5,...VP3_CONNECTED_ROLES_V5]));
             return '{"jobs":[]}';
         },allowDelivery:false);
     scope_check($outcome['ok'],'the planning pass succeeds without dispatch');

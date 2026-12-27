@@ -59,11 +59,36 @@
     for(const [field,label] of [['eligible_delay_seconds','Wait after becoming eligible'],['attempt_gap_seconds','Time between attempts']]){
       if(Number.isSafeInteger(check[field])&&check[field]>=0)pairs.push([label,check[field]+'s']);
     }
+    const stamp=epoch=>Number.isSafeInteger(epoch)&&epoch>0&&epoch<1e11
+      ?initiativeDebugTime(new Date(epoch*1000).toISOString()):'';
+    const timing=check.discovery;
+    if(timing){
+      const states={checking:'Checking',queued:'Queued',capacity:'Waiting for capacity',waiting:'Awaiting selection',
+        already_handled:'Already handled',no_opportunity:'No new work found',not_ready:'Source not ready',
+        blocked:'Blocked by a requirement',failed:'Check failed',held_for_new_brief:'Waiting for a new brief',
+        limited:'Partial coverage',unconfigured:'Source inactive'};
+      const add=(label,row)=>{
+        if(!row||!Object.hasOwn(states,row.state))return;
+        const parts=[states[row.state]];
+        if(stamp(row.checked_at))parts.push('checked '+stamp(row.checked_at));
+        if(stamp(row.due_at))parts.push('eligible again from '+stamp(row.due_at));
+        pairs.push([label,parts.join(' · ')]);
+      };
+      add('Discovery',timing);
+      for(const [key,label] of [['task','Tasks'],['task-list','Lists'],['reminder','Reminders']])add(label,timing.office?.[key]);
+      for(const [key,label] of [['chat','Chat'],['worker','Server']]){
+        const at=stamp(timing[key+'_at']),next=stamp(timing[key+'_due_at']);
+        if(at&&next)pairs.push([label+' coordination',at+' · eligible again from '+next]);
+        else if(at)pairs.push([label+' coordination',at]);
+      }
+    }
     const d=check.diagnostics;
     if(d){
       const phase={off:'Paused',inspecting:'Checking sources',retry_scheduled:'Waiting for retry',inspection_interrupted:'Check expired before save',
         due:'Waiting for a worker',first_review:'Waiting for first check',awaiting_ob1:'Awaiting OB1',scheduled:'Next check scheduled'};
       if(Object.hasOwn(phase,d.phase))pairs.push(['Worker',phase[d.phase]]);
+      if(d.phase!=='off'&&stamp(d.eligible_epoch))pairs.push(['Inspection eligible from',stamp(d.eligible_epoch)]);
+      if(d.phase==='inspecting'&&stamp(d.inspection_until))pairs.push(['Claim expires',stamp(d.inspection_until)]);
       for(const [key,reason] of Object.entries(check.coverage_detail||d.detail||{}))
         if(['native','catalog','inputs','watch','briefs','pages'].includes(key)&&/^[a-z_]{2,32}$/.test(reason))
           pairs.push(['Coverage · '+key,reason.replaceAll('_',' ')]);
@@ -641,6 +666,7 @@
     },
     scan_disposition: {
       native_presentation:'The existing visitor, call, task, or morning briefing presentation owns this update',
+      shared_question:'Grouped with the same question from another specialist',
       queued:'Queued for Chat',existing_handoff:'Already queued for Chat',handoff_pending:'Held behind an assignment for this specialist',
       already_handled:'Skipped because the finding was already handled',
       dedupe_conflicts:'Skipped because a matching assignment was already recorded',
@@ -1905,6 +1931,7 @@
         Object.hasOwn(reasons,item.reason)?reasons[item.reason]:'eligibility unverified',
         'age '+seconds(item.age_seconds),'past due '+seconds(item.due_seconds),
         item.due_at?'due '+initiativeDebugTime(item.due_at):'',
+        item.deadline_at?'source deadline '+initiativeDebugTime(item.deadline_at):'',
         Number.isSafeInteger(item.attempts)?'attempts '+item.attempts:''
       ].filter(Boolean).join(' · ')]);
     }
@@ -1985,6 +2012,8 @@
       ['Last saved proactive post',saved?.delivery === 'posted' && debugPostIdentity(saved)
         ? time(saved.at) + ' · Message ' + saved.message_id : 'Could not verify'],
       ['Sources last checked',time(health.last_checked_at)],
+      ...(health.change_check_at?[['OB1 can recheck changes from',time(health.change_check_at)]]:[]),
+      ...(health.routine_check_at?[['OB1 routine check due',time(health.routine_check_at)]]:[]),
       ['Last execution',time(health.last_execution_at)]
     ];
     const minute=health.minute_schedule;
