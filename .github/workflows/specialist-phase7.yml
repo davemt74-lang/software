@@ -7,6 +7,8 @@ on:
       - 'tests/phase7/**'
       - 'tests/*.php'
       - 'tests/*.mjs'
+      - 'tests/ddd-tests-http-v10.py'
+      - 'chat-ddd-tests-v10.css'
       - 'tests/*.cjs'
       - 'tests/fixtures/**'
       - 'includes/*.php'
@@ -91,6 +93,13 @@ jobs:
           cd ..
           npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
           bash "$GITHUB_WORKSPACE/tools/install-ci-chromium.sh"
+      - name: Verify engagement windows, time boundaries and worker evidence
+        run: |
+          php -d allow_url_fopen=0 tests/agent-ddd-metrics-v10.php
+          php -d allow_url_fopen=0 tests/ddd-windows-v10.php
+          python3 -B tests/ddd-tests-http-v10.py
+          node tests/ddd-tests-v10.mjs
+          node tests/chat-ddd-live-browser-v1.mjs --engagement-tests
       - name: Check the live DDD panel independently on the Cloud workflow runtime
         run: node tests/chat-ddd-live-browser-v1.mjs
   phone-camera:

@@ -138,17 +138,12 @@ function vp3_review_split_v8(string $answer,array $input,?int $started=null,?int
     return [$rest,$validated];
 }
 
-/** A hold affects only its exact primary. Native events and user-requested continuations bypass this filter. */
+/** A validated solo or OB1 hold applies to a job relying on that exact
+ * source, even if another specialist lists it as supporting evidence.
+ * Keep other work independent. Native events and owner requests bypass this. */
 function vp3_review_job_allowed_v8(array $job,array $checks):bool
 {
-    $id=vp3_initiative_goal_specialist_v1($job)??'ob1';
-    $primary=$job['primary']??null;
-    if(!is_string($primary))return true;
-    foreach([$id,'ob1'] as $role){
-        $r=$checks[$role]??null;
-        if(($r['source']??null)===$primary&&in_array($r['next'],['hold','verify'],true))return false;
-    }
-    return true;
+    return vp3_review_dependency_v10($job,$checks)===null;
 }
 
 function vp3_review_receipts_v8(array $inputs,array $checks,array $admitted,array $epochs,string $rules,array $details=[]):array
@@ -223,6 +218,10 @@ function vp3_review_prompt_v8(array &$packet):string
     try{return vp3_role_prompt_v3($packet);}
     catch(Vp3RoleContextLimitV3 $error){
         if(!isset($packet['review_contract']))throw $error;
+        if(isset($packet['review_contract']['next_steps'])){
+            unset($packet['review_contract']['next_steps']);
+            try{return vp3_role_prompt_v3($packet);}catch(Vp3RoleContextLimitV3){}
+        }
         // Keep the compact review contract when only the explanatory criteria
         // exceeded the limit. Server-side checks still apply to those reviews.
         unset($packet['review_contract']['criteria']);

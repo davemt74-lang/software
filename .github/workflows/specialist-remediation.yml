@@ -4,6 +4,8 @@ on:
     branches: [vp3-specialist-remediation]
     paths:
       - 'tests/*-v9.php'
+      - 'tests/*-v10.php'
+      - 'includes/*-v10.php'
       - 'includes/*-v9.php'
       - 'tests/phase7/**'
       - 'tests/fixtures/autonomous-owner-v7.php'
@@ -180,6 +182,11 @@ jobs:
           php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --closed --trace
           php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --open --channels
           php -d allow_url_fopen=0 tests/specialist-decisions-v8.php --closed --channels
+      - name: Verify OB1 recommendations and specialist analysis cost
+        run: |
+          php -d allow_url_fopen=0 tests/ob1-next-steps-v10.php --open
+          php -d allow_url_fopen=0 tests/ob1-next-steps-v10.php --closed
+          php -d allow_url_fopen=0 tests/agent-analysis-efficiency-v10.php
       - name: Verify independent scheduling, evidence recovery and deadlines
         run: |
           php -d allow_url_fopen=0 tests/agent-scheduler-dispatch-v9.php

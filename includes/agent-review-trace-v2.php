@@ -19,6 +19,22 @@ function vp3_review_vetoes_v2(array $checks):array
         &&in_array($r['next']??null,['hold','verify'],true));
 }
 
+/** Compare only server-validated review references. This same decision
+ * controls admission and the private, ordinal-only subject trace. */
+function vp3_review_dependency_v10(array $job,array ...$sets):?string
+{
+    $primary=$job['primary']??null;
+    if(!is_string($primary))return null;
+    $reason=null;
+    foreach($sets as $checks)foreach($checks as $r){
+        $ref=$r['source']??null;
+        if(!is_string($ref)||($ref!==$primary&&!in_array($ref,$job['refs']??[],true)))continue;
+        if(($r['next']??null)==='hold')return 'hold';
+        if(($r['next']??null)==='verify')$reason='verify';
+    }
+    return $reason;
+}
+
 /** Give the same subject the same ordinal within this plan. Neither the key
  * nor any private source or preference text leaves the scope of this call. */
 function vp3_review_trace_v2(array $inputs,array $checks,array $vetoes,array $trace,array $proposed,array $queued):array
@@ -39,11 +55,7 @@ function vp3_review_trace_v2(array $inputs,array $checks,array $vetoes,array $tr
         }
         foreach($jobsByRole[$id]??[] as $job){
             $ref=$job['primary'];
-            $state='not_admitted';
-            foreach([$checks,$vetoes] as $set)foreach([$id,'ob1'] as $role){
-                $r=$set[$role]??null;
-                if(($r['source']??null)===$ref&&in_array($r['next'],['hold','verify'],true)&&$state!=='hold')$state=$r['next'];
-            }
+            $state=vp3_review_dependency_v10($job,$checks,$vetoes)??'not_admitted';
             $states[$ref]=['subject'=>$ordinal($ref),'state'=>$state];
         }
         $admissions=[];

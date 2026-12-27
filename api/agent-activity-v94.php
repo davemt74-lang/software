@@ -47,6 +47,11 @@ try{
   // A heartbeat never needs a full InnoDB lock timeout. Keep the existing
   // transaction and observation ordering, including live-context fencing.
   $pdo=db();
+  if($surface==='chat'&&$pageBinding!==''&&is_file(dirname(__DIR__).'/includes/ddd-windows-v10.php')){
+    require_once dirname(__DIR__).'/includes/ddd-windows-v10.php';
+    vp3_ddd_observe_v10((int)$user['id'],($input['reason']??'')==='pagehide'?'depart':(!empty($context['visible'])?'beat':'hidden'),
+      (int)($context['conversation_id']??0),(int)($context['agent_id']??-1));
+  }
   $record=static fn()=>agent_activity_v94_record($user,$surface,$state,$context,(string)($input['reason']??'heartbeat'));
   $activity=$pdo instanceof PDO?request_performance_poll_transaction_v1($pdo,$record):$record();
   if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('activity_saved');

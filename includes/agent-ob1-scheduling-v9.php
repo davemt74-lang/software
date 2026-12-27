@@ -44,9 +44,12 @@ function vp3_ob1_report_batch_v9(array $keys,array $native):array
     }
     $batch=[];
     foreach([...$first,...$more] as $key){
-        if(count($batch)>=VP3_OB1_REPORTS_V9)break;
-        $bytes+=strlen(json_encode($native[$key],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
-        if(count($batch)>=2&&$bytes>24000)break;
+        if(count($batch)>=VP3_OB1_REPORTS_V9||(count($batch)>=2&&$bytes>=24000))break;
+        // A large report keeps its place in the inbox. It must not exclude
+        // smaller independent observations that still fit in this assessment.
+        $size=strlen(json_encode($native[$key],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+        if(count($batch)>=2&&$bytes+$size>24000)continue;
+        $bytes+=$size;
         $batch[]=$key;
     }
     return $batch;

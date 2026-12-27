@@ -1,0 +1,166 @@
+<?php
+declare(strict_types=1);
+
+// Isolated native workflow fixture. No subscription, API, model or network request.
+if(PHP_SAPI!=='cli'||function_exists('db'))exit(64);
+require __DIR__.'/fixtures/autonomous-owner-v7.php';
+require_once dirname(__DIR__).'/includes/agent-ddd-metrics-v10.php';
+require_once dirname(__DIR__).'/includes/main-feed-push-schema-v1.php';
+
+[$live,$scope,$grants,$epochs]=vp3_loop_scope_v1($pdo,$one,$binding);
+$start=time()-120;$end=$start+240;
+$read=static function(int $a,int $b,?array $policy=null)use($pdo,$one,$binding){
+    $pdo->exec('PRAGMA query_only=ON');
+    try{return vp3_ddd_metrics_v10($pdo,$one,$policy??$binding,$a,$b);}
+    finally{$pdo->exec('PRAGMA query_only=OFF');}
+};
+$missing=$read($start,$end);
+scope_check(count($missing['roles'])===29&&$missing['partial']&&$missing['totals']['tokens']===null
+    &&$missing['totals']['push_attempted']===null&&$missing['totals']['handoffs']===null,'Missing evidence remains unknown for all 29 roles');
+foreach([['revision'=>str_repeat('f',32)],['conversation_id'=>171],['owner_user_id'=>2],['agent_id'=>18]] as $change){
+    try{$read($start,$end,$change+$binding);throw new LogicException('Accepted a different binding');}
+    catch(RuntimeException $e){scope_check(in_array($e->getCode(),[403,404],true),'Changed binding fails closed');}
+}
+foreach([[$end,$end],[$end,$start],[$start,$start+86401]] as [$a,$b]){
+    try{$read($a,$b);throw new LogicException('Invalid bounds accepted');}
+    catch(InvalidArgumentException $e){scope_check($e->getCode()===422,'Rejected invalid measurement interval');}
+}
+
+vp3_initiative_schedule_v1($pdo,$one,17);
+$plans=scope_runs(1,17,'initiative.plan');
+$plan=(int)end($plans)['id'];
+$verified=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$plan),static fn($p)=>'{"jobs":[]}',allowDelivery:false);
+scope_check($verified['ok']&&count($epochs)===29,'Actual OB1 planner transaction includes every eligible specialist');
+$pdo->exec("UPDATE agent_workflow_runs SET created_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP;
+    UPDATE agent_workflow_receipts SET created_at=CURRENT_TIMESTAMP");
+$pass=vp3_agent_loop_pass_v1($pdo,$one,$binding,time(),'timer');
+$loop=vp3_loop_load_v1($pdo,$scope,$epochs);
+scope_check($pass['state']==='complete'&&count($loop['roles'])===29,'Durable worker checkpoint includes the entire team');
+$at=$start+40;$wall=static fn($epoch)=>gmdate('Y-m-d H:i:s',$epoch);
+$secret='SECRET-NOT-IN-REPORT';
+$source=['task:1'=>str_repeat('b',64)];
+$goal=['binding'=>$binding,'sources'=>$source,'primary'=>'task:1','tool'=>'work.prepare_private','focus'=>$secret,
+    'report'=>true,'ob1_assessment_run_id'=>$plan];
+scope_check(vp3_initiative_enqueue_v1($pdo,$one,'initiative.prepare',$goal,hash('sha256','ddd-metrics'),$child),'Admitted native Tasks job');
+$action=(int)$pdo->query("SELECT id FROM agent_workflow_actions WHERE run_id=$child")->fetchColumn();
+$addMessage=$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,created_at) VALUES(170,?,?,?,?)");
+$addMessage->execute([null,'assistant',$secret,$wall($at)]);$message=(int)$pdo->lastInsertId();
+$addMessage->execute([1,'user',$secret,$wall($at+1)]);$reply=(int)$pdo->lastInsertId();
+$result=json_encode(['effect_state'=>'private_draft_ready','initiative_draft'=>$secret,'initiative_delivery'=>'delivered',
+    'initiative_message_id'=>$message]);
+$pdo->prepare("UPDATE agent_workflow_runs SET status='completed',created_at=?,started_at=?,updated_at=?,attempt_count=2 WHERE id=?")
+    ->execute([$wall($at-12),$wall($at-7),$wall($at),$child]);
+$pdo->prepare("UPDATE agent_workflow_actions SET status='completed',result_json=?,attempt_count=2 WHERE id=?")->execute([$result,$action]);
+$receipt=$pdo->prepare("INSERT INTO agent_workflow_receipts(run_id,owner_user_id,action_id,executor,attempt_no,status,created_at,receipt_key,result_json)
+    VALUES(?,1,?,'cloud',?,?,?,?,?)");
+$receipt->execute([$child,$action,1,'retry_scheduled',$wall($at-5),hash('sha256','retry'),'{}']);
+$receipt->execute([$child,$action,2,'completed',$wall($at),hash('sha256','done'),$result]);
+$owner=$pdo->prepare("INSERT INTO agent_workflow_events(run_id,owner_user_id,event_type,actor_kind,created_at,metadata_json)
+    VALUES(?,1,'initiative_owner_decision','owner',?,?)");
+for($i=0;$i<2;$i++)$owner->execute([$child,$wall($at+1),json_encode(['message_id'=>$message,'reply_message_id'=>$reply])]);
+$key=vp3_owner_record_v6($pdo,$scope,'tasks','work',str_repeat('e',64),'topic',$epochs['tasks'],'work','high',
+    $at,$end+3600,$child,sources:$source,primary:'task:1');
+$pdo->exec("UPDATE vp3_owner_decisions_v6 SET version_no=2,message_id=$message WHERE decision_id='$key';
+    INSERT INTO vp3_owner_feedback_v6 VALUES('$key',2,'useful',$at,0)");
+$pdo->exec("CREATE TABLE ai_execution_ledger(id INTEGER PRIMARY KEY,user_id INTEGER,agent_id INTEGER,conversation_id INTEGER,
+    run_id INTEGER,specialist_key TEXT,service_key TEXT,service_job_key TEXT,source TEXT,service_status TEXT,usage_known INTEGER,
+    total_tokens INTEGER,cost_currency TEXT,estimated_cost_micros INTEGER,latency_ms INTEGER,created_at TEXT)");
+$ledger=$pdo->prepare("INSERT INTO ai_execution_ledger(user_id,agent_id,conversation_id,run_id,specialist_key,service_key,service_job_key,
+    source,service_status,usage_known,total_tokens,cost_currency,estimated_cost_micros,latency_ms,created_at)
+    VALUES(?,?,?,?,?,'initiative',?,'vp3_cloud','completed',1,200,'USD',500,51,?)");
+foreach([[1,17,170,$child,'tasks'],[2,17,170,$child,'tasks'],[1,17,171,$child,'tasks'],[1,17,170,$child,'planning'],
+    [1,18,170,$child,'tasks'],[1,17,170,99999,'tasks']] as $line)$ledger->execute([...$line,hash('sha256','run:'.$line[3]),$wall($at)]);
+vp3_main_push_install_v1($pdo);
+$pdo->exec("INSERT INTO vp3_main_push_v1(installation,owner_user_id,session_hash,owner_hash,endpoint_hash,key_id,
+    subscription_cipher,agent_id,conversation_id,cursor_id,updated_at) VALUES('a',1,'s','o','e','k','x',17,170,0,$at);
+    INSERT INTO vp3_main_pending_v2 VALUES('a','agent_post','$message',$at);
+    INSERT INTO vp3_main_receipts_v2(event_ref,installation,category,post_epoch,attempt_epoch,accepted_epoch,observed_epoch,outcome,message_id)
+    VALUES('abc','a','agent_post',$at,$at,$at,$at,'shown',$message),('def','a','test',$at,$at,$at,$at,'shown',$message)");
+$before=$pdo->query('SELECT total_changes()')->fetchColumn();
+$data=$read($start,$end);$team=$data['totals'];$tasks=$data['roles']['tasks'];
+scope_check(!$data['partial'],'All scoped sources available'.($data['issues']?' · '.implode(',',$data['issues']):''));
+scope_check($team['reviews']===29&&min(array_column($data['roles'],'reviews'))===1&&$team['inspections']>=28
+    &&$team['acknowledgments']>=28,'One decision per role with actual inspections and separate OB1 acknowledgments');
+scope_check($tasks['posted']===1&&$tasks['replies']===1&&$tasks['feedback']===1&&$tasks['responses']===2,
+    'One post across two projections, one reply despite repeated events and one explicit feedback action');
+scope_check($tasks['completed']===1&&$tasks['retries']===1&&$tasks['started']===1&&$tasks['pickup_seconds']==5,
+    'Receipt outcomes and actual first pickup time remain distinct');
+scope_check($team['tokens']===200&&$tasks['calls']===1&&$tasks['latency_ms']==51&&$tasks['cost_micros']===500
+    &&$tasks['tokens_per_result']==200&&$data['roles']['ob1']['tokens']===null,'Only authorized and correctly attributed usage counts');
+scope_check($tasks['push_queued']===1&&$tasks['push_attempted']===1&&$tasks['push_accepted']===1&&$tasks['push_displayed']===1
+    &&$tasks['push_opened']===0,'Verified browser attempts, acceptance, display and open are separate from subscription tests');
+scope_check($read($start,$end)===$data&&$before===$pdo->query('SELECT total_changes()')->fetchColumn()
+    &&!str_contains(json_encode($data),$secret),'Repeated reads are identical, contain no private data and perform zero writes');
+$left=$read($start,$at);$right=$read($at,$end);
+foreach(['posted','replies','completed','reviews','events','responses','received','resolved','handoffs','calls','push_accepted'] as $field)
+    scope_check($left['totals'][$field]+$right['totals'][$field]===$team[$field],"Half-open windows partition $field exactly");
+// Historical failed attempts keep their original machine-readable codes
+// even if the next attempt succeeds. No provider text is evidence.
+$pdo->exec('SAVEPOINT diagnostic');
+$diagnostics=[
+    ['initiative_unconfirmed',['failure_cause'=>'storage_error','failure_phase'=>'commit','storage_diagnostic'=>[
+        'code'=>'storage_contention','stage'=>'commit','reference'=>'2d463e28d296','sqlstate'=>'40001','database_code'=>1213]],'storage_contention'],
+    ['source_unavailable',['failure_cause'=>'source_unavailable'],'source_unverified'],
+    ['assessment_sources_changed',['failure_cause'=>'source_changed','change_kind'=>'superseded'],'source_changed'],
+    ['initiative_unconfirmed',['failure_cause'=>'source_changed'],'source_changed'],
+    ['assessment_unverified',['failure_cause'=>'unconfirmed','message'=>'source_unavailable storage_contention'],null],
+    ['initiative_unconfirmed',['failure_cause'=>'storage_error','storage_diagnostic'=>['code'=>'storage_contention']],null],
+];
+$update=$pdo->prepare("UPDATE agent_workflow_receipts SET error_class=?,result_json=? WHERE action_id=? AND attempt_no=1");
+foreach($diagnostics as $n=>[$code,$proof,$reason]){
+    $update->execute([$code,json_encode($proof),$action]);
+    $sample=$read($start,$end);
+    $found=array_filter(array_intersect_key($sample['totals'],array_flip(['storage_contention','source_changed','source_unverified'])));
+    scope_check($found===($reason?[$reason=>1]:[])&&$sample['totals']['events']===$team['events']
+        &&$sample['roles']['tasks']['retries']===1&&(!$reason||$sample['roles']['tasks'][$reason]===1)
+        &&!str_contains(json_encode($sample),'2d463e28d296'),"Diagnostic case $n counts exact codes without extra events or private details");
+}
+$pdo->exec("UPDATE agent_workflow_runs SET status='failed' WHERE id=$child;
+    UPDATE agent_workflow_actions SET status='failed' WHERE id=$action;
+    UPDATE agent_workflow_receipts SET status='failed',error_class='source_unavailable',result_json='{}'
+        WHERE action_id=$action AND attempt_no=2");
+$failure=$read($start,$end)['roles']['tasks'];
+scope_check($failure['failed']===1&&$failure['source_unverified']===1&&$failure['success_pct']==0,
+    'Terminal receipt includes the same diagnostic breakdown as retry receipts');
+$pdo->exec('ROLLBACK TO diagnostic; RELEASE diagnostic');
+// Delayed delivery updates the receipt, while the run itself can be old.
+// The same message must survive the loss of the owner decision projection.
+$pdo->exec('SAVEPOINT late');
+$pdo->exec("DELETE FROM vp3_owner_decisions_v6 WHERE decision_id='$key';
+    DELETE FROM agent_workflow_events WHERE run_id=$child;
+    UPDATE agent_workflow_runs SET created_at=datetime('now','-2 hours'),updated_at=datetime('now','-2 hours'),
+        started_at=datetime('now','-2 hours') WHERE id=$child;
+    UPDATE agent_workflow_receipts SET created_at=datetime('now','-2 hours') WHERE run_id=$child");
+$pdo->prepare("INSERT INTO agent_workflow_events(run_id,owner_user_id,event_type,actor_kind,created_at,metadata_json)
+    VALUES(?,1,'initiative_reported','system',?,?)")->execute([$child,$wall($at),json_encode(['message_id'=>$message])]);
+$late=$read($start,$end)['roles']['tasks'];
+scope_check($late['posted']===1&&$late['completed']===0&&$late['started']===0,'Delayed posts retain attribution without replaying old work');
+$pdo->exec('ROLLBACK TO late; RELEASE late');
+foreach(['private','withheld','pending'] as $delivery){
+    $pdo->exec('SAVEPOINT hold');
+    $held=json_encode(['effect_state'=>'private_draft_ready','initiative_draft'=>$secret,'initiative_delivery'=>$delivery]);
+    $pdo->prepare("UPDATE agent_workflow_actions SET result_json=? WHERE id=?")->execute([$held,$action]);
+    $pdo->prepare("UPDATE agent_workflow_receipts SET result_json=? WHERE action_id=? AND status='completed'")->execute([$held,$action]);
+    $pdo->exec("DELETE FROM vp3_owner_decisions_v6 WHERE decision_id='$key'");
+    $silent=$read($start,$end)['roles']['tasks'];
+    scope_check($silent['held']===(int)($delivery!=='private')&&$silent['private']===(int)($delivery==='private')
+        &&$silent['posted']===0&&$silent['push_accepted']===0&&$silent['completed']===1,"$delivery completion is never a posted result");
+    $pdo->exec('ROLLBACK TO hold; RELEASE hold');
+}
+$pdo->exec('SAVEPOINT capacity');
+$pdo->exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<513)
+    INSERT INTO agent_workflow_events(run_id,owner_user_id,event_type,actor_kind,created_at,metadata_json)
+    SELECT $child,1,'initiative_owner_decision','owner',CURRENT_TIMESTAMP,'{}' FROM n");
+$capped=$read($start,$end);
+scope_check($capped['partial']&&in_array('reply_limit',$capped['issues'],true),'Overflow reports a bounded partial reading');
+$pdo->exec('ROLLBACK TO capacity; RELEASE capacity');
+$pdo->exec("UPDATE ai_execution_ledger SET usage_known=0 WHERE id=1;UPDATE agent_workflow_actions SET result_json='{}' WHERE id=$action");
+$changed=$read($start,$end);
+scope_check($changed['partial']&&in_array('receipt_unverified',$changed['issues'],true)&&$changed['roles']['tasks']['completed']===0
+    &&$changed['totals']['tokens']===null,'An unmatched receipt and unmeasured AI call cannot be credited');
+$policy=vp3_specialist_management_state_v1($pdo,$one);
+vp3_specialist_management_update_v1($pdo,$one,'tasks',$policy['revision'],['enabled'=>false]);
+$revoked=$read($start,$end);
+scope_check(!$revoked['roles']['tasks']['eligible']&&$revoked['roles']['tasks']['events']===null
+    &&$revoked['totals']['posted']===0&&$revoked['totals']['calls']===0,'Revocation hides historical activity and removes it from totals');
+echo "PASS interval metrics, $checks checks across all 29 roles.\n";

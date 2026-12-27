@@ -2867,6 +2867,7 @@
     const metrics=current?.panel.querySelector('.ddd-motion')?.poseMetrics?.();
     if(metrics)previousPoseAttempt={conversationId:current.conversationId,metrics:{...metrics,ended:metrics.ended||'released'}};
     initiativeDebug = null;
+    current?.tests?.dispose();
     current?.visual?.destroy();
     current?.request?.abort();
     current?.checkpointRequest?.abort();
@@ -3017,6 +3018,8 @@
     if(current.visual?.loopReport)report.current+='\n\n'+current.visual.loopReport();
     if(current.visual?.connectionReport)report.current+='\n\n'+current.visual.connectionReport();
     if(current.gmailTrace)report.current+='\n\n'+current.gmailTrace;
+    const testsReport=current.tests?.report();
+    if(testsReport)report.current=testsReport+'\n\n'+report.current;
     if (current.report.textContent !== report.current) current.report.textContent = report.current;
     if (current.historyReport.textContent !== report.history) current.historyReport.textContent = report.history;
     current.history.hidden = !report.history;
@@ -3371,7 +3374,47 @@
     }
   }
 
+  function mountDebugTests(current) {
+    if(!cfg.tests||!pageChatOwner||!pageBinding||participantContext())return;
+    const {panel,conversationId:chat}=current;
+    const button=document.createElement('button');
+    button.type='button';button.dataset.dddTests='';
+    button.setAttribute('aria-label','Engagement tests');
+    button.title='Engagement tests';
+    button.innerHTML='<svg aria-hidden="true" class="ddd-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="14" r="8"/><path d="M9 2h6m-3 8v5l3 1m3-8 2-2"/></svg>Tests';
+    current.refresh.before(button);
+    const live=()=>canRefreshInitiativeDebug(current)&&!participantContext()&&current.conversationId===chat;
+    const load=async show=>{
+      if(!live()||button.disabled)return;
+      button.disabled=true;
+      try{
+        if(!current.tests){
+          const [url,module,style]=['url','module','style'].map(k=>new URL(cfg.tests[k],location.href));
+          if([url,module,style].some(u=>u.origin!==location.origin))throw Error();
+          if(!document.querySelector('link[data-ddd-tests]')){
+            const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=style.href;sheet.dataset.dddTests='';
+            sheet.onerror=()=>sheet.remove();document.head.append(sheet);
+          }
+          const {mountTests}=await import(module.href);
+          if(!live())return;
+          current.tests=mountTests({panel,url:url.href,owner:pageChatOwner,agent:pageAgent,chat,
+            binding:pageBinding,csrf:cfg.csrf,live,saved:cfg.tests.saved,changed:()=>{
+              if(!live())return;
+              cfg.tests.saved=true;
+              updateInitiativeDebug();
+            }});
+        }
+        if(show)current.tests.open();
+      }catch{
+        if(live())panel.querySelector('[data-initiative-debug-copy-status]').textContent='Could not load engagement tests. Retry Tests.';
+      }finally{button.disabled=false;}
+    };
+    button.addEventListener('click',()=>void load(true));
+    if(cfg.tests.saved)queueMicrotask(()=>void load(false));
+  }
+
   function mountDebugTrace(current) {
+    mountDebugTests(current);
     const {panel,conversationId}=current;
     const report=document.createElement('a');
     const url=new URL('specialist-engagements.php',location.href);
@@ -3492,7 +3535,7 @@
       await window.VP3MainPushRefreshV1?.();
       if(initiativeDebug===current&&current.panel.open)updateInitiativeDebug();
     };
-    refresh.addEventListener('click',() => {void readNotifications();void refreshInitiativeDebug(current);});
+    refresh.addEventListener('click',() => {void current.tests?.refresh();void readNotifications();void refreshInitiativeDebug(current);});
     initiativeDebug = current;
     if (!updateInitiativeDebug()) return;
     panel.querySelector('[data-initiative-debug-download]').addEventListener('click',()=>{
@@ -4748,6 +4791,7 @@
     closePopup();
   });
   document.addEventListener('keydown', event => {
+    if (initiativeDebug?.panel.querySelector('dialog.ddt[open]'))return;
     if (event.key === 'Escape') {
       closePopup();
       closeInitiativeDebug(true);

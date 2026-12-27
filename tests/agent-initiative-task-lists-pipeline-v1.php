@@ -136,7 +136,7 @@ $jobs=[['tool'=>'work.prepare_private','primary'=>'open-task:58000','refs'=>['op
     ['tool'=>'tasks.read','primary'=>'task:58000','refs'=>['task:58000'],'focus'=>'Read the same saved task.','report'=>true]];
 capability_pipeline_reject(static fn()=>vp3_initiative_plan_v1(json_encode(['jobs'=>$jobs],JSON_THROW_ON_ERROR),$selected,
     ['work.prepare_private','tasks.read']),0,'the actual plan validator rejects mixed aliases for one canonical task');
-$beforeJobs=count(scope_runs(1,17,'initiative.prepare'));$messages=count(scope_messages());$duplicateCalls=0;
+$messages=count(scope_messages());$duplicateCalls=0;
 $GLOBALS['scopeModel']=static function(string $prompt,string $protocol)use(&$duplicateCalls):string{
     $duplicateCalls++;$input=json_decode($prompt,true,32,JSON_THROW_ON_ERROR);
     capability_pipeline_check($protocol==='vp3.initiative-plan.v1'&&!db()->inTransaction()
@@ -149,6 +149,9 @@ $GLOBALS['scopeModel']=static function(string $prompt,string $protocol)use(&$dup
     ]],JSON_THROW_ON_ERROR);
 };
 $plan=scope_make_plan($user,17,'Reject duplicate canonical task assignments');
+// Scheduling also admits independent Brainstorm and Curiosity discovery.
+// Count every preparation created by the subsequent model assessment.
+$beforeJobs=count(scope_runs(1,17,'initiative.prepare'));
 $duplicate=vp3_initiative_execute_v1(db(),$user,scope_claim($user,$plan),'initiative_scope_model_v1');
 capability_pipeline_check(empty($duplicate['ok'])&&$duplicate['reason']==='assessment_unverified'
     &&$duplicateCalls===2&&count(scope_runs(1,17,'initiative.prepare'))===$beforeJobs

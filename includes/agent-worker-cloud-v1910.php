@@ -124,7 +124,16 @@ function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=2
         require_once __DIR__.'/agent-initiative-v1.php';
         require_once __DIR__.'/agent-initiative-fairness-v1.php';
         $servedRole=vp3_initiative_fair_role_v1($run);
-        return vp3_initiative_execute_v1($pdo,$user,$claim);
+        $started=hrtime(true);
+        $execution=vp3_initiative_execute_v1($pdo,$user,$claim);
+        if(PHP_SAPI==='cli'&&defined('VP3_CLOUD_RUNNER_ACTIVE_V1')&&is_file(__DIR__.'/ddd-windows-v10.php')){
+            require_once __DIR__.'/ddd-windows-v10.php';
+            $binding=json_decode((string)($run['goal']??''),true)['binding']??null;
+            if(is_array($binding)&&!empty($binding['conversation_id'])&&is_string($binding['revision']??null))
+                vp3_ddd_observe_v10((int)$user['id'],'jobs',(int)$binding['conversation_id'],(int)($binding['agent_id']??0),
+                    $binding['revision'],(int)round((hrtime(true)-$started)/1e6));
+        }
+        return $execution;
     }
 
     $specialist=null;

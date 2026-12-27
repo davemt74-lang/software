@@ -8,6 +8,7 @@ const origin = 'https://ddd.test';
 const source = path => fs.readFile(new URL('../'+path,import.meta.url));
 const assets = ['chat.css','chat-cognitive-presentation-v510.js','chat-cognitive-presentation-v510.css','chat-connection-diagnostics-v1.js',
   'chat-model-picker-v1.js','coding-canvas-sidebar-v1.css',
+  'chat-ddd-tests-v10.js','chat-ddd-tests-v10.css',
   'chat-ddd-productivity-v1.js','chat-ddd-productivity-v1.css','chat-ddd-live-v1.js','chat-ddd-live-v1.css','chat-ddd-icons-v1.js','assets/ddd-agent-v1.webp',
   'assets/ddd-human-v1.glb','modules/ddd-body-v1.js','modules/ddd-rig-v1.js','modules/ddd-editor-v1.js',
   'modules/ddd-wire-v1.js','modules/ddd-editor-v1.css',
@@ -329,10 +330,60 @@ async function runNativeLoop(){
 
 try{
   await launch();
-  if(process.argv.includes('--native-loop'))await runNativeLoop();
+  if(process.argv.includes('--engagement-tests'))await runEngagementTests();
+  else if(process.argv.includes('--native-loop'))await runNativeLoop();
   else if(process.argv.includes('--productivity'))await runProductivity();
   else await runStandard();
 }finally{await browser?.close();}
+
+async function runEngagementTests(){
+  const config={url:'/api/ddd-tests-v10.php',module:'/chat-ddd-tests-v10.js',style:'/chat-ddd-tests-v10.css',saved:false};
+  const calls=[];
+  await page.route(origin+config.url,async route=>{
+    const req=route.request(),input=new URLSearchParams(req.postData());
+    const action=input.get('action');
+    calls.push(action);
+    assert.equal(req.headers()['x-vp3-working-attention'],'SECRET_BINDING');
+    assert.deepEqual(['owner','agent','chat','csrf_token'].map(k=>input.get(k)),['7','2','59','fake']);
+    const now=Math.floor(Date.now()/1000);
+    const active=action==='start'?{mode:'open',minutes:30,requested:now,start:now+1,end:now+1801,outcome:'running',
+      id:'a'.repeat(24),settings_match:true,worker_observed:false,elapsed:0,beats:0,hidden:0,max_gap:0,
+      loops:0,sweeps:0,jobs:0,worker_ms:0}:null;
+    await route.fulfill({json:{ok:true,owner:7,agent:2,chat:59,data:{now,active,runs:{},comparable:false,last_issue:null}}});
+  });
+  await page.route(origin+'/',route=>route.fulfill({contentType:'text/html',
+    body:html.replace('debugCanvas:', 'csrf:"fake",tests:'+JSON.stringify(config)+',debugCanvas:')}));
+  for(const width of [390,1366]){
+    await page.setViewportSize({width,height:844});
+    await page.goto(origin);await open();await locator('.ddd-viz').waitFor();
+    const entry=locator('button[data-ddd-tests]');
+    const controls=locator('.initiative-debug-actions button:visible');
+    const bounds=await controls.evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+    assert.ok(bounds.every(b=>b.x>=0&&b.right<=width));
+    assert.equal(await entry.count(),1);
+    await entry.click();
+    await locator('dialog.ddt [data-start]:enabled').click();
+    await locator('dialog.ddt [data-cancel]:enabled').waitFor();
+    await page.keyboard.press('Escape');
+    await locator('dialog.ddt').waitFor({state:'hidden'});
+    await locator('[data-initiative-debug-copy]').click();
+    await page.waitForFunction(()=>window.report?.includes('DDD · Engagement tests'));
+    const copied=await page.evaluate(()=>window.report);
+    assert.match(copied,/Chat open · running/);
+    assert.doesNotMatch(copied,/SECRET_BINDING|a{24}/);
+    await entry.click();await locator('dialog.ddt [data-cancel]:enabled').click();
+    await locator('dialog.ddt [data-start]:enabled').waitFor();
+    await locator('dialog.ddt [data-close]').click();
+    await locator('[data-initiative-debug-close]').click();
+    assert.equal(await locator('dialog.ddt').count(),0);
+    await open();
+    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-report]')?.textContent.includes('DDD · Engagement tests'));
+    await locator('[data-initiative-debug-close]').click();
+  }
+  assert.deepEqual(calls,['status','start','cancel','status','status','start','cancel','status']);
+  assert.deepEqual(errors,[]);
+  console.log('DDD_TESTS_INTEGRATION=PASS desktop and mobile launcher, restore, cancellation, copied results');
+}
 
 async function runStandard(){
   // Use the actual settings and status code in the same dashboard, including

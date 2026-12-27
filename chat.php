@@ -75,6 +75,8 @@ $cognitivePresentationAssetBuild .= '-' . substr(hash('sha256',
     hash_file('sha256', __DIR__ . '/chat-cognitive-presentation-v510.js')
     . hash_file('sha256', __DIR__ . '/chat-cognitive-presentation-v510.css')
     . hash_file('sha256', __DIR__ . '/chat-ddd-live-v1.js')
+    . (is_file(__DIR__.'/chat-ddd-tests-v10.js')?hash_file('sha256',__DIR__.'/chat-ddd-tests-v10.js'):'')
+    . (is_file(__DIR__.'/chat-ddd-tests-v10.css')?hash_file('sha256',__DIR__.'/chat-ddd-tests-v10.css'):'')
     . hash_file('sha256', __DIR__ . '/chat-ddd-live-v1.css')
     . (is_file(__DIR__ . '/chat-ddd-productivity-v1.js') ? hash_file('sha256', __DIR__ . '/chat-ddd-productivity-v1.js') : '')
     . (is_file(__DIR__ . '/chat-ddd-productivity-v1.css') ? hash_file('sha256', __DIR__ . '/chat-ddd-productivity-v1.css') : '')
@@ -838,6 +840,10 @@ $cognitivePresentationPre = '<link rel="stylesheet" data-cognitive-presentation-
         'agentId'=>(int)($activeUserAgent['id'] ?? 0),
         'workingAttentionBinding'=>$workingAttentionBinding,
         'specialistLabels'=>array_column(vp3_specialist_catalog_v1(),'label','id'),
+        'tests'=>['url'=>url('/api/ddd-tests-v10.php'),
+            'module'=>url('/chat-ddd-tests-v10.js?v='.$cognitivePresentationAssetBuild),
+            'style'=>url('/chat-ddd-tests-v10.css?v='.$cognitivePresentationAssetBuild),
+            'saved'=>defined('STONEFELLOW_ROOT')&&is_file(STONEFELLOW_ROOT.'/private/runtime-v125/ddd-tests-v10/owner-'.(int)$user['id'].'.json')],
         'debugCanvas'=>url('/chat-ddd-live-v1.js?v=' . $cognitivePresentationAssetBuild),
         'connections'=>['owner'=>(int)$user['id'],'url'=>url('/api/ddd-connections-v1.php'),
             'inventory'=>url('/api/homeserver-model-inventory-v1.php')],

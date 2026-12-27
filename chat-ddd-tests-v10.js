@@ -1,0 +1,286 @@
+// Loaded only by the owner’s DDD panel. The server owns the clock and all results.
+const modes={open:'Chat open',closed:'Browser closed',compare:'Compare'};
+const reasons={
+  heartbeat_gap:'Chat stopped checking in for over two minutes. The open test was interrupted.',
+  chat_returned:'Chat returned before the end. The closed test was interrupted.',
+  chat_still_open:'Chat was still checking in after ten minutes. Arm a new test and close all Chat windows.',
+  cancelled:'Test cancelled. Any previous completed results are still available.',
+  history_expired:'The test expired. Read the results within 24 hours.',
+  access_changed:'Specialist access changed. Start a new test.'
+};
+const fields={
+  inspections:'Inspections',reviews:'OB1 reviews',acknowledgments:'OB1 reads',assignments:'Assigned',started:'Started',
+  completed:'Completed',failed:'Failed',retries:'Retries',held:'Held',private:'Private results',superseded:'Superseded',
+  storage_contention:'Database contention',source_changed:'Source changed',source_unverified:'Source unverified',
+  handoffs:'Sent to peers',received:'Received',resolved:'Resolved',posted:'Feed posts',responses:'Owner responses',
+  replies:'Replies',feedback:'Feedback',success_pct:'Completion %',pickup_seconds:'Median pickup (s)',calls:'Model calls',
+  measured:'Calls with usage',tokens:'Tokens',tokens_per_result:'Tokens per result',cost_micros:'Cost (USD)',
+  latency_ms:'Mean model time (ms)',push_queued:'Push queued',push_attempted:'Attempts',push_accepted:'Accepted',
+  push_displayed:'Shown',push_opened:'Opened',push_failed:'Push failures',events:'Recorded events',last_at:'Last event'
+};
+const short=['inspections','reviews','completed','posted'];
+const el=(tag,cls='',text='')=>{
+  const node=document.createElement(tag);node.className=cls;node.textContent=text;return node;
+};
+const date=t=>t?new Date(t*1000).toLocaleString():'—';
+const duration=s=>Math.floor(s/60)+'m '+String(Math.floor(s%60)).padStart(2,'0')+'s';
+const val=(row,k)=>{
+  const n=row?.[k];
+  if(!Number.isFinite(n))return '—';
+  if(k==='last_at')return date(n);
+  return k==='cost_micros'?(n/1e6).toFixed(6):n.toLocaleString();
+};
+function warnings(r){
+  const out=[];
+  if(!r.settings_match)out.push('Worker or coordination settings changed. Retest using the same settings.');
+  if(r.mode==='closed'&&!r.worker_observed&&r.outcome==='complete')out.push('Unverified independent work. No server worker was observed.');
+  if(r.metrics?.partial)out.push('Partial evidence · '+(r.metrics.issues||[]).map(k=>k.replaceAll('_',' ')).join(', '));
+  if(r.metrics&&Object.values(r.metrics.roles).some(row=>!row.eligible))out.push('Some roles were outside this Chat’s permissions.');
+  return out;
+}
+function coverage(r){
+  const roles=Object.values(r?.metrics?.roles||{}).filter(x=>x.eligible);
+  return roles.length?roles.filter(x=>x.events>0).length+' / '+roles.length:'—';
+}
+function proof(r){
+  const first=r.first_worker,last=r.last_worker,end=r.start+r.elapsed;
+  const gap=first?duration(Math.max(first-r.start,r.longest_worker_gap,end-last)):'—';
+  return [
+    r.mode==='open'?r.beats+' Chat signals · '+r.hidden+' hidden · longest gap '+duration(r.max_gap):
+      'Last Chat signal '+date(r.last_chat)+' · 90s quiet period',
+    r.loops+' worker cycles · '+r.sweeps+' sweep visits · '+r.jobs+' timed jobs · '+r.worker_ms+' ms total',
+    'First worker '+date(first)+' · Last '+date(last)+' · Longest silence '+gap
+  ];
+}
+const note='A closed test measures absence of Chat signals. It cannot verify browser shutdown. Push acceptance does not prove display. — means unavailable or inapplicable.';
+function comparison(data){
+  const {open,closed}=data.runs;
+  if(!open||!closed)return 'Complete one test in each mode to compare.';
+  if(open.minutes!==closed.minutes)return 'Durations differ. Repeat one test with the same duration.';
+  if(!data.comparable)return 'Limited comparison. Review missing evidence or changed settings below.';
+  return 'Matched '+open.minutes+' minute windows. Differences show closed minus open. Workload may vary.';
+}
+function summary(data){
+  const lines=['DDD · Engagement tests',comparison(data),note];
+  if(reasons[data.last_issue])lines.push(reasons[data.last_issue]);
+  for(const r of [data.active,data.runs.open,data.runs.closed].filter(Boolean)){
+    lines.push('',modes[r.mode]+' · '+r.outcome+' · '+r.minutes+' min · '+date(r.start)+' – '+date(r.end),
+      ...proof(r),...warnings(r));
+    if(!r.metrics)continue;
+    lines.push('Measured through '+date(r.metrics.end)+' · Roles with activity '+coverage(r),
+      ['Role',...Object.values(fields)].join(' | '));
+    for(const row of [{...r.metrics.totals,label:'Total',eligible:true},...Object.values(r.metrics.roles)]){
+      lines.push(row.label+' | '+(row.eligible?Object.keys(fields).map(k=>val(row,k)).join(' | '):'Unavailable'));
+    }
+  }
+  return lines.join('\n');
+}
+
+export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed,saved}){
+  const dialog=el('dialog','ddt');
+  dialog.setAttribute('aria-label','Engagement tests');
+  dialog.innerHTML=`
+    <div class="ddt-head"><div><small>DDD / MAIN FEED</small><h2>Engagement tests</h2></div>
+    <button type="button" data-close aria-label="Close tests">×</button></div>
+    <div class="ddt-tabs" role="tablist" aria-label="Test modes"></div>
+    <div class="ddt-body" role="tabpanel" tabindex="0">
+      <div class="ddt-setup"><p></p><div class="ddt-controls">
+        <label>Duration <select aria-label="Duration"><option value="30">30 min</option><option value="35">35 min</option><option value="40">40 min</option><option value="45">45 min</option></select></label>
+        <button type="button" class="ddt-primary" data-start>Start test</button>
+      </div></div>
+      <div class="ddt-active"><strong></strong><progress></progress><p></p><button type="button" data-cancel>Cancel test</button></div>
+      <div class="ddt-content"></div>
+    </div>
+    <div class="ddt-foot"><span role="status"></span><button type="button" data-refresh>Refresh</button>
+      <button type="button" data-copy>Copy results</button></div>`;
+  panel.append(dialog);
+  const $=s=>dialog.querySelector(s);
+  const tabs=$('.ddt-tabs'),body=$('.ddt-body'),content=$('.ddt-content'),status=$('[role=status]');
+  const start=$('[data-start]'),cancel=$('[data-cancel]'),select=$('select'),refreshButton=$('[data-refresh]'),copy=$('[data-copy]');
+  let mode='open',data=null,request=null,disposed=false,lastRead=0,clock=0,poll=0,initial=true,error='',cached='';
+  const valid=()=>!disposed&&live();
+  const running=()=>data?.active;
+  function choose(key){
+    mode=key;initial=false;body.scrollTop=0;draw();
+  }
+  for(const [key,name] of Object.entries(modes)){
+    const tab=el('button','',name);tab.type='button';tab.dataset.mode=key;tab.setAttribute('role','tab');
+    tab.onclick=()=>choose(key);
+    tab.onkeydown=e=>{
+      if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+      e.preventDefault();
+      const keys=Object.keys(modes);
+      const index=e.key==='Home'?0:e.key==='End'?2:(keys.indexOf(key)+(e.key==='ArrowLeft'?2:1))%3;
+      tabs.children[index].click();tabs.children[index].focus();
+    };
+    tabs.append(tab);
+  }
+  function tick(){
+    const r=running();if(!r||!dialog.open)return;
+    const now=data.now+Math.floor((performance.now()-lastRead)/1000);
+    const armed=r.outcome==='armed';
+    const seconds=Math.max(0,r.end-now);
+    $('.ddt-active strong').textContent=modes[r.mode]+' · '+(armed?'Armed':seconds?duration(seconds)+' left':'Checking results…');
+    const bar=$('progress');bar.max=r.end-r.start;bar.value=armed?0:Math.max(0,now-r.start);
+    $('.ddt-active p').textContent=armed?
+      'Close the entire browser now. Wait at least '+(r.minutes+2)+' minutes after closing before reopening. Any Chat check-in resets the 90-second wait.':
+      'Ends '+date(r.end)+(r.mode==='open'?' · Keep this Chat open. You can close DDD.':' · Reopening Chat early interrupts this test.');
+    if(!seconds&&!request&&!error)void refresh();
+  }
+  function stats(rows,keys,compare=false){
+    const grid=el('dl',compare?'ddt-compare':'ddt-grid');
+    if(compare){
+      const h=el('div');
+      for(const s of ['Metric','Open','Closed',data.comparable?'Change':''])h.append(el('b','',s));
+      grid.append(h);
+    }
+    for(const k of keys){
+      const box=el('div');box.append(el('dt','',fields[k]));
+      for(const r of rows)box.append(el('dd','',val(r,k)));
+      if(compare){
+        const a=rows[0]?.[k],b=rows[1]?.[k],diff=Math.round((b-a)*1e6)/1e6;
+        const show=data.comparable&&Number.isFinite(a)&&Number.isFinite(b)&&k!=='last_at';
+        box.append(el('dd','',show?(diff>0?'+':'')+val({[k]:diff},k):''));
+      }
+      grid.append(box);
+    }
+    return grid;
+  }
+  function results(runs,compare){
+    const expanded=new Set([...content.querySelectorAll('details[open]')].map(n=>n.dataset.key));
+    const focus=document.activeElement?.parentElement?.dataset.key;
+    const summaryRow=(label,key,rows,open=false)=>{
+      const d=el('details'),head=el('summary');d.dataset.key=key;d.open=expanded.has(key)||open;
+      head.append(el('strong','',label));
+      for(const k of short)head.append(el('span','',rows.map(r=>val(r,k)).join(' / ')));
+      d.append(head);
+      const fill=()=>{if(d.open&&d.children.length===1)d.append(stats(rows,Object.keys(fields),compare));};
+      d.ontoggle=fill;fill();return d;
+    };
+    const block=document.createDocumentFragment();
+    if(compare)block.append(el('p',data.comparable?'ddt-info':'ddt-warn',comparison(data)));
+    for(const r of runs){
+      block.append(el('h3','',modes[r.mode]+' · '+r.minutes+' min · '+r.outcome),
+        el('p','ddt-dates',date(r.start)+' – '+date(r.end)),
+        el('p','ddt-facts',proof(r).join('\n')));
+      for(const warning of warnings(r))block.append(el('p','ddt-warn',warning));
+      if(r.metrics)block.append(el('p','ddt-info',coverage(r)+' roles with activity · Measured through '+date(r.metrics.end)));
+    }
+    if(runs.length===(compare?2:1)&&runs.every(r=>r.metrics)){
+      const rows=runs.map(r=>r.metrics.totals);
+      if(compare)block.append(stats(rows,Object.keys(fields),true));
+      else {
+        block.append(stats(rows,['inspections','completed','posted','responses','handoffs','resolved','retries','failed']));
+        const more=el('details','ddt-more');more.dataset.key='all';more.open=expanded.has('all');
+        more.append(el('summary','','All metrics and push evidence'),stats(rows,Object.keys(fields)));block.append(more);
+      }
+      block.append(el('h3','','Specialists and OB1'),el('p','',compare?'Open / closed per role. Select a row for all measures.':'Select a role for reviews, handoffs, results, costs and push evidence.'));
+      const top=el('div','ddt-row');for(const label of ['Role','Checks','Reviews','Done','Posts'])top.append(el('b','',label));
+      block.append(top);
+      for(const [key,role] of Object.entries(runs[0].metrics.roles)){
+        block.append(summaryRow(role.label+(role.eligible?'':' · Unavailable'),key,runs.map(r=>r.metrics.roles[key])));
+      }
+    }
+    if(runs.length)block.append(el('p','ddt-caption','Completed counts verified jobs, including private drafts. Push counts cover linked Main Feed records. '+note));
+    if(!runs.length&&!error&&!request){
+      block.append(el('h3','','What this test records'));
+      for(const [title,detail] of [
+        ['Worker activity','Chat signals, independent checks and gaps in processing.'],
+        ['28 specialists and OB1','Reviews, assignments, handoffs, completed work and retries by role.'],
+        ['Visible engagement','Main Feed posts, replies, feedback and available notification receipts.'],
+        ['Processing cost','Model calls, reported tokens, estimated cost and pickup time.']
+      ]){
+        const row=el('div','ddt-guide');row.append(el('strong','',title),el('span','',detail));block.append(row);
+      }
+    }
+    content.replaceChildren(block);
+    if(focus)Array.from(content.querySelectorAll('details')).find(n=>n.dataset.key===focus)?.firstChild.focus({preventScroll:true});
+  }
+  function draw(){
+    const compare=mode==='compare',active=running();
+    for(const t of tabs.children){
+      t.setAttribute('aria-selected',String(t.dataset.mode===mode));t.tabIndex=t.dataset.mode===mode?0:-1;
+    }
+    body.setAttribute('aria-label',modes[mode]);
+    $('.ddt-setup').hidden=compare||!!active;
+    $('.ddt-active').hidden=!active;
+    $('.ddt-setup p').textContent=mode==='open'?
+      'Keep the Main Feed open. You can switch tabs. A gap of more than two minutes between Chat signals interrupts the test.':
+      'Arm the test, then close the browser and every VP3 Chat on other devices. Measurement begins after 90 seconds of silence. Return after the full duration plus two minutes.';
+    const prior=data?.runs[mode];
+    start.textContent=mode==='open'?'Start test':'Arm test';
+    start.disabled=!data||!!request||!!error;
+    cancel.disabled=!!request||!!error;
+    refreshButton.disabled=!!request;copy.disabled=!data||!!error;
+    const visible=compare?[data?.runs.open,data?.runs.closed]:[active?.mode===mode?active:prior];
+    results(visible.filter(Boolean),compare);
+    if(!compare&&!active)content.prepend(el('p','ddt-caption',prior?
+      'A successful retest replaces this result. Copy it first to keep a record.':'Results are available for 24 hours. Use the same duration for both tests.'));
+    if(reasons[data?.last_issue])content.prepend(el('p','ddt-warn',reasons[data.last_issue]));
+    status.textContent=error||(request?'Reading…':data?'Updated '+new Date(data.now*1000).toLocaleTimeString():'');
+    tick();
+  }
+  async function read(action='status'){
+    if(!valid()||request)return;
+    const controller=new AbortController();request=controller;
+    const body=new URLSearchParams({action,owner,agent,chat,csrf_token:csrf});
+    if(action==='start'){
+      body.set('minutes',select.value);body.set('mode',mode);
+      if(data.runs[mode])body.set('id',data.runs[mode].id);
+    }
+    if(action==='cancel')body.set('id',data.active.id);
+    const timeout=setTimeout(()=>controller.abort(),15000);
+    start.disabled=cancel.disabled=refreshButton.disabled=true;status.textContent='Reading…';
+    try{
+      const res=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',body,
+        signal:controller.signal,headers:{'X-VP3-Working-Attention':binding,Accept:'application/json'}});
+      if(!res.ok)throw res.status;
+      const result=await res.json();
+      if(!valid()||request!==controller)return;
+      if(!result.ok||result.owner!==owner||result.agent!==agent||result.chat!==chat||!result.data?.runs||!Number.isFinite(result.data.now))throw 403;
+      data=result.data;lastRead=performance.now();error='';
+      if(initial){
+        mode=data.active?.mode||(data.runs.open&&data.runs.closed?'compare':data.runs.closed?'closed':'open');
+        select.value=String(data.active?.minutes||data.runs.open?.minutes||data.runs.closed?.minutes||30);
+        initial=false;
+      }
+      cached=summary(data);
+    }catch(code){
+      if(!valid()||request!==controller)return;
+      data=null;cached='';
+      error=code===403?'Open the linked private Main Feed with proactive work enabled.':
+        code===419?'Session expired. Reload Chat.':code===409?'Test changed or another test is active. Refresh.':'Test data unavailable. Refresh to retry.';
+    }finally{
+      clearTimeout(timeout);
+      if(request===controller){
+        request=null;
+        if(valid()){draw();changed();}
+      }
+    }
+  }
+  const refresh=()=>read();
+  start.onclick=()=>void read('start');cancel.onclick=()=>void read('cancel');
+  refreshButton.onclick=refresh;
+  copy.onclick=async()=>{
+    if(!valid()||!cached)return;
+    try{await navigator.clipboard.writeText(cached);status.textContent='Results copied.';}
+    catch{status.textContent='Use Download report in DDD.';}
+  };
+  $('[data-close]').onclick=()=>dialog.close();
+  dialog.onkeydown=e=>e.stopPropagation();
+  dialog.oncancel=e=>{e.preventDefault();e.stopPropagation();dialog.close();};
+  dialog.onclose=()=>clearInterval(clock);
+  poll=setInterval(()=>{if(running()&&valid())void refresh();},45000);
+  if(saved)void refresh();
+  return {
+    open(){
+      if(!valid()||dialog.open)return;
+      draw();dialog.showModal();tick();
+      if(!data||performance.now()-lastRead>5000)void refresh();
+      clock=setInterval(tick,1000);
+
+    },
+    refresh,report:()=>valid()?(cached||(error?'Engagement tests · '+error:'')):'',
+    dispose(){disposed=true;request?.abort();clearInterval(clock);clearInterval(poll);dialog.remove();data=null;cached='';}
+  };
+}

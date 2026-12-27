@@ -370,6 +370,10 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
     // Telemetry runs after the work commit. A slow or failed collector cannot
     // roll back a completed inspection or hold the Chat transaction open.
     if($result['state']==='complete'){
+        if(is_file(__DIR__.'/ddd-windows-v10.php')){
+            require_once __DIR__.'/ddd-windows-v10.php';
+            vp3_ddd_observe_v10($scope[0],'loops',$scope[2],$scope[1],$scope[3]);
+        }
         try{
             require_once __DIR__.'/ddd-productivity-v1.php';
             $result['productivity']=vp3_prod_capture_v1($db,$live,$policy,$scope,$grants,$epochs,$prior,$next);
