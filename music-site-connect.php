@@ -37,8 +37,10 @@ try {
     $request = $pending['request'] ?? [];
     music_site_connect_v1_check($request, time());
     if (!is_logged_in()) {
-        // Native VP3 sign-in regenerates the session ID and keeps the pending request.
-        redirect(url('/login.php?return_to='.rawurlencode($path)));
+        // VP3 consumes this fixed local destination once after native login.
+        // Keep the artist site, proof and return path out of the sign-in URL.
+        vp3_funnel_capture(['return_to'=>$path]);
+        redirect(url('/login.php'));
     }
     require_login();
     $user = current_user();

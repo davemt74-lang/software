@@ -10,18 +10,27 @@ function music_site_connect_test_run(): void
     $pdo = db();
     $now = 1800000000000;
     $origin = 'https://artist.example.test';
-    $query = ['origin'=>$origin, 'request'=>bin2hex(random_bytes(32))];
+    $query = ['site'=>'artist.example.test', 'request'=>bin2hex(random_bytes(32))];
+    $legacyQuery = ['origin'=>$origin, 'request'=>$query['request']];
     $start = static fn(array $q): array => music_site_connect_v1_start($q, intdiv($now, 1000));
     $request = $start($query);
     $equal = 'music_provider_management_test_equal';
     $reject = 'music_provider_management_test_rejects';
+    $equal($request['origin'], $origin, 'Site hostname must bind an HTTPS origin');
+    $equal($start($legacyQuery), $request, 'Existing Stoneward links must verify the same proof');
+    $reject(static fn()=>$start($query+$legacyQuery), 422, 'Conflicting site formats accepted');
+    foreach ([null, [], '', 'localhost', '127.0.0.1', 'example.local', $origin, 'artist.example.test:443',
+        'artist.example.test/', 'artist.example.test.', 'Artist.EXAMPLE.test', 'visitor@artist.example.test',
+        'artist.example.test?next=1', 'artist.example.test#anchor', 'artist..test'] as $invalid) {
+        $reject(static fn()=>$start(['site'=>$invalid]+$query), 422, 'Invalid site hostname accepted');
+    }
     $equal(str_contains(json_encode($request), $query['request']), false, 'Raw pairing nonce retained');
     $equal($request['request_hash'], hash('sha256', $query['request']), 'Verification code digest');
     $equal($request['popup'], false, 'Ordinary tab requested automatic close');
     $equal($start($query+['popup'=>'1']), ['popup'=>true]+$request, 'Popup changed the proof');
     $reject(static fn()=>$start($query+['popup'=>'other']), 422, 'Unknown launch mode');
     foreach (['http://artist.example.test', $origin.'/', $origin.':443', $origin.'/api/private.php', 'https://127.0.0.1'] as $bad) {
-        $reject(static fn()=>$start(['origin'=>$bad]+$query), 422, 'Noncanonical origin');
+        $reject(static fn()=>$start(['origin'=>$bad]+$legacyQuery), 422, 'Noncanonical origin');
     }
     $reject(static fn()=>$start(['request'=>str_repeat('A',64)]+$query), 422, 'Malformed request');
     $reject(static fn()=>$start(['redirect'=>'https://other.example.test']+$query), 422, 'Untrusted redirect');

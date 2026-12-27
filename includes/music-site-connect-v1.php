@@ -7,11 +7,18 @@ require_once __DIR__.'/connected-site-http-v1.php';
 /** Only the digest survives the first redirect. No site credential travels via the browser. */
 function music_site_connect_v1_start(array $query, int $now): array
 {
-    $origin = music_provider_v1_management_origin($query['origin'] ?? null);
+    // A launch only needs the Stoneward hostname. VP3 fixes the scheme and
+    // the proof path. Older clients still submit one canonical HTTPS origin.
+    $hostOnly = array_key_exists('site', $query);
+    if ($hostOnly && (!is_string($query['site']) || !preg_match('/^[a-z0-9.-]{1,253}$/D', $query['site']))) {
+        music_provider_v1_error('invalid_origin', 422, 'Start the connection from the public Stoneward site.');
+    }
+    $input = $hostOnly ? 'https://'.$query['site'] : ($query['origin'] ?? null);
+    $origin = music_provider_v1_management_origin($input);
     $request = $query['request'] ?? null;
-    if ($origin !== $query['origin'] || !is_string($request) || !preg_match('/^[a-f0-9]{64}$/D', $request)
+    if ($origin !== $input || !is_string($request) || !preg_match('/^[a-f0-9]{64}$/D', $request)
         || (array_key_exists('popup', $query) && $query['popup'] !== '1')
-        || array_diff(array_keys($query), ['origin', 'request', 'popup'])) {
+        || array_diff(array_keys($query), [$hostOnly ? 'site' : 'origin', 'request', 'popup'])) {
         music_provider_v1_error('invalid_request', 422, 'Open a new connection request from your Stoneward admin.');
     }
     return ['origin'=>$origin, 'request_hash'=>hash('sha256', $request), 'expires_at'=>$now + 600,
