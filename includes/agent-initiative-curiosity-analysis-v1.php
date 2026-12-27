@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-initiative-discovery-capacity-v2.php';
+
 require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
 require_once __DIR__.'/agent-curiosity-email-activity-v1.php';
 require_once __DIR__.'/agent-curiosity-screen-v1.php';
@@ -296,12 +298,13 @@ function vp3_curiosity_analysis_schedule_v1(PDO $pdo,array $user,array $binding,
     $queuedRun=null;
     $result=vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding,$superseded,$replacesRun,$wasSharing):string|int{
         vp3_initiative_owner_lock_v1($pdo,$user);$live=vp3_initiative_access_v1($pdo,$user,$binding);
-        if(vp3_initiative_runtime_runs_v1($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($binding),$binding,
-            pending:true,opportunityLane:'curiosity_analysis'))return 'already_handled';
+        $slots=vp3_discovery_capacity_v2($pdo,(int)$user['id'],$binding,'curiosity_analysis');
+        if($slots['full'])return 'capacity';
         $ref=vp3_curiosity_analysis_ref_v1($live,$binding);
         $evidence=vp3_curiosity_analysis_evidence_v1($pdo,$live,$binding,[$ref]);
         if(!isset($evidence[$ref]))return 'no_opportunity';
         if($wasSharing&&empty($evidence[$ref]['curiosity_context']['live_screen']))return 'share_withdrawn';
+        if(vp3_discovery_occupied_v2($slots,$ref,$evidence[$ref]['revision']))return 'already_handled';
         $goal=['binding'=>$binding,'tool'=>'curiosity.analyze','primary'=>$ref,'sources'=>[$ref=>$evidence[$ref]['revision']],
             'canonical_sources'=>[$ref=>$evidence[$ref]['revision']],'report'=>false,'opportunity_lane'=>'curiosity_analysis',
             'focus'=>'Analyze current specialist data and observed email activity for Brainstorming and OB1.'];

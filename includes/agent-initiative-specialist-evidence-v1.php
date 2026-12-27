@@ -149,7 +149,7 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
         if(isset($catalog[$id]))$catalog[$id]['current_sources'][]=$ref;
     }
     require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
-    $runs=vp3_specialist_open_assignments_v1($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($binding),$binding);
+    $runs=vp3_specialist_open_assignments_v1($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($binding),$binding,intdiv(time(),300));
     $permissions=vp3_specialist_cycle_access_v1($pdo,$user);
     foreach($runs as $run){
         if($run['capability_key']!=='initiative.prepare')continue;
@@ -166,6 +166,7 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
         $current=array_filter($revisions,static fn(mixed $revision,string $ref):bool=>is_string($revision)
             &&($evidence[$ref]['revision']??null)===$revision,
             ARRAY_FILTER_USE_BOTH);
+        if((int)$run['open_count']>5)$catalog[$id]['assigned_overflow']=true;
         $catalog[$id]['assigned'][]=['tool'=>$goal['tool'],
             'state'=>match(true){
                 $run['status']==='paused'=>'paused',
@@ -177,7 +178,7 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
     }
     if($evidence){
         try{
-            foreach(vp3_initiative_specialist_completed_work_v1($pdo,$user,$binding,$evidence) as $id=>$result){
+            foreach(vp3_initiative_specialist_completed_work_v1($pdo,$user,$binding,$evidence,$permissions) as $id=>$result){
                 if(isset($catalog[$id]))$catalog[$id]['latest_result']=$result;
             }
         }catch(PDOException $error){
@@ -225,41 +226,65 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
 }
 
 /** Only same-scope completions with an exact receipt and current evidence can inform the next plan. */
-function vp3_initiative_specialist_completed_work_v1(PDO $pdo,array $user,array $binding,array $evidence): array
+function vp3_initiative_specialist_completed_work_v1(PDO $pdo,array $user,array $binding,array $evidence,?array $permissions=null): array
 {
-    $runs=vp3_initiative_runtime_runs_v1($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($binding),$binding);
-    $candidates=[];
-    foreach($runs as $run){
-        if($run['status']!=='completed'||$run['capability_key']!=='initiative.prepare')continue;
-        $goal=json_decode((string)$run['goal'],true,16);
+    if(!$evidence)return [];
+    require_once __DIR__.'/agent-specialist-task-history-v1.php';
+    require_once __DIR__.'/agent-initiative-runtime-v1.php';
+    // Rank exact successful receipts within each role before fetching result
+    // content. The worker queue's 25 mixed jobs are not a history window.
+    $scope=vp3_initiative_queue_scope_sql_v1($pdo);
+    $role=vp3_specialist_task_sql_id_v1($pdo);
+    $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+    $binary=$sqlite?'BLOB':'BINARY';
+    $field=static fn($column,$path)=>($sqlite?'':'JSON_UNQUOTE(')
+        ."JSON_EXTRACT(CASE WHEN JSON_VALID($column) THEN $column ELSE '{}' END,'$.$path')".($sqlite?'':')');
+    $success=$field('a.result_json','effect_state');
+    $versions=[];
+    foreach($evidence as $ref=>$source)if(is_string($source['revision']??null))$versions[$ref]=$source['revision'];
+    if(!$versions)return [];
+    // Match the entire saved source map before ranking. Five stale versions
+    // of the same task must not hide a current verified result.
+    $goalJson="CASE WHEN JSON_VALID(r.goal) THEN r.goal ELSE '{}' END";
+    $sourcesJson="JSON_EXTRACT($goalJson,'$.sources')";
+    $current=$sqlite
+        ?"JSON_TYPE($goalJson,'$.sources')='object' AND $sourcesJson<>'{}'
+            AND NOT EXISTS (SELECT 1 FROM JSON_EACH($goalJson,'$.sources') src
+                LEFT JOIN JSON_EACH(?) live ON live.key=src.key AND live.value=src.value
+                WHERE live.key IS NULL OR src.type<>'text')"
+        :"JSON_TYPE($sourcesJson)='OBJECT' AND JSON_LENGTH($sourcesJson)>0 AND JSON_CONTAINS(?,$sourcesJson)=1";
+    $query=$pdo->prepare("SELECT r.goal,a.result_json FROM (
+        SELECT r.id,a.id AS action_id,ROW_NUMBER() OVER(PARTITION BY $role ORDER BY r.id DESC) AS position_in_role
+        FROM agent_workflow_runs r
+        JOIN agent_workflow_actions a ON a.owner_user_id=r.owner_user_id AND a.run_id=r.id AND a.sequence_no=1
+            AND a.action_key='initiative.prepare' AND a.capability_key='initiative.prepare'
+            AND a.execution_target='cloud' AND a.status='completed'
+        WHERE $scope AND r.status='completed' AND r.capability_key='initiative.prepare'
+            AND ($current) AND $success='private_draft_ready'
+            AND EXISTS (SELECT 1 FROM agent_workflow_receipts p
+                WHERE p.run_id=a.run_id AND p.action_id=a.id AND p.owner_user_id=a.owner_user_id
+                    AND p.attempt_no=a.attempt_count AND p.status='completed' AND p.executor='cloud'
+                    AND CAST(a.result_json AS $binary)=CAST(p.result_json AS $binary))
+        ) ranked JOIN agent_workflow_runs r ON r.id=ranked.id
+        JOIN agent_workflow_actions a ON a.id=ranked.action_id AND a.run_id=r.id
+        WHERE ranked.position_in_role<=5 ORDER BY r.id DESC");
+    $query->execute([(int)$user['id'],(string)vp3_initiative_binding_agent_v1($binding),
+        (string)$binding['conversation_id'],$binding['revision'],json_encode((object)$versions,JSON_THROW_ON_ERROR)]);
+    $results=[];
+    foreach($query as $row){
+        $goal=json_decode((string)$row['goal'],true,32);
+        if(($goal['binding']??null)!==$binding||!is_string($goal['tool']??null))continue;
         $sources=$goal['sources']??null;
         if(!is_array($sources)||!$sources||array_filter($sources,static fn(mixed $revision,string $ref):bool=>
             !is_string($revision)||($evidence[$ref]['revision']??null)!==$revision,ARRAY_FILTER_USE_BOTH))continue;
         $id=vp3_initiative_goal_specialist_v1($goal);
-        if($id===null)continue;
-        $candidates[(int)$run['id']]=['specialist'=>$id,'tool'=>$goal['tool'],'sources'=>array_keys($sources)];
-    }
-    if(!$candidates)return [];
-    $slots=implode(',',array_fill(0,count($candidates),'?'));
-    $binary=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'BLOB':'BINARY';
-    $query=$pdo->prepare("SELECT a.run_id,a.result_json FROM agent_workflow_actions a
-        JOIN agent_workflow_receipts p ON p.run_id=a.run_id AND p.action_id=a.id AND p.owner_user_id=a.owner_user_id
-            AND p.attempt_no=a.attempt_count AND p.status='completed' AND p.executor='cloud'
-        WHERE a.owner_user_id=? AND a.run_id IN ($slots) AND a.sequence_no=1
-            AND a.action_key='initiative.prepare' AND a.capability_key='initiative.prepare'
-            AND a.execution_target='cloud' AND a.status='completed'
-            AND CAST(a.result_json AS $binary)=CAST(p.result_json AS $binary)
-        ORDER BY a.run_id DESC,p.id DESC");
-    $query->execute([(int)$user['id'],...array_keys($candidates)]);
-    $results=[];
-    foreach($query->fetchAll(PDO::FETCH_ASSOC) as $row){
-        $candidate=$candidates[(int)$row['run_id']];
-        $id=$candidate['specialist'];
-        if(isset($results[$id]))continue;
+        if($id===null||isset($results[$id]))continue;
+        if($permissions!==null&&$id!=='ob1'&&(empty($permissions[$id]['allowed'])||(!empty($permissions[$id]['ready'])
+            &&isset($goal['_specialist_management'])&&$goal['_specialist_management']!==vp3_specialist_runtime_stamp_v1($permissions[$id]))))continue;
         $result=json_decode((string)$row['result_json'],true,24);
         if(($result['effect_state']??null)!=='private_draft_ready')continue;
         $output=$result['initiative_tool_result']['output']??[];
-        $results[$id]=['tool'=>$candidate['tool'],'sources'=>$candidate['sources'],
+        $results[$id]=['tool'=>$goal['tool'],'sources'=>array_keys($sources),
             'status'=>vp3_initiative_brainstorm_text_v1($output['status']??null,80)??'prepared',
             'delivery'=>match($result['initiative_delivery']??null){
                 'delivered'=>'posted','pending'=>'pending','withheld'=>'withheld',default=>'private',

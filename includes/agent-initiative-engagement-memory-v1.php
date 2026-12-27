@@ -23,6 +23,20 @@ function vp3_initiative_engagement_memory_v1(PDO $pdo,array $user,array $binding
         $q->execute([$cid]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$items=[];$remaining=2400;$attempts=0;$limited=false;
         foreach($rows as $row){
             $context=json_decode((string)$row['context_json'],true);
+            if(is_array($context)&&vp3_finding_question_v2($context)&&isset($context['finding_answer_v2'])){
+                if($sourceRefs!==null&&!isset($sourceRefs[$context['owner_report_id']]))continue;
+                if(++$attempts>12){$limited=true;break;}
+                try{$item=vp3_finding_memory_v2($pdo,$live,$agentId,$cid,(int)$row['id'],$sourceRefs,$remaining);}
+                catch(Throwable $error){
+                    if(!in_array((int)$error->getCode(),[403,404,409],true))$limited=true;
+                    continue;
+                }
+                if(!$item)continue;
+                $remaining-=mb_strlen($item['agent_post'])+mb_strlen($item['owner_reply']);
+                $items[]=$item;
+                if(count($items)>=6||$remaining<1)break;
+                continue;
+            }
             if(!is_array($context)||($context['source']??null)!=='agent_initiative'
                 ||!is_array($context['initiative_followthrough_state']??null))continue;
             if($sourceRefs!==null&&empty(vp3_initiative_decision_reply_v1($context['initiative_followthrough_state'])['message_id']))continue;

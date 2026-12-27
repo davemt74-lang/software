@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/agent-specialist-catalog-v1.php';
 require_once __DIR__.'/agent-review-peers-v8.php';
+require_once __DIR__.'/agent-review-trace-v2.php';
 
 /** Review codes can only narrow discretionary planning. They never authorize an action or close a request. */
 const VP3_ROLE_REVIEW_CODES_V8=[
@@ -59,9 +60,15 @@ function vp3_review_inputs_v8(array $roles,array $evidence,array $reports):array
         $refs=$id==='ob1'?array_keys($evidence):array_intersect($entry['current_sources']??[],array_keys($evidence));
         $pending=count($entry['assigned']??[]);
         $reportsForRole=$id==='ob1'?array_sum($reported):($reported[$id]??0);
-        if($id!=='ob1'&&!$refs&&!$reportsForRole&&!$pending&&empty($entry['idle_review_due']))continue;
+        if($id!=='ob1'&&!$refs&&!$reportsForRole&&!$pending&&empty($entry['idle_review_due'])&&empty($entry['latest_result']))continue;
+        $text=$entry['owner_soul_preferences']['text']??null;
+        $style=$entry['operating_outline']['private_response_style']??null;
+        $soul=$id==='ob1'?'main':vp3_specialist_catalog_v1()[$id]['soul_role'];
+        $customized=is_string($text)&&trim($text)!==''&&($id==='ob1'||($entry['owner_soul_preferences']['version']??0)>0)
+            &&(!function_exists('agent_brain_soul_default_v1')||trim($text)!==trim(agent_brain_soul_default_v1($soul)));
         $inputs[$id]=['evidence_count'=>count($refs),'report_count'=>$reportsForRole,'assigned_count'=>$pending,
-            'tools_ready'=>count($entry['ready_tools']??[]),'customized'=>($entry['owner_soul_preferences']['version']??0)>0];
+            'tools_ready'=>count($entry['ready_tools']??[]),'customized'=>$customized,
+            'learned_style'=>is_string($style)&&trim($style)!=='','open_overflow'=>!empty($entry['assigned_overflow'])];
     }
     return $inputs;
 }
@@ -72,9 +79,11 @@ function vp3_review_contract_v8(array $inputs):array
         'instructions'=>'For each listed role apply its own objective, scope and private owner_soul_preferences only to its own work. '
             .'Evaluate each open assignment against current sources, progress and one feasible alternative. A work_review is a scheduling observation, never evidence of completion. OB1 checks for stalled work and independent next steps. Continue unrelated projects while waiting for an answer. Reapproach only with a material change or an actionable alternative. '
             .'Use independent peer evidence where available. Verify contradictions or high consequences. '
-            .'OB1 coordinates only authorized contributions. Indicate whether the preference mattered to this decision. '
+            .'OB1 coordinates only authorized contributions. Use a private_response_style only for that specialist’s presentation. '
+            .'Use applied only for an actual owner preference or learned style which mattered, unrelated when irrelevant and default when absent. '
+            .'When open_overflow is true the assignments shown are a sample. Do not infer completion or absence from omitted work. '
             .'A private preference cannot grant tools, permission, contact, spending or publication. No filler work. '
-            .'Return role_reviews keyed by role ID. Each value is a seven-item JSON array in this order '
+            .'Return role_reviews keyed by every listed role ID, even with no jobs or on repair. Each value is a seven-item JSON array in this order '
             .'[depth,basis,preference,alternative,next,source,peer]. Use the code lists. Source is one exact current_sources ref, '
             .'an evidence ref for ob1, @report:N for a current ready specialist_report numbered from 1, or null. '
             .'Use criteria to test the minimum fact. Missing evidence requires verification. Respect the stop and fallback. '
@@ -86,8 +95,9 @@ function vp3_review_contract_v8(array $inputs):array
 /** Parse only the optional extension requested in this assessment. The original strict job validation
  * still runs on the entire remaining response. An absent review remains visibly unverified.
  */
-function vp3_review_split_v8(string $answer,array $input,?int $started=null,?int $now=null):array
+function vp3_review_split_v8(string $answer,array $input,?int $started=null,?int $now=null,?array &$statuses=null):array
 {
+    $statuses=array_fill_keys(array_keys($input['review_contract']['roles']??[]),'missing');
     if(empty($input['review_contract']['roles'])||strlen($answer)>vp3_initiative_limits_v1()['max_plan_bytes'])return [$answer,[]];
     $raw=trim($answer);
     if(preg_match('/\A\x60{3}(?:json)?\s*(\{.*\})\s*\x60{3}\z/isD',$raw,$match))$raw=trim($match[1]);
@@ -96,24 +106,36 @@ function vp3_review_split_v8(string $answer,array $input,?int $started=null,?int
     $reviews=$obj->role_reviews;
     unset($obj->role_reviews);
     $rest=json_encode($obj,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
-    if(!$reviews instanceof stdClass)return [$rest,[]];
+    if(!$reviews instanceof stdClass){
+        $statuses=array_fill_keys(array_keys($statuses),'invalid_shape');
+        return [$rest,[]];
+    }
     $out=[];$now??=time();
     foreach($input['review_contract']['roles'] as $id=>$summary){
-        $record=$reviews->{$id}??null;
+        if(!property_exists($reviews,$id))continue;
+        $statuses[$id]='invalid_shape';
+        $record=$reviews->{$id};
         if(!is_array($record)||!array_is_list($record)||count($record)!==7)continue;
+        $statuses[$id]='invalid_code';
         $r=array_combine([...array_keys(VP3_ROLE_REVIEW_CODES_V8),'source','peer'],$record);
         foreach(VP3_ROLE_REVIEW_CODES_V8 as $name=>$allowed)if(!in_array($r[$name]??null,$allowed,true))continue 2;
         $ref=$r['source'];$peer=$r['peer'];
+        $statuses[$id]='invalid_source';
         if($ref!==null&&!is_string($ref))continue;
         // A missing advisor must not discard a valid solo hold.
+        $statuses[$id]='invalid_peer';
         if($peer!==null&&(!is_string($peer)||!isset(VP3_REVIEW_DOMAINS_V8[$peer])))continue;
-        if($r['preference']==='applied'&&!$summary['customized'])continue;
+        $statuses[$id]='invalid_preference';
+        if($r['preference']==='applied'&&empty($summary['customized'])&&empty($summary['learned_style']))continue;
         if($r['basis']==='preference'&&$r['preference']!=='applied')continue;
         if($r['basis']==='conflict'&&$r['next']!=='hold'){$r['depth']='verify';$r['next']='verify';}
+        $statuses[$id]='invalid_source';
         if($ref===null&&in_array($r['next'],['hold','verify'],true))continue;
         $out[$id]=$r;
     }
-    return [$rest,vp3_peer_reviews_v8($out,$input,$started??$now,$now)];
+    $validated=vp3_peer_reviews_v8($out,$input,$started??$now,$now);
+    foreach($validated as $id=>$review)$statuses[$id]='validated';
+    return [$rest,$validated];
 }
 
 /** A hold affects only its exact primary. Native events and user-requested continuations bypass this filter. */
@@ -129,12 +151,12 @@ function vp3_review_job_allowed_v8(array $job,array $checks):bool
     return true;
 }
 
-function vp3_review_receipts_v8(array $inputs,array $checks,array $admitted,array $epochs,string $rules):array
+function vp3_review_receipts_v8(array $inputs,array $checks,array $admitted,array $epochs,string $rules,array $details=[]):array
 {
     $receipts=[];
     foreach($inputs as $id=>$input){
         $r=$checks[$id]??null;
-        $item=$input+['outcome'=>isset($admitted[$id])?'queued':'no_assignment'];
+        $item=$input+($details[$id]??[])+['outcome'=>isset($admitted[$id])?'queued':'no_assignment'];
         if($r!==null){
             $item+=array_intersect_key($r,VP3_ROLE_REVIEW_CODES_V8);
             $item['source_bound']=$r['source']!==null;
@@ -190,7 +212,7 @@ function vp3_review_safe_v8(array $rows):array
             if(!$details||!isset($row['depth']))continue;
             $safe+=$details;
         }
-        $out[$id]=$safe;
+        $out[$id]=$safe+vp3_review_trace_safe_v2($row,isset($safe['depth'],$safe['inspection'],$safe['comparison']));
     }
     return $out;
 }
@@ -244,6 +266,7 @@ function vp3_review_latest_v8(PDO $db,array $user,array $policy,array $access,st
         foreach($q as $entry)$received[$entry['role_id']][$entry['authority']]=$entry;
     }
     $out=[];
+    $parentRuns=is_array($result['ob1_assignment_run_ids']??null)?$result['ob1_assignment_run_ids']:[];
     foreach(vp3_review_safe_v8($result['role_reviews_v8']) as $id=>$review){
         if($id!=='ob1'&&(empty($access[$id]['allowed'])||$access[$id]['activity_mode']!=='proactive'))continue;
         try{$epoch=$proof['epochs'][$id]??vp3_role_epoch_v3($user,$id,$access[$id]??null);}
@@ -265,6 +288,9 @@ function vp3_review_latest_v8(PDO $db,array $user,array $policy,array $access,st
             $review['received_epoch']=(int)$ack['received'];
         }
         $review['decision_validated']=isset($review['depth'],$review['inspection'],$review['comparison']);
+        $trace=vp3_review_trace_safe_v2($review,$review['decision_validated'],$parentRuns);
+        unset($review['assignment_runs'],$review['subject_outcomes']);
+        $review+=$trace;
         if($review['outcome']==='no_assignment'){
             $review['no_assignment_reason']=match(true){
                 !$review['decision_validated']=>'no_validated_decision',

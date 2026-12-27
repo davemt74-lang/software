@@ -5,7 +5,7 @@ require_once __DIR__.'/agent-initiative-followthrough-v1.php';
 
 const VP3_INITIATIVE_OPPORTUNITY_LANES_V1=['app_suggestions','research','missions','media_images','curiosity_analysis','brainstorm'];
 const VP3_INITIATIVE_OPPORTUNITY_INTERVAL_V1=120;
-const VP3_INITIATIVE_OPPORTUNITY_STATES_V1=['checking','queued','already_handled','no_opportunity','not_ready','blocked','failed','held_for_new_brief'];
+const VP3_INITIATIVE_OPPORTUNITY_STATES_V1=['checking','queued','capacity','already_handled','no_opportunity','not_ready','blocked','failed','held_for_new_brief'];
 
 /** Only fixed failure codes and bounded SQL metadata belong in a diagnostic checkpoint. */
 function vp3_initiative_opportunity_failure_v1(mixed $value): ?array

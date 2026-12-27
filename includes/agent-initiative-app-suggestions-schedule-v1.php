@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-initiative-discovery-capacity-v2.php';
+
 require_once __DIR__.'/agent-initiative-followthrough-v1.php';
 require_once __DIR__.'/agent-initiative-canvas-v1.php';
 require_once __DIR__.'/agent-initiative-email-canvas-v1.php';
@@ -61,13 +63,6 @@ function vp3_initiative_canvas_proposal_exists_v1(PDO $pdo,int $owner,array $bin
     return false;
 }
 
-/** Recheck this slot under the owner lock before admitting another assessment or proposal. */
-function vp3_initiative_canvas_discovery_pending_v1(PDO $pdo,int $owner,array $binding): bool
-{
-    return vp3_initiative_runtime_runs_v1($pdo,$owner,vp3_initiative_binding_agent_v1($binding),$binding,
-        pending:true,opportunityLane:'app_suggestions')!==[];
-}
-
 /** Reuse the two workflows whose complete Canvas use is already known. */
 function vp3_initiative_schedule_direct_canvas_v1(PDO $pdo,array $user,array $binding): string
 {
@@ -76,7 +71,8 @@ function vp3_initiative_schedule_direct_canvas_v1(PDO $pdo,array $user,array $bi
         $live=vp3_initiative_access_v1($pdo,$user,$binding);
         $owner=(int)$live['id'];$agent=vp3_initiative_binding_agent_v1($binding);
         if(!vp3_specialist_runtime_access_v1($pdo,$live,'app-suggestions',true)['allowed'])return 'not_ready';
-        if(vp3_initiative_canvas_discovery_pending_v1($pdo,$owner,$binding))return 'already_handled';
+        $slots=vp3_discovery_capacity_v2($pdo,$owner,$binding,'app_suggestions');
+        if($slots['full'])return 'capacity';
         $mail=[];$mailFailed=false;
         try{$mail=vp3_initiative_email_canvas_evidence_v1($pdo,$live,$binding);}
         catch(RuntimeException|JsonException $error){
@@ -90,7 +86,7 @@ function vp3_initiative_schedule_direct_canvas_v1(PDO $pdo,array $user,array $bi
         if(!$candidates)return $mailFailed||($coverage['curiosity']??null)==='unavailable'?'failed':'no_opportunity';
         $feedback=vp3_initiative_canvas_feedback_v1($pdo,$live,$agent,$candidates);
         foreach($candidates as $ref=>$source){
-            if(($feedback[$ref]['disposition']??null)==='suppress')continue;
+            if(vp3_discovery_occupied_v2($slots,$ref)||($feedback[$ref]['disposition']??null)==='suppress')continue;
             $revision=$source['revision'];$sources=[$ref=>$revision];
             $email=isset($mail[$ref]);
             if($email){
@@ -106,7 +102,7 @@ function vp3_initiative_schedule_direct_canvas_v1(PDO $pdo,array $user,array $bi
                 'focus'=>$email?'Propose a private board for the verified recurring email deadlines.'
                     :'Propose one small private app for the exact workflow the owner confirmed in Curiosity.'];
             if($email)$work['email_canvas_work_key']=vp3_initiative_email_canvas_work_key_v1($ref);
-            return vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$work,$hash)?'queued':'already_handled';
+            if(vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$work,$hash))return 'queued';
         }
         return 'already_handled';
     });
@@ -129,7 +125,7 @@ function vp3_initiative_canvas_discovery_family_v1(array $source): ?string
 }
 
 /** Limit each specialist's share of the decision. Existing Canvas metadata is supporting context only. */
-function vp3_initiative_canvas_discovery_sources_v1(PDO $pdo,array $user,array $binding,array $evidence): array
+function vp3_initiative_canvas_discovery_sources_v1(PDO $pdo,array $user,array $binding,array $evidence,array $slots=[]): array
 {
     $candidates=[];$families=[];
     uasort($evidence,static fn(array $a,array $b):int=>(($a['priority']??null)!=='high')<=>(($b['priority']??null)!=='high'));
@@ -138,6 +134,7 @@ function vp3_initiative_canvas_discovery_sources_v1(PDO $pdo,array $user,array $
     $owner=(int)$user['id'];$agent=vp3_initiative_binding_agent_v1($binding);
     $feedback=vp3_initiative_canvas_feedback_v1($pdo,$user,$agent,$eligible);
     foreach($eligible as $ref=>$source){
+        if(vp3_discovery_occupied_v2($slots,$ref))continue;
         $family=vp3_initiative_canvas_discovery_family_v1($source);
         if(($families[$family]??0)>=2||($feedback[$ref]['disposition']??null)==='suppress'
             ||vp3_initiative_canvas_proposal_exists_v1($pdo,$owner,$binding,$ref,$source['revision']))continue;
@@ -158,10 +155,10 @@ function vp3_initiative_schedule_app_suggestions_v1(PDO $pdo,array $user,array $
     $agent=vp3_initiative_binding_agent_v1($binding);
     return vp3_initiative_in_scope_v1($user,$agent,static function()use($pdo,$user,$binding,$agent):string{
         $live=vp3_initiative_access_v1($pdo,$user,$binding);$owner=(int)$live['id'];
-        if(vp3_initiative_canvas_discovery_pending_v1($pdo,$owner,$binding))return 'already_handled';
         $direct=vp3_initiative_schedule_direct_canvas_v1($pdo,$live,$binding);
-        if(in_array($direct,['queued','not_ready'],true))return $direct;
-        if(vp3_initiative_canvas_discovery_pending_v1($pdo,$owner,$binding))return 'already_handled';
+        if(in_array($direct,['queued','not_ready','capacity'],true))return $direct;
+        $slots=vp3_discovery_capacity_v2($pdo,$owner,$binding,'app_suggestions');
+        if($slots['full'])return 'capacity';
         if(!vp3_initiative_canvas_readiness_v1($pdo,$live,$binding,true)['ready'])return 'not_ready';
 
         $coverage=[];$now=new DateTimeImmutable('now',new DateTimeZone('UTC'));
@@ -185,7 +182,7 @@ function vp3_initiative_schedule_app_suggestions_v1(PDO $pdo,array $user,array $
             $native=vp3_initiative_native_music_evidence_v1($pdo,$scope,$now,null,$coverage);
             $available+=array_filter($native,static fn(array $row):bool=>vp3_initiative_canvas_media_allowed_v1($pdo,$owner,$row));
         }catch(RuntimeException $error){$coverage['native_artist_research']=$error->getCode()===403?'forbidden':'unavailable';}
-        $discovery=vp3_initiative_canvas_discovery_sources_v1($pdo,$live,$binding,$available);
+        $discovery=vp3_initiative_canvas_discovery_sources_v1($pdo,$live,$binding,$available,$slots);
         if(!$discovery)return in_array('unavailable',array_intersect_key($coverage,
             ['specialist_reports'=>true,'specialist_results'=>true,'media'=>true]),true)?'failed':$direct;
         if(!$discovery['candidates'])return 'already_handled';
@@ -200,7 +197,13 @@ function vp3_initiative_schedule_app_suggestions_v1(PDO $pdo,array $user,array $
         return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$live,$binding,$owner,$work,$hash):string{
             vp3_initiative_owner_lock_v1($pdo,$live);
             $current=vp3_initiative_access_v1($pdo,$live,$binding);
-            if(vp3_initiative_canvas_discovery_pending_v1($pdo,$owner,$binding))return 'already_handled';
+            $slots=vp3_discovery_capacity_v2($pdo,$owner,$binding,'app_suggestions');
+            if($slots['full'])return 'capacity';
+            // Another pass could have claimed a candidate while evidence was being read.
+            // Do not silently change the work snapshot or its hash.
+            foreach($work['canvas_candidate_sources'] as $ref){
+                if(vp3_discovery_occupied_v2($slots,$ref))return 'already_handled';
+            }
             vp3_initiative_work_sources_v1($pdo,$current,$binding,$work);
             return vp3_initiative_enqueue_v1($pdo,$current,'initiative.plan',$work,$hash)?'queued':'already_handled';
         });

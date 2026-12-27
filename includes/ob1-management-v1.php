@@ -250,14 +250,23 @@ function vp3_mgmt_apply_v1(PDO $db,array &$loop,array $state,array $plans,array 
  */
 function vp3_mgmt_trace_v1(array $state,array $index,array $epochs,int $now):array
 {
-    $jobs=$results=$posts=$checks=$actions=$links=[];
+    $jobs=$results=$posts=$checks=$actions=$links=$decisions=$workPosts=[];
     foreach($index as $e){
         if(!isset($epochs[$e['role']])||$e['at']>$now)continue;
         if($e['kind']==='assignment'&&!empty($e['run']))$jobs[$e['id']]=$e;
         if($e['kind']==='outcome'&&isset($e['parent']))$results[$e['parent']]=$e;
         if($e['kind']==='post'&&isset($e['parent']))$posts[$e['parent']]=$e;
+        if($e['kind']==='decision'&&isset($e['parent'],$e['run'])&&$e['status']==='posted')$decisions[]=$e;
         if($e['kind']==='comparison'&&isset($e['link'],$e['from'],$epochs[$e['from']])&&vp3_mgmt_comparison_v1($e))
             $links[$e['link']]=[$e['from'],$e['role'],$e['run']??0];
+    }
+    // A post can be indexed by its owner work decision before the
+    // corresponding output is ingested. Require the entire link back to
+    // the assignment. Report-only posts must never satisfy this check.
+    foreach($decisions as $decision){
+        $post=$posts[$decision['id']]??null;
+        if($post&&$post['role']===$decision['role']&&($post['run']??0)===$decision['run'])
+            $workPosts[$decision['parent']]=$post;
     }
     uasort($jobs,static fn($a,$b)=>[$b['at'],$b['run']]<=>[$a['at'],$a['run']]);
     $first=$rest=[];
@@ -267,7 +276,7 @@ function vp3_mgmt_trace_v1(array $state,array $index,array $epochs,int $now):arr
         $result=$results[$id]??null;
         if($result&&$result['role']===$e['role']&&($result['run']??0)===$e['run']&&$e['status']==='completed'){
             $row['output']=$result['status'];
-            $post=$posts[$result['id']]??null;
+            $post=$posts[$result['id']]??$workPosts[$id]??null;
             if($post&&$post['role']===$e['role']&&($post['run']??0)===$e['run']){
                 $row['delivery']='posted';
                 $row['posted_at']=$post['at'];

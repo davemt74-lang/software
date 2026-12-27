@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-initiative-discovery-capacity-v2.php';
+
 require_once __DIR__.'/agent-discovery-v1.php';
 require_once __DIR__.'/agent-specialist-discovery-v5.php';
 require_once __DIR__.'/agent-evidence-review-v5.php';
@@ -365,13 +367,14 @@ function vp3_brainstorm_schedule_v1(PDO $pdo,array $user,array $binding,?array $
     $queuedRun=null;
     $result=vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding,$superseded,$replacesRun):string|int{
         vp3_initiative_owner_lock_v1($pdo,$user);
-        if(vp3_initiative_runtime_runs_v1($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($binding),$binding,
-            pending:true,opportunityLane:'brainstorm'))return 'already_handled';
+        $slots=vp3_discovery_capacity_v2($pdo,(int)$user['id'],$binding,'brainstorm');
+        if($slots['full'])return 'capacity';
         $live=vp3_initiative_access_v1($pdo,$user,$binding);$coverage=[];
         $evidence=vp3_initiative_evidence_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),false,[],$coverage,
             [vp3_brainstorm_ref_v1($live,$binding)],vp3_initiative_binding_agent_v1($binding));
         $ref=vp3_brainstorm_ref_v1($live,$binding);$source=$evidence[$ref]??null;
         if($source===null)return 'no_opportunity';
+        if(vp3_discovery_occupied_v2($slots,$ref,$source['revision']))return 'already_handled';
         if(vp3_brainstorm_hold_v5($pdo,$live,$binding,$source['revision']))return 'held_for_new_brief';
         $goal=['binding'=>$binding,'tool'=>'brainstorm.explore','primary'=>$ref,'sources'=>[$ref=>$source['revision']],
             'canonical_sources'=>[$ref=>$source['revision']],'report'=>false,'opportunity_lane'=>'brainstorm',

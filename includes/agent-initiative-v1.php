@@ -2275,7 +2275,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }
             return array_diff_key($row,['url'=>true,'revision'=>true,'inventory_revision'=>true,'canonical_source_revision'=>true,'brainstorm_context'=>true,'curiosity_context'=>true]);
         },array_values($evidence));
-        $reviewInputs=[];$reviewChecks=[];$routeRevision=null;$suggestedLinks=[];
+        $reviewInputs=[];$reviewChecks=[];$reviewTrace=[];$preservedVetoes=[];$routeRevision=null;$suggestedLinks=[];
         $roleEpochs=[];$readReports=[];$inspections=[];$taskPage=null;$reviews=[];
         $checkLease=static function()use($pdo,&$live,$claim,$specialistRuntime,$run,$payload,&$roleEpochs):void{
             vp3_role_assert_v3($pdo,$live,$payload,$run['action_capability_key'],$roleEpochs);
@@ -2357,13 +2357,17 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         $inferenceStage=$planning
             ?($canvasDiscovery?'Brainstorming a private Canvas concept.':'Assessing priorities across specialists.')
             :$workStage;
-        $infer=static function(string $prompt,string $protocol)use($pdo,&$live,$binding,$payload,$run,$provider,$checkLease,$stage,$inferenceStage,$model,$beforeInference,&$inferenceStarted):string{
+        $infer=static function(string $prompt,string $protocol)use($pdo,&$live,$binding,$payload,$run,$provider,$specialistRuntime,$checkLease,$stage,$inferenceStage,$model,$beforeInference,&$inferenceStarted):string{
             if($pdo->inTransaction())throw new RuntimeException('Initiative inference cannot hold a database transaction.');
             $live=vp3_initiative_access_v1($pdo,$live,$binding);
             if(isset($payload['followthrough']))vp3_initiative_followthrough_job_current_v1($pdo,$live,$payload,(int)$run['id']);
             if(isset($payload['followup']))vp3_initiative_followup_job_current_v1($pdo,$live,$payload,(int)$run['id']);
             $checkLease();
             $stage($inferenceStage,3);
+            if($specialistRuntime!==null){
+                require_once __DIR__.'/agent-initiative-style-v2.php';
+                $prompt=vp3_initiative_style_prompt_v2($pdo,$live,$binding,$specialistRuntime,$prompt,$protocol);
+            }
             if($model!==null&&$beforeInference!==null)$beforeInference();
             if($model!==null||$beforeInference===null)$inferenceStarted=true;
             $answer=$provider($prompt,$protocol);
@@ -2526,19 +2530,22 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     .'Use a listed report boolean. Each additional ref must be valid context for that exact tool. '
                     .'Never use a private aggregate brief as supporting context. Omit assignments with no suitable group.';
             }
-            $assessment=vp3_ai_with_budget_v1(55,static function()use($request,$infer,$verifySources,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback):array{
-                $assess=static function(array $input)use($infer,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback):array{
+            $assessment=vp3_ai_with_budget_v1(55,static function()use($request,$infer,$verifySources,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback,&$reviewTrace,&$preservedVetoes):array{
+                $assess=static function(array $input)use($infer,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback,&$reviewTrace,&$preservedVetoes):array{
                     $started=time();
                     $answer=$infer(vp3_review_prompt_v8($input),'vp3.initiative-plan.v1');
                     // Rejoin only the sources actually included in this request, after inference.
                     // Private version proofs never need to travel to the provider.
                     $input['evidence']=vp3_review_bound_sources_v8($input['evidence'],$evidence);
-                    [$answer,$checks]=vp3_review_split_v8($answer,$input,$started);
+                    [$answer,$checks]=vp3_review_split_v8($answer,$input,$started,null,$statuses);
+                    $reviewTrace=['contract_mode'=>vp3_review_mode_v2($input),'status'=>$statuses,
+                        'repair_attempted'=>isset($input['source_repair'])];
                     $answer=vp3_creative_feedback_response_v1($answer,$creativeFeedback,$evidence);
                     try{
                         $plan=vp3_initiative_assessment_v1($answer,$evidence,$allowed,$tools,$input['specialist_reports']??[]);
                         return $canvasDiscovery?vp3_initiative_canvas_assessment_v1($plan):$plan+['review_checks'=>$checks];
                     }catch(InvalidArgumentException|JsonException $error){
+                        if(!$canvasDiscovery&&!isset($input['source_repair']))$preservedVetoes=vp3_review_vetoes_v2($checks);
                         $rejection=new Vp3InitiativeInvalidAssessmentV1($error,strlen($answer));
                         if($rejection->sourceIssue==='source_policy'){
                             if(!$canvasDiscovery&&isset($input['source_repair'])&&($input['budget']['max_jobs']??0)>0){
@@ -2580,7 +2587,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                         default=>' Observe each tool restriction. Omit any job with incompatible evidence.',
                     };
                     if($error->diagnostic==='invalid_json')$request['source_repair'].=' Return one complete JSON object in the required format, without Markdown or commentary. Keep it short. Use empty jobs and opportunities arrays if necessary.';
-                    if($error->diagnostic==='invalid_job')$request['source_repair'].=' Return jobs only in the required schema, with an available tool and a boolean report field. If no valid job fits, return an empty jobs array.';
+                    if($error->diagnostic==='invalid_job')$request['source_repair'].=' Use the required schema for each job, with an available tool and a boolean report field. If no valid job fits, return an empty jobs array.';
                     if(isset($request['assignment_menu'])){
                         $request['source_repair'].=' Pick one listed primary and one tool from the SAME assignment_menu group, with a listed report boolean. Do not add supporting sources. If no eligible pair fits, omit the assignment.';
                         if($error->conflict)$request['source_repair'].=' Recheck the rejected pairing of '.$error->conflict['tool'].' with primary category '.$error->conflict['kind'].'.';
@@ -2600,8 +2607,9 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                             $adapter['report_modes_by_primary']=$eligible[$id];
                         }
                         unset($adapter);
-                        $request['source_repair'].=' Only use pairs in report_modes_by_primary. If none fits, return {"jobs":[]}.';
+                        $request['source_repair'].=' Only use pairs in report_modes_by_primary. If none fits, leave jobs empty.';
                     }
+                    if(isset($request['review_contract']))$request['source_repair'].=' If review_contract is present, include role_reviews for every listed role even if jobs is empty.';
                     return $assess($request);
                 }
             });
@@ -2722,7 +2730,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }elseif(!$planning){
             $stage('Checking the prepared result.',4);
         }
-        $commit=static function(int $saveRetry=0)use($reviewInputs,$reviewChecks,$suggestedLinks,$routeRevision,$reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
+        $commit=static function(int $saveRetry=0)use($reviewInputs,$reviewChecks,$reviewTrace,$preservedVetoes,$suggestedLinks,$routeRevision,$reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
@@ -2772,9 +2780,14 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }
             $fallback=($canvasDiscovery||$changes?->changedAfterRequest())?null:vp3_initiative_transcript_research_fallback_v1($pdo,$live,$binding,$jobs,$evidence,$topicRefs);
             if($fallback!==null)$jobs[]=$fallback;
-            if($reviewChecks){
-                $jobs=array_values(array_filter($jobs,static fn($job)=>vp3_review_job_allowed_v8($job,$reviewChecks)));
-                $opportunities=array_values(array_filter($opportunities,static fn($idea)=>vp3_review_job_allowed_v8($idea,$reviewChecks)));
+            $proposed=$jobs;$queuedByRole=[];
+            if($reviewChecks||$preservedVetoes){
+                // Source repair can narrow a plan, never release an earlier
+                // hold on the same evidence, even when a newer review is absent.
+                $allowedByReviews=static fn($job)=>vp3_review_job_allowed_v8($job,$reviewChecks)
+                    &&vp3_review_job_allowed_v8($job,$preservedVetoes);
+                $jobs=array_values(array_filter($jobs,$allowedByReviews));
+                $opportunities=array_values(array_filter($opportunities,$allowedByReviews));
             }
             if(!$canvasDiscovery&&isset($payload['role_pages_v3'])&&$jobs&&$roleEpochs){
                 try{
@@ -2815,7 +2828,12 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     $hash=hash('sha256',json_encode([$binding,$job['tool'],$job['primary'],$selected],JSON_THROW_ON_ERROR));
                 }
                 $queued=vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$work,$hash,$childRun);
-                if($queued){$admitted++;$assignedRuns[]=$childRun;if($jobSpecialist!==null)$idleAssignments[$jobSpecialist]=true;}
+                if($queued){
+                    $admitted++;$assignedRuns[]=$childRun;
+                    $assignedRole=$jobSpecialist??'ob1';
+                    $idleAssignments[$assignedRole]=true;
+                    $queuedByRole[$assignedRole][]=[$job['primary'],$childRun];
+                }
                 $admissions[vp3_initiative_brainstorm_identity_v1($job['tool'],$job['primary'],$selected,$job['focus'])]=$queued?'queued':'existing';
             }
             // Mission omissions have their own cause counts. Keep them out
@@ -2831,7 +2849,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 +($saveRetry?['ob1_save_retries'=>$saveRetry]:[])
                 +(!$canvasDiscovery?['ob1_assignment_run_ids'=>$assignedRuns]:[])
                 +($reviewInputs&&!$changes?->changedAfterRequest()
-                    ?['role_reviews_v8'=>vp3_review_receipts_v8($reviewInputs,$reviewChecks,$idleAssignments,$roleEpochs,$routeRevision)]:[])
+                    ?['role_reviews_v8'=>vp3_review_receipts_v8($reviewInputs,$reviewChecks,$idleAssignments,$roleEpochs,$routeRevision,
+                        vp3_review_trace_v2($reviewInputs,$reviewChecks,$preservedVetoes,$reviewTrace,$proposed,$queuedByRole))]:[])
                 +(isset($evidence[$payload['eyes_visit_ref']??''])?['eyes_visit_ref'=>$payload['eyes_visit_ref']]:[])
                 +($discarded>0?['opportunities_discarded'=>$discarded]:[])
                 +($discardedJobs>0?['jobs_discarded'=>$discardedJobs]:[])

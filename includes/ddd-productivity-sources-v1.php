@@ -180,7 +180,8 @@ function vp3_prod_work_events_v1(PDO $db,array $live,array $scope,array $runs,ar
             if($advisor!==null&&($fences[$advisor]??null)!==$comparison['authority'])continue;
             $id=vp3_prod_id_v1($scope,'review',(string)$plan,$role);
             $event=['id'=>$id,'kind'=>'review','role'=>$role,'run'=>$plan,'at'=>$row['at'],'start'=>$row['start'],
-                'status'=>$review['outcome'],'count'=>$review['assigned_count']];
+                'status'=>$review['outcome'],'count'=>$review['assigned_count'],
+                'validated'=>isset($review['depth'],$review['inspection'],$review['comparison'])];
             foreach(['source','project'] as $key){
                 $value=$review['review_'.$key]??null;
                 if(is_string($value)&&preg_match('/^[a-f0-9]{24}$/D',$value))$event[$key]=$value;
@@ -277,15 +278,15 @@ function vp3_prod_posts_v1(PDO $db,array $scope,array $posts):array
     $slots=implode(',',array_fill(0,count($posts),'?'));
     $bound=schema_metadata_column_exists($db,'chat_conversations','user_agent_id');
     $guard=$bound?' AND COALESCE(c.user_agent_id,0)=CAST(? AS SIGNED)':'';
-    $time=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?"STRFTIME('%s',m.created_at)":"UNIX_TIMESTAMP(m.created_at)";
-    $q=$db->prepare("SELECT m.id,$time AS posted FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+    // Chat uses UTC independently of the SQL session time zone.
+    $q=$db->prepare("SELECT m.id,m.created_at AS posted FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
         WHERE c.user_id=? AND c.id=? $guard AND m.id IN ($slots) AND m.role='assistant' AND m.user_id IS NULL");
     $q->execute([$scope[0],$scope[2],...($bound?[$scope[1]]:[]),...array_keys($posts)]);
     $events=[];
     foreach($q as $row){
         $message=(int)$row['id'];$id=vp3_prod_id_v1($scope,'post',(string)$message);
         $events[$id]=['id'=>$id,'kind'=>'post','status'=>'posted','message'=>$message,
-            'at'=>(int)$row['posted']?:$posts[$message]['at']]+$posts[$message];
+            'at'=>strtotime((string)$row['posted'].' UTC')?:$posts[$message]['at']]+$posts[$message];
     }
     return $events;
 }

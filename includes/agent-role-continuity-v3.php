@@ -177,6 +177,22 @@ function vp3_ob1_report_order_v4(array $keys,array $native,PDO $db,array $scope,
         unset($keys[$index]);
         return [$key,...array_values($keys)];
     }
+    // Keep the oldest unread receipt. Use the second routine slot for
+    // another role, preferring a verified decision over routine activity.
+    if(count($keys)>1){
+        $keys=array_values($keys);
+        $first=vp3_role_report_id_v3($native[$keys[0]]);
+        $other=null;
+        foreach($keys as $i=>$key){
+            if(!$i||vp3_role_report_id_v3($native[$key])===$first)continue;
+            $other??=$i;
+            if(vp3_engagement_prompt_v1($native[$key],$now)!==null){$other=$i;break;}
+        }
+        if($other!==null&&$other>1){
+            $second=array_splice($keys,$other,1);
+            array_splice($keys,1,0,$second);
+        }
+    }
     return $keys;
 }
 

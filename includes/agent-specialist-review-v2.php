@@ -727,6 +727,8 @@ function vp3_review_diagnostics_v2(PDO $pdo,array $user,array $policy,int $now,?
         'worker_overdue'=>0,'oldest_worker_wait_seconds'=>0,'retrying'=>0,'inspecting'=>0,
         'authority'=>vp3_review_rights_v8($access,$rules)];
     require_once __DIR__.'/agent-specialist-starters-v1.php';
+    require_once __DIR__.'/agent-finding-engagement-v1.php';
+    $out['engagement_routes']=vp3_engagement_routes_v2($out['authority']);
     $out['onboarding']=vp3_starter_status_v1($pdo,$user,vp3_initiative_binding_agent_v1($policy),(int)$policy['conversation_id'],$policy,$access);
     if(!$state)return $out;
     $progress=vp3_role_progress_v3($pdo,$user,$policy,$access,$now,$proof);

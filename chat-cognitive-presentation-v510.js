@@ -602,7 +602,7 @@
       candidate_selection:'Selecting a specialist finding',checkpoint:'Saving the scan checkpoint',commit:'Committing the scan'
     },
     opportunity_check: {
-      checking:'Checking sources',queued:'Queued preparation',already_handled:'An equivalent assignment already exists',
+      checking:'Checking sources',queued:'Queued preparation',already_handled:'No new assignment admitted',capacity:'Pending work limit reached for this category',
       no_opportunity:'No eligible opportunity in the current sources',not_ready:'Waiting for a required capability',
       blocked:'Required access is unavailable',failed:'The opportunity check failed'
     },
@@ -698,7 +698,7 @@
     const why={
       posted:'Saved to Chat',owner_choice:'Your preference or earlier decision applies',
       composing:'Waiting for you to finish writing',quiet:'Waiting for quiet hours to end',
-      question_spacing:'Waiting after a recent Chat post',source_changed:'Source or access changed',
+      question_spacing:'Waiting after a recent Chat post about this subject or a burst of questions',source_changed:'Source or access changed',
       awaiting_evidence:'Waiting for current source evidence',delivery_unavailable:'Chat delivery unavailable',
       unchanged:'Already offered for this finding',capture_deadline:'A capture deadline needs a decision',
       review_finding:'Verified finding awaits a final source check',expired:'Review window ended',
@@ -760,6 +760,13 @@
     const reviews=engagement.role_reviews;
     if(reviews?.roles){
       const count=value=>Number.isSafeInteger(value)&&value>=0?String(value):'—';
+      const eligible=debugSpecialists.filter(([id])=>['eligible','coordinator'].includes(reviews.authority?.[id]?.review));
+      if(eligible.length&&reviews.decisions!==null){
+        const records=eligible.map(([id])=>reviews.decisions?.[id]);
+        const validated=records.filter(r=>r?.decision_validated===true).length;
+        const missing=records.filter(r=>!r).length;
+        rows.push(['Latest OB1 decisions',validated+' validated · '+(records.length-validated-missing)+' unvalidated · '+missing+' without a receipt']);
+      }
       if(Number.isSafeInteger(reviews.worker_overdue)){
         rows.push(['Worker queue',count(reviews.worker_overdue)+' eligible now · '+count(reviews.oldest_worker_wait_seconds)+'s longest delay · '+
           count(reviews.inspecting)+' checking · '+count(reviews.retrying)+' scheduled retries']);
@@ -772,6 +779,9 @@
       if(Number.isSafeInteger(reviews.active_overdue))rows.push(['Excluding inactive sources',
         count(reviews.active_overdue)+' past due for full coverage · '+count(reviews.oldest_active_wait_seconds)+'s oldest wait']);
       for(const [family] of debugSpecialists){
+        const decision=reviews.decisions?.[family];
+        if(decision?.decision_status)rows.push([label('specialist',family)+' decision',
+          reviewDecisionLines(reviews,family).filter(line=>/^(Decision status|Subject |Assignments |Engagement )/.test(line)).join(' · ')]);
         const check=reviews.roles[family];
         if(!check)continue;
         const details=reviewDetails(check);
@@ -1795,6 +1805,12 @@
     if(!access)return [];
     const words=code=>typeof code==='string'&&/^[a-z_]{1,48}$/.test(code)?code.replaceAll('_',' '):'unavailable';
     const lines=['Background review · '+words(access.review)];
+    const route=reviews.engagement_routes?.[id];
+    const paths={owner_rules:'Your saved Chat rules apply',prepare_privately:'Prepare privately',watch_only:'Watch only',
+      verified_finding:'Ask only about a verified decision',specialist_workflow:'Use this specialist’s existing workflow',
+      native_controls:'Use the feature’s own controls',rules_unavailable:'Waiting for saved rules',coordinate:'Review specialist reports',
+      inactive:'Background review unavailable'};
+    if(Object.hasOwn(paths,route))lines.push('Engagement · '+paths[route]);
     if(access.review==='eligible'){
       const routes=Object.values(access.routes||{});
       const counts=['ask','report','prepare','watch'].map(action=>[action,routes.filter(value=>value===action).length]);
@@ -1807,6 +1823,20 @@
       return lines;
     }
     const count=value=>Number.isSafeInteger(value)&&value>=0?String(value):'unknown';
+    if(record.decision_status){
+      lines.push('Decision status · '+words(record.decision_status)+' · '+words(record.contract_mode)+' contract'+
+        (record.repair_attempted===true?' · repair attempted':'')+
+        (record.preserved_holds>0?' · preserved holds '+count(record.preserved_holds):'')+
+        (record.learned_style===true?' · learned preference supplied':'')+
+        (record.open_overflow===true?' · more active work outside the sample':''));
+    }
+    if(Array.isArray(record.assignment_runs)&&record.assignment_runs.length)
+      lines.push('Assignments · '+record.assignment_runs.slice(0,12).map(run=>'Run '+count(run)).join(', '));
+    if(Array.isArray(record.subject_outcomes))for(const subject of record.subject_outcomes.slice(0,12)){
+      if(!Number.isSafeInteger(subject?.subject)||subject.subject<1)continue;
+      lines.push('Subject '+subject.subject+' in this plan · '+words(subject.state)+
+        (subject.state==='queued'?' · Run '+count(subject.run_id):''));
+    }
     if(record.inspections_received>0){
       const at=epoch=>Number.isSafeInteger(epoch)&&epoch>0&&epoch<1e11?new Date(epoch*1000).toLocaleString():'unknown';
       lines.push('Inspected '+at(record.inspected_epoch)+' · OB1 received '+count(record.inspections_received)+

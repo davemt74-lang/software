@@ -302,7 +302,11 @@ function vp3_delivery_mission_v5(PDO $db,array $scope,int $offset):array
             };
             $reports+=vp3_delivery_report_v5('mission','cloud_mission',[$owner,$scope['agent_id'],$scope['conversation_id'],
                 $mission['mission_id']],$proof,['observed'=>$state,'verified_steps'=>$verified,'total_steps'=>count($actions),
-                    'next_step'=>$verified<count($actions)?$verified+1:null,'next_check'=>match($state){
+                    'next_step'=>$verified<count($actions)?$verified+1:null,
+                    // An Initiative proposal already has a durable approval route.
+                    // Never convert it into a second independent owner question.
+                    ...($draft&&str_starts_with((string)($mission['request_id']??''),'initiative-')?['proposal_route'=>true]:[]),
+                    'next_check'=>match($state){
                         'steps_receipted'=>'compare_saved_results_with_objective',
                         'evidence_gap'=>'reconcile_exact_step_and_single_receipt',
                         'awaiting_review'=>'obtain_assignment_review',

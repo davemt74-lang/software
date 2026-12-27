@@ -76,6 +76,11 @@ function snapshot() {
       items:[{id:'fbe876a5140c',role:'tasks',priority:'high',route:'posted',stage:'accepted',response:'accepted',outcome:'unknown',
         execution:'executed',verified:true,channels:{main_push:['opened','failed'],phone_push:['accepted'],bell:'unread',voice:'suppressed',voice_reason:'agent_voice_off'},
         objective:'SECRET_PRIVATE_BENEFIT',token:'SECRET_DO_NOT_SEND'}]},role_reviews:{overdue:2,oldest_wait_seconds:327,awaiting_ob1:1,invalid:1,
+      authority:{tasks:{review:'eligible',routes:{pending:'ask'}},ob1:{review:'coordinator'}},
+      engagement_routes:{tasks:'owner_rules',ob1:'coordinate'},
+      decisions:{tasks:{decision_status:'missing',contract_mode:'compact',decision_validated:false,repair_attempted:true,
+        preserved_holds:1,assignment_runs:[438],subject_outcomes:[{subject:1,state:'hold'},{subject:2,state:'queued',run_id:438,source:'SECRET_TASK'}]},
+        ob1:{decision_status:'validated',decision_validated:true,contract_mode:'full'}},
       roles:{tasks:taskCheck,gmail:{coverage:'limited',attempt:iso(-3000),attempt_due:iso(-230000),checked:iso(-530000),due:iso(-230000),retry:iso(27000),
         awaiting_ob1:true,pending:true,lease:'SECRET_NOT_FOR_CLIPBOARD'},research:{coverage:'invalid'},
         brainstorm:{coverage:'limited',brief:{state:'queued',queued_seconds:27,oldest_dated_source_seconds:940,
@@ -889,6 +894,10 @@ async function runStandard(){
     const copied=await page.evaluate(()=>window.report);
     assert.match(copied,/4 reviewed · 1 posted · 2 waiting · 1 kept out of Chat/);
     assert.match(copied,/Run 411.*Posted · Saved to Chat/);
+    assert.match(copied,/Latest OB1 decisions.*1 validated · 1 unvalidated · 0 without a receipt/);
+    assert.match(copied,/Decision status · missing · compact contract · repair attempted · preserved holds 1/);
+    assert.match(copied,/Subject 1 in this plan · hold.*Subject 2 in this plan · queued · Run 438/);
+    assert.doesNotMatch(copied,/SECRET_TASK/);
     assert.match(copied,/Run 412.*Held · Waiting after a recent Chat post/);
     assert.match(copied,/Run 413.*Private · Your preference or earlier decision applies/);
     assert.match(copied,/Run 414.*Held · Waiting for current source evidence/);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/agent-initiative-v1.php';
 require_once __DIR__.'/agent-initiative-actions-v1.php';
 require_once __DIR__.'/agent-initiative-engagement-feedback-v1.php';
+require_once __DIR__.'/agent-finding-replies-v2.php';
 
 final class Vp3CoordinationFollowthroughStaleV1 extends RuntimeException {}
 
@@ -1216,6 +1217,10 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
     $explicit=$initiativeReply!==null;$ref=null;$acknowledgment=null;
     $q=$pdo->prepare("SELECT * FROM chat_messages WHERE id=? AND conversation_id=? AND user_id=? AND role='user'");$q->execute([$userMessageId,$cid,(int)$user['id']]);$reply=$q->fetch(PDO::FETCH_ASSOC);
     if(!$reply||!hash_equals((string)$reply['message'],$query))throw new RuntimeException('Saved owner reply changed.',403);
+    if(!$explicit){
+        $finding=vp3_finding_reply_v2($pdo,$user,$principal,$cid,$userMessageId,$query,$authority);
+        if($finding!==null)return $finding;
+    }
     if($explicit){
         if(!is_array($initiativeReply)||array_diff(array_keys($initiativeReply),['message_id','reply_ref','revision'])||count($initiativeReply)!==3
             ||!is_int($initiativeReply['message_id']??null)||$initiativeReply['message_id']<1||$initiativeReply['message_id']>=$userMessageId

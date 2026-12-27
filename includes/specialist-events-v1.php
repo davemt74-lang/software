@@ -116,6 +116,11 @@ function vp3_specialist_event_chat_v1(PDO $db,array $row,string $text,array $dis
     if(($row['kind']==='review_finding'||vp3_owner_interruption_v6($row))&&vp3_owner_ready_v6($db)){
         $key=vp3_owner_event_id_v6($row);
         if(vp3_owner_lookup_v6($db,vp3_owner_event_scope_v6($row),$key)){
+            if($row['kind']==='review_finding'){
+                $metadata['finding_question_v2']=true;
+                if(preg_match('/^[a-f0-9]{64}$/D',(string)($row['finding_choice_v2']??'')))
+                    $metadata['finding_choice_v2']=$row['finding_choice_v2'];
+            }
             $metadata['owner_decision_id']=$key;
             $metadata['owner_report_id']=$row['source_key'];
         }
@@ -241,7 +246,10 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit,bool $decisionsOnly=f
                     if($mid){
                         $state='posted';
                         vp3_role_event_v3($db,$row,$mid);
-                    }elseif(in_array($basis,['source_changed','destination_changed','unchanged','expired'],true)){
+                    }elseif(in_array($basis,['source_changed','destination_changed','unchanged','expired',
+                        'declined','dismissed','accepted','corrected','performed','unhelpful'],true)){
+                        // A settled owner choice closes this question only.
+                        // No approval or work receipt is implied.
                         $state='superseded';
                     }else{
                         $next=time()+(in_array($basis,['quiet','question_spacing','composing','deferred','awaiting_evidence'],true)?60:900);
@@ -291,7 +299,8 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit,bool $decisionsOnly=f
                 if(!in_array($error->getCode(),[403,404,410],true))throw $error;
                 $state='superseded';$mid=0;
             }
-            $db->prepare('UPDATE vp3_specialist_events_v1 SET state=?,message_id=?,checked_epoch=?,attempts=attempts+1 WHERE id=?')
+            $closeTimer=$row['kind']==='review_finding'?'next_epoch=0,':'';
+            $db->prepare("UPDATE vp3_specialist_events_v1 SET state=?,message_id=?,checked_epoch=?,{$closeTimer}attempts=attempts+1 WHERE id=?")
                 ->execute([$state,$mid,time(),$id]);
             if($row['kind']==='review_finding'&&vp3_attention_ready_v8($db)){
                 $db->prepare('UPDATE vp3_report_attention_v8 SET disposition=?,basis=?,reviewed_epoch=?,due_epoch=0 WHERE decision_id=?')

@@ -753,6 +753,15 @@ function ai_anthropic_response(string $query,array $history,array $context,?arra
     return ai_hosted_chat_response('anthropic',$query,$history,$context,$user,$turnControl,$own,$visionImages,$meter,$target);
 }
 
+/** The structured planner already has a system contract and a bounded
+ * evidence packet. Chat response prose conflicts with its JSON schema. */
+function ai_hosted_request_v2(string $query,array $context,?array $control,string $complexity):array
+{
+    if(($control['surface']??'')==='tool_json'&&($control['protocol']??'')==='vp3.initiative-plan.v1')
+        return [$query,3200];
+    return [ai_v100_current_message($query,$context),$complexity==='deep'?3200:($complexity==='complex'?2200:1400)];
+}
+
 function ai_hosted_chat_response(string $provider,string $query,array $history,array $context,?array $user,?array $turnControl,?array $own,array $visionImages,?AiV100ServiceMeter $meter,?array $target,string $usageScope='provider_request',?array $usageOwner=null): array
 {
     $apiKey=$own!==null?(string)($own['api_key']??''):ai_provider_api_key($provider);
@@ -760,7 +769,7 @@ function ai_hosted_chat_response(string $provider,string $query,array $history,a
     $name=$openai?'OpenAI':'Claude';
     if($apiKey==='')return ['ok'=>false,'error'=>$name.' is not fully configured.','failure_code'=>'credential_empty'];
     $complexity=ai_v100_complexity($query,$context);
-    $current=ai_v100_current_message($query,$context);
+    [$current,$budget]=ai_hosted_request_v2($query,$context,$turnControl,$complexity);
     $content=$current;
     if($visionImages){
         $content=$openai
@@ -769,7 +778,6 @@ function ai_hosted_chat_response(string $provider,string $query,array $history,a
     }
     $messages=ai_history_messages($history);
     $messages[]=['role'=>'user','content'=>$content];
-    $budget=$complexity==='deep'?3200:($complexity==='complex'?2200:1400);
     $chatSources=($turnControl['surface']??'')==='chat_sources'&&($turnControl['protocol']??'')==='vp3.chat-sources.v1';
     $gmailSummary=($turnControl['surface']??'')==='tool_json'
         &&($turnControl['protocol']??'')==='vp3.gmail-inbox-initial-summary.v1';

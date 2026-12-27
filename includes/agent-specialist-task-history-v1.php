@@ -85,22 +85,29 @@ function vp3_specialist_task_native_sql_v1(PDO $pdo,bool $images=true): array
 /** The execution queue has a global claim limit. OB1's inventory is a separate
  * read: a busy role cannot displace another role's open work. Only the current
  * policy's tasks may supply references to the planner. */
-function vp3_specialist_open_assignments_v1(PDO $pdo,int $owner,int $agentId,array $binding):array
+function vp3_specialist_open_assignments_v1(PDO $pdo,int $owner,int $agentId,array $binding,int $page=0):array
 {
     $id=vp3_specialist_task_sql_id_v1($pdo);
     $value=static function(string $path)use($pdo):string{
         $raw="JSON_EXTRACT(CASE WHEN JSON_VALID(r.goal) THEN r.goal ELSE '{}' END,'$.binding.$path')";
         return $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?$raw:"JSON_UNQUOTE($raw)";
     };
-    $query=$pdo->prepare("SELECT id,goal,status,lease_expires_at,next_attempt_at,capability_key,role_id FROM (
-        SELECT r.id,r.goal,r.status,r.lease_expires_at,r.next_attempt_at,r.capability_key,$id AS role_id,
-            ROW_NUMBER() OVER(PARTITION BY $id ORDER BY
-                CASE r.status WHEN 'executing' THEN 0 WHEN 'approved' THEN 1 WHEN 'queued' THEN 2 ELSE 3 END,r.id) AS position_in_role
+    // Keep the four highest-priority rows stable. Rotate the fifth slot
+    // through the remaining backlog without expanding the request.
+    $page=max(0,$page);
+    $query=$pdo->prepare("SELECT id,goal,status,lease_expires_at,next_attempt_at,capability_key,role_id,open_count FROM (
+        SELECT scoped.*, COUNT(*) OVER(PARTITION BY role_id) AS open_count,
+            ROW_NUMBER() OVER(PARTITION BY role_id ORDER BY
+                CASE status WHEN 'executing' THEN 0 WHEN 'approved' THEN 1 WHEN 'queued' THEN 2 ELSE 3 END,id) AS position_in_role
+        FROM (
+        SELECT r.id,r.goal,r.status,r.lease_expires_at,r.next_attempt_at,r.capability_key,$id AS role_id
         FROM agent_workflow_runs r WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
             AND r.source_kind='agent_initiative' AND r.capability_key='initiative.prepare' AND r.execution_target='cloud'
             AND r.status IN ('queued','approved','executing','paused')
             AND CAST(".$value('conversation_id')." AS CHAR)=? AND ".$value('revision')."=?
-        ) scoped WHERE position_in_role<=5 AND role_id IS NOT NULL ORDER BY role_id,position_in_role");
+        ) scoped WHERE role_id IS NOT NULL
+        ) ranked WHERE position_in_role<=4 OR position_in_role=5+($page % CASE WHEN open_count>5 THEN open_count-4 ELSE 1 END)
+        ORDER BY role_id,position_in_role");
     $query->execute([$owner,(string)$agentId,(string)$binding['conversation_id'],$binding['revision']]);
     return array_values(array_filter($query->fetchAll(PDO::FETCH_ASSOC),static function(array $run)use($binding):bool{
         $goal=json_decode((string)$run['goal'],true);

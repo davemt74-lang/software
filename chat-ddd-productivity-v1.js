@@ -14,7 +14,7 @@ const metrics={
   completed:'Verified results',advanced:'Tasks advanced',collaborations:'Joint results',changed:'Decisions changed',
   findings:'New findings',opportunities:'Opportunities',resolved:'Problems resolved',creative:'Creative outputs',
   engagement:'Owner responses',accepted:'Accepted',declined:'Declined',useful:'Useful',unhelpful:'Unhelpful',posts:'Chat posts',
-  shared:'Shared',received:'Received',contributions:'Assists',open:'Open',blocked:'Blocked',reviews:'OB1 reviews',
+  shared:'Shared',received:'Received',contributions:'Assists',open:'Open',blocked:'Blocked',reviews:'OB1 reviews',validated_decisions:'Validated decisions',
   checks:'Rule checks',inspections:'Source reads',calls:'Model calls',measured:'Metered calls',tokens:'Measured tokens',
   cost_micros:'Measured cost',cost_per_result_micros:'Cost per result'
 };
@@ -207,7 +207,7 @@ export function createDashboard(panel,options,roster,signal,icon,inspect){
       ['Findings and outcomes',['findings','opportunities','resolved','creative'],''],
       ['Owner response',['accepted','declined','useful','unhelpful'],'Only explicit responses count. Silence has no rating.'],
       ['Work in progress',['open','blocked','shared','received'],'Open and blocked include unfinished work from earlier periods.'],
-      ['Activity and cost',['checks','inspections','reviews','posts','calls','tokens','cost_micros','cost_per_result_micros'],
+      ['Activity and cost',['checks','inspections','reviews','validated_decisions','posts','calls','tokens','cost_micros','cost_per_result_micros'],
         'Rule checks and source reads show activity. An asterisk marks a partial cost estimate. '+num(data.team.measured)+' of '+num(data.team.calls)+' calls measured.']
     ])body.append(heading(caption,note),group(data.team,metrics));
   }

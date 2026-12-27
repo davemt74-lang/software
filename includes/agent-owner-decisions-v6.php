@@ -157,9 +157,22 @@ function vp3_owner_hold_v6(array $row,int $now):string
  * revision gets its own decision. The owner can explicitly restore it. */
 function vp3_owner_preference_v6(PDO $db,array $scope,array $row,int $now):string
 {
-    if((int)$row['version_no']>1)return '';
-    $q=$db->prepare('SELECT response,outcome FROM vp3_owner_decisions_v6 WHERE '.VP3_ROLE_WHERE_V3.'
-        AND topic=? AND decision_id<>? AND version_no>1 AND expiry_epoch>? AND authority=? AND role_id=? ORDER BY changed_epoch DESC,decision_id DESC LIMIT 1');
+    // Seen advances the optimistic lock, but never changes a preference. A
+    // forgotten history has no version 2 receipt and remains an explicit reset.
+    if((int)$row['version_no']>1){
+        $q=$db->prepare("SELECT COUNT(*) FROM vp3_owner_feedback_v6
+            WHERE decision_id=? AND action_name='seen' AND version_no BETWEEN 2 AND ?");
+        $q->execute([$row['decision_id'],$row['version_no']]);
+        if((int)$q->fetchColumn()!==(int)$row['version_no']-1)return '';
+    }
+    // Ignore seen-only siblings too. Reading an older decision must not
+    // reorder it ahead of a more recent substantive choice.
+    $q=$db->prepare("SELECT d.response,d.outcome FROM vp3_owner_decisions_v6 d WHERE ".VP3_ROLE_WHERE_V3."
+        AND topic=? AND decision_id<>? AND version_no>1 AND expiry_epoch>? AND authority=? AND role_id=?
+        AND d.version_no-1>(SELECT COUNT(*) FROM vp3_owner_feedback_v6 f
+            WHERE f.decision_id=d.decision_id AND f.action_name='seen' AND f.version_no BETWEEN 2 AND d.version_no)
+        ORDER BY COALESCE((SELECT MAX(f.observed_epoch) FROM vp3_owner_feedback_v6 f
+            WHERE f.decision_id=d.decision_id AND f.action_name<>'seen'),d.changed_epoch) DESC,d.decision_id DESC LIMIT 1");
     $q->execute([...$scope,$row['topic'],$row['decision_id'],$now,$row['authority'],$row['role_id']]);
     $prior=$q->fetch(PDO::FETCH_ASSOC);
     return $prior&&($prior['response']==='declined'||$prior['outcome']==='unhelpful')?'prior_decline':'';

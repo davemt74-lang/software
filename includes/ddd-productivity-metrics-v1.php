@@ -18,7 +18,7 @@ final class Vp3ProductivityMetricsV1
     private const RULES=['checks'=>120,'watch_seconds'=>1800,'findings'=>3,'unused_seconds'=>3600,
         'legs'=>3,'calls'=>5,'tokens'=>20000,'cost_micros'=>500000,
         'opportunity_seconds'=>3600,'reviews'=>3,'stalled_seconds'=>3600];
-    private const COUNTERS=['checks','inspections','findings','shared','received','reviews','opportunities',
+    private const COUNTERS=['checks','inspections','findings','shared','received','reviews','validated_decisions','opportunities',
         'advanced','completed','outputs','collaborations','changed','qualified','dissent','resolved','creative',
         'engagement','accepted','declined','useful','unhelpful','posts','calls','measured','tokens','cost_micros',
         'open','blocked','contributions','priced'];
@@ -189,6 +189,10 @@ final class Vp3ProductivityMetricsV1
             case 'review':
                 if($r==='ob1')break;
                 $this->count('reviews',$r,$id);
+                if(($e['validated']??null)===true){
+                    $this->count('validated_decisions',$r,$id);
+                    if(isset($this->roles['ob1'],$this->eligible['ob1']))self::add($this->roles['ob1'],'validated_decisions',$id);
+                }
                 if(isset($this->roles['ob1'])&&isset($this->eligible['ob1'])){
                     self::add($this->roles['ob1'],'reviews',$id);
                     $this->roles['ob1']['last']=$at;

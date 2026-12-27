@@ -299,6 +299,10 @@ function vp3_agent_chat_followthrough_response_v2160(PDO $pdo,array $user,array 
             ||preg_match('/https?:\/\/|\bwww\.|[<>]|[\x00-\x08\x0b-\x1f\x7f]/i',$draft))throw new Vp3InitiativeModelDiagnosticV1('invalid_response');
     }catch(RuntimeException $error){
         $reason=vp3_agent_chat_followthrough_failure_reason_v2160($error);
+        if($reason!==null&&$reason!=='source_unavailable'&&isset($advisory['finding_question'])&&($advisory['no_action']??null)===true){
+            return ['answer'=>'I saved your reply with that question. No other action was taken.',
+                'execution'=>chat_execution_v019_base('vp3_tool','Verified finding reply')];
+        }
         if($reason===null||$reason==='source_unavailable'||!is_array($outcome)
             ||($advisory['coordination_reply']??false)!==true)throw $error;
         // A verified specialist decision is already committed. A second model
@@ -819,6 +823,13 @@ function vp3_agent_chat_auto_voice_image_send_v2160(PDO $pdo,array $user,?array 
 
 function vp3_agent_chat_send_v2160(PDO $pdo,array $user,?array $activeAgent,array $principal,array $input,bool $brainAllowed,?callable $currentAuthority=null,bool $allowConnectedSites=false): array
 {
+    // A selected finding is private discussion even if its answer mentions
+    // a phone, media, email or another command interpreted by a normal turn.
+    if(is_string($input['message']??null)&&str_starts_with(trim($input['message']),'Regarding question #')){
+        if((int)($input['conversation_id']??0)<1||isset($input['gmail_capture_v1'])||vp3_chat_image_reference_input_v1($input)>0)
+            throw new RuntimeException('Reply to the original question in private Chat.',409);
+        return vp3_agent_chat_send_inner_v2160($pdo,$user,$activeAgent,$principal,$input,false,$currentAuthority,false);
+    }
     if(array_key_exists('chat_sources_v1',$input))return vp3_chat_sources_send_v1($pdo,$user,$activeAgent,$principal,$input,$currentAuthority,$allowConnectedSites);
     if(array_key_exists('gmail_capture_v1',$input))return vp3_agent_gmail_capture_send_v1($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,$currentAuthority,$allowConnectedSites);
     if(vp3_admin_report_route_v1($pdo,$user,$principal,$input)){
@@ -1114,6 +1125,10 @@ $musicPerformanceRequestedConversationId=$conversationId;
 $musicPerformanceRequest=!$ephemeralProtocol&&vp3_music_performance_request_v1($query);
 if($conversationId<1){$workspaceId=artist_workspace_v181_scope_id($user);$conversation=vp3_agent_chat_existing_conversation_v1($pdo,$user,$activeAgent,$workspaceId);$conversationId=(int)$conversation['id'];}elseif(!vp3_agent_chat_runtime_conversation_v2160($pdo,$conversationId,$userId,$activeAgent))throw new RuntimeException('Conversation not found for this agent.');
 $participantActor=vp3_participant_chat_actor_v1($pdo,$user,$input);
+$findingReply=str_starts_with($query,'Regarding question #');
+if($findingReply&&($initiativeReply!==null||$participantActor!==null||$ephemeralProtocol||$gmailCapture!==null
+    ||isset($input['chat_sources_v1'])||!empty($input['project_knowledge_r6']['attachments'])))
+    throw new RuntimeException('Reply to the finding alone in private owner Chat.',409);
 if($musicPerformanceRequest&&$participantActor!==null)throw new RuntimeException('Use your private Agent Chat to review workspace performance.',403);
 $imageReferenceContext=vp3_chat_image_reference_context_v1($pdo,$user,$principal,$input,
     ['conversation_id'=>$conversationId,'user_agent_id'=>$activeAgentId],$privateImageReference);
@@ -1130,7 +1145,9 @@ if($participantActor!==null&&vp3_music_history_chat_plan_v1($query)!==null)throw
 if(array_key_exists('initiative_reply',$input)&&($participantActor!==null||$ephemeralProtocol))throw new RuntimeException('Use the private owner Chat for this reply.',403);
 if($participantActor!==null&&$youtubeHistoryRequest)throw new RuntimeException('Use your private Agent Chat to review your YouTube playback in VP3.',403);
 if($participantActor!==null)return vp3_participant_chat_send_v1($pdo,$user,$principal,$input,$participantActor,$conversationId,$currentAuthority);
-if($initiativeReply!==null){
+if($initiativeReply!==null||$findingReply){
+    // Findings are discussion only, even when the answer mentions a tool.
+    if($findingReply)vp3_agent_chat_followthrough_owner_v2160($pdo,$user,$input);
     // This associated turn has no project/source-selection/session mutations.
     // Release the authenticated session before either governed inference call.
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();

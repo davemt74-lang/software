@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-initiative-discovery-capacity-v2.php';
+
 require_once __DIR__.'/agent-initiative-runtime-v1.php';
 require_once __DIR__.'/agent-initiative-followthrough-v1.php';
 require_once __DIR__.'/agent-initiative-media-image-source-v1.php';
@@ -39,7 +41,7 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
         }
         $principal=vp3_initiative_principal_v1($pdo,$live,$agent);
         $cid=$binding['conversation_id'];
-        if(vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$binding,pending:true,opportunityLane:'media_images'))return 'already_handled';
+        if(vp3_discovery_capacity_v2($pdo,$owner,$binding,'media_images')['full'])return 'capacity';
         $coverage=[];
         $candidates=vp3_initiative_media_image_evidence_v1($pdo,$live,$principal,$cid,$now,null,$coverage);
         if(vp3_initiative_media_image_enabled_v1($pdo,$live,$agent)){
@@ -53,7 +55,8 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
             vp3_initiative_owner_lock_v1($pdo,$live);
             $fresh=vp3_initiative_access_v1($pdo,$live,$binding);
             if(!vp3_specialist_runtime_access_v1($pdo,$fresh,'image-generator',true)['allowed'])return 'blocked';
-            if(vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$binding,pending:true,opportunityLane:'media_images'))return 'already_handled';
+            $slots=vp3_discovery_capacity_v2($pdo,$owner,$binding,'media_images');
+            if($slots['full'])return 'capacity';
             $principal=vp3_initiative_principal_v1($pdo,$fresh,$agent);
             $proof=[];
             $current=vp3_initiative_media_image_evidence_v1($pdo,$fresh,$principal,$cid,$now,array_keys($candidates),$proof);
@@ -66,6 +69,7 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
                 $current+=vp3_visual_finding($pdo,$fresh,$binding,$now,$visualRefs);
             $handled=false;
             foreach($candidates as $ref=>$pick){
+                if(vp3_discovery_occupied_v2($slots,$ref)){$handled=true;continue;}
                 if(($current[$ref]['revision']??null)!==$pick['revision'])continue;
                 $sources=[$ref=>$pick['revision']];
                 $hash=vp3_visual_subject_key_v5($pick,$agent,$cid);

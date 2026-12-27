@@ -27,3 +27,20 @@ jobs:
         run: php tests/ob1-engagement-regression-v1.php --chat-open
       - name: Check proactive delivery and decision evidence without a heartbeat
         run: php tests/ob1-engagement-regression-v1.php
+      - name: Verify discovery, paused Missions, Office and the Chat writer inventory
+        run: |
+          php tests/ob1-discovery-v2.php
+          php tests/specialist-chat-writers-v8.php
+      - name: Verify 28 specialist roles and OB1 under both presence states
+        run: |
+          for mode in open closed; do
+            php tests/ob1-planner-v2.php --"$mode"
+            php tests/ob1-pairs-v2.php --"$mode"
+            php tests/specialist-decisions-v8.php --"$mode" --channels
+          done
+      - name: Verify scope, question replies, suppression and follow-through
+        run: |
+          for file in tests/ob1-engagement-v2.php tests/ob1-replies-v2.php; do
+            php "$file" --chat-open
+            php "$file"
+          done

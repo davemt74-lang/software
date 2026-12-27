@@ -1890,6 +1890,7 @@
     }
     return {
       source:typeof raw.source==='string' ? raw.source : '',
+      finding_question_v2:raw.source==='specialist_event_v1'&&raw.finding_question_v2===true,
       gmail_capture_card_v1:raw.gmail_capture_card_v1 || null,
       gmail_capture_ref_v1:raw.gmail_capture_ref_v1 || null,
       chat_sources_v1:raw.chat_sources_v1 || null,
@@ -3974,6 +3975,29 @@
 
   function bindInitiativeWorkV1(element, context) {
     if(element&&context.source==='specialist_event_v1'){
+      element.querySelector('[data-finding-reply]')?.remove();
+      if(context.finding_question_v2===true&&!context.specialist_history_v1){
+        const id=Number(element.dataset.chatMessageId),cid=conversationId;
+        if(!initiativeIdentityMatchesV1()||!Number.isSafeInteger(id)||id<1||!cid||historyParticipant)return;
+        const actions=document.createElement('div'),button=document.createElement('button');
+        actions.className='chat-agent-actions';actions.dataset.findingReply=String(id);
+        button.type='button';button.className='chat-agent-action';button.textContent='Reply';
+        button.addEventListener('click',()=>{
+          if(!element.isConnected||!thread.contains(element)||conversationId!==cid||!initiativeIdentityMatchesV1()
+            ||busy||restoringConversation||!contextReady||historyParticipant||window.VP3ParticipantContinuity?.selectedContext?.())return;
+          if(initiativeReplyTarget){
+            showChatTurnNotice('Finish or clear the selected reply before answering this question. Your draft is kept.');return;
+          }
+          const draft='Regarding question #'+id+' — '+input.value.replace(/^Regarding question #[1-9]\d* —\s*/u,'');
+          if(input.maxLength>0&&draft.length>input.maxLength){
+            showChatTurnNotice('Shorten your draft before replying to this question.');return;
+          }
+          input.value=draft;composerDraftOrigin={kind:'typed_draft',text:draft};
+          input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
+        });
+        actions.append(button);element.querySelector('.message-text').after(actions);
+        return;
+      }
       const previous=element.querySelector('[data-image-opportunity]');
       const revision=context.image_opportunity_v1;
       // Keep a matching in-flight control intact. Detaching a replaced one
@@ -6479,10 +6503,16 @@
       openTurnTrace(voiceSubmission?'voice':'image',routeTrace)?.event('image.failed',traceFailure(error,'reference'));
       recoveryStatus(error.message);return;
     }
-    if(initiativePosts.size&&!initiativeIdentityMatchesV1()){
+    const findingReply=message.trim().startsWith('Regarding question #');
+    if(findingReply&&(!/^Regarding question #[1-9]\d* —\s*\S/u.test(message.trim())||initiativeReplyTarget
+        ||imageReference||sourceRequest||gmailCaptureRequest||historyParticipant||window.VP3ParticipantContinuity?.selectedContext?.()
+        ||window.VP3ProjectKnowledgeR6?.value?.()?.attachments?.length)){
+      showChatTurnNotice('Enter an answer after the question number in private Chat and clear any other replies or attachments. Your draft is kept.');return;
+    }
+    if((findingReply||initiativePosts.size)&&!initiativeIdentityMatchesV1()){
       clearInitiativeReplyV1(true);recoveryStatus('The account or session changed. Refresh Chat before replying to an Agent update.');return;
     }
-    if(!sourceRequest&&!gmailCaptureRequest&&!imageReference&&!historyParticipant&&!initiativeReplyTarget
+    if(!findingReply&&!sourceRequest&&!gmailCaptureRequest&&!imageReference&&!historyParticipant&&!initiativeReplyTarget
         &&!window.VP3ParticipantContinuity?.selectedContext?.()&&!window.VP3ProjectKnowledgeR6?.value?.()?.attachments?.length
         &&typeof window.VP3PhoneFollowupDraftV1==='function'){
       const draft=window.VP3PhoneFollowupDraftV1(message);
@@ -6503,7 +6533,7 @@
     }
     const emailComposer = window.VP3EmailComposerV1;
     const emailScope = {owner_key:String(cfg.userId),agent_id:Number(cfg.agentId || 0),conversation_id:Number(conversationId || 0)};
-    const emailInstruction = !sourceRequest && !gmailCaptureRequest && !imageReference && !historyParticipant
+    const emailInstruction = !findingReply && !sourceRequest && !gmailCaptureRequest && !imageReference && !historyParticipant
       && !window.VP3ParticipantContinuity?.selectedContext?.()
       && typeof emailComposer?.handleChatInstruction === 'function'
       ? emailComposer.matchInstruction?.(message,emailScope) : null;
@@ -6581,7 +6611,7 @@
       const opened=await window.VP3PhoneWorkspaceV1.openOwnerSetup();
       if(opened){input.value='';autoSize();keepDraft('',conversationId);return;}
     }
-    const musicAction = !sourceRequest && !gmailCaptureRequest && !imageReference && !initiativeReplyTarget && !historyParticipant
+    const musicAction = !findingReply && !sourceRequest && !gmailCaptureRequest && !imageReference && !initiativeReplyTarget && !historyParticipant
       && !window.VP3ParticipantContinuity?.selectedContext?.() ? window.VP3_MUSIC_CHAT_V1?.command(message) : null;
     if (musicAction) {
       if (inputMode === 'voice') stopVoiceRecognition();
@@ -6592,7 +6622,7 @@
       }
       return;
     }
-    const youtubeAction = window.VP3_CHAT_YOUTUBE_V1?.command(message);
+    const youtubeAction = !findingReply && window.VP3_CHAT_YOUTUBE_V1?.command(message);
     if (!sourceRequest && !gmailCaptureRequest && youtubeAction && !initiativeReplyTarget && !window.VP3ParticipantContinuity?.selectedContext()) {
       if (inputMode === 'voice') stopVoiceRecognition();
       const answer = await runYoutubeLocalTurn(message, youtubeAction);

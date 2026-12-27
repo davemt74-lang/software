@@ -33,7 +33,7 @@ function vp3_engagement_prompt_v1(array $item,int $now):?string
         $total=$item['total_steps']??null;
         $done=$item['verified_steps']??null;
         if(!is_int($total)||!is_int($done)||$done<0||$total<1||$total>8||$done>$total)return null;
-        if($fact==='awaiting_review')return 'A Mission is waiting for review. Do the proposed assignments match your objective, or should the scope change?';
+        if($fact==='awaiting_review'&&empty($item['proposal_route']))return 'A Mission is waiting for review. Do the proposed assignments match your objective, or should the scope change?';
         if($fact==='step_failed'&&$done<$total&&($item['next_step']??null)===$done+1)
             return 'A Mission stopped after '.$done.' of '.$total.' verified steps. Can you check the failed step before deciding whether to retry?';
     }
@@ -139,15 +139,56 @@ function vp3_engagement_hold_v1(PDO $db,array $scope,array $row,array $user,int 
     if($preference=vp3_owner_preference_v6($db,$scope,$row,$now))return $preference;
     if(vp3_owner_corrections_v8($db,$scope,$user,[$row['decision_id']],$now))return 'corrected';
     if(vp3_attention_busy_v8($db,$user,$scope[2],true))return 'composing';
-    $q=$db->prepare("SELECT 1 FROM chat_messages WHERE conversation_id=? AND user_id IS NULL AND role='assistant'
-        AND created_at>=? ORDER BY id DESC LIMIT 1");
-    $q->execute([$scope[2],gmdate('Y-m-d H:i:s',$now-300)]);
-    return $q->fetchColumn()?'question_spacing':'';
+    // A normal conversational answer, digest or status line is never a
+    // reason to postpone a finding. Keep a short burst guard for actual
+    // proactive questions, then space only repeats of this subject.
+    $q=$db->prepare("SELECT d.decision_id,d.report_id,m.context_json FROM vp3_owner_decisions_v6 d
+        JOIN chat_messages m ON m.id=d.message_id AND m.conversation_id=d.chat_id
+        WHERE d.owner_id=? AND d.agent_id=? AND d.chat_id=? AND d.policy_revision=?
+        AND d.kind='report' AND d.message_id>0 AND m.role='assistant' AND m.user_id IS NULL
+        AND (m.created_at>=? OR (d.topic=? AND d.authority=? AND m.created_at>=?))
+        ORDER BY m.id DESC LIMIT 16");
+    $q->execute([...$scope,gmdate('Y-m-d H:i:s',$now-15),$row['topic'],$row['authority'],gmdate('Y-m-d H:i:s',$now-300)]);
+    foreach($q as $prior)if(vp3_engagement_post_receipt_v2($prior))return 'question_spacing';
+    return '';
+}
+
+function vp3_engagement_post_receipt_v2(array $prior):?array
+{
+    $ctx=json_decode((string)$prior['context_json'],true,32);
+    return ($ctx['source']??null)==='specialist_event_v1'&&($ctx['owner_decision_id']??null)===$prior['decision_id']
+        &&($ctx['owner_report_id']??null)===$prior['report_id']?$ctx:null;
+}
+
+/** Only called for a reverified question. Ignore cosmetic revisions and copy
+ * edits. A different failed step, decision type or changed cut is new work. */
+function vp3_engagement_choice_v2(array $item):string
+{
+    $facts=array_intersect_key($item,array_flip(['source_kind','observed','verified_steps','total_steps',
+        'next_step','capture_state','affected_cuts','due_epoch','request_epoch']));
+    return vp3_role_hash_v3($facts);
+}
+
+function vp3_engagement_duplicate_v2(PDO $db,array $scope,array $row,int $now,string $choice,string $text):bool
+{
+    $q=$db->prepare("SELECT d.decision_id,d.report_id,m.message,m.context_json FROM vp3_owner_decisions_v6 d
+        JOIN chat_messages m ON m.id=d.message_id AND m.conversation_id=d.chat_id
+        WHERE d.owner_id=? AND d.agent_id=? AND d.chat_id=? AND d.policy_revision=? AND d.role_id=?
+        AND d.authority=? AND d.topic=? AND d.kind='report' AND d.message_id>0 AND d.expiry_epoch>?
+        AND m.role='assistant' AND m.user_id IS NULL ORDER BY m.id DESC LIMIT 16");
+    $q->execute([...$scope,$row['role_id'],$row['authority'],$row['topic'],$now]);
+    foreach($q as $prior){
+        $receipt=vp3_engagement_post_receipt_v2($prior);
+        if(!$receipt)continue;
+        // Pre-upgrade receipts carry only the verified question copy.
+        return isset($receipt['finding_choice_v2'])?$choice===$receipt['finding_choice_v2']:$prior['message']===$text;
+    }
+    return false;
 }
 
 /** Read only the relevant native adapter. The previous inspection cannot
  * authorize new content if the source or its permission has since changed. */
-function vp3_engagement_current_v1(PDO $db,array $user,array $policy,string $role,string $digest,int $now):?string
+function vp3_engagement_current_v1(PDO $db,array $user,array $policy,string $role,string $digest,int $now,?string &$choice=null):?string
 {
     require_once __DIR__.'/agent-specialist-review-v2.php';
     $coverage=[];
@@ -174,6 +215,7 @@ function vp3_engagement_current_v1(PDO $db,array $user,array $policy,string $rol
     if(!$item&&in_array('unavailable',$coverage,true))throw new RuntimeException('Waiting for source proof.',503);
     if(!$item||($item['specialist']??null)!==$role||vp3_role_hash_v3($item)!==$digest)return null;
     $text=vp3_engagement_prompt_v1($item,$now);
+    if($text!==null)$choice=vp3_engagement_choice_v2($item);
     return $text!==null?vp3_specialist_catalog_v1()[$role]['label'].' · '.$text:null;
 }
 
@@ -198,20 +240,14 @@ function vp3_engagement_delivery_v1(PDO $db,array $event,array $user,int $now):a
     $policy=vp3_initiative_policy_v1($user,$scope[1]);
     if(empty($policy['enabled'])||vp3_role_scope_v3($user,$policy)!==$scope)return ['destination_changed',0];
     if($hold=vp3_engagement_hold_v1($db,$scope,$row,$user,$now))return [$hold,0];
-    try{$text=vp3_engagement_current_v1($db,$user,$policy,$row['role_id'],$digest,$now);}
+    try{$text=vp3_engagement_current_v1($db,$user,$policy,$row['role_id'],$digest,$now,$choice);}
     catch(RuntimeException $error){
         if($error instanceof PDOException||$error->getCode()!==503)throw $error;
         return ['awaiting_evidence',0];
     }
     if($text===null)return ['source_changed',0];
-    // Several pending Missions can yield the same decision. Give the owner
-    // a single prompt for identical wording within this review window.
-    $q=$db->prepare("SELECT 1 FROM vp3_owner_decisions_v6 d JOIN chat_messages m
-        ON m.id=d.message_id AND m.conversation_id=d.chat_id
-        WHERE d.owner_id=? AND d.agent_id=? AND d.chat_id=? AND d.policy_revision=? AND d.role_id=?
-        AND d.kind='report' AND d.message_id>0 AND d.expiry_epoch>? AND m.message=? LIMIT 1");
-    $q->execute([...$scope,$row['role_id'],$now,$text]);
-    if($q->fetchColumn())return ['unchanged',0];
+    if(vp3_engagement_duplicate_v2($db,$scope,$row,$now,$choice,$text))return ['unchanged',0];
+    $event['finding_choice_v2']=$choice;
     return ['posted',vp3_specialist_event_chat_v1($db,$event,$text)];
 }
 
@@ -240,4 +276,26 @@ function vp3_engagement_history_v1(PDO $db,array $event,array $user,array $post,
         return null;
     }
     return $text===($post['message']??null)?$text:null;
+}
+
+/** A route describes eligibility, never delivery. Missing rules fail closed. */
+function vp3_engagement_routes_v2(array $rights):array
+{
+    $routes=[];
+    foreach($rights as $role=>$access){
+        $routes[$role]=match(true){
+            $role==='ob1'=>'coordinate',
+            ($access['review']??null)!=='eligible'=>'inactive',
+            !empty($access['routes'])=>match(true){
+                (bool)array_intersect(['ask','report'],$access['routes'])=>'owner_rules',
+                in_array('prepare',$access['routes'],true)=>'prepare_privately',
+                default=>'watch_only'
+            },
+            in_array($role,['production','video','hardware','commerce','mission','development'],true)=>'verified_finding',
+            in_array($role,['research','brainstorm','app-suggestions','image-generator','coding'],true)=>'specialist_workflow',
+            in_array($role,['advertising','education','eyes','location'],true)=>'native_controls',
+            default=>'rules_unavailable'
+        };
+    }
+    return $routes;
 }
