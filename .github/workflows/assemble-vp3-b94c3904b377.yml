@@ -1,0 +1,88 @@
+name: VP3 Cloud ZIP for b94c3904b377
+on:
+  push:
+    branches: [vp3-cloud-deploy-b94c3904b377]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'davemt74-lang/software' && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      PACKAGE: VP3-Cloud-Full-b94c3904.zip
+      EXPECTED: a5530820cbe1f46f69b959f00b1eb9c1f47a3d0a16450c74c24896814e590ca6
+      TAG: vp3-cloud-ddd-tests-b94c3904b377
+      SOURCE: b94c3904b377b6409a6a2bb81095f48a591a0a98
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the Cloud files and reproduce the exact development ZIP
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          manifest = pathlib.Path('VP3_RELEASE_MANIFEST.json')
+          assert hashlib.sha256(manifest.read_bytes()).hexdigest() == 'a7b9a55f82b7172fd0786e63cd4630dfcef94be726d21522e940b145ffd8976b'
+          catalog = json.loads(manifest.read_bytes())
+          assert catalog['commit'] == os.environ['SOURCE']
+          assert catalog['repository'] == 'davemt74-lang/software'
+          assert catalog['file_count'] == len(catalog['files']) == 4308
+          names = {manifest.name}
+          for item in catalog['files']:
+              path = pathlib.Path(item['path'])
+              assert not path.is_absolute() and '..' not in path.parts and not path.is_symlink()
+              assert path.parts[0] not in {'config.php', '.env', 'private', 'uploads', '.git', '.github', 'tests'}
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == item['sha256'], path
+              names.add(item['path'])
+          assert len(names) == 4309
+          # Match the original package order, metadata and compression.
+          with zipfile.ZipFile(os.environ['PACKAGE'], 'x', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+              for name in sorted(names):
+                  stamp = (2026, 12, 27, 15, 55, 0)
+                  info = zipfile.ZipInfo(name, date_time=stamp)
+                  info.create_system = 3
+                  info.external_attr = 0o100644 << 16
+                  archive.writestr(info, pathlib.Path(name).read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+          print('Verified all', len(names), 'files')
+          PY
+          echo "$EXPECTED  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish the verified DDD engagement development ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'RELEASE_NOTES'
+          **VP3-Cloud-Full-b94c3904.zip** is the full, directly extractable Cloud development package for [commit b94c3904b377](https://github.com/davemt74-lang/software/commit/b94c3904b377b6409a6a2bb81095f48a591a0a98).
+
+          Use the attached VP3 Cloud ZIP for deployment. Keep the existing configuration and uploads. No database migration is required from the preceding development release.
+
+          ### Test proactive engagement
+
+          1. Open the private Main Feed with proactive work enabled. In DDD, choose **Tests → Chat open**, select 30, 35, 40 or 45 minutes and click **Start test**. Keep Chat open. A hidden tab is counted as open if its check-ins continue. A gap over two minutes invalidates the run.
+          2. After the first result is complete, choose **Browser closed**, select the same duration and click **Arm test**. Close the browser and any other VP3 Chat windows. Wait the full duration plus two minutes after closing. A new Chat visit during the timed window interrupts the test.
+          3. Reopen the same Main Feed and choose **DDD → Tests → Compare**. Copy results within 24 hours. The copied and downloaded DDD report includes the test evidence.
+
+          Closed measurements begin after 90 seconds without Chat signals. The server checks worker evidence separately and excludes events at or after the end of each window. It cannot prove physical browser shutdown. Missing records, coverage limits and interrupted runs are flagged. Every role shows whether evidence was available.
+
+          ### Changes and verification
+
+          OB1 can consider new work supported by current sources, compare related specialist observations and continue independent tasks when other evidence conflicts. Curiosity and Brainstorm avoid repeated source scans. A controlled SQLite fixture with three changed revisions per specialist used 3,523 prepared reads compared with 25,714 previously. Live hosting performance is unverified.
+
+          Local checks covered 28 specialists and OB1 with Chat open and closed. Each mode passed 116 decision cases, 812 directed comparisons, 74 planner checks and 29 verified message replays with zero duplicates. With Chromium closed the independent worker advanced all 29 roles, created one handoff and completed eight before reopening.
+
+          Time-controlled tests covered all four durations. Additional checks covered 43 metric cases, 68 timing and scope checks, 44 HTTP checks with real PHP sessions, and desktop and mobile layouts. These checks do not replace a live, full-duration run.
+
+          Notification behavior is unchanged. DDD reports existing, linked Main Feed browser receipts where available. An accepted push is not proof of device display. The 24-hour trial remains paused. This development prerelease leaves main and production unchanged.
+
+          SHA-256 a5530820cbe1f46f69b959f00b1eb9c1f47a3d0a16450c74c24896814e590ca6
+          RELEASE_NOTES
+          gh release create "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --prerelease --latest=false --title 'VP3 Cloud · DDD engagement tests · b94c3904b377' --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Download the public release asset and verify every byte
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/verified.zip" 'https://github.com/davemt74-lang/software/releases/download/vp3-cloud-ddd-tests-b94c3904b377/VP3-Cloud-Full-b94c3904.zip'
+          cmp "$PACKAGE" "$RUNNER_TEMP/verified.zip"
+          sha256sum "$RUNNER_TEMP/verified.zip"
