@@ -1,0 +1,101 @@
+name: VP3 Cloud ZIP for 672c2f2e16a9
+on:
+  push:
+    branches: [vp3-cloud-deploy-672c2f2e16a9]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'davemt74-lang/software' && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      PACKAGE: VP3-Cloud-Full-672c2f2e.zip
+      EXPECTED: 8e43e8a2b46b2ce3a38e4b741cbb1f9e133d5ec47487d5d99a8772d6067bf4a1
+      TAG: vp3-cloud-optimization-672c2f2e16a9
+      SOURCE: 672c2f2e16a98b9077829c3f5def724d300ca480
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the Cloud files and reproduce the exact development ZIP
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          manifest = pathlib.Path('VP3_RELEASE_MANIFEST.json')
+          assert hashlib.sha256(manifest.read_bytes()).hexdigest() == '2a64be9ff0d154aad533422a2751beedbd84868b5e468654f62766cf7a87d29c'
+          catalog = json.loads(manifest.read_bytes())
+          assert catalog['commit'] == os.environ['SOURCE']
+          assert catalog['repository'] == 'davemt74-lang/software'
+          assert catalog['file_count'] == len(catalog['files']) == 4308
+          names = {manifest.name}
+          for item in catalog['files']:
+              path = pathlib.Path(item['path'])
+              assert not path.is_absolute() and '..' not in path.parts and not path.is_symlink()
+              assert path.parts[0] not in {'config.php', '.env', 'private', 'uploads', '.git', '.github', 'tests'}
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == item['sha256'], path
+              names.add(item['path'])
+          assert len(names) == 4309
+          # Match the original package order, metadata and compression.
+          with zipfile.ZipFile(os.environ['PACKAGE'], 'x', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+              for name in sorted(names):
+                  stamp = (2026, 12, 27, 17, 10, 0)
+                  info = zipfile.ZipInfo(name, date_time=stamp)
+                  info.create_system = 3
+                  info.external_attr = 0o100644 << 16
+                  archive.writestr(info, pathlib.Path(name).read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+          print('Verified all', len(names), 'files')
+          PY
+          echo "$EXPECTED  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish the verified Cloud development ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'RELEASE_NOTES'
+          **VP3-Cloud-Full-672c2f2e.zip** is the full, directly extractable VP3 Cloud development package from [commit 672c2f2e16a9](https://github.com/davemt74-lang/software/commit/672c2f2e16a98b9077829c3f5def724d300ca480) on `vp3-specialist-remediation`.
+          
+          Use the attached **VP3 Cloud ZIP**. The automatically generated GitHub source archives have a different layout. Keep your configuration and uploads in place. No database upgrade is required from the previous b94c3904 build. Save any current DDD test results before replacing the files.
+          
+          ### Development acceptance for the twelve fixes
+          
+          Each score has five gates worth two points each. They cover the change-specific check below, its regression or boundary case, the full team with Chat open, the full team with Chat closed and verification of the packaged source. These are controlled engineering checks. Live speed, model behavior, billed costs and engagement rates require measurement on the host.
+          
+          | Area | Score | Targeted result and boundary |
+          | --- | --- | --- |
+          | Database work and incremental review | 10/10 | The cold inspection and timer fixture dropped from 6,287 to 4,265 prepared SELECTs in both modes. Ten stable tasks took five passes. Changing one task every pass finished in six, while stale revisions lost credit. |
+          | Permissions | 10/10 | One administrator lookup per roster calculation. Revocation, changed assets and separate owners stayed protected under strict MariaDB snapshots. |
+          | DDD overhead | 10/10 | A full refresh fell from 579 to 293 prepared reads on the populated SQLite fixture. Every request repeats authorization and releases the session before heavy reads. |
+          | Polling | 10/10 | The core view refreshes independently of optional panels. Secondary data retains its observation time and is discarded on an access, release, Chat or policy change. Manual refresh requests full data. |
+          | Worker admission | 10/10 | Selected owners retain a first turn. Supplemental work rotates owners, excludes busy roles and admits at most one extra claim after a slow first pass. New supplemental admissions stop at 25 seconds from dispatch start. |
+          | OB1 model input | 10/10 | Shared instructions reduced one 29-role fixture from 46,632 to 39,799 bytes. Both role and tool instructions reconstructed without loss. Bytes are not billed tokens. |
+          | OB1 decisions | 10/10 | Conflicting sources stay blocked as primary and supporting evidence even when the comparison slots are full. Independent work remains eligible. |
+          | Collaboration | 10/10 | Native Commerce and Advertising reports matched within and across batches. Only the new report was acknowledged. Seven additional relationships used controlled observations. |
+          | Proactive engagement | 10/10 | Timed reports distinguish background initiative, requested work, verified native posts and unknown origin. Shared message IDs are counted once. |
+          | Independent work | 10/10 | A sweep visit alone cannot validate a closed comparison. Committed cycles and timed jobs have their own gap and cadence evidence. |
+          | Useful outcomes | 10/10 | Positive decisions, declines and feedback on earlier work are separated. Views and future revisions earn no credit. |
+          | Quiet specialists | 10/10 | Role details distinguish access, partial reviews, holds and work awaiting action. Later holds cannot rewrite earlier measurements. |
+          
+          ### Verification and use
+          
+          Both Chat states exercised all 28 specialists and OB1. The short paired rehearsals covered ordinary delivery and quiet hours separately. Each matched 70 of 70 inspection receipts. The separate Chromium exit test checks that all 29 roles advance before the browser reopens. Models and incoming work were controlled. These checks do not substitute for a 30–45 minute live run.
+          
+          1. In the private Main Feed, open **DDD → Tests → Chat open**. Start a 30–45 minute run. You may close the DDD panel while keeping Chat open.
+          2. Arm **Browser closed** for the same duration. Close all VP3 Chat windows across devices and wait the duration plus two minutes. A Chat signal during the measured window interrupts it.
+          3. Reopen the same Main Feed and choose **DDD → Tests → Compare**. Copy results within 24 hours. Review actual worker gaps, held work and new owner outcomes before comparing counts.
+          
+          Notification behavior and hosting schedules are unchanged. No merge to main, live deployment or 24-hour test was performed.
+          
+          [Team rehearsal and DDD](https://github.com/davemt74-lang/software/actions/runs/52142885337) · [Specialist and MariaDB checks](https://github.com/davemt74-lang/software/actions/runs/52142885414) · [Chat under contention](https://github.com/davemt74-lang/software/actions/runs/52142885398) · [Queue and decisions](https://github.com/davemt74-lang/software/actions/runs/52142885391)
+
+          SHA-256 8e43e8a2b46b2ce3a38e4b741cbb1f9e133d5ec47487d5d99a8772d6067bf4a1
+          RELEASE_NOTES
+          gh release create "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --prerelease --latest=false --title 'VP3 Cloud · Performance and engagement · 672c2f2e16a9' --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Download the public release asset and verify every byte
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/verified.zip" 'https://github.com/davemt74-lang/software/releases/download/vp3-cloud-optimization-672c2f2e16a9/VP3-Cloud-Full-672c2f2e.zip'
+          cmp "$PACKAGE" "$RUNNER_TEMP/verified.zip"
+          sha256sum "$RUNNER_TEMP/verified.zip"
