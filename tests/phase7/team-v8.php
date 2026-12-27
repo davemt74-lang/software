@@ -46,11 +46,32 @@ function phase7_close(PDO $db,array $trial,array $owner,array $binding,array $sc
         $q->execute([$trial['cursor']]);
         return $q->fetchAll(PDO::FETCH_ASSOC);
     };
+    if(!$expected){
+        // The team fixture includes a real Mission awaiting an owner's review.
+        // The larger OB1 batch reaches it on the first pass. Exercise quiet
+        // hours with that live question still eligible instead of relying on
+        // the older batch size to keep the Mission out of reach.
+        $minute=(int)gmdate('G')*60+(int)gmdate('i');
+        $db->prepare('INSERT INTO vp3_owner_quiet_v6 VALUES(?,?,?,?,?,?,?,1)')
+            ->execute([...$scope,($minute+1380)%1440,($minute+60)%1440,'UTC']);
+        scope_check(vp3_owner_quiet_v6($db,$scope,time())['active'],'The owner has active quiet hours');
+    }
     $counts=['failed'=>0];
     vp3_specialist_minute_v8($db,3,$counts);
     $saved=$read();
     scope_check(!$counts['failed']&&$counts['specialist_events']['posted']===$expected&&count($saved)===$expected,
         'The scheduled worker saved exactly the expected number of questions');
+    if(!$expected){
+        $held=$db->prepare("SELECT COUNT(*) FROM vp3_specialist_events_v1 e
+            JOIN vp3_owner_decisions_v6 d ON d.report_id=e.source_key AND d.role_id=e.specialist
+                AND d.owner_id=e.owner_id AND d.agent_id=e.agent_id AND d.chat_id=e.chat_id AND d.policy_revision=e.policy_revision
+            JOIN vp3_report_attention_v8 a ON a.decision_id=d.decision_id
+            WHERE e.kind='review_finding' AND e.specialist='mission' AND e.state='pending' AND e.checked_epoch>0
+                AND d.run_id=? AND d.message_id=0 AND a.disposition='held' AND a.basis='quiet'");
+        $held->execute([$run]);
+        scope_check((int)$held->fetchColumn()===1,'The worker holds the reviewed Mission for quiet hours');
+        $held->closeCursor();
+    }
     $message=(int)($saved[0]['id']??0);
     if($expected){
         $ctx=json_decode($saved[0]['context_json'],true,32,JSON_THROW_ON_ERROR);
