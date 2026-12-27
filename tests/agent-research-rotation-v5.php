@@ -34,8 +34,16 @@ $work=json_decode(end($jobs)['goal'],true);
 scope_check($status==='queued'&&$work['primary']===$older&&count($work['sources'])===1&&$work['opportunity_lane']==='research',
     'the independent worker selects the exact older approved topic without expanding its grant');
 $job=(int)end($jobs)['id'];
-scope_check(vp3_initiative_schedule_research_v1($pdo,$user,$policy)==='already_handled'&&$readPage()[1]===$page,
-    'an active assignment cannot consume an uninspected page');
+$next=vp3_initiative_schedule_research_v1($pdo,$user,$policy);
+$jobs=scope_runs(1,17,'initiative.prepare');
+$second=(int)end($jobs)['id'];
+$goal=json_decode(end($jobs)['goal'],true);
+$afterSecond=$readPage()[1];
+scope_check($next==='queued'&&$second!==$job&&$goal['primary']==='task-research:950050'
+    &&array_keys($goal['sources'])===['task-research:950050'],
+    'an independent grant can proceed while the earlier urgent assignment is still active');
+scope_check(vp3_initiative_schedule_research_v1($pdo,$user,$policy)==='capacity'&&$readPage()[1]===$afterSecond
+    &&scope_runs(1,17,'initiative.prepare')===$jobs,'a full Research queue cannot consume an uninspected page or add another job');
 $finish=static function(int $id)use($pdo,$user){
     $result=vp3_initiative_execute_v1($pdo,$user,scope_claim($user,$id),static fn()=>'{}',
         ['search'=>static fn()=>['ok'=>true,'results'=>[]]],allowDelivery:false);
@@ -43,12 +51,10 @@ $finish=static function(int $id)use($pdo,$user){
 };
 $finish($job);
 $pdo->exec("UPDATE agent_memory_items SET is_active=0 WHERE subject='public-research-task:950000'");
-$expected='task-research:950050';
-$next=vp3_initiative_schedule_research_v1($pdo,$user,$policy);
-$jobs=scope_runs(1,17,'initiative.prepare');
-scope_check($next==='queued'&&json_decode(end($jobs)['goal'],true)['primary']===$expected,
-    'the worker returns to unfinished questions after an urgent grant is withdrawn');
-$finish((int)end($jobs)['id']);
+unset($afterSecond["inspected"][$older]);
+scope_check($readPage()[1]===$afterSecond&&!isset($readPage()[0][$older]),
+    'withdrawing the urgent grant leaves the independent assignment and its cursor intact');
+$finish($second);
 [$prevItems,$previous]=$readPage();
 scope_check($previous['before']>0&&array_key_first($prevItems)==='task-research:950040',
     'a saved position resumes after the admitted task');

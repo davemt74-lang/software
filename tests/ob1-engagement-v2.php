@@ -33,7 +33,9 @@ $expect($g,$order($native)===['a','c','b'],'Second routine slot across roles');
 $expect($g,$order(array_slice($native,0,2))===['a','b'],'FIFO within a single role');
 $mission=reset($reports);
 $native['d']=$mission;
-$expect($g,$order($native)===['a','d','b','c'],'Verified choice without starving oldest');
+$expect($g,$order($native)===['a','d','b','c']
+    &&$order(['a'=>$native['a'],'c'=>$native['c'],'d'=>$mission])===['a','c','d'],
+    'Verified choice without displacing an independent specialist already due');
 $expect($g,$order(['d'=>['partial'=>true]+$mission]+$native)===['d','a','b','c'],'Oldest protected on incomplete source');
 $expect($g,$order($native+['mail'=>['specialist'=>'email','latest_completed_scan'=>['important'=>2]]])[0]==='mail','Important mail priority');
 $expect($g,$order($native+['buyer'=>['specialist'=>'commerce','customer_decision'=>true]])[0]==='buyer','Buyer priority');

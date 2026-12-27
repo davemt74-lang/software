@@ -182,6 +182,8 @@ function vp3_ob1_report_order_v4(array $keys,array $native,PDO $db,array $scope,
     if(count($keys)>1){
         $keys=array_values($keys);
         $first=vp3_role_report_id_v3($native[$keys[0]]);
+        // Never displace a distinct second specialist already due for review.
+        if(vp3_role_report_id_v3($native[$keys[1]])!==$first)return $keys;
         $other=null;
         foreach($keys as $i=>$key){
             if(!$i||vp3_role_report_id_v3($native[$key])===$first)continue;
