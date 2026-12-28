@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  // Keep catalog activity on the approved Main Feed. No browser storage, push or audio requests.
+  // Keep catalog activity on the approved Main Feed. Playback is user-initiated and uses the native catalog route.
   window.VP3HostingChatV1 = ({scope,thread,append}) => {
     let busy=false, last=0, version='', binding='', timer=0, fast=false, queued=false, fastUntil=0;
     const node=(tag,txt,parent,cls='')=>{
@@ -42,6 +42,139 @@
       if(detail)node('span',detail,text,'vh-source');
       if(status)node('small',status,line,'vh-state');
     }
+    // Reuse the same element across import progress, catalog refreshes, searches
+    // and album toggles. An upload preview never supplies a playback URL.
+    const players=new Map();
+    function dispose(panel) {
+      const state=players.get(panel);
+      if(!state)return;
+      players.delete(panel);
+      state.listening?.detach(true);
+      state.audio.pause();
+      state.audio.removeAttribute('src');
+      state.audio.load();
+    }
+    function removeCard(panel){dispose(panel);panel.remove();}
+    function makePlayer(panel) {
+      const container=node('div','',panel,'vh-player');
+      const now=node('div','',container,'vh-latest');
+      const queue=node('div','',container,'vh-queue');
+      const previous=node('button','‹',queue);
+      const picker=node('select','',queue);
+      const next=node('button','›',queue);
+      let audio=node('audio','',container,'vh-audio'), listening=null;
+      const problem=node('div','',container,'vh-playback-error');
+      const message=node('span','',problem);
+      const retry=node('button','Retry',problem);
+      problem.hidden=true;problem.setAttribute('role','status');
+
+      picker.setAttribute('aria-label','Playlist');
+      previous.setAttribute('aria-label','Previous song');
+      next.setAttribute('aria-label','Next song');
+      for(const b of [previous,next,retry])b.type='button';
+      let tracks=[], index=-1, currentId=0, sequence=0, receipt='';
+      const attached=()=>container.isConnected&&players.has(panel);
+      function failed(){
+        if(!attached()||!audio.hasAttribute('src'))return;
+        message.textContent='Playback unavailable. Check your connection or try another song.';
+        problem.hidden=false;
+      }
+      function choose(i,play=false,reload=false){
+        const song=tracks[i];
+        if(!song)return;
+        index=i;
+        previous.disabled=i===0;next.disabled=i===tracks.length-1;
+        picker.value=String(song.track_id);
+
+        const identity=JSON.stringify(song);
+        if(receipt!==identity){
+          receipt=identity;now.replaceChildren();
+          songLine(now,song,labels[song.stage]||'In VP3');
+        }
+        for(const button of panel.querySelectorAll('[data-vh-track]'))
+          button.setAttribute('aria-current',String(button.dataset.vhTrack===picker.value));
+        if(currentId!==song.track_id||reload){
+          currentId=song.track_id;
+          // Each track gets its own native listening session. Never bind a
+          // previous song's analytics handle to a new source.
+          sequence++;listening?.detach();audio.pause();problem.hidden=true;
+          const old=audio;
+          old.onerror=old.onplay=old.onended=null;
+          audio=document.createElement('audio');
+          audio.className='vh-audio';audio.preload='none';audio.controls=true;
+          audio.volume=old.volume;audio.muted=old.muted;
+          old.replaceWith(audio);old.removeAttribute('src');old.load();
+          audio.src=new URL('artist-track-audio.php?track='+currentId,location.href).href;
+          const identity=scope(), live=window.STONEFELLOW_CHAT;
+          const owner=Number(identity?.owner),token=identity?.csrf_token;
+          // VP3's native catalog namespace is distinct from legacy track IDs.
+          listening=window.VP3MusicListeningV1?.attach(audio,{
+            trackId:1000000000+currentId,listenerUserId:owner,csrf:token,endpoint:live?.playbackEndpoint,
+            isCurrent:()=>Number(scope()?.owner)===owner&&scope()?.csrf_token===token,
+            startContext:()=>({source:'agent_chat',source_url:location.origin+location.pathname}),
+            onStart:()=>window.dispatchEvent(new Event('vp3:playback-history-changed'))
+          });
+          audio.onerror=failed;
+          audio.onplay=()=>{problem.hidden=true;};
+          audio.onended=()=>{if(attached()&&index+1<tracks.length)choose(index+1,true);};
+        }
+        audio.setAttribute('aria-label','Play '+song.title);
+        if(!play||!attached())return;
+        const attempt=++sequence;
+        audio.play().catch(error=>{
+          if(attempt===sequence&&error.name!=='AbortError')failed();
+        });
+      }
+      previous.onclick=()=>choose(index-1,true);
+      next.onclick=()=>choose(index+1,true);
+      picker.onchange=()=>choose(picker.selectedIndex,true);
+      retry.onclick=()=>choose(index,true,true);
+      const state={get audio(){return audio;},get listening(){return listening;},container,
+        get current(){return currentId;},
+        start(id){choose(tracks.findIndex(song=>song.track_id===id),true,!!audio.error);},
+        update(items){
+          if(currentId&&tracks.some(t=>t.track_id===currentId)){
+            // New confirmations enter the end of an active playlist.
+            const pending=new Map(items.map(t=>[t.track_id,t]));
+            const keep=[];
+            for(const song of tracks)if(pending.has(song.track_id)){
+              keep.push(pending.get(song.track_id));pending.delete(song.track_id);
+            }
+            items=[...keep,...pending.values()];
+          }
+          tracks=items;
+          queue.hidden=items.length<2;
+          const options=items.map((song,i)=>{
+            const option=document.createElement('option');
+            option.value=String(song.track_id);
+            option.textContent=(i+1)+' / '+items.length+'   '+join([song.title,song.album]);
+            return option;
+          });
+          picker.replaceChildren(...options);
+          const selected=items.findIndex(song=>song.track_id===currentId);
+          choose(selected<0?0:selected);
+        }
+      };
+      players.set(panel,state);
+      return state;
+    }
+    thread.addEventListener('play',event=>{
+      const active=event.target;
+      if(!active.matches?.('audio,video'))return;
+      for(const {audio} of players.values())if(audio!==active&&!audio.paused)audio.pause();
+      if(active.matches('.vh-audio')){
+        for(const other of document.querySelectorAll('audio.chat-audio-player'))if(!other.paused)other.pause();
+      }
+    },true);
+    document.addEventListener('visibilitychange',()=>{
+      for(const {listening} of players.values()){
+        if(document.hidden)listening?.flush(true);else listening?.resetClock();
+      }
+    });
+    // Main Feed history can be replaced outside the card renderer.
+    new MutationObserver(()=>{
+      for(const panel of players.keys())if(!thread.contains(panel))dispose(panel);
+    }).observe(thread,{childList:true,subtree:true});
     function paint(el,card) {
       const body=el.querySelector('.message-body');
       if(!body)return;
@@ -60,22 +193,35 @@
       let albums=!!groups.size&&old?.dataset.view==='albums';
       const active=songs.filter(s=>s.stage==='active').length;
       const linked=songs.filter(s=>s.stage!=='uploaded').length;
-      const section=document.createElement('section');
+      const section=old||document.createElement('section');
       section.className='vp3-host-card';
-      node('small','MEDIA & ENTERTAINMENT  /  '+card.site,section,'vh-kicker');
-      const intro=node('div','',section,'vh-heading');
+      const available=new Map();
+      for(const song of songs)if(positive(song.track_id)&&Object.hasOwn(labels,song.stage))
+        available.set(song.track_id,song);
+      if(!available.size||section.dataset.workspace!==String(card.workspace_id))dispose(section);
+      section.dataset.workspace=String(card.workspace_id);
+      let player=players.get(section);
+      for(const child of Array.from(section.children))if(child!==player?.container)child.remove();
+      const header=document.createDocumentFragment();
+      node('small','MEDIA & ENTERTAINMENT  /  '+card.site,header,'vh-kicker');
+      const intro=node('div','',header,'vh-heading');
       node('strong','Stoneward music',intro);
       const syncing=card.preview?.phase==='syncing';
       const status=node('span',card.uploading?(syncing?'Syncing':'Uploading'):active===total&&total?'VP3 hosting active':'Catalog activity',intro);
       if(card.uploading){
         status.className='vh-live';
-        const current=node('div','',section,'vh-current');
+        const current=node('div','',header,'vh-current');
         current.setAttribute('role','status');
         songLine(current,{...card.preview,title:card.uploading},syncing?'Updating catalog':'Sending to VP3');
       }
-      const counts=node('div','',section,'vh-counts');
+      const counts=node('div','',header,'vh-counts');
       for(const [number,label] of [[total,'In VP3'],[linked,'Connected'],[active,'VP3 only']]){
         const item=node('div','',counts);node('strong',String(number),item);node('span',label,item);
+      }
+      section.prepend(header);
+      if(available.size){
+        player=player||makePlayer(section);
+        player.update(Array.from(available.values()));
       }
       if(total){
         const details=node('details','',section);details.open=expanded;
@@ -99,7 +245,17 @@
           const rows=(items,parent)=>{
             if(!items.length)return;
             const ol=node('ol','',parent);
-            for(const song of items)songLine(node('li','',ol),song,labels[song.stage]||'Review');
+            for(const song of items){
+              const row=node('li','',ol);
+              songLine(row,song,labels[song.stage]||'Review');
+              if(available.has(song.track_id)){
+                const play=node('button','▶',row,'vh-pick');
+                play.type='button';play.dataset.vhTrack=String(song.track_id);
+                play.setAttribute('aria-label','Play '+song.title);
+                play.setAttribute('aria-current',String(player.current===song.track_id));
+                play.onclick=()=>player.start(song.track_id);
+              }
+            }
           };
           list.replaceChildren();
           if(!details.open)return;
@@ -126,10 +282,10 @@
         songButton.onclick=()=>{albums=false;show();};
         albumButton.onclick=()=>{albums=true;show();};
         input.oninput=show;
-        const latest=node('div','',section,'vh-latest');
+        const latest=player?null:node('div','',section,'vh-latest');
         const update=()=>{
-          latest.hidden=details.open||!!card.uploading;
-          if(!latest.hidden&&!latest.children.length)songLine(latest,songs[0],labels[songs[0].stage]||'Review');
+          if(latest)latest.hidden=details.open||!!card.uploading;
+          if(latest&&!latest.hidden&&!latest.children.length)songLine(latest,songs[0],labels[songs[0].stage]||'Review');
           toggle.textContent=details.open?'Close catalog':join([total+(total===1?' song':' songs'),groups.size?groups.size+(groups.size===1?' album':' albums'):'']);
           show();
         };
@@ -142,8 +298,8 @@
         link.href=new URL('music-library.php?workspace='+card.workspace_id,location.href);
         link.target='_blank';link.rel='noopener';
       }
-      if(old)old.replaceWith(section);else body.append(section);
-      if(focus){
+      if(!old)body.append(section);
+      if(focus&&!focus.isConnected){
         const selector=focus.matches('input')?'input':focus.matches('button')?'.vh-tabs [aria-pressed=true]':
           focus.closest('.vh-group')?'[data-album="'+focus.closest('.vh-group').dataset.album+'"] summary':focus.matches('a')?'footer a':'summary';
         const next=section.querySelector(selector)||section.querySelector('summary');
@@ -153,8 +309,12 @@
     }
     const key=v=>v&&[v.owner,v.agent,v.conversation,v.revision].join('/');
     async function refresh(force=false){
-      if(busy){queued=queued||force;return;}
       const s=scope();
+      if(binding&&(!s||key(s)!==binding)){
+        thread.querySelectorAll('.vp3-host-card').forEach(removeCard);
+        version='';last=0;
+      }
+      if(busy){queued=queued||force;return;}
       if(!s?.conversation||!s.owner||!s.csrf_token||document.hidden||navigator.onLine===false)return;
       if(binding!==key(s)){binding=key(s);version='';last=0;fast=false;}
       if(Date.now()>=fastUntil)fast=false;
@@ -166,10 +326,14 @@
         const res=await fetch(new URL('api/music-hosting-activity-v1.php',location.href),{
           method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,
           body:new URLSearchParams({...s,version:force?'':version})});
-        const reply=await res.json(), live=scope();
-        if(key(live)!==key(s)||s.csrf_token!==live?.csrf_token)return;
+        const live=scope();
+        if([401,403].includes(res.status)&&key(live)===key(s)){
+          thread.querySelectorAll('.vp3-host-card').forEach(removeCard);
+          version='';fast=false;return;
+        }
+        const reply=await res.json();
+        if(key(scope())!==key(s)||s.csrf_token!==scope()?.csrf_token)return;
         if(!res.ok||!reply.ok){
-          if(res.status===403)thread.querySelectorAll('.vp3-host-card').forEach(n=>n.remove());
           version='';fast=false;return;
         }
         if(reply.cards===null)return;
@@ -185,7 +349,7 @@
           ids.add(String(id));paint(el,card);
         }
         thread.querySelectorAll('.vp3-host-card').forEach(n=>{
-          if(!ids.has(n.closest('[data-chat-message-id]')?.dataset.chatMessageId))n.remove();
+          if(!ids.has(n.closest('[data-chat-message-id]')?.dataset.chatMessageId))removeCard(n);
         });
         version=reply.version;
       }catch(_){fast=false;}

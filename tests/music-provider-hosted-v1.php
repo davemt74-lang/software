@@ -118,6 +118,15 @@ function hosted_test_run(array $fx):void
         'album'=>'','release_date'=>'','track_number'=>0,'duration_seconds'=>91,'artist'=>'Test artist','genre'=>'Test','isrc'=>'',
         'song_photo'=>0,'album_photo'=>0,'artwork'=>'none','stage'=>'active','latest'=>'active'],'Current recorded status');
     $check(count($card[0]['events']),4,'Event history');
+    // The Main Feed player uses the native artist audio route. Confirm the
+    // catalog ID resolves the exact exported bytes and listening identity.
+    $cardTrack=(int)$card[0]['songs'][0]['track_id'];
+    $native=artist_music_v185_public_track($pdo,$cardTrack,$owner);
+    $check((bool)$native,true,'Native card track access');
+    $streamPath=artist_music_v185_resolve_audio($pdo,$native);
+    $check($streamPath?hash_file('sha256',$streamPath):'', $sha,'Native card audio bytes');
+    $listeningTrack=music_listening_v1_track($pdo,1000000000+$cardTrack,$owner);
+    $check((int)$listeningTrack['id'],(int)$native['source_track_id'],'Card listening attribution');
     $check(music_hosting_cards_v1($pdo,$owner,0,1),[],'Shared chat denied');
     $check(music_hosting_cards_v1($pdo,['id'=>12],0,2),[],'Another owner denied');
     $check(music_hosting_cards_v1($pdo,$owner,3,2),[],'Another agent denied');
