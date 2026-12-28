@@ -214,6 +214,7 @@ function music_provider_v1_install(PDO $pdo): array
         $pdo->exec('ALTER TABLE music_hosting_cards_v1 ADD COLUMN pending_catalog_json TEXT NULL');
     require_once __DIR__.'/music-hosting-batches-v1.php';
     music_hosting_batches_install($pdo);
+    sw_ops_install($pdo);
     music_provider_publish_install($pdo);
     music_connect_install($pdo);
     $insert=$driver==='sqlite'?'INSERT OR IGNORE INTO music_provider_settings_v1(id,installation_id,signing_key,created_ms) VALUES(1,?,?,?)'
@@ -237,6 +238,7 @@ function music_provider_v1_report(PDO $pdo): array
 }
 
 require_once __DIR__.'/music-provider-management-v1.php';
+require_once __DIR__.'/stoneward-operations-v1.php';
 require_once __DIR__.'/music-provider-publishing-grant-v1.php';
 require_once __DIR__.'/music-provider-playback-v1.php';
 require_once __DIR__.'/music-provider-hosted-v1.php';

@@ -969,6 +969,7 @@ $runtime = $headerUiRuntime
          . '<script src="' . e(url('/chat-soundcheck.js?v=' . substr(hash_file('sha256', __DIR__ . '/chat-soundcheck.js'), 0, 12))) . '"></script>'
          . '<script>window.VP3_CONNECTED_GELATO_V1=' . json_encode([
              'endpoint'=>url('/api/connected-gelato-v1.php'),
+             'operationsEndpoint'=>url('/api/stoneward-operations-v1.php'),
              'csrf'=>csrf_token(),
              'ownerUserId'=>(int)$user['id'],
              'knowledgeUrl'=>url('/knowledge.php'),

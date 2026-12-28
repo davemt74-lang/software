@@ -334,13 +334,14 @@ function music_publish_sync(PDO $pdo,array $site,array $grant,array $body,array 
     $expected=music_publish_digest($body['expected_revision']??null);
     $rid=music_provider_v1_uuid($body['recording_id']??null);
     return music_catalog_transaction($pdo,$wid,static function()use($pdo,$wid,$site,$grant,$song,$files,$fields,$album,
-        $key,$expected,$rid,$payload,&$moved):array{
+        $key,$expected,$rid,$payload,&$moved,$body):array{
         $current=music_publish_verify_grant($pdo,$site,$grant);
         $receipt=music_publish_receipts($pdo,$site,[$key])[$key]??null;
         if(!$receipt||!$receipt['can_sync']||$receipt['recording_id']!==$rid||$receipt['status']!=='published')music_publish_conflict();
         $q=$pdo->prepare('SELECT audio_sha256 FROM music_provider_publications_v1 WHERE site_id=? AND source_key=?');
         $q->execute([$site['site_id'],$key]);
         if($q->fetchColumn()!==$song['sha256'])music_publish_conflict();
+        if(isset($body['batch']))music_hosting_batch_confirm_v1($pdo,$site,music_hosting_batch_check_v1($body['batch']),$receipt,'synced');
         $id=$receipt['catalog_track_id'];
         $catalog=artist_music_v185_track($pdo,$wid,$id);
         $row=music_song_metadata_v1_row($pdo,$wid,$id,true);
@@ -410,7 +411,7 @@ function music_publish_mapped_request(PDO $pdo,array $site,array $grant,array $b
             return ['album_id'=>music_publish_album($pdo,$current,$grant,$album,$files['album_cover_file']??null,$moved),
                 'cover_photo_id'=>music_publish_photo($pdo,(int)$site['workspace_id'],$fields['title'],$cover,$files['cover_file']??null,$moved)];
         }:null;
-        return music_publish_upload($pdo,$site,$grant,$song,$files['audio_file'],$fields,$resolve,$mapped?$payload:'',$moved);
+        return music_publish_upload($pdo,$site,$grant,$song,$files['audio_file'],$fields,$resolve,$mapped?$payload:'',$moved,isset($body['batch'])?music_hosting_batch_check_v1($body['batch']):null);
     }catch(Throwable $e){
         foreach($moved as $path)artist_media_v182_delete_owned_photo((int)$site['workspace_id'],$path);
         if($e instanceof MusicProviderV1Exception)throw $e;

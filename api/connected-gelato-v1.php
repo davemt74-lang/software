@@ -112,7 +112,10 @@ if ($method === 'GET') {
                 }
             }
             unset($site);
-            if($report!==null&&!$connections)$report['state']='ready';
+            if($report!==null&&!$connections){
+                $states=array_unique(array_column(array_column($artistSites,'report'),'state'));
+                $report['state']=count($states)===1?reset($states):'partial';
+            }
         }
         $connections=array_merge($connections,$artistSites);
     } catch (Throwable) {

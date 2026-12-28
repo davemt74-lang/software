@@ -18,6 +18,7 @@ require_once __DIR__.'/includes/companion-tools-schema.php';
 require_once __DIR__.'/includes/agent-specialist-installer-v1.php';
 require_once __DIR__.'/includes/agent-owner-decisions-v6.php';
 require_once __DIR__.'/includes/music-chat-library-v1.php';
+require_once __DIR__.'/includes/stoneward-operations-v1.php';
 require_once __DIR__.'/includes/music-preferences-v1.php';
 require_once __DIR__.'/includes/music-session-v1.php';
 require_once __DIR__.'/includes/agent-media-research-v1.php';
@@ -149,7 +150,7 @@ require_once __DIR__ . '/includes/agent-initiative-youtube-playlist-v1.php';
 require_once __DIR__ . '/includes/agent-motion-training-v1.php';
 }
 
-function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
+function vp3_upgrade_complete(?PDO $schemaConnection = null,bool $previousBuild=false): bool
 {
     return (string)setting('ai_haiku55_defaults_applied', '') === '1'
         && access_schema_ready()
@@ -609,7 +610,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_stoneward_playback_ready_v1($schemaConnection)
         && vp3_gelato_knowledge_ready_v1($schemaConnection)
         && vp3_connected_sites_report_ready_v1($schemaConnection)
-        && vp3_motion_training_ready_v1($schemaConnection);
+        && vp3_motion_training_ready_v1($schemaConnection)
+        && ($previousBuild || sw_ops_ready($schemaConnection));
 }
 
 $error = '';
@@ -631,6 +633,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $pdo = db();
             if (!$pdo instanceof PDO) throw new RuntimeException('Database connection is unavailable.');
+            // A current catalog installation needs only the three reporting
+            // tables. Avoid account-wide backfills on that path or a retry.
+            if (!$complete && vp3_upgrade_complete($pdo,true)) {
+                sw_ops_install($pdo);
+            } elseif (!$complete) {
             ensure_access_schema();
             social_feed_schema_v1($pdo);
             subscription_ensure_schema();
@@ -912,6 +919,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             music_provider_v1_install($pdo);
             if($musicMetadataReport['open_issues']>0)flash('notice','Music metadata installed. '.$musicMetadataReport['open_issues'].' legacy catalog mappings need review; their existing tracks and listening history were preserved.');
             ai_haiku55_upgrade_defaults();
+            }
             $complete = vp3_upgrade_complete($pdo);
 
             if ($complete) {

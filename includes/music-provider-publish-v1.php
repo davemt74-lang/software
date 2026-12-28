@@ -57,7 +57,8 @@ function music_publish_receipts(PDO $pdo,array $site,array $keys): array {
 
 /** One bounded query for the selected site. A healthy asset alone does not establish
  * hosted authority. Return only a comparison digest, never a grant or rendition data. */
-function music_publish_playback_status(PDO $pdo,array $site,string $installation): array {
+function music_publish_playback_status(PDO $pdo,array $site,string $installation,?array $page=null): array {
+    $scope=$page===null?'':' AND s.recording_id IN ('.(implode(',',array_fill(0,count($page),'?'))?:'NULL').')';
     $q=$pdo->prepare("SELECT r.recording_id,r.catalog_track_id,a.asset_id,a.sha256,a.byte_size,a.stored_path,t.audio_path,
         p.asset_id AS origin_asset,p.audio_sha256,p.source_key,p.catalog_track_id AS published_track,
         h.site_revision,h.asset_id AS hosted_asset,h.proof_json FROM music_provider_selections_v1 s
@@ -67,8 +68,8 @@ function music_publish_playback_status(PDO $pdo,array $site,string $installation
         JOIN music_assets_v1 a ON a.recording_id=r.recording_id AND a.workspace_id=r.workspace_id AND a.asset_id=r.current_asset_id
         LEFT JOIN music_provider_publications_v1 p ON p.workspace_id=r.workspace_id AND p.site_id=s.site_id AND p.recording_id=r.recording_id
         LEFT JOIN music_provider_hosted_v1 h ON h.site_id=s.site_id AND h.recording_id=s.recording_id
-        WHERE s.site_id=? AND t.visibility='public' AND t.is_published=1 AND b.visibility='public' AND b.is_published=1");
-    $q->execute([$site['workspace_id'],$site['site_id']]);$ready=[];$available=[];$proofs=[];
+        WHERE s.site_id=? AND t.visibility='public' AND t.is_published=1 AND b.visibility='public' AND b.is_published=1 $scope");
+    $q->execute([$site['workspace_id'],$site['site_id'],...($page??[])]);$ready=[];$available=[];$proofs=[];
     while($row=$q->fetch(PDO::FETCH_ASSOC)){
         $origin=$row['origin_asset']===null?null:['asset_id'=>$row['origin_asset'],'audio_sha256'=>$row['audio_sha256']];
         if(!music_provider_v1_asset_ready($row,(string)$row['audio_path'],$origin))continue;
@@ -88,7 +89,7 @@ function music_publish_playback_status(PDO $pdo,array $site,string $installation
         }
         $ready[]=$rid;
     }
-    return ['recording_ids'=>music_provider_v1_selection($pdo,$site['site_id']),
+    return ['recording_ids'=>$page??music_provider_v1_selection($pdo,$site['site_id']),
         'streamable_ids'=>$ready,'available_ids'=>$available,'hosting_proofs'=>$proofs];
 }
 
@@ -138,7 +139,7 @@ function music_publish_song_fields(array $song,string $request): array {
         'visibility'=>'public','is_published'=>1,'request_key'=>$request,'metadata_revision'=>0,'music_metadata'=>$metadata];
 }
 
-function music_publish_upload(PDO $pdo,array $site,array $grant,array $song,array $upload,array $fields,?Closure $resolve,string $payload,array &$moved): array {
+function music_publish_upload(PDO $pdo,array $site,array $grant,array $song,array $upload,array $fields,?Closure $resolve,string $payload,array &$moved,?array $batch=null): array {
     $workspace=(int)$site['workspace_id'];$key=music_publish_digest($song['source_key']??null);
     $revision=music_publish_digest($song['revision']??null);$sha=music_publish_digest($song['sha256']??null);
     $ext=$song['extension']??null;
@@ -161,9 +162,12 @@ function music_publish_upload(PDO $pdo,array $site,array $grant,array $song,arra
         if($existing['source_revision']!==$revision||$existing['status']!=='published'||$prior->fetchColumn()!==$sha)
             music_provider_v1_error('publication_conflict',409,'Review the existing song in VP3 before making changes.');
         if($payload!==''&&(music_publish_map($pdo,$site,'track',$key)['payload_hash']??'')!==$payload)music_publish_conflict();
+        if($batch)music_hosting_batch_repair_v1($pdo,$site,$grant,[
+            'grant'=>$grant['grant_id'],'stage'=>'uploaded','id'=>$batch['id'],'count'=>$batch['count'],
+            'slots'=>[[$key,$revision,$batch['position']]]]);
         return $existing;
     }
-    $commit=static function(int $catalogId)use($pdo,$workspace,$site,$grant,$key,$sha,$revision,$song,$payload): void {
+    $commit=static function(int $catalogId)use($pdo,$workspace,$site,$grant,$key,$sha,$revision,$song,$payload,$batch): void {
         $now=music_provider_v1_now();
         $current=music_publish_verify_grant($pdo,$site,$grant);
         $row=music_song_metadata_v1_row($pdo,$workspace,$catalogId,true);
@@ -179,6 +183,8 @@ function music_publish_upload(PDO $pdo,array $site,array $grant,array $song,arra
         $pdo->prepare('INSERT INTO music_provider_publications_v1
             (workspace_id,site_id,source_key,source_revision,audio_sha256,catalog_track_id,recording_id,asset_id,grant_id,created_ms)
             VALUES(?,?,?,?,?,?,?,?,?,?)')->execute([$workspace,$site['site_id'],$key,$revision,$sha,$catalogId,$row['recording_id'],$row['current_asset_id'],$grant['grant_id'],$now]);
+        if($batch)music_hosting_batch_confirm_v1($pdo,$site,$batch,
+            ['recording_id'=>$row['recording_id'],'asset_id'=>$row['current_asset_id']],'uploaded');
     };
     music_catalog_write($pdo,$workspace,$grant['user'],'track','save',$fields,['audio_file'=>$upload],null,$commit,$resolve);
     $moved=[]; // Committed images remain owned by VP3 even if a receipt read fails.
@@ -199,7 +205,7 @@ function music_provider_publish_action(PDO $pdo,string $bearer,array $body,array
     music_provider_v1_management_fields($body,['installation_id','origin',...match($mode){
         'publish.inventory'=>['offset','snapshot'],'publish.attach'=>['grant_id','confirmed','source_key','sha256','recording_id','revision','isrc'],
         'publish.sync'=>['grant_id','confirmed','batch','song','expected_revision','recording_id'],
-        'publish.create'=>['grant_id','confirmed','batch','song'],'publish.status'=>['keys','album_key','album_cover_sha256','hosting_snapshot'],default=>[]}]);
+        'publish.create'=>['grant_id','confirmed','batch','song'],'publish.status'=>['keys','album_key','album_cover_sha256','hosting_snapshot','reviewed_batch'],default=>[]}]);
     if(isset($body['workspace_id'])||isset($body['csrf_token'])||(!in_array($mode,['publish.create','publish.sync'],true)&&$files))
         music_provider_v1_error('invalid_request',422,'Invalid site request.');
     $base=['ok'=>true,'installation_id'=>$installation,'site'=>music_provider_v1_site_projection($site)];
@@ -225,7 +231,12 @@ function music_provider_publish_action(PDO $pdo,string $bearer,array $body,array
         $limit=static fn($key)=>($bytes=ini_parse_quantity((string)ini_get($key)))>0?$bytes:PHP_INT_MAX;
         $base['upload_limits']=['file'=>min(67108864,$limit('upload_max_filesize')),'post'=>min(134217728,$limit('post_max_size')),
             'parts'=>(int)ini_get('max_file_uploads')];
-        music_hosting_reconcile_v1($pdo,$site,$base['publications']);
+        $base['batch_repair_support']=$base['batch_support'];
+        if(isset($body['reviewed_batch'])){
+            if(!$base['batch_support'])music_provider_v1_error('schema_unavailable',503,'Upgrade the VP3 playlist tables first.');
+            $base['slots_confirmed']=music_hosting_batch_repair_v1($pdo,$site,$grant,$body['reviewed_batch']);
+        }
+        $base['activity_ready']=music_hosting_reconcile_v1($pdo,$site,$base['publications']);
         if(array_key_exists('album_key',$body)||array_key_exists('album_cover_sha256',$body)){
             if(count($body['keys'])!==1)music_provider_v1_error('invalid_request',422,'Check one song before reusing its album cover.');
             $key=music_publish_digest($body['album_key']??null);
@@ -243,13 +254,9 @@ function music_provider_publish_action(PDO $pdo,string $bearer,array $body,array
         if(($body['confirmed']??false)!==true||!is_array($body['song']??null)||array_diff(array_keys($files),['audio_file','cover_file','album_cover_file'])
             ||($mode==='publish.create')!==isset($files['audio_file']))
             music_provider_v1_error('invalid_request',422,'Confirm this recording before publishing.');
-        $batch=isset($body['batch'])?music_hosting_batch_check_v1($body['batch']):null;
+        if(isset($body['batch']))music_hosting_batch_check_v1($body['batch']);
         $published=music_publish_mapped_request($pdo,$site,$grant,$body,$files);
         $stage=$mode==='publish.create'?'uploaded':'synced';
-    }
-    if(!empty($batch)&&$published['status']==='published'){
-        try{music_hosting_batch_confirm_v1($pdo,$site,$batch,$published,$stage);}
-        catch(Throwable){error_log('Music batch receipt unavailable.');}
     }
     if($published['status']==='published')music_provider_hosted_activity($pdo,$site,$published['recording_id'],$stage);
     return $base+['published'=>$published];

@@ -1300,8 +1300,8 @@
     scope:()=>contextReady&&!initialRestorePending&&!restoringConversation&&!historyParticipant&&conversationFeedActiveV1()
       &&!window.VP3ParticipantContinuity?.selectedContext?.()&&!window.VP3PageLeavingV1?.()
       ?{owner:Number(cfg.userId),agent:Number(cfg.agentId||0),conversation:conversationId,csrf_token:cfg.csrf,revision:chatRevision}:null,
-    thread, append:message=>{
-      const el=addMessage('assistant','Stoneward music activity · Media & Entertainment');
+    thread, append:(message,caption)=>{
+      const el=addMessage('assistant',caption||'Stoneward music activity · Media & Entertainment');
       bindStoredMessagePa3(el,message,null,'assistant');return el;
     }
   });

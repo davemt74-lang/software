@@ -394,7 +394,136 @@
     }
   }
 
+  // Owner-authorized artist installations have a separate grant from listener sign-in.
+  const opsDate=t=>t?new Date(t*1000).toLocaleString():'No receipt yet';
+  const human=k=>k.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+  const opsMoney=(amount,code)=>code+' '+(amount/100).toFixed(2);
+  const opsPanels=new Set();
+  function mountOperations(parent){
+    if(!config.operationsEndpoint)return;
+    const root=element('section');root.className='sw-ops';
+    parent.append(root);opsPanels.add(root);
+    let tab='Overview',selected='',version=0;
+    const btn=(label,run)=>{
+      const b=element('button',label);b.type='button';b.onclick=run;return b;
+    };
+    async function update(body={action:'list'}){
+      const n=++version;
+      const fresh=()=>n===version&&root.isConnected&&ownerAllowed()&&opsPanels.has(root);
+      if(!fresh())return;
+      const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),11000);
+      root.setAttribute('aria-busy','true');
+      try{
+        const response=await fetch(config.operationsEndpoint,{method:'POST',credentials:'same-origin',cache:'no-store',
+          redirect:'error',signal:abort.signal,headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({...body,owner:Number(config.ownerUserId),csrf:config.csrf})});
+        const data=await response.json();
+        if(!fresh())return;
+        if(!response.ok||data.owner!==Number(config.ownerUserId)||!data.ok||!Array.isArray(data.sites))throw Error();
+        draw(data.sites);
+        if(body.action!=='list')root.prepend(element('p',body.action==='revoke'?'Site access revoked.':
+          body.action==='approve'?'Approved. Sync in Stoneward or wait for the next site worker pass.':'Report preferences saved.'));
+      }catch{
+        if(fresh())root.replaceChildren(element('p','Site operations unavailable. Check access and Database Upgrade.'),btn('Try again',()=>update()));
+      }finally{clearTimeout(timeout);if(fresh())root.removeAttribute('aria-busy');}
+    }
+    function period(node,p){
+      node.append(element('strong',opsDate(p.start)+' – '+opsDate(p.end)));
+      if(p.partial.length)node.append(element('p','Partial coverage · '+p.partial.join(', ')));
+      const lines=Object.entries(p.counts).map(([k,v])=>human(k)+' '+v);
+      node.append(element('p',lines.join(' · ')||(p.partial.length?'Insufficient coverage for a total.':'No recorded changes in this period.')));
+      for(const [currency,total] of Object.entries(p.money)){
+        const amount=n=>opsMoney(n,currency);
+        node.append(element('p','Store '+amount(total.purchase)+' · Refunds '+amount(total.refund)+
+          ' · Store after refunds '+amount(total.purchase-total.refund)+' · Subscription invoices '+amount(total.invoice)));
+      }
+    }
+    function draw(sites){
+      root.replaceChildren(element('h3','Stoneward · Site operations'));
+      if(!sites.length){
+        root.append(element('p','Enable reporting in Stoneward Admin → Settings → VP3 Connect. Personal listening stays separate.'),btn('Check for sites',()=>update()));return;
+      }
+      const current=sites.find(x=>x.site_id===selected)||sites[0];selected=current.site_id;
+      const picker=element('select');picker.setAttribute('aria-label','Stoneward installation');
+      sites.forEach(x=>picker.add(new Option(x.origin+' · Workspace '+x.workspace,x.site_id,false,x===current)));
+      picker.onchange=()=>{selected=picker.value;tab='Overview';draw(sites);};
+      root.append(picker,btn('Refresh site',()=>update()));
+      const isPending=current.status==='pending',scopes=current.scopes.split(',');
+      const base={site_id:current.site_id,grant:current.grant,revision:current.revision,scopes:current.scopes};
+      root.append(element('p',isPending?'Approval required · Only this workspace owner will receive reports.':
+        human(current.status)+' · Verified through '+opsDate(current.verified)));
+      if(!isPending&&current.incomplete.length)root.append(element('p','Incomplete · '+current.incomplete.join(', ')));
+      const body=element('div'),nav=element('div');nav.className='sw-ops-tabs';
+      const panes=['Overview','Music','Audience','Store','Vinyl','Health','Reports'].filter(k=>['Reports','Overview'].includes(k)||scopes.includes(k.toLowerCase()));
+      if(!panes.includes(tab))tab='Overview';
+      if(!isPending){
+        for(const name of panes){
+          const b=btn(name,()=>{tab=name;draw(sites);});
+          b.setAttribute('aria-pressed',String(name===tab));nav.append(b);
+        }
+        root.append(nav);
+      }
+      root.append(body);
+      if(isPending||tab==='Reports'){
+        body.append(element('p','Read-only datasets · '+scopes.map(human).join(', ')));
+        const prefs=current.settings||{frequency:'off',time:'08:00',zone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',live:true};
+        const frequency=element('select');
+        ['off','daily','weekly'].forEach((key,i)=>frequency.add(new Option(['No scheduled report','Daily · previous day','Monday · previous week'][i],key)));
+        frequency.value=prefs.frequency;
+        const when=element('input');when.type='time';when.value=prefs.time;
+        const zone=element('input');zone.value=prefs.zone;
+        const live=element('input');live.type='checkbox';live.checked=prefs.live;
+        for(const [label,control] of [['Private Main Feed activity card',live],['Site report',frequency],['Delivery time',when],['Time zone',zone]]){
+          const field=element('label',label);field.append(control);body.append(field);
+        }
+        body.append(btn(isPending?'Approve site reporting':'Save report settings',()=>{
+          if(!when.value||!zone.value)return;
+          update({...base,action:isPending?'approve':'schedule',live:live.checked,frequency:frequency.value,time:when.value,zone:zone.value});
+        }),btn(isPending?'Decline':'Revoke site reporting',()=>{
+          if(window.confirm('Stop access to site reports? Music hosting and personal listening will remain connected.'))update({...base,action:'revoke'});
+        }));
+        if(isPending)return;
+        body.append(element('p','Next report · '+(current.next?opsDate(current.next):'Off')));
+        for(const r of current.reports)if(r.period){
+          const row=element('details');row.append(element('summary','Delivered '+opsDate(r.sent)));period(row,r.period);body.append(row);
+        }
+      }else{
+        const groups={Music:['published','selected','hosted','hosting_pending','hosting_review','unavailable','linked'],
+          Audience:['accounts','verified_accounts','active_subscribers'],Store:['store_live','open_orders','low_stock','support_open'],Vinyl:['requests_open','production_open']};
+        const grid=element('div');grid.className='sw-ops-grid';
+        for(const [k,v] of Object.entries(current.metrics)){
+          const group=Object.keys(groups).find(g=>groups[g].includes(k))||'Health';
+          if(tab!=='Overview'&&group!==tab)continue;
+          const box=element('div');
+          const value=['credential_expires','worker_at'].includes(k)?opsDate(v):k==='build'?v.toString(16).padStart(12,'0'):
+            ['db_ok','storage_ok','store_live'].includes(k)?(v?'Yes':'No'):String(v);
+          box.append(element('small',human(k)),element('strong',value));grid.append(box);
+        }
+        body.append(grid);
+        if(tab==='Health'||tab==='Overview')body.append(element('p','Last contact · '+opsDate(current.contact)+' · Queue '+current.pending+
+          (current.oldest?' · Oldest '+opsDate(current.oldest):'')+' · Repeats suppressed '+current.duplicates));
+        if(tab==='Overview'&&current.today){body.append(element('h4','Today so far · '+current.settings.zone));period(body,current.today);}
+        if(tab==='Overview'||['Store','Vinyl','Audience'].includes(tab)){
+          const items=(current.recent||[]).filter(e=>tab==='Overview'||(tab==='Vinyl'?/vinyl|production|quality|artwork/.test(e.type):
+            tab==='Audience'?/signup|verified|trial|canceled/.test(e.type):/purchase|invoice|refund|shipment|item_/.test(e.type)));
+          if(items.length)body.append(element('h4','Recent activity'));
+          for(const e of items)body.append(element('p',[human(e.type),e.label,e.currency?opsMoney(e.amount,e.currency):'',opsDate(e.at)].filter(Boolean).join(' · ')));
+        }
+      }
+      const url=artistOrigin(current.origin);
+      if(url){const a=element('a','Open Stoneward Admin ↗');a.href=url+'/admin/';a.target='_blank';a.rel='noopener noreferrer';root.append(a);}
+    }
+    root._opsUpdate=()=>update();
+    if(root.isConnected)void update();
+    for(const p of opsPanels)if(!p.isConnected)opsPanels.delete(p);
+  }
+  const managementOps=element('div');
+  panel.insertBefore(managementOps,sites);
+  function clearOps(){for(const p of opsPanels)p.replaceChildren();opsPanels.clear();managementOps.replaceChildren();}
+
   async function load() {
+    managementOps.replaceChildren();
+    mountOperations(managementOps);
     const data = await request();
     if (!ownerAllowed()) return;
     availability = { foodmonster:data.providers?.foodmonster ?? data.available === true,
@@ -684,6 +813,7 @@
     const content = element('div');
     view.append(controls, feedback, content);
     host.replaceChildren(view);
+    mountOperations(view);
     let active = true;
     let controller = null;
     let timer = 0;
@@ -785,6 +915,7 @@
     if (panel.hidden) {
       panel.open = false;
       sites.replaceChildren();
+      clearOps();
       selectedConnection = '';
       code.value = '';
       status.textContent = '';

@@ -384,11 +384,55 @@
       }
     }
     const key=v=>v&&[v.owner,v.agent,v.conversation,v.revision].join('/');
+    let opsVersion='';
+    function clearOperations(){
+      opsVersion='';thread.querySelectorAll('.sw-feed').forEach(el=>el.remove());
+    }
+    function paintOperations(reply){
+      if(!Array.isArray(reply.operations))return;
+      opsVersion=reply.ops_version||'';
+      const keep=new Set();
+      const format=n=>new Date(n*1000).toLocaleString();
+      const words=n=>n.replaceAll('_',' ');
+      for(const item of reply.operations.slice().sort((a,b)=>a.id-b.id)){
+        if(!positive(item.id))continue;
+        const el=thread.querySelector('[data-chat-message-id="'+item.id+'"]')||append(item.id,
+          item.period?'Stoneward · Scheduled site report':'Stoneward · Connected Site activity');
+        const body=el?.querySelector('.message-body');if(!body)continue;
+        const card=body.querySelector('.sw-feed')||node('section','',body,'sw-feed');
+        keep.add(card);
+        const signature=JSON.stringify(item);
+        if(card._version===signature)continue;
+        card._version=signature;card.replaceChildren();
+        node('h4',new URL(item.origin).hostname+(item.period?' · Site report':' · Connected Sites'),card);
+        const p=item.period;
+        if(p){
+          node('p',format(p.start)+' – '+format(p.end),card);
+          if(p.partial.length)node('p','Incomplete coverage · '+p.partial.join(', '),card);
+          node('p',Object.entries(p.counts).map(([k,n])=>words(k)+' '+n).join(' · ')||
+            (p.partial.length?'Waiting for complete records.':'No recorded changes in this period.'),card);
+          for(const [code,m] of Object.entries(p.money)){
+            const amount=v=>code+' '+(v/100).toFixed(2);
+            node('p','Store '+amount(m.purchase)+' · Refunds '+amount(m.refund)+' · After refunds '+
+              amount(m.purchase-m.refund)+' · Subscriptions '+amount(m.invoice),card);
+          }
+        }else{
+          node('p',item.summary,card);
+          for(const e of item.recent)node('p',join([words(e.type),e.label,e.currency?e.currency+' '+(e.amount/100).toFixed(2):'',format(e.at)]),card);
+        }
+        node('small','Current site · '+item.status+(item.verified?' · Through '+format(item.verified):'')+(item.pending?' · '+item.pending+' pending':''),card);
+        const actions=node('div','',card),open=node('button','View site reports',actions);
+        open.type='button';open.onclick=()=>window.VP3ConnectedSites?.openWorkspace();
+        const admin=node('a','Stoneward Admin ↗',actions);
+        admin.href=new URL('/admin/',item.origin).href;admin.target='_blank';admin.rel='noopener noreferrer';
+      }
+      thread.querySelectorAll('.sw-feed').forEach(el=>{if(!keep.has(el))el.remove();});
+    }
     function blocked(res,s){
         if([401,403].includes(res.status)){
           denied=s.owner+'/'+s.csrf_token;
           clearTimeout(timer);
-          thread.querySelectorAll('.vp3-host-card').forEach(removeCard);
+          thread.querySelectorAll('.vp3-host-card').forEach(removeCard);clearOperations();
           version='';fast=false;return true;
         }
         const retry=res.headers?.get?.('Retry-After');
@@ -402,7 +446,7 @@
     async function refresh(force=false){
       const s=scope();
       if(binding&&(!s||key(s)!==binding)){
-        thread.querySelectorAll('.vp3-host-card').forEach(removeCard);
+        thread.querySelectorAll('.vp3-host-card').forEach(removeCard);clearOperations();
         version='';last=0;
       }
       if(busy){queued=queued||force;return;}
@@ -423,7 +467,7 @@
       try{
         const res=await fetch(new URL('api/music-hosting-activity-v1.php',location.href),{
           method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,
-          body:new URLSearchParams({...s,version:force?'':version})});
+          body:new URLSearchParams({...s,ops_version:force?'':opsVersion,version:force?'':version})});
         const live=scope();
         if(!live||key(live)!==key(s)||live.csrf_token!==s.csrf_token)return;
         if(blocked(res,s))return;
@@ -433,6 +477,7 @@
           throw new Error('Activity unavailable');
         }
         failures=0;
+        paintOperations(reply);
         if(reply.cards===null)return;
         const ids=new Set();fast=false;
         for(const card of reply.cards){

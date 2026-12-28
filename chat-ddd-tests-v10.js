@@ -278,6 +278,13 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     content.replaceChildren(block);
     if(focus)Array.from(content.querySelectorAll('details')).find(n=>n.dataset.key===focus)?.firstChild.focus({preventScroll:true});
   }
+  function siteDiagnostics(d){
+    const date=t=>t?new Date(t*1000).toLocaleString():'—';
+    return (d?.siteChecks||[]).map(s=>[s.origin+' · '+s.status,'Contact '+date(s.contact),'Verified through '+date(s.verified),
+      'Sequence '+s.sequence,'Pending '+s.pending,'Oldest '+date(s.oldest),'Duplicates suppressed '+s.duplicates,
+      'Last event '+date(s.activity),'Next report '+date(s.next),'Last delivery '+date(s.delivery),
+      s.incomplete.length?'Incomplete '+s.incomplete.join(', '):''].filter(Boolean).join(' · '));
+  }
   function draw(){
     const compare=mode==='compare',active=running();
     for(const t of tabs.children){
@@ -296,6 +303,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     refreshButton.disabled=!!request;copy.disabled=!data||!!error;
     const visible=compare?[data?.runs.open,data?.runs.closed]:[active?.mode===mode?active:prior];
     results(visible.filter(Boolean),compare);
+    for(const line of siteDiagnostics(data))content.prepend(el('p','ddt-caption',line));
     if(!compare&&!active)content.prepend(el('p','ddt-caption',prior?
       'A successful retest replaces this result. Copy it first to keep a record.':'Results are available for 24 hours. Use the same duration for both tests.'));
     if(reasons[data?.last_issue])content.prepend(el('p','ddt-warn',reasons[data.last_issue]));
@@ -326,7 +334,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
         select.value=String(data.active?.minutes||data.runs.open?.minutes||data.runs.closed?.minutes||30);
         initial=false;
       }
-      cached=summary(data);
+      cached=[summary(data),...siteDiagnostics(data)].join('\n');
     }catch(code){
       if(!valid()||request!==controller)return;
       data=null;cached='';

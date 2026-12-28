@@ -228,6 +228,35 @@ function provider_publish_test_run(array $fx): void
     $check($inventory['total']>=2,true,'Missing publication inventory');
     $check(str_contains(json_encode($inventory),'stored_path'),false,'Storage path in inventory');
     provider_publish_test_post($fx,['snapshot'=>hash('sha256','old')]+$inv,null,409,'inventory_changed');
+    // Simulate withdrawn selections in the disposable workspace. Crossing the
+    // 500-song limit is a catalog pagination test, never an over-limit selection.
+    $fixtureIds=[];
+    $insert=db()->prepare('INSERT INTO music_provider_selections_v1(site_id,recording_id,position,selected_ms) VALUES(?,?,?,?)');
+    $remove=db()->prepare('DELETE FROM music_provider_selections_v1 WHERE site_id=? AND recording_id=?');
+    foreach([500,501] as $target){
+        db()->beginTransaction();
+        while(count($fixtureIds)+$inventory['total']<$target){
+            $key=music_song_metadata_v1_uuid();$fixtureIds[]=$key;
+            $insert->execute([$site['site_id'],$key,count($fixtureIds)+1,music_provider_v1_now()]);
+        }
+        db()->commit();
+        if(isset($priorStamp))provider_publish_test_post($fx,['snapshot'=>$priorStamp,'offset'=>100]+$inv,null,409,'inventory_changed');
+        $seen=[];$params=$inv;$pages=0;
+        do{
+            $chunk=provider_publish_test_post($fx,$params);
+            $check($chunk['total'],$target,'Paged inventory total changed');
+            $check(count($chunk['items'])<=100,true,'Oversize inventory page');
+            array_push($seen,...array_column($chunk['items'],'id'));
+            $priorStamp=$chunk['snapshot'];
+            $params=['offset'=>$chunk['next_offset'],'snapshot'=>$priorStamp]+$inv;
+            ++$pages;
+        }while($chunk['next_offset']!==null&&$pages<8);
+        $check(count(array_unique($seen)),$target,'Tombstones lost from paged inventory');
+        $check($pages,$target===500?5:6,'Incorrect page count');
+    }
+    db()->beginTransaction();
+    foreach($fixtureIds as $key)$remove->execute([$site['site_id'],$key]);
+    db()->commit();
     // Emulate a native public upload with no Stoneward receipt.
     db()->prepare('DELETE FROM music_provider_publications_v1 WHERE recording_id=?')->execute([$mp3Result['recording_id']]);
     $attach=['action'=>'publish.attach','grant_id'=>$fx['grant_id'],'confirmed'=>true,

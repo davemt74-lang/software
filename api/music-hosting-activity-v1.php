@@ -23,5 +23,10 @@ try{
     }
     $etag=null;
     $cards=music_hosting_cards_v1(db(),$user,$agent,$cid,false,is_string($_POST['version']??null)?$_POST['version']:'',$etag);
-    echo json_encode(['ok'=>true,'version'=>$etag,'cards'=>$etag===($_POST['version']??'')?null:$cards],JSON_THROW_ON_ERROR);
+    $ops=[];$opVersion='';
+    if(schema_metadata_table_exists(db(),'music_provider_ops_v1')){
+        try{[$ops,$opVersion]=sw_ops_feed(db(),$user,$agent,$cid,(string)($_POST['ops_version']??''));}
+        catch(Throwable){$ops=[];$opVersion='';}
+    }
+    echo json_encode(['ok'=>true,'operations'=>$ops,'ops_version'=>$opVersion,'version'=>$etag,'cards'=>$etag===($_POST['version']??'')?null:$cards],JSON_THROW_ON_ERROR);
 }catch(Throwable){http_response_code(503);echo '{"ok":false}';}

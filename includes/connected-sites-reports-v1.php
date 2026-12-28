@@ -472,5 +472,19 @@ function vp3_coordination_connected_sites_sources_v1(PDO $pdo,array $scope,?arra
             }
         }
     }
+    if(schema_metadata_table_exists($pdo,'music_provider_ops_v1')){
+        require_once __DIR__.'/stoneward-operations-v1.php';
+        foreach(sw_ops_views($pdo,(int)$scope['user']['id']) as $site){
+            if($site['status']==='pending')continue;
+            if($site['status']!=='current'){$coverage='limited';continue;}
+            if($coverage==='unconfigured')$coverage='ready';
+            $ref='connected-sites:'.hash('sha256','stoneward|'.$site['site_id'].'|'.$site['grant']);
+            if($refs!==null&&!in_array($ref,$refs,true)&&!isset($refs[$ref]))continue;
+            $summary=sw_ops_summary($site);
+            $items[$ref]=vp3_coordination_source_item_v1($ref,'connected-sites','Stoneward site activity',
+                $summary,'Review Site operations in Connected Sites.','','','open','normal',
+                ['stoneward_activity',$site['grant'],$site['last_event'],$summary])+['trigger'=>'stoneward_activity'];
+        }
+    }
     return ['items'=>$items,'coverage'=>$coverage];
 }

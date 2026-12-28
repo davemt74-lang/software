@@ -61,9 +61,20 @@ function hosted_test_run(array $fx):void
     $check($pending['thumbnail'],'data:image/png;base64,'.$preview['thumbnail'],'Live cover');
     $batch=['id'=>music_song_metadata_v1_uuid(),'position'=>1,'count'=>1];
     provider_publish_test_post($fx,$create+['song'=>$song,'batch'=>['position'=>2]+$batch],$path,422,'invalid_request');
+    provider_playback_test_fault('music_hosting_batches_v1');
+    provider_publish_test_post($fx,$create+['song'=>$song,'batch'=>$batch],$path,503);
+    $pdo->exec('DROP TRIGGER provider_test_failure');
+    $check((int)$pdo->query('SELECT COUNT(*) FROM music_provider_publications_v1')->fetchColumn(),0,'Playlist receipt failure left a publication');
     $published=provider_publish_test_post($fx,$create+['song'=>$song,'batch'=>$batch],$path)['published'];
     $check($pdo->query('SELECT pending_title FROM music_hosting_cards_v1')->fetchColumn(),null,'Uploaded song still pending');
     $rid=$published['recording_id'];
+    $repair=['action'=>'publish.status','keys'=>[$song['source_key']],'reviewed_batch'=>[
+        'grant'=>$fx['grant_id'],'stage'=>'uploaded','count'=>1,'id'=>$batch['id'],'slots'=>[[$song['source_key'],$song['revision'],1]]]]+$base;
+    $check(provider_publish_test_post($fx,$repair,null)['slots_confirmed'],1,'Exact playlist replay');
+    $repair['reviewed_batch']['count']=2;
+    provider_publish_test_post($fx,$repair,null,409,'batch_conflict');
+    $repair['reviewed_batch']['grant']=music_song_metadata_v1_uuid();
+    provider_publish_test_post($fx,$repair,null,403,'publishing_disabled');
     $pin=['recording_id'=>$rid,'asset_id'=>$published['asset_id'],'sha256'=>$sha]+$base;
     $verify=['action'=>'hosted.verify','source_key'=>$song['source_key']]+$pin;
     $grant=['action'=>'hosted.grant','mode'=>'full']+$pin;
@@ -243,10 +254,15 @@ function hosted_test_run(array $fx):void
     $other=$pdo->query('SELECT recording_id FROM music_recordings_v1 WHERE catalog_track_id=11')->fetchColumn();
     $change=static fn(int $rev,array $ids):array=>$backend(['recording_ids'=>$ids,'expected_selection_revision'=>$rev,
         'request_id'=>music_song_metadata_v1_uuid()]+$selection);
-    $change(1,[$other,$rid]);hosted_test_media($fx,$receipt,206,'bytes=0-3');
+    $unused=$freeze($backend($grant));
+    $removed=$freeze($backend($grant));
+    $change(1,[$other,$rid]);
+    $check($visitor($unused)['mode'],'full','Adding another song invalidated the pending grant');
+    hosted_test_media($fx,$receipt,206,'bytes=0-3');
     $change(2,[$other]);hosted_test_media($fx,$receipt,404);
     $change(3,[$other,$rid]);hosted_test_media($fx,$receipt,404);
     $visitor($full,404,'hosted_unavailable');
+    $visitor($removed,404,'hosted_unavailable');
     $fresh=$visitor($freeze($backend($grant)));
     // Extend the checked-in synthetic stereo VBR fixture with complete frames.
     // Keep its ID3 tag and its Xing header with the corrected frame count.

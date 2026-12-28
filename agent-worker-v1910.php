@@ -468,6 +468,10 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         agent_runtime_v125_trace('worker.workflow_queue.read_failed',['error_class'=>get_class($error)]);
     }
     $schedulesReady=false;
+    if(in_array($executor,['all','cloud'],true)&&table_exists('music_provider_ops_v1')){
+        try{require_once __DIR__.'/includes/stoneward-operations-v1.php';sw_ops_worker($pdo);}
+        catch(Throwable){agent_runtime_v125_trace('worker.site_reports.failed',[]);}
+    }
     if(($executor==='all'||$executor==='cloud')&&(!$minute||table_exists('agent_cloud_mission_schedules_v1'))){
         try{
             if(!$minute){

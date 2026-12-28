@@ -6,9 +6,10 @@ try {
     music_provider_http_v1_headers();
     $method=music_provider_http_v1_method(['GET','POST','OPTIONS']);
     $pdo=music_provider_http_v1_db();
-    $extended=[...MUSIC_CONNECT_V2_ACTIONS,'connect.progress','artist.read','artist.submit','artist.withdraw','campaign.rehearse','campaign.hold','campaign.resolve','campaign.status','edition.pilot'];
+    $extended=['operations.sync',...MUSIC_CONNECT_V2_ACTIONS,'connect.progress','artist.read','artist.submit','artist.withdraw','campaign.rehearse','campaign.hold','campaign.resolve','campaign.status','edition.pilot'];
     if ($method==='GET') {
         $toolsReady=music_connect_ready($pdo);
+        if($toolsReady&&!sw_ops_ready($pdo))$extended=array_values(array_diff($extended,['operations.sync']));
         $v2Ready=$toolsReady && music_connect_v2_ready($pdo);
         if (!$v2Ready) $extended=array_values(array_diff($extended,MUSIC_CONNECT_V2_ACTIONS));
         if (array_diff(array_keys($_GET),['action'])||!in_array($_GET['action']??'discovery',['discovery'],true))
@@ -46,6 +47,7 @@ try {
         if($action==='connect.progress')music_provider_http_v1_reply(music_connect_progress($pdo,$input));
         if(str_starts_with($action,'campaign.'))music_provider_http_v1_reply(music_provider_campaign_action($pdo,$token,$input));
         $site=music_provider_v1_authenticate($pdo,$token,music_provider_v1_now());
+        if($action==='operations.sync')music_provider_http_v1_reply(sw_ops_receive($pdo,$site,$input));
         if(str_starts_with($action,'artist.')){
             require_once dirname(__DIR__).'/includes/music-connected-artist.php';
             music_provider_http_v1_reply(music_connected_artist_action($pdo,$site,$input));

@@ -62,6 +62,7 @@ function vp3_coordination_rule_definitions_v1(): array
                 'actions'=>['watch','ask']],
         ]],
         'connected-sites'=>['label'=>'Connected Sites','triggers'=>[
+            'stoneward_activity'=>['label'=>'Stoneward site activity','default'=>'watch','actions'=>['watch','ask','report']],
             'pos_attention'=>['label'=>'A POS ticket needs attention','default'=>'ask','actions'=>['watch','ask','report']],
             'daily_sales'=>['label'=>'Daily sales totals are available','default'=>'report','actions'=>['watch','report']],
         ]],

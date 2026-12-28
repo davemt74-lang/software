@@ -177,10 +177,18 @@ function music_provider_hosted_begin(PDO $pdo,array $site,array $public,array $i
     if(!hash_equals(hash_hmac('sha256','mhg1.'.$m[1],$settings['signing_key']),$m[2]))music_provider_hosted_unavailable();
     $c=json_decode(base64_decode(strtr($m[1],'-_','+/'),true),true,8,JSON_THROW_ON_ERROR);
     if($c['i']!==$settings['installation_id']||$c['s']!==$site['site_id']||$c['r']!==$public['recording_id']||
-        $c['a']!==$public['asset_id']||$c['v']!==(int)$site['revision']||$c['q']!==(int)$site['selection_revision']||
+        $c['a']!==$public['asset_id']||$c['v']!==(int)$site['revision']||$c['q']>(int)$site['selection_revision']||
         $c['p']!==$input['play_id']||$c['n']>$now||$c['e']<=$now||$c['e']-$c['n']>MUSIC_PROVIDER_HOSTED_GRANT_MS||
         $c['u']!==($context['hosted_audience']??'site')||$c['h']!==($proof['renditions'][$c['m']]['sha256']??null))
         music_provider_hosted_unavailable();
+    if($c['q']!==(int)$site['selection_revision']){
+        // An unrelated addition must not invalidate an unused grant. Require
+        // continuous membership since issue, including across remove/re-add.
+        $q=$pdo->prepare('SELECT selected_ms FROM music_provider_selections_v1 WHERE site_id=? AND recording_id=?');
+        $q->execute([$site['site_id'],$public['recording_id']]);
+        $since=$q->fetchColumn();
+        if($since===false||(int)$since>=$c['n'])music_provider_hosted_unavailable();
+    }
     music_provider_hosted_current($pdo,$site,$public,$proof);
     return ['mode'=>$c['m'],'audience'=>$c['u'],'site_test'=>($c['test']??false)===true,'asset'=>music_provider_hosted_asset($proof,$c['m'])];
 }

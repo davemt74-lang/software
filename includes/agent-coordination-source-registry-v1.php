@@ -56,7 +56,7 @@ function vp3_coordination_source_registry_v1(): array
             'sweep'=>'always',
             'native_ref'=>'[a-f0-9]{64}',
             'read'=>static function(PDO $pdo,array $scope,array $binding,?array $refs,DateTimeImmutable $now): array {
-                if(!table_exists('vp3_gelato_connections_v1'))return ['items'=>[],'coverage'=>'unconfigured'];
+                if(!table_exists('vp3_gelato_connections_v1')&&!table_exists('music_provider_ops_v1'))return ['items'=>[],'coverage'=>'unconfigured'];
                 require_once __DIR__.'/connected-sites-reports-v1.php';
                 return vp3_coordination_connected_sites_sources_v1($pdo,$scope,$refs,$now);
             },

@@ -146,7 +146,10 @@ function music_provider_renditions(array $asset): array
  */
 function music_provider_rendition_snapshot(array $media)
 {
-    $out=@tmpfile();
+    // Small leading probes fit in bounded memory. Keep sparse offsets for seeks.
+    $probe=$media['method']==='HEAD'||!$media['range']['length']||
+        (!$media['range']['start']&&$media['range']['length']<=524288);
+    $out=$probe?@fopen('php://memory','w+b'):@tmpfile();
     if(!$out)music_provider_v1_error('temporarily_unavailable',503,'Audio delivery is temporarily unavailable.');
     $source=null;
     try{

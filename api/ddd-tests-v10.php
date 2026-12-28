@@ -43,6 +43,10 @@ try{
     $db=db();
     $data=schema_metadata_review_v1($db,static fn()=>vp3_initiative_in_scope_v1($user,$agent,
         static fn()=>vp3_ddd_tests_v10($db,$user,$agent,$chat,$action,$mode,(int)$minutes,$id)));
+    if(schema_metadata_table_exists($db,'music_provider_ops_v1')){
+        require_once dirname(__DIR__).'/includes/stoneward-operations-v1.php';
+        $data['siteChecks']=sw_ops_diagnostics($db,(int)$user['id']);
+    }
     vp3_ddd_tests_reply_v10(200,compact('agent','chat','data')+['owner'=>(int)$user['id']]);
 }catch(Throwable $error){
     $code=(int)$error->getCode();
