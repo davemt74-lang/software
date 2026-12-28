@@ -1,0 +1,35 @@
+name: Deliver verified Connected Sites ZIP
+on:
+  push:
+    branches: [downloads/connected-sites-9668b4f824f0]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/software' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: davemt74-lang/software
+      SOURCE: 9668b4f824f02f6d3984117b93a8a054d8c80537
+      PACKAGE: VP3-Cloud-Full-Deploy-Connected-Sites-9668b4f824f0.zip
+      DIGEST: dea19f904a30cdbf98d102b4649031db8310e4b8eef4d6a059f087f3020842ee
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Restore the tested development archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          gh auth setup-git
+          git fetch --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          for n in {1..8}; do
+            git show "FETCH_HEAD:archive-$n.part" >> "$PACKAGE"
+          done
+          echo "$DIGEST  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish full development ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create vp3-cloud-sites-9668b4f824f0 "$PACKAGE" --repo "$GH_REPO" --prerelease --target "$SOURCE" --title "VP3 Cloud · Connected Sites · 9668b4f824f0" --notes "Full development ZIP for fix/connect-artist-verification, no wrapper folder. Back up both installations and databases. Extract VP3 9668b4f824f0 at the VP3 site root and run Database Upgrade. Then extract Stoneward 2880ab1ce4cb at the artist site root. Site reports are opt-in in Stoneward Admin > Settings > VP3 Connect. Approve the requested datasets and schedule in VP3 Chat > Connected Sites. Keep the existing catalog and VP3 cloud workers enabled. These are locally tested development packages. No live payment, vendor or device certification. SHA-256 dea19f904a30cdbf98d102b4649031db8310e4b8eef4d6a059f087f3020842ee."
