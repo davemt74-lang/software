@@ -1,0 +1,127 @@
+name: Verify and deliver VP3 Cloud main 4d9854a51d04
+on:
+  push:
+    branches: [vp3-main-deploy-4d9854a51d04]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'davemt74-lang/software' && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE: '4d9854a51d0499ee6dfa8f07963d5e949f536212'
+      ARTIST: 'aa5c5341c5fcc61d22893a1c61c0b7e337127699'
+      PACKAGE: VP3-Cloud-Full-Deploy-4d9854a51d04.zip
+      TAG: vp3-cloud-main-4d9854a51d04
+      DIGEST: '3f899614d104153b49e4b61d08b3a1d8fda114b10de50d949f26e2456369ca2a'
+      ARTIFACT_ID: '18029962628'
+      SW_URL: https://github.com/davemt74-lang/stoneward/releases/download/stonefellow-v1.3.394-aa5c5341/stonefellow-deploy.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '4d9854a51d0499ee6dfa8f07963d5e949f536212'
+          path: cloud
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: davemt74-lang/stoneward
+          ref: 'aa5c5341c5fcc61d22893a1c61c0b7e337127699'
+          path: artist
+          persist-credentials: false
+      - name: Verify the original production package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C cloud rev-parse HEAD)" = "$SOURCE"
+          test "$(git -C artist rev-parse HEAD)" = "$ARTIST"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 150 \
+            --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" \
+            --output "$PACKAGE" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip"
+          echo "$DIGEST  $PACKAGE" > "$PACKAGE.sha256"
+          sha256sum -c "$PACKAGE.sha256"
+          unzip -tqq "$PACKAGE"
+          mkdir -p tested/cloud tested/artist
+          unzip -q "$PACKAGE" -d tested/cloud
+          python3 cloud/tools/verify-cloud-archive-v1.py --archive "$PACKAGE" --sha256 "$DIGEST" \
+            --source cloud --staged tested/cloud --repository "$GITHUB_REPOSITORY" --commit "$SOURCE" \
+            --run-id '52247645902' --run-attempt '1'
+      - name: Download Stoneward and compare every application file with its main commit
+        run: |
+          set -euo pipefail
+          for ext in '' .sha256; do
+            curl --fail --silent --show-error --location --retry 5 --retry-all-errors --max-time 150 \
+              --proto '=https' --proto-redir '=https' --output "stonefellow-deploy.zip$ext" "$SW_URL$ext"
+          done
+          grep -Ex '[a-f0-9]{64}  stonefellow-deploy.zip' stonefellow-deploy.zip.sha256
+          sha256sum -c stonefellow-deploy.zip.sha256
+          unzip -tqq stonefellow-deploy.zip
+          (cd artist && bash scripts/release-zip.sh "$RUNNER_TEMP/expected")
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          import re,os
+          def contents(z):
+              names=z.namelist()
+              assert len(set(names))==len(names)
+              return set(names)
+          with ZipFile('stonefellow-deploy.zip') as remote,ZipFile(os.environ['RUNNER_TEMP']+'/expected/stonefellow-deploy.zip') as ref:
+              assert contents(remote)==contents(ref)
+              for item in ref.namelist():
+                  a,b=remote.read(item),ref.read(item)
+                  if item=='DEPLOY-MANIFEST.txt':
+                      assert 'Source commit: '+os.environ['ARTIST'] in a.decode().splitlines()
+                      a,b=[re.sub(rb'(?m)^Built at UTC: .+$',b'',x) for x in (a,b)]
+                  assert a==b,item
+              print('Verified',len(ref.namelist()),'Stoneward entries')
+          PY
+          unzip -q stonefellow-deploy.zip -d tested/artist
+          test -s tested/artist/.htaccess
+          test -s tested/artist/api/.htaccess
+          test -s tested/cloud/.htaccess
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, sqlite3, curl, fileinfo, mbstring, dom, sodium, gd
+          coverage: none
+      - name: Exercise Connect and DDD on the two extracted deployments
+        run: |
+          set -euo pipefail
+          cp -R cloud/tests tested/cloud/
+          cp -R artist/tests tested/artist/
+          for t in vp3-storage-compatibility stoneward-vp3-listener vp3-music-roundtrip vp3-campaign-roundtrip; do
+            php "tested/artist/tests/$t.php" "$PWD/tested/cloud" | tee "$RUNNER_TEMP/$t.log"
+            grep -q '^PASS ' "$RUNNER_TEMP/$t.log"
+            ! grep -Eiq '^(FAIL|Skip|VP3 consumer not requested)' "$RUNNER_TEMP/$t.log" || exit 1
+          done
+          grep -q '^PASS DDD clears Media counts after disconnect' "$RUNNER_TEMP/stoneward-vp3-listener.log"
+          php tested/cloud/tests/agent-ddd-metrics-v10.php
+          php tested/cloud/tests/ddd-windows-v10.php
+          sha256sum -c "$PACKAGE.sha256"
+          sha256sum -c stonefellow-deploy.zip.sha256
+      - name: Publish the verified original and verify the direct downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Full VP3 Cloud deployment from [PR #1355](https://github.com/davemt74-lang/software/pull/1355), merged revision $SOURCE. The named ZIP is the unchanged [production build](https://github.com/davemt74-lang/software/actions/runs/52247645902). SHA-256 is $DIGEST.
+
+          Paired with [Stoneward full deployment]($SW_URL) at $ARTIST from [PR #417](https://github.com/davemt74-lang/stoneward/pull/417). Both archives passed extracted Connect tests together.
+
+          Back up both installations and databases. Extract $PACKAGE in the VP3 Cloud root, run Database Upgrade, then extract stonefellow-deploy.zip in the separate Stoneward root. Preserve host configuration and uploads. GitHub's automatic source archives are for developers.
+          EOF
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" "$PACKAGE" "$PACKAGE.sha256" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
+              --latest=false --title 'VP3 Cloud full deploy · main 4d9854a51d04' --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          for ext in '' .sha256; do
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$PACKAGE$ext"
+            curl --fail --silent --show-error --location --retry 6 --retry-all-errors --max-time 150 \
+              --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/verified$ext" "$url"
+            cmp "$PACKAGE$ext" "$RUNNER_TEMP/verified$ext"
+            echo "Verified $url"
+          done
+          sha256sum "$PACKAGE" stonefellow-deploy.zip
+          echo "Verified $SW_URL"
