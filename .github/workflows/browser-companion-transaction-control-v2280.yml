@@ -15,6 +15,7 @@ on:
       - '**/chat-browser*'
       - '**/chat-research*'
       - 'browser-companion/**'
+      - 'chat.js'
       - '.github/workflows/browser-companion-transaction-control-v2280.yml'
       - 'includes/bootstrap.php'
       - 'includes/permissions*.php'
