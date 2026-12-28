@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VP3 Cloud · Save full deployment</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a1324;color:#f1f5ff;font:16px/1.55 system-ui,sans-serif}
+main{max-width:670px;margin:10vh auto;padding:28px}header{color:#89d4ff;letter-spacing:.13em;font-weight:650;font-size:13px}
+h1{margin:28px 0 4px;font-size:clamp(28px,5vw,40px);line-height:1.12;letter-spacing:-.03em}
+p{color:#c6d1df}section{padding:20px 0;margin:24px 0;border-block:1px solid #314058}
+a{display:inline-block;background:#89daff;color:#071830;padding:14px 21px;border-radius:8px;text-decoration:none;font-weight:700}
+[hidden]{display:none}code{font-size:13px;color:#abbed5;overflow-wrap:anywhere}small{color:#abbed5}strong{color:white}
+</style></head><body><main>
+<header>VP3 CLOUD &nbsp; / &nbsp; DEVELOPMENT</header>
+<h1>Full deployment ZIP</h1>
+<p>Catalog, hosting and playback · 4,351 files · 57.2 MB</p>
+<section><strong id="status" role="status">Checking your download…</strong><p id="name"></p>
+<a hidden id="save" download="VP3-Cloud-Full-Deploy-Catalog-Hosting-7065c6003bee.zip">Save VP3 ZIP</a>
+<noscript>Open this page in Chrome or Edge with JavaScript enabled.</noscript></section>
+<p>Only upload the saved ZIP. Back up both sites first. Extract the ZIP in your existing VP3 root, run <strong>Database Upgrade</strong>, then install the matching Stoneward ZIP.</p>
+<small>Verified locally using SHA-256. No network connection is needed.</small><br><code>5d1c63722bdbe22514df255ca8db9c14ac75e401dfe8ebcf5cddb7a901c03989</code>
+</main><script>const parts=[];</script>
+<script src="package-1.js"></script><script src="package-2.js"></script>
+<script src="package-3.js"></script><script src="package-4.js"></script>
+<script src="package-5.js"></script><script src="package-6.js"></script><script src="package-7.js"></script><script src="package-8.js"></script>
+<script>
+(async()=>{
+ const output=document.getElementById('status'),save=document.getElementById('save');
+ try {
+  if(parts.length!==8)throw new Error();
+  const bytes=new Uint8Array(57221482);
+  let pos=0;
+  for(const part of parts){
+    const block=atob(part);
+    for(let i=0;i<block.length;i++)bytes[pos++]=block.charCodeAt(i);
+  }
+  const hash=await crypto.subtle.digest('SHA-256',bytes);
+  const actual=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+  if(pos!==bytes.length||actual!=='5d1c63722bdbe22514df255ca8db9c14ac75e401dfe8ebcf5cddb7a901c03989')throw new Error();
+  save.href=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));
+  output.textContent='Verified and ready to save';
+  document.getElementById('name').textContent=save.download;
+  save.hidden=false;
+ } catch (error) {
+  output.textContent='Unable to verify. Extract all the GitHub files together, then open this page in Chrome or Edge.';
+ }
+})();
+</script></body></html>

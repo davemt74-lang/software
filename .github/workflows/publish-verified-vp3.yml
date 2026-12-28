@@ -1,0 +1,40 @@
+name: Deliver verified VP3 development ZIP
+on:
+  push:
+    branches: [downloads/catalog-hosting-7065c6003bee]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/software' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: davemt74-lang/software
+      SOURCE: 7065c6003beedbdb20763d4e48c546fb5926ea9d
+      PACKAGE: VP3-Cloud-Full-Deploy-Catalog-Hosting-7065c6003bee.zip
+      DIGEST: 5d1c63722bdbe22514df255ca8db9c14ac75e401dfe8ebcf5cddb7a901c03989
+    steps:
+      - name: Restore the tested ZIP and verify every byte
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git fetch --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          python3 - <<'PY'
+          import base64, os, pathlib, subprocess
+          with pathlib.Path(os.environ['PACKAGE']).open('xb') as stream:
+              for n in range(1,9):
+                  file=subprocess.check_output(['git','show',f'FETCH_HEAD:package-{n}.js'])
+                  stream.write(base64.b64decode(file.removeprefix(b'parts.push("').removesuffix(b'");\n'),validate=True))
+          PY
+          echo "$DIGEST  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Attach the full ZIP to the development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create vp3-cloud-catalog-7065c6003bee "$PACKAGE" --repo "$GH_REPO" --prerelease --target "$SOURCE" \
+            --title "VP3 Cloud · Catalog and hosting · 7065c6003bee" \
+            --notes "Full development ZIP with 4,351 files. Back up both sites, extract the named VP3 ZIP in the VP3 root, run Database Upgrade, then install Stoneward 5be96be63332 in its own root. SHA-256 is $DIGEST."
