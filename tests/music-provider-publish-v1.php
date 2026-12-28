@@ -45,6 +45,7 @@ function provider_publish_test_server(&$process): string
     $repo=dirname(__DIR__);
     foreach(['music-provider-v1.php','music-provider-publish-v1.php','music-provider-media-v1.php'] as $name)
         copy($repo.'/api/'.$name,$public.'/api/'.$name);
+    file_put_contents($public.'/includes/music-connected-artist.php',"<?php require_once ".var_export($repo.'/includes/music-connected-artist.php',true).";");
     file_put_contents($public.'/includes/music-provider-publish-v1.php',"<?php require_once ".var_export($repo.'/includes/music-provider-publish-v1.php',true).";");
     $boot="<?php\n".'define("STONEFELLOW_ROOT",dirname(__DIR__,2));'."\n".
         '$config='.var_export($config,true).";\n".'unset($_SERVER["HTTP_X_USER"]);$GLOBALS["musicSongTestUserId"]=0;'."\n";
@@ -212,6 +213,23 @@ function provider_publish_test_run(array $fx): void
     $mp3Result=provider_publish_test_post($fx,['song'=>$track]+$create,$mp3)['published'];
     $check($mp3Result['status'],'published','MP3 unavailable');
     $check(music_provider_v1_selection(db(),$site['site_id']),[$result['recording_id']],'New publication changed selection');
+
+    $inv=['action'=>'publish.inventory','offset'=>0]+$base;
+    $inventory=provider_publish_test_post($fx,$inv);
+    $check($inventory['total']>=2,true,'Missing publication inventory');
+    $check(str_contains(json_encode($inventory),'stored_path'),false,'Storage path in inventory');
+    provider_publish_test_post($fx,['snapshot'=>hash('sha256','old')]+$inv,null,409,'inventory_changed');
+    // Emulate a native public upload with no Stoneward receipt.
+    db()->prepare('DELETE FROM music_provider_publications_v1 WHERE recording_id=?')->execute([$mp3Result['recording_id']]);
+    $attach=['action'=>'publish.attach','grant_id'=>$fx['grant_id'],'confirmed'=>true,
+        'source_key'=>$track['source_key'],'revision'=>$track['revision'],'sha256'=>$track['sha256'],'isrc'=>'',
+        'recording_id'=>$mp3Result['recording_id']]+$base;
+    provider_publish_test_post($fx,['isrc'=>$song['isrc']]+$attach,null,409,'duplicate_isrc');
+    provider_publish_test_post($fx,['sha256'=>hash('sha256','altered')]+$attach,null,409,'publication_conflict');
+    $linked=provider_publish_test_post($fx,$attach)['published'];
+    $check($linked['recording_id'],$mp3Result['recording_id'],'Native match used incorrect recording');
+    $check(provider_publish_test_post($fx,$attach)['published'],$linked,'Match retry duplicated the receipt');
+    $check(music_provider_v1_selection(db(),$site['site_id']),[$result['recording_id']],'Attaching changed selection');
 
     provider_playback_test_owner('publishing.update',['site_id'=>$site['site_id'],'expected_revision'=>$site['revision'],
         'expected_publishing_revision'=>1,'enabled'=>false,'request_id'=>music_song_metadata_v1_uuid()],music_provider_v1_now());

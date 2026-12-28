@@ -226,7 +226,14 @@ if(!$profileCanvasMode){
     }
 }
 $profileTabs=[];
-if($bio!==''||$links)$profileTabs['about']='About';
+$connectedArtist=false;
+if($workspace&&!empty($profile['is_public'])){
+    try{
+        $approved=$pdo->prepare('SELECT 1 FROM music_provider_artist_v1 a JOIN music_provider_sites_v1 s ON s.site_id=a.site_id AND a.site_revision=s.revision WHERE s.workspace_id=? AND a.approved=1 LIMIT 1');
+        $approved->execute([(int)$workspace['id']]);$connectedArtist=(bool)$approved->fetchColumn();
+    }catch(Throwable){}
+}
+if($bio!==''||$links||$connectedArtist)$profileTabs['about']='About';
 if($profileCanvases||($isOwner&&!$preview))$profileTabs['canvases']='Canvases';
 if($shows)$profileTabs['calendar']='Calendar';
 if($bookingTypes)$profileTabs['booking']='Booking';
@@ -357,7 +364,9 @@ if($webmcpResumeRequested){
       </section>
     <?php endif; ?>
     <?php if(isset($profileTabs['about'])): ?>
-      <section class="profile-card profile-panel" data-profile-panel="about"<?= $activeTab==='about'?'':' hidden' ?>><h2>About</h2><?php if($bio!==''): ?><p><?= nl2br(e($bio)) ?></p><?php endif; ?><?php if($links): ?><div class="profile-links profile-about-links"><?php foreach($links as $label=>$href): ?><a href="<?= e($href) ?>" target="_blank" rel="noopener noreferrer nofollow"><?= e($label) ?> ↗</a><?php endforeach; ?></div><?php endif; ?></section>
+      <section class="profile-card profile-panel" data-profile-panel="about"<?= $activeTab==='about'?'':' hidden' ?>><h2>About</h2><?php if($bio!==''): ?><p><?= nl2br(e($bio)) ?></p><?php endif; ?><?php if($links): ?><div class="profile-links profile-about-links"><?php foreach($links as $label=>$href): ?><a href="<?= e($href) ?>" target="_blank" rel="noopener noreferrer nofollow"><?= e($label) ?> ↗</a><?php endforeach; ?></div><?php endif; ?><?php if($connectedArtist): ?><div id="connectedArtist" data-endpoint="<?=e(url('/api/music-connected-artist-public.php?artist='.rawurlencode($username)))?>"></div>
+<script defer src="<?=e(url('/assets/js/music-connected-artist.js?v=392'))?>"></script><?php endif; ?>
+</section>
     <?php endif; ?>
 
     <?php if(isset($profileTabs['calendar'])): ?>

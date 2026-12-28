@@ -1,3 +1,23 @@
+VP3 CONNECT 392.1 · DEVELOPMENT BUILD
+
+Back up both sites and databases together before updating. Install Cloud first.
+Run Database Upgrade even on the previous Connect release. Check the API
+discovery flags connection_ready and connect_tools_ready. Both should be true.
+Install Stoneward 1.3.392 next. Check Settings → VP3 Connect → Connection health.
+Start a fresh hostname sign-in. Keep the host firewall enabled. Verify the
+site and artist before approving. Publishing is a separate permission.
+
+In Sites & streaming, the artist owner can review or stop sharing details.
+An approved public profile can display current fields from the verified
+source. The original merchant keeps checkout, inventory and fulfillment.
+Agent notes must be explicitly selected and approved.
+
+The local edition studio handles one to three tracks, up to 64 MiB in total.
+Use php scripts/music-edition-batch.php for an isolated 100-unit exercise with
+silent audio. The optional --output=/absolute/private/new-folder keeps sample
+sheets and keys outside the site. No real orders, sales or payouts are enabled.
+Only run paid programs after independent authorization and hosted verification.
+
 VP3 MUSIC PROVIDER — ML2B DEPLOYMENT
 Protocol: vp3_music_provider_v1
 Schema: music-provider-v1-20261126

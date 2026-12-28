@@ -30,6 +30,8 @@ try {
     }
     if ($method === 'GET' && $connectQuery) {
         $request = music_site_connect_v1_start($connectQuery, time());
+        $request['progress_key']=hash('sha256','progress:'.$connectQuery['request']);
+        music_connect_progress_write(db(),$request,'arrived');
         $_SESSION[$sessionKey] = ['request'=>$request];
         redirect($path);
     }
@@ -37,6 +39,7 @@ try {
     $request = $pending['request'] ?? [];
     music_site_connect_v1_check($request, time());
     if (!is_logged_in()) {
+        music_connect_progress_write(db(),$request,'signin');
         // VP3 consumes this fixed local destination once after native login.
         // Keep the artist site, proof and return path out of the sign-in URL.
         vp3_funnel_capture(['return_to'=>$path]);
@@ -56,10 +59,12 @@ try {
         session_write_close();
         if (($_POST['action'] ?? '') === 'cancel') {
             $state = 'cancelled';
+            music_connect_progress_write($pdo,$request,'cancelled');
         } else {
             $result = music_site_connect_v1_approve($pdo, (int)$user['id'], $pending, $_POST);
             $workspaceId = (int)$_POST['workspace_id'];
             $state = 'connected';
+            music_connect_progress_write($pdo,$request,'approved');
         }
     } else {
         $pending = music_site_connect_v1_review($pdo, $user, $request, music_provider_v1_now(),
@@ -68,8 +73,10 @@ try {
         $reconnecting = $preferred !== null && $pending['workspaces'][$preferred]['snapshot']['site_id'] !== null;
         $_SESSION[$sessionKey] = $pending;
         $state = 'review';
+        music_connect_progress_write($pdo,$request,'review');
     }
 } catch (MusicProviderV1Exception $error) {
+    music_connect_progress_write($pdo??null,$request??[],str_starts_with($error->publicCode,'verification_')?'proof_failed':'failed');
     http_response_code($error->httpStatus);
     $message = $error->getMessage();
 } catch (Throwable) {
@@ -187,6 +194,10 @@ showAccess();
 <?php if ($state === 'connected'): ?><a class="music-sites-button" href="<?= e(url('/music-sites.php?workspace='.$workspaceId)) ?>">Sites &amp; streaming</a><?php endif; ?></div>
 <script nonce="<?= $nonce ?>">
 document.getElementById('close').addEventListener('click', function () {
+    <?php if ($state === 'connected' && empty($request['popup'])): ?>
+    window.location.replace(<?=json_encode($request['origin'].'/admin/?view=settings#vp3-return',JSON_HEX_AMP|JSON_HEX_TAG)?>);
+    return;
+    <?php endif; ?>
     window.close();
     this.textContent = 'Close this tab to return';
     this.disabled = true;

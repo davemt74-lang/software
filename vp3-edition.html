@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:; img-src blob:; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VP3 · Offline studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1020;color:#f8f5ea;font:16px/1.5 system-ui,sans-serif}main{max-width:970px;margin:auto;padding:32px 5%}
+header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #374059;padding-bottom:24px}strong{font-size:24px;letter-spacing:-1px}small{font:600 11px system-ui;letter-spacing:.14em;text-transform:uppercase;color:#96eedb}
+h1,h2{font:normal clamp(32px,6vw,52px)/1.1 Georgia,serif;letter-spacing:-.03em;margin:36px 0 12px}h2{font-size:28px;margin:0 0 14px}p{color:#b8c4d9;max-width:65ch}
+button,a,input,textarea{border:1px solid #42516e;border-radius:9px;background:#111a30;color:inherit;font:inherit;padding:10px 16px;max-width:100%}
+button,a{cursor:pointer;text-decoration:none;font-weight:600;font-size:14px}button:hover,a:hover{border-color:#96eedb}button:disabled{opacity:.55}
+button.active,button[type=submit],a{background:#96eedb;color:#0b1623;border-color:transparent}nav{justify-content:start;margin:26px 0 16px}
+form,article{background:#151f34;padding:clamp(16px,4vw,34px);border:1px solid #2c3a55;border-radius:16px;min-width:0}
+label{display:block;font-size:14px;font-weight:600;margin:0 0 20px}label input:not([type=checkbox]),textarea{display:block;width:100%;margin-top:6px;font-weight:400}
+input::file-selector-button{border:0;background:#344462;color:white;padding:10px;border-radius:4px;margin-right:10px;cursor:pointer}
+#status{color:#96eedb;overflow-wrap:anywhere}audio{width:100%;margin:16px 0}img{width:min(180px,100%);aspect-ratio:1;object-fit:cover;border-radius:10px;margin-bottom:12px}
+pre{white-space:pre-wrap;font:inherit;color:#c9d4e6}article{margin-top:16px;overflow-wrap:anywhere}#list button{display:block;width:100%;text-align:left;margin-bottom:6px}
+[hidden]{display:none!important}footer{padding:30px 0;color:#b8c4d9;font-size:14px}
+</style></head><body>
+<main>
+<header><div><strong>VP3</strong> &nbsp; <small>Offline studio</small></div><button id="reader">Save offline reader ↓</button></header>
+<h1>Keep a local edition</h1>
+<p>This pilot runs entirely on this device. Keep the reader, the .vp3 file and a separate copy of its key. A receipt cannot recover a lost key.</p>
+<nav aria-label="Edition tools"><button class="active" aria-pressed="true" data-mode="open">Listen</button><button aria-pressed="false" data-mode="make">Create</button><button aria-pressed="false" data-mode="check">Verify a copy</button></nav>
+<form id="open" autocomplete="off">
+<label>Edition file<input type="file" accept=".vp3" required id="file"></label>
+<label>Separate recovery key<input type="file" accept=".key" required id="key"></label>
+<button type="submit">Open edition</button>
+</form>
+<form id="make" hidden autocomplete="off">
+<label>Release title<input id="title" maxlength="120" required></label>
+<label>One to three tracks · MP3 or PCM WAV in playback order<input type="file" multiple accept=".mp3,.wav" required id="songs"></label>
+<label>Cover · optional JPEG or PNG up to 4 MiB<input type="file" accept=".jpg,.jpeg,.png" id="art"></label>
+<label>Credits, liner notes and lyrics<textarea rows="4" id="notes" maxlength="30000"></textarea></label>
+<label><input type="checkbox" id="rights" required> I have permission to package these recordings, images and text.</label>
+<button type="submit">Create private edition</button>
+</form>
+<form id="check" hidden>
+<label>Original edition<input type="file" accept=".vp3" required id="original"></label>
+<label>Copy read back from the drive<input type="file" accept=".vp3" required id="copy"></label>
+<button type="submit">Verify both files</button>
+</form>
+<p id="status" role="status"></p>
+<div id="downloads" class="row"></div>
+<article id="player" hidden><img alt="Cover" id="cover" hidden><h2 id="release"></h2><div id="list"></div>
+<audio controls preload="metadata"></audio><pre id="credits"></pre><button id="close">Close edition</button></article>
+<footer>Private test format · VP3P 1 · 64 MiB total limit. This edition is for rehearsal only. Playback support depends on your browser. Keep your source files.</footer>
+</main>
+<script>
+(() => {
+'use strict';
+const el=id=>document.getElementById(id), one=id=>el(id).files[0], audio=document.querySelector('audio');
+const reader='<!doctype html>\n'+document.documentElement.outerHTML;
+const max=64*1024*1024, magic=new Uint8Array([86,80,51,80,1]), urls=[];
+const url=blob=>{const u=URL.createObjectURL(blob);urls.push(u);return u};
+const notice=s=>{el('status').textContent=s};
+const assert=(ok,msg='Check the edition and its matching key.')=>{if(!ok)throw new Error(msg)};
+const hex=bytes=>Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+const size=f=>assert(f&&f.size>37&&f.size<=max,'Choose a complete pilot edition up to 64 MiB.');
+const bytes=async(...parts)=>new Uint8Array(await new Blob(parts).arrayBuffer());
+const aes=(key,op)=>crypto.subtle.importKey('raw',key,'AES-GCM',false,[op]);
+const algorithm=iv=>({name:'AES-GCM',iv,additionalData:magic});
+let busy=false;
+function clear(){
+  audio.pause();audio.onended=null;audio.removeAttribute('src');audio.load();
+  el('cover').removeAttribute('src');el('cover').hidden=el('player').hidden=true;
+  for(const id of ['downloads','release','list','credits'])el(id).replaceChildren();
+  urls.splice(0).forEach(u=>URL.revokeObjectURL(u));notice('');
+}
+el('close').onclick=()=>{clear();el('open').reset()};
+el('reader').onclick=()=>{
+  const a=document.createElement('a');a.download='VP3-Offline-Reader.html';
+  a.href=URL.createObjectURL(new Blob([reader],{type:'text/html'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+};
+for(const b of document.querySelectorAll('nav button'))b.onclick=()=>{
+  if(busy)return;
+  clear();
+  for(const x of document.querySelectorAll('nav button')){
+    el(x.dataset.mode).hidden=x!==b;x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b));
+  }
+};
+function save(data,name,text){
+  const a=document.createElement('a');a.href=url(new Blob([data],{type:'application/octet-stream'}));a.download=name;a.textContent=text;el('downloads').append(a);
+}
+async function media(file,cover){
+  const b=new Uint8Array(await file.slice(0,44).arrayBuffer());
+  const tag=(at,n)=>String.fromCharCode(...b.slice(at,at+n));
+  if(cover){
+    assert(file.size<=4194304,'Cover must be 4 MiB or smaller.');
+    if(hex(b.slice(0,8))==='89504e470d0a1a0a')return 'image/png';
+    if(hex(b.slice(0,3))==='ffd8ff')return 'image/jpeg';
+    throw new Error('Choose a JPEG or PNG cover.');
+  }
+  if(tag(0,4)==='RIFF'&&tag(8,4)==='WAVE'&&tag(12,4)==='fmt '&&b[20]===1&&b[21]===0)return 'audio/wav';
+  if(tag(0,3)==='ID3'||(b[0]===255&&(b[1]&224)===224))return 'audio/mpeg';
+  throw new Error('Choose an MP3 or standard PCM WAV recording.');
+}
+async function make(){
+  const title=el('title').value.trim(),tracks=[...el('songs').files],cover=one('art');
+  assert(title&&tracks.length>=1&&tracks.length<=3&&el('rights').checked,'Enter a title, confirm rights and select one to three tracks.');
+  const files=cover?[...tracks,cover]:tracks;
+  assert(files.reduce((sum,f)=>sum+f.size,0)<max,'The release exceeds 64 MiB.');
+  const meta={title,notes:el('notes').value,tracks:tracks.length,files:[]};
+  for(const f of files)meta.files.push({name:f.name,size:f.size,type:await media(f,f===cover)});
+  const json=new TextEncoder().encode(JSON.stringify(meta)),n=new DataView(new ArrayBuffer(4));
+  n.setUint32(0,json.length,true);
+  const raw=await bytes(n,json,...files);
+  assert(raw.length+33<=max,'The release exceeds 64 MiB.');
+  const key=crypto.getRandomValues(new Uint8Array(32)),iv=crypto.getRandomValues(new Uint8Array(12));
+  const body=await crypto.subtle.encrypt(algorithm(iv),await aes(key,'encrypt'),raw);
+  const name='edition-'+hex(iv.slice(0,5));
+  save(new Blob([magic,iv,body]),name+'.vp3','Save .vp3 file ↓');save(hex(key),name+'.key','Save separate key ↓');
+  notice('Save both files before leaving this tab. Store the key separately and test playback in Listen.');
+}
+async function open(){
+  const file=one('file'),key=one('key');size(file);assert(key&&key.size===64);
+  const h=await key.text();assert(/^[a-f0-9]{64}$/.test(h));
+  const data=await bytes(file);assert(magic.every((v,i)=>v===data[i]),'Unsupported pilot edition.');
+  const raw=await crypto.subtle.decrypt(algorithm(data.slice(5,17)),await aes(new Uint8Array(h.match(/../g).map(x=>parseInt(x,16))),'decrypt'),data.subarray(17));
+  const len=new DataView(raw).getUint32(0,true);assert(len<=200000&&len+4<raw.byteLength);
+  const m=JSON.parse(new TextDecoder().decode(new Uint8Array(raw,4,len)));
+  assert(typeof m.title==='string'&&typeof m.notes==='string'&&[1,2,3].includes(m.tracks)&&Array.isArray(m.files)&&[m.tracks,m.tracks+1].includes(m.files.length));
+  const sources=[];let offset=len+4;
+  for(const [i,f] of m.files.entries()){
+    assert(typeof f.name==='string'&&Number.isSafeInteger(f.size)&&f.size>0&&offset+f.size<=raw.byteLength);
+    const blob=new Blob([new Uint8Array(raw,offset,f.size)],{type:f.type});offset+=f.size;
+    assert(await media(blob,i===m.tracks)===f.type);sources.push(url(blob));
+  }
+  assert(offset===raw.byteLength);
+  if(sources.length>m.tracks){el('cover').src=sources.pop();el('cover').hidden=false}
+  el('release').textContent=m.title;el('credits').textContent=m.notes;
+  let position=0;
+  function select(i,play){
+    position=i;audio.src=sources[i];[...el('list').children].forEach((b,j)=>b.classList.toggle('active',i===j));
+    if(play)audio.play().catch(()=>notice('Press Play to continue, or check this recording in another browser.'));
+  }
+  audio.onended=()=>{if(position+1<sources.length)select(position+1,true)};
+  audio.onerror=()=>{if(audio.hasAttribute('src'))notice('This browser could not play the recording. Keep the source and try a compatible browser.')};
+  sources.forEach((_,i)=>{const b=document.createElement('button');b.textContent=(i+1)+' · '+m.files[i].name;b.onclick=()=>select(i,true);el('list').append(b)});
+  el('player').hidden=false;select(0,false);notice('Edition opened on this device.');
+}
+async function check(){
+  const digest=async f=>{size(f);const b=await bytes(f);assert(magic.every((v,i)=>v===b[i]));return hex(await crypto.subtle.digest('SHA-256',b))};
+  const a=await digest(one('original')),b=await digest(one('copy'));
+  assert(a===b,'Files differ. Replace the failed copy before delivery.');notice('All bytes match. Test the separate key in Listen. SHA-256 · '+a);
+}
+for(const [id,action] of Object.entries({make,open,check}))el(id).onsubmit=async event=>{
+  event.preventDefault();if(busy)return;busy=true;clear();notice('Checking files on this device…');
+  try{assert(window.crypto&&crypto.subtle,'Use HTTPS or the downloaded reader in a browser with Web Crypto.');await action()}
+  catch(e){clear();notice(e.constructor===Error?e.message:'Could not open these files. Check the edition and its matching key.')}
+  finally{busy=false}
+};
+})();
+</script></body></html>

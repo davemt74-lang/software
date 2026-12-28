@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/music-provider-publishing-grant-v1.php';
 require_once __DIR__.'/music-catalog.php';
+require_once __DIR__.'/music-provider-inventory-v1.php';
 
 /** A separate write scope. No browser session, account id or publication target is accepted from the site. */
 function music_publish_digest(mixed $value): string {
@@ -160,12 +161,13 @@ function music_publish_upload(PDO $pdo,array $site,array $grant,array $song,arra
 function music_provider_publish_action(PDO $pdo,string $bearer,array $body,array $files): array {
     $site=music_provider_v1_authenticate($pdo,$bearer,music_provider_v1_now());
     $mode=$body['action']??'';
-    if(!in_array($mode,['connect.status','publish.status','publish.create'],true))music_provider_v1_error('unsupported_action',403,'Unsupported action.');
+    if(!in_array($mode,['connect.status','publish.status','publish.create','publish.inventory','publish.attach'],true))music_provider_v1_error('unsupported_action',403,'Unsupported action.');
     if($mode!=='connect.status'&&($body['site_id']??null)!==$site['site_id'])music_provider_v1_error('connection_inactive',403,'Check the site connection.');
     $installation=music_provider_v1_installation($pdo)['installation_id'];
     if(($body['installation_id']??null)!==$installation||($body['origin']??null)!==$site['origin'])
         music_provider_v1_error('connection_inactive',403,'The origin or installation changed.');
     music_provider_v1_management_fields($body,['installation_id','origin',...match($mode){
+        'publish.inventory'=>['offset','snapshot'],'publish.attach'=>['grant_id','confirmed','source_key','sha256','recording_id','revision','isrc'],
         'publish.create'=>['grant_id','confirmed','song'],'publish.status'=>['keys'],default=>[]}]);
     if(isset($body['workspace_id'])||isset($body['csrf_token'])||($mode!=='publish.create'&&$files))
         music_provider_v1_error('invalid_request',422,'Invalid site request.');
@@ -173,6 +175,7 @@ function music_provider_publish_action(PDO $pdo,string $bearer,array $body,array
     music_provider_publish_require_schema($pdo);
     $grant=music_provider_publish_grant($pdo,$site);
     $base+=['enabled'=>$grant!==null,'grant_id'=>$grant['grant_id']??null];
+    if($mode==='publish.inventory')return $base+music_publish_inventory($pdo,$site,$body,$grant);
     if($mode==='connect.status'){
         $workspace=$pdo->prepare('SELECT workspace_name FROM artist_workspaces_v181 WHERE id=?');
         $workspace->execute([$site['workspace_id']]);
@@ -186,6 +189,7 @@ function music_provider_publish_action(PDO $pdo,string $bearer,array $body,array
     }
     if(!$grant||$grant['grant_id']!==($body['grant_id']??null))
         music_provider_v1_error('publishing_disabled',403,'Grant publishing permission for this site in VP3.');
+    if($mode==='publish.attach')return $base+['published'=>music_publish_attach($pdo,$site,$body)];
     if(($body['confirmed']??false)!==true||!is_array($body['song']??null)||array_keys($files)!==['audio_file'])
         music_provider_v1_error('invalid_request',422,'Confirm this recording before publishing.');
     return $base+['published'=>music_publish_upload($pdo,$site,$grant,$body['song'],$files['audio_file'])];

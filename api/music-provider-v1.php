@@ -6,13 +6,16 @@ try {
     music_provider_http_v1_headers();
     $method=music_provider_http_v1_method(['GET','POST','OPTIONS']);
     $pdo=music_provider_http_v1_db();
+    $extended=['connect.progress','artist.read','artist.submit','artist.withdraw','campaign.rehearse','campaign.hold','campaign.resolve','campaign.status','edition.pilot'];
     if ($method==='GET') {
+        $toolsReady=music_connect_ready($pdo);
         if (array_diff(array_keys($_GET),['action'])||!in_array($_GET['action']??'discovery',['discovery'],true))
             music_provider_v1_error('unsupported_action',422,'Use provider discovery or a documented POST operation.');
         header('Access-Control-Allow-Origin: *');
         music_provider_http_v1_reply(['ok'=>true,'installation_id'=>music_provider_v1_installation($pdo)['installation_id'],
             'api_url'=>music_provider_v1_base_url().'/api/music-provider-v1.php','supported_protocols'=>[MUSIC_PROVIDER_V1_PROTOCOL],
-            'capabilities'=>['catalog.read','selection.update','import.manifest','playback.begin','playback.renew','playback.events','media.read','artwork.read'],
+            'connect_build'=>'392.1','connect_tools_ready'=>$toolsReady,
+            'capabilities'=>array_merge(['catalog.read','selection.update','selection.patch','listening.report','import.manifest','playback.begin','playback.renew','playback.events','media.read','artwork.read'],$toolsReady?$extended:[]),
             'visitor_access'=>'selected_public_recordings','uses'=>['public_streaming'],'cookies_required'=>false,
             'source_page_profile'=>'public_music_pages_v2','connection_profile'=>'stoneward_connect_v1',
             'connection_ready'=>music_provider_publish_schema_ready($pdo),'connection_site_format'=>'hostname',
@@ -26,12 +29,22 @@ try {
         music_provider_http_v1_cors($site['origin'],['POST'],['content-type','authorization']);
     }
     $input=music_provider_http_v1_input();$token=music_provider_http_v1_bearer();
-    if (in_array($input['action'],['catalog.read','selection.update','import.manifest'],true)) {
+    if (in_array($input['action'],['catalog.read','selection.update','selection.patch','listening.report','import.manifest',...$extended],true)) {
         // This is a server credential. Do not expose a cross-origin browser route
         // that encourages embedding it in public player code.
         if ((string)($_SERVER['HTTP_ORIGIN']??'')!=='') music_provider_v1_error('backend_required',403,'Use the site backend for music catalog management.');
         if ($_GET) music_provider_v1_error('invalid_request',422,'Send management selectors in the JSON request.');
+        $action=$input['action'];
+        if(in_array($action,$extended,true)&&!music_connect_ready($pdo))
+            music_provider_v1_error('schema_unavailable',503,'Run Database Upgrade to enable Connect tools.');
+        if($action==='connect.progress')music_provider_http_v1_reply(music_connect_progress($pdo,$input));
+        if(str_starts_with($action,'campaign.'))music_provider_http_v1_reply(music_provider_campaign_action($pdo,$token,$input));
         $site=music_provider_v1_authenticate($pdo,$token,music_provider_v1_now());
+        if(str_starts_with($action,'artist.')){
+            require_once dirname(__DIR__).'/includes/music-connected-artist.php';
+            music_provider_http_v1_reply(music_connected_artist_action($pdo,$site,$input));
+        }
+        if($action==='edition.pilot')music_provider_http_v1_reply(music_edition_pilot($pdo,$site,$input));
         music_provider_http_v1_reply(music_provider_v1_backend_action($pdo,$site,$input));
     }
     if (!in_array($input['action'],['playback.begin','playback.renew','playback.events'],true))
