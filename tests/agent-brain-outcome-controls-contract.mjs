@@ -13,7 +13,9 @@ assert.doesNotThrow(() => new Function(ui), 'Activity Center with Brain outcome 
 assert.ok(api.includes('function chat_notifications_v313_brain_priorities('), 'Activity Center must project current canonical Brain priorities');
 assert.ok(api.includes('agent_cognitive_loop_v310_state($user)'), 'priority UI must read the canonical cognitive state');
 assert.ok(api.includes('agent_cognitive_loop_v310_state_fresh($state)'), 'stale cognitive priorities must not remain actionable');
-assert.ok(api.includes("'priorities'=>$brainAllowed ? chat_notifications_v313_brain_priorities($user, $pdo) : []"), 'Brain state response must include current priorities');
+assert.ok(api.includes("$brainAllowed = personal_capability_has_v242('agent_brain.access', $user)"), 'Brain priorities require the owner’s Agent Brain permission');
+assert.ok(api.includes('$read=vp3_activity_optional_reader_v1($readerIssues)'), 'Brain must use the canonical optional reader for priority failures');
+assert.ok(api.includes("'priorities'=>$brainAllowed ? $read('priorities',static fn()=>chat_notifications_v313_brain_priorities($user, $pdo)) : []"), 'Brain state must isolate the current priority read behind Agent Brain access');
 assert.ok(ui.includes('<strong>Current Priorities</strong>'), 'Agent Brain drawer must visibly expose Current Priorities');
 assert.ok(ui.includes('ranked by Agent Brain') || ui.includes('Ranked by Agent Brain'), 'priority UI must identify Agent Brain as the ranking authority');
 assert.ok(ui.includes('learned factor'), 'priority cards must expose the learned outcome factor');

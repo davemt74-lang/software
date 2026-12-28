@@ -48,10 +48,29 @@ try{
   await task.getByText(/America\/Phoenix/).waitFor();check(await task.getByText(/America\/Phoenix/).count()>0,'day reminder shows saved schedule and timezone at '+viewport.width);
   await task.getByRole('button',{name:'Set reminder',exact:true}).click();
   const future=new Date(Date.now()+86400000*2).toISOString().slice(0,10)+'T08:30:00';await popup.getByLabel('Reminder date and time',{exact:true}).fill(future.slice(0,16));await popup.getByLabel('Repeat',{exact:true}).selectOption('weekdays');
+  const repeatControl=popup.getByLabel('Repeat',{exact:true}),dates=popup.getByLabel('Days of the month');
+  await repeatControl.selectOption('monthly');
+  await dates.fill('0, 32');
+  check(await dates.evaluate(el=>!el.validity.valid),'invalid monthly dates cannot be saved at '+viewport.width);
+  await dates.fill([Number(future.slice(8,10)),7,23].join(', '));
+  check(await dates.evaluate(el=>el.validity.valid),'multiple calendar days are accepted at '+viewport.width);
+  await repeatControl.selectOption('weekdays');
+  check(await dates.isHidden(),'nonmonthly schedules hide the calendar date selector at '+viewport.width);
   // Pick a valid weekday for the first weekday occurrence.
   const day=new Date(future);if([0,6].includes(day.getDay()))await popup.getByLabel('Repeat',{exact:true}).selectOption('daily');
   await popup.getByRole('button',{name:'Save reminder',exact:true}).click();await task.waitFor();
   check(await task.getByRole('button',{name:'Pause reminder',exact:true}).count()===1,'manual repeat schedule is linked to saved task at '+viewport.width);
+  await task.getByRole('button',{name:'Set reminder',exact:true}).click();
+  await repeatControl.selectOption('monthly');
+  const monthlyDays=Array.from(new Set([Number(future.slice(8,10)),8,22])).sort((a,b)=>a-b).join(', ');
+  await dates.fill(monthlyDays);
+  await popup.getByRole('button',{name:'Save reminder',exact:true}).click();
+  await task.getByText(/Monthly on/).waitFor();
+  await task.getByRole('button',{name:'Set reminder',exact:true}).click();
+  await dates.waitFor();
+  check(await repeatControl.inputValue()==='monthly'&&await dates.inputValue()===monthlyDays,
+    'saved monthly calendar dates are restored in the actual reminder editor at '+viewport.width);
+  await popup.getByRole('button',{name:'Save reminder',exact:true}).click();await task.waitFor();
   await task.getByRole('button',{name:'Archive',exact:true}).click();await popup.getByText(/Archived “/).waitFor();
   await popup.getByLabel('Task visibility',{exact:true}).selectOption('archived');task=popup.locator('.vp3-task-entry').filter({has:page.getByText(title,{exact:true})});await task.waitFor();
   check(await task.getByText(/Reminder: paused/).count()===1,'archive retains item and pauses repeating reminder at '+viewport.width);

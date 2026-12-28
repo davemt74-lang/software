@@ -108,10 +108,27 @@ function vp3_worker_interval_tick_v1(string $directory,int $now,string $source='
         if($dispatch)$row['calls']=$now;
         $due=vp3_worker_due_v1($row,$now,$source);
         if($due){
+            $previous=[$row['started'],$row['via']??'cron'];
             $row['started']=$now;
             $row['via']=$source;
         }
         return [$row,['due'=>$due,'seconds'=>$row['seconds'],'revision'=>$row['revision'],
-            'timer'=>$row['timer']??true,'dispatch'=>$dispatch]];
+            'timer'=>$row['timer']??true,'dispatch'=>$dispatch,
+            'reservation'=>$due?[$now,$source,...$previous]:null]];
     });
+}
+
+/** A contended short lock did no work. Give back only this exact reservation.
+ * Never roll back host observations, separate call authority or a newer pass. */
+function vp3_worker_release_busy_v9(string $directory,array $ticket):bool
+{
+    if(PHP_SAPI!=='cli'||empty($ticket['reservation']))return false;
+    return (bool)vp3_worker_interval_update_v1($directory,static function(?array $row)use($ticket):array{
+        [$now,$source,$previous,$via]=$ticket['reservation'];
+        if(!$row||$row['revision']!==$ticket['revision']||$row['started']!==$now||($row['via']??'cron')!==$source)
+            return [$row,['restored'=>false]];
+        $row['started']=$previous;
+        $row['via']=$via;
+        return [$row,['restored'=>true]];
+    })['restored'];
 }

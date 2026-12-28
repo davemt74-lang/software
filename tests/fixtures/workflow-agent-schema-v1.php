@@ -1,7 +1,7 @@
 <?php
 function workflow_agent_fixture_v1(PDO $pdo): void
 {
-    $pdo->exec('CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,is_active INTEGER);INSERT OR IGNORE INTO users VALUES(1,1),(2,1)');
+    $pdo->exec('CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,is_active INTEGER);INSERT OR IGNORE INTO users(id,is_active) VALUES(1,1),(2,1)');
     $text=['workflow_type','origin','source_kind','source_key','source_hash','dedupe_key','title','goal','decision_summary','status','risk_level','approval_status','execution_target','capability_key','last_error_class','started_at','approved_at','completed_at','cancelled_at','created_at','updated_at','next_attempt_at','lease_owner','lease_token','lease_expires_at','heartbeat_at','progress_message','pause_requested_at','paused_at','paused_from_status'];
     $numbers=['agent_id','requires_approval','current_action_id','attempt_count','progress_percent','max_attempts','retry_backoff_seconds','timeout_seconds','work_priority'];
     $columns=['id INTEGER PRIMARY KEY','owner_user_id INTEGER'];foreach($text as $key)$columns[]="$key TEXT DEFAULT ''";foreach($numbers as $key)$columns[]="$key INTEGER DEFAULT 0";

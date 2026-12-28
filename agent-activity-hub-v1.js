@@ -108,6 +108,7 @@
   let opened = false;
   let generation = 0;
   let controller = null;
+  let taskFetch = null, taskRead = null, taskFallbackTimer = 0;
   let timer = 0;
   let snapshot = null;
   let participantActor = 0;
@@ -222,6 +223,7 @@
     return copy;
   }
   function stop() {
+    clearTaskRead();
     generation++;
     clearTimeout(timer);
     timer = 0;
@@ -1723,7 +1725,7 @@
     const section = node('section','','vp3-agent-activity-specialist');
     section.dataset.activitySpecialist = 'gmail';
     if (work && ['working','queued','checked','ready_to_report','waiting_reply','waiting_retry','interrupted','completed'].includes(work.state)) {
-      section.insertAdjacentHTML('beforeend',presentation.specialistHeading('Gmail',work.state,work.progress,work.work_phase));
+      section.insertAdjacentHTML('beforeend',presentation.specialistHeading('Gmail',work.state,work.progress,work.work_phase,work));
       if (work.detail) section.append(node('p',work.detail,'vp3-agent-activity-detail'));
       appendSpecialistWorkTracking(section,'gmail',work,presentation);
       const result = specialistResult(work,current);
@@ -1811,6 +1813,79 @@
     specialistsHost.append(section);
     presentation.startTaskClocks?.();
   }
+  function clearTaskRead() {
+    clearTimeout(taskFallbackTimer);
+    taskFetch?.abort();
+    taskFetch = null;
+    taskRead = null;
+  }
+  // One bounded read for the whole saved Chat. It also works while an
+  // unrelated overview reader is still waiting for a connected service.
+  async function readTaskHistory(retry = false) {
+    const current=scope();
+    if(!current?.cid||!visible()||taskFetch||accessRejected||(!retry&&taskRead))return;
+    const mine=generation, key=signature(current), request=new AbortController();
+    taskFetch=request;
+    const valid=()=>mine===generation&&visible()&&key===signature(scope())&&taskFetch===request;
+    const finish=globalThis.VP3ChatConnectionDiagnosticsV1?.beginReport?.('task-history',current);
+    const timeout=setTimeout(()=>request.abort(),9000);
+    let stage='network error',http=null;
+    try {
+      const response=await requestActivity(activityUrl(current,'task_history'),current,request);
+      if(!valid())return;
+      http=response.status;
+      if([401,403,419].includes(http)){
+        finish?.('access denied',http);close(false);return;
+      }
+      stage=response.ok?'invalid response':'HTTP error';
+      if(!response.ok)throw new Error();
+      const data=await response.json();
+      if(!valid())return;
+      stage='wrong scope or format';
+      const value=data?.state;
+      if(!data?.ok||!validState(value,current)||value.view!=='task_history'||!Array.isArray(value.specialists)
+          ||value.specialists.length>32)throw new Error();
+      const rows=new Map();
+      let count=0,partial=false;
+      for(const row of value.specialists){
+        if(!Object.hasOwn(window.VP3TopOfMindFeedV1.specialistNames,row?.id)||rows.has(row.id)
+           ||!['ready','empty','partial','unavailable'].includes(row.task_history?.state)
+           ||(!row.task_history_unavailable&&(!Array.isArray(row.recent_tasks)||row.recent_tasks.length>5)))throw new Error();
+        rows.set(row.id,row);
+        count+=row.recent_tasks?.length||0;
+        partial||=['partial','unavailable'].includes(row.task_history.state);
+      }
+      taskRead={key,rows,at:Date.now()};
+      finish?.(partial?'partial':'loaded',http,count);
+    } catch {
+      if(!valid())return;
+      stage=request.signal.aborted?'timed out':stage;
+      taskRead={key,error:stage,at:Date.now()};
+      finish?.(stage,http);
+    } finally {
+      clearTimeout(timeout);
+      finish?.('cancelled',http);
+      if(valid()){taskFetch=null;renderSpecialists();}
+      else if(taskFetch===request)taskFetch=null;
+    }
+  }
+  function addTaskHistory(rows,current) {
+    const read=taskRead?.key===signature(current)?taskRead:null;
+    // Local presence is a hint, never a verified empty task list.
+    for(const [id,record] of read?.rows||[]){
+      const existing=rows.get(id);
+      if(existing?.task_history||Array.isArray(existing?.recent_tasks))continue;
+      const row=existing||{id,state:'unknown',progress:null,entries:[]};
+      for(const name of ['recent_tasks','task_history','task_history_unavailable','work_cycle','report_progress','onboarding']){
+        if(Object.hasOwn(record,name))row[name]=record[name];
+      }
+      rows.set(id,row);
+    }
+    for(const row of rows.values()){
+      if(Array.isArray(row.recent_tasks)||row.task_history_unavailable)continue;
+      row.historyRequest=!current.cid?'unsaved':read?.error?'failed':read?'missing':'loading';
+    }
+  }
   function appendSpecialistWorkTracking(section,id,row,presentation) {
     if(id==='operator'&&Array.isArray(row.phone_signals)&&row.phone_signals.length){
       const signals=node('details'),heading=node('summary','High-priority phone activity');signals.dataset.operatorPhoneSignals='';signals.append(heading);
@@ -1830,7 +1905,21 @@
     if (!details) return;
     const key = 'tasks:'+id;
     details.open = detailOpen.get(key) ?? false;
-    details.addEventListener('toggle',() => { if (details.isConnected) detailOpen.set(key,details.open); });
+    const load=()=>{
+      if(details.open&&row.historyRequest==='loading')void readTaskHistory();
+    };
+    if(row.historyRequest==='failed'||row.task_history_unavailable){
+      if(row.historyRequest==='failed'&&taskRead?.error)details.append(node('small',taskRead.error));
+      details.append(button('Retry task history',()=>{
+        if(row.task_history_unavailable&&snapshot?.specialists?.some(s=>s.id===id&&s.task_history_unavailable)){
+          stop();void read();
+        }else void readTaskHistory(true);
+      }));
+    }
+    details.addEventListener('toggle',()=>{
+      if(details.isConnected){detailOpen.set(key,details.open);load();}
+    });
+    if(details.open)load();
   }
   function specialistRows(inbox,{specialistNames,specialistLabels}) {
     const rows = new Map();
@@ -1882,7 +1971,8 @@
       || recentListeningItems(1).length)) {
       rows.set('media',{id:'media',state:'checked',progress:null,entries:[]});
     }
-    if (coordinationInReview()) rows.delete('ob1');
+    addTaskHistory(rows,scope());
+    if (coordinationInReview()&&!rows.get('ob1')?.task_history) rows.delete('ob1');
     return rows;
   }
   function renderSpecialists() {
@@ -1925,7 +2015,7 @@
       section.dataset.activitySpecialist = id;
       section.classList.toggle('selected',!specialistMode && id === selected);
       section.setAttribute('aria-label',name);
-      section.insertAdjacentHTML('afterbegin',specialistHeading(name,row.state,row.progress,row.work_phase));
+      section.insertAdjacentHTML('afterbegin',specialistHeading(name,row.state,row.progress,row.work_phase,row));
       const reportLabels = {profile:'Open Profile report',curiosity:'Open Curiosity report',media:'Open Media report',
         'connected-sites':'Open Connected Sites report',marketing:'Open Marketing report'};
       if (Object.hasOwn(reportLabels,id) && !specialistMode && current.hasChat) {
@@ -2241,6 +2331,63 @@
       }copy.append(row);
     }
   }
+  function annotationInventory(current) {
+    const details = node('details','','vp3-agent-activity-detail');
+    const body = node('div');
+    body.setAttribute('aria-live','polite');
+    details.append(node('summary','Saved sources and privacy'),body);
+    let pending;
+    details.addEventListener('toggle',async () => {
+      pending?.abort();
+      body.replaceChildren();
+      const intent = generation;
+      const active = () => details.open && details.isConnected && visible() && intent === generation &&
+        signature(current) === signature(scope()) && family(selectedSpecialist) === 'annotation';
+      if (!active()) return;
+      const request = pending = new AbortController();
+      const timeout = setTimeout(() => request.abort(),10000);
+      body.textContent = 'Checking saved records for this Chat…';
+      try {
+        const response = await requestActivity(activityUrl(current,'annotation','inventory'),current,request);
+        const data = await response.json();
+        if (!active() || pending !== request) return;
+        if (!response.ok || data.ok !== true || !validState(data.state,current)) throw Error();
+        const report = data.state.annotation_inventory;
+        const count = value => Number.isSafeInteger(value) && value >= 0;
+        const rows = [];
+        for (const [key,label] of [['browser','Page readings'],['email','Gmail captures'],['note','Delivered notes']]) {
+          const source = report.sources[key];
+          if (!count(source.verified) || (source.count !== null && source.count !== source.verified)) throw Error();
+          let result = source.count === null ? (source.verified ? 'at least ' + source.verified : 'unavailable') : String(source.count);
+          if (source.verified) {
+            if (typeof source.first_at !== 'string' || !Number.isFinite(Date.parse(source.first_at))) throw Error();
+            result += ' · first verified ' + new Date(source.first_at).toLocaleDateString();
+          }
+          rows.push(node('p',label + ' · ' + result));
+        }
+        if (Object.values(report.sources).some(source => source.count === null))
+          rows.push(node('small','Partial totals reflect access limits, unavailable storage or the check limit of 32 pages, 8 Gmail captures and 32 notes.'));
+        const client = report.browser_companion;
+        let versions = 'Version information unavailable';
+        if (client !== null) {
+          const states = ['current','ahead','update_available','unknown'];
+          if (!count(client.active) || !states.every(key => count(client[key])) ||
+            states.reduce((total,key) => total + client[key],0) !== client.active) throw Error();
+          versions = client.active + ' active';
+          if (client.stable) versions += ' · stable version ' + String(client.stable).slice(0,64);
+          for (const [key,label] of [['current','current'],['ahead','newer'],['update_available','with an update'],['unknown','unverified']])
+            if (client[key]) versions += ' · ' + client[key] + ' ' + label;
+        }
+        body.replaceChildren(node('small','Verified saved records for this Chat. No page or mailbox is fetched.'),
+          ...rows,node('p','Browser Companion for this account · ' + versions));
+      } catch {
+        if (active() && pending === request) body.textContent = 'Saved sources could not be verified. Reopen this section to try again.';
+      } finally {
+        clearTimeout(timeout);
+      }
+    });
+    return details;
+  }
   async function prepareAnnotation(item,target,current,event){
     if(!event.isTrusted||!visible()||signature(current)!==signature(scope()))return;
     const request=new AbortController(),intent=generation;const timeout=setTimeout(()=>request.abort(),10000);
@@ -2408,6 +2555,8 @@
     const canvasSuggestions = source.id === 'canvas_suggestions';
     const states = media ? mediaEngagementStates : findingEngagementStates;
     if (source.id === 'annotations') {
+      if (workspace && current.cid && ['ready','limited'].includes(snapshot?.coverage?.annotations))
+        subsection.append(annotationInventory(current));
       const kept = new Set(source.items.filter(item => validAnnotationGmailCard(item,current)).map(item => signature(current)+':'+item.annotation.gmail_capture_card_v1.capture_id));
       for (const [key,value] of annotationGmailCards) if (!kept.has(key)) {
         window.VP3GmailCaptureChatV1?.dispose?.(value.host);annotationGmailCards.delete(key);
@@ -4029,6 +4178,11 @@
     const mine = generation;
     const request = new AbortController();
     controller = request;
+    clearTimeout(taskFallbackTimer);
+    if(taskRead&&Date.now()-taskRead.at>=10000)taskRead=null;
+    if(!specialistMode&&current.cid&&!snapshot){
+      taskFallbackTimer=setTimeout(()=>{if(mine===generation&&controller===request)void readTaskHistory();},650);
+    }
     let failureHint = 'The server could not be reached.';
     const timeout = setTimeout(() => {
       failureHint = 'The report request timed out.';
@@ -4099,6 +4253,12 @@
       officeAllLoaded = fullInventory;
       if (fullInventory) for (const id of ['reminders','tasks','lists']) checkOfficePage(data.state,id);
       snapshot = data.state;
+      clearTimeout(taskFallbackTimer);
+      if(!specialistMode&&current.cid){
+        const verified=snapshot.specialists?.some?.(r=>r?.task_history||Array.isArray(r?.recent_tasks));
+        if(verified)clearTaskRead();
+        else void readTaskHistory();
+      }
       failureHint = 'The report arrived but could not be displayed.';
       render();
       if (fullInventory) refreshVisibleOfficePage(current);
@@ -4115,6 +4275,7 @@
         }
         officeAllLoaded = false;
         snapshot = null;
+        if(!specialistMode&&current.cid)void readTaskHistory();
         if (specialistMode) renderWorkspaceSources(current);
         else sections.replaceChildren();
         renderSummary();
@@ -4134,7 +4295,7 @@
     } finally {
       clearTimeout(timeout);
       finishRead?.('cancelled',http);
-      if (controller === request) controller = null;
+      if (controller === request) { controller = null;clearTimeout(taskFallbackTimer); }
       if (visible() && mine === generation) {
         const inbox = snapshot?.sections.find(section => section.id === 'gmail_inbox')?.items || [];
         const monitor = inbox.find(item => item.id === 'gmail:inbox-monitor')?.monitor;

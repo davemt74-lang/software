@@ -84,6 +84,10 @@ try{
 
  await reset();m=JSON.parse(invoke('message',{text:'Earlier exact HTTP visitor statement.',mode:'agent',now}));advance(1800001);const returned=JSON.parse(invoke('page',{now}));const returningItem=await getItem(returned.item_id);
  check(returningItem.arrival_context?.visit_kind==='returning'&&returningItem.arrival_context.prior_conversation?.public_conversation_id===m.conversation_id&&returningItem.display_text.includes('Earlier exact HTTP visitor statement.'),'real endpoint contextualizes return using the exact earlier authorized native message');
+ await reset();const revoked=await getItem(init.item_id),prior=state();
+ r=await request('POST',{...own,action:'owner_delivery',item_id:revoked.id,revision:revoked.revision,mode:'automatic'},owner,{'X-Fixture-Delivery-Mode':'logout_bound'});
+ check(records().some(row=>row.operation==='delivery_bound'&&!row.session_active),'delivery releases session before inserting and binding the announcement');
+ check(r.status===403&&safe(r.raw)&&r.cookies.length===0&&JSON.stringify(state())===JSON.stringify(prior),'logout before commit rolls back the card, discloses no speech and issues no cookie');
  await reset();advance(300001);const expired=await getItem(init.item_id),expiredBefore=state();r=await request('POST',{...own,action:'owner_delivery',item_id:expired.id,revision:expired.revision,mode:'automatic'});
  check(!expired.automatic_delivery_allowed&&r.status===409&&r.data.code==='PROFILE_SPEECH_DELIVERY_WITHHELD'&&JSON.stringify(state())===JSON.stringify(expiredBefore),'real endpoint blocks direct expired visual delivery without a hidden saved message');
  await reset();invoke('settings',{mode:'online'});const late=await getItem(init.item_id),lateBefore=state();r=await request('POST',{...own,action:'owner_delivery',item_id:late.id,revision:late.revision,mode:'automatic'},owner,{'X-Fixture-Delivery-Mode':'late_social_off'});

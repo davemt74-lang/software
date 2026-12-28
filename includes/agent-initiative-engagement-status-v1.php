@@ -25,21 +25,31 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
             $view['busy_reason']=$view['presence']==='busy'?($observation['busy_reason']??null):null;
             $view['gate']=vp3_initiative_report_gate_v1($pdo,$live,$cid,$agentId);
             $view['latest_tick']=vp3_initiative_foreground_tick_v1($live,$policy);
+            require_once __DIR__.'/agent-specialist-diagnostics-v1.php';
+            $view['reminder_checks']=vp3_specialist_reminder_debug_v1($pdo,$live,$agentId,$cid);
             $view['tick_checked']=true;
             try{
                 $projection=null;
                 $view['role_reviews']=vp3_review_diagnostics_v2($pdo,$live,$policy,time(),$projection);
             }catch(Throwable $error){
                 $view['role_reviews']=null;
+                $view['review_fault']=vp3_specialist_fault_v1($error,'inspection');
                 vp3_initiative_engagement_trace_v1('initiative.role_reviews_unavailable',$error);
             }
             try{
                 require_once __DIR__.'/agent-owner-experience-v6.php';
                 $view['owner_review']=vp3_owner_read_v6($pdo,$live,$policy,true,$projection);
             }catch(Throwable $error){
-                $view['owner_review']=['state'=>'unavailable'];
+                $view['owner_review']=['state'=>'unavailable','failure'=>vp3_specialist_fault_v1($error,'history')];
             }
             unset($projection);
+            try{
+                require_once __DIR__.'/agent-finding-engagement-v1.php';
+                $view['chat_decisions']=vp3_engagement_summary_v1($pdo,vp3_role_scope_v3($live,$policy),time());
+            }catch(Throwable $error){
+                $view['chat_decisions']=null;
+                vp3_initiative_engagement_trace_v1('initiative.chat_decisions_unavailable',$error);
+            }
             try{
                 require_once __DIR__.'/agent-coordination-schedule-v1.php';
                 $view['specialist_scan']=vp3_coordination_scan_checkpoint_v1($live,$policy);
@@ -49,15 +59,27 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
             try{
                 require_once __DIR__.'/agent-initiative-opportunity-schedule-v1.php';
                 $view['opportunity_checks']=[];
-                foreach(vp3_initiative_opportunity_checkpoint_v1($live,$policy) as $lane=>$check){
-                    $runs=vp3_initiative_runtime_runs_v1($pdo,$owner,$agentId,$policy,opportunityLane:$lane);
-                    $work=isset($runs[0])?vp3_initiative_engagement_preparation_v1($pdo,$owner,$runs[0]):null;
+                $lanes=vp3_initiative_opportunity_checkpoint_v1($live,$policy);
+                $jobs=vp3_initiative_latest_discoveries_v9($pdo,$owner,$agentId,$policy,array_keys($lanes));
+                foreach($lanes as $lane=>$check){
+                    $work=isset($jobs[$lane])?vp3_initiative_engagement_preparation_v1($pdo,$owner,$jobs[$lane]):null;
                     $view['opportunity_checks'][$lane]=['state'=>$check['state'],'at'=>gmdate(DATE_ATOM,$check['checked_at']),
                         'verified_at'=>isset($check['verified_at'])?gmdate(DATE_ATOM,$check['verified_at']):null,
                         'assignment'=>$work,'failure'=>$check['failure']??null];
                 }
             }catch(Throwable $error){
                 vp3_initiative_engagement_trace_v1('initiative.engagement_opportunity_checks_unavailable',$error);
+            }
+            try{
+                // Share the two scoped reads above. Only roles already admitted
+                // by the review access check may acquire timing details.
+                $timing=vp3_discovery_timing_v9($live,$policy,$view['specialist_scan']??[],$lanes??[]);
+                foreach($view['role_reviews']['roles']??[] as $role=>$review){
+                    if(!empty($timing[$role])&&($review['diagnostics']['phase']??'off')!=='off')
+                        $view['role_reviews']['roles'][$role]['discovery']=$timing[$role];
+                }
+            }catch(Throwable $error){
+                vp3_initiative_engagement_trace_v1('initiative.discovery_timing_unavailable',$error);
             }
             try{
                 require_once __DIR__.'/agent-coordination-rules-v1.php';
@@ -95,7 +117,7 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
             }
 
             $source=vp3_initiative_engagement_json_v1($pdo,'m.context_json','source');
-            // Initiative Chat messages use the SQL clock. Legacy Gmail writers
+            // Standard initiative posts and the legacy Gmail writers
             // explicitly save UTC dates in the same column.
             $localEpoch=vp3_initiative_db_wall_epoch_sql_v1($pdo,'m.created_at');
             $query=$pdo->prepare("SELECT m.id,m.created_at,m.context_json,$source AS source,$localEpoch AS local_epoch FROM chat_messages m
@@ -112,11 +134,106 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
                 if(($post['delivery']??null)==='posted')$view['recent_posts'][]=$post;
             }
             $view['post_checked']=true;
+            // Independent sample. Retain all five inbox/initiative slots.
+            $view['card_history']=vp3_initiative_engagement_cards_v1($pdo,$live,$agentId,$cid);
         }catch(Throwable $e){
             vp3_initiative_engagement_trace_v1('initiative.engagement_status_unavailable',$e);
         }
         return $view;
     });
+}
+
+/** Recent authorized receipts only. No body, contact, delivery token, source
+ * material, provider work or assumption that a card has been displayed.
+ * The Profile reader uses current grants, even before a review scan exists. */
+function vp3_initiative_engagement_cards_v1(PDO $pdo,array $user,int $agent,int $chat):array
+{
+    require_once __DIR__.'/private-owner-chat-v1.php';
+    require_once __DIR__.'/specialist-chat-history-v1.php';
+    require_once __DIR__.'/agent-specialist-runtime-v1.php';
+    try{$scope=vp3_private_owner_chat_scope_v1($pdo,$user,$agent,$chat,false,true);}
+    catch(Vp3PrivateOwnerChatExceptionV1){return [];}
+    $live=$scope['user'];$owner=(int)$live['id'];
+    // Avoid repeated JSON_EXTRACT over a long Chat when no cards exist.
+    // Only the last 256 assistant messages can become candidates.
+    $q=$pdo->prepare("SELECT m.id,m.created_at,m.context_json FROM chat_messages m
+        JOIN (SELECT id FROM chat_messages WHERE conversation_id=? AND role='assistant' AND user_id IS NULL
+              ORDER BY id DESC LIMIT 256) recent ON recent.id=m.id
+        WHERE m.conversation_id=? AND LENGTH(m.context_json)<=65536
+          AND (m.context_json LIKE '%specialist_event_v1%' OR m.context_json LIKE '%profile_speech%'
+            OR m.context_json LIKE '%profile_handoff%' OR m.context_json LIKE '%profile_call%')
+        ORDER BY m.id DESC LIMIT 24");
+    $q->execute([$chat,$chat]);$cards=[];$profileAllowed=null;
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $marker=json_decode((string)$row['context_json'],true,32);
+        if(!is_array($marker))continue;
+        $keys=array_intersect(['profile_speech','profile_call','profile_handoff'],array_keys($marker));
+        if(($marker['source']??null)==='specialist_event_v1'&&!$keys){
+            $item=vp3_specialist_post_diagnostic_v1($pdo,$live,$agent,$chat,$row);
+        }elseif(count($keys)===1&&!isset($marker['source'])){
+            try{
+                $profileAllowed??=(vp3_specialist_runtime_access_v1($pdo,$live,'profile')['allowed']??false)===true;
+                if(!$profileAllowed)continue;
+                $kind=vp3_initiative_profile_card_kind_v1($pdo,$owner,$agent,$chat,(int)$row['id'],$marker);
+                if(!$kind)continue;
+                $item=['specialist'=>'profile','display'=>'saved_marker','kind'=>$kind];
+            }catch(VP3ProfileSpeechException|VP3ProfileCallException|VP3ProfileHandoffException $e){continue;}
+            catch(Throwable $e){
+                vp3_initiative_engagement_trace_v1('initiative.profile_card_unavailable',$e);
+                $profileAllowed=false;
+                continue;
+            }
+        }else continue;
+        if(!$item)continue;
+        $cards[]=$item+['message_id'=>(int)$row['id'],'at'=>vp3_initiative_engagement_time_v1($row['created_at'])];
+        if(count($cards)===12)break;
+    }
+    return $cards;
+}
+
+/** Read-only proofs shared with native Profile views. Display consent and the
+ * original message binding are required independently of alert and DND settings. */
+function vp3_initiative_profile_card_kind_v1(PDO $pdo,int $owner,int $agent,int $chat,int $message,array $marker):?string
+{
+    require_once __DIR__.'/profile-agent-handoff-pa3.php';
+    require_once __DIR__.'/profile-calls-pa3c.php';
+    require_once __DIR__.'/profile-visitor-speech-pa4a.php';
+    $speech=$marker['profile_speech']??null;
+    if(($speech['contract']??null)===VP3_PROFILE_SPEECH_PA4A&&is_int($speech['item_id']??null)){
+        $q=$pdo->prepare('SELECT * FROM profile_speech_items_pa4a WHERE id=? AND owner_user_id=?
+            AND chat_agent_id=? AND chat_conversation_id=? AND chat_message_id=?');
+        $q->execute([$speech['item_id'],$owner,$agent,$chat,$message]);
+        $item=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$item||($speech['kind']??null)!==$item['kind']||($speech['public_conversation_id']??null)!==(int)$item['public_conversation_id'])return null;
+        vp3_profile_speech_source_pa4a($pdo,$item,false,false);
+        return $item['kind']==='arrival'?'announcement':'conversation';
+    }
+    $call=$marker['profile_call']??null;
+    if(($call['contract']??null)===VP3_PROFILE_CALL_PA3C&&is_int($call['call_id']??null)){
+        $q=$pdo->prepare("SELECT c.* FROM profile_call_deliveries_pa3c d
+            JOIN profile_calls_pa3c c ON c.id=d.call_id AND c.owner_user_id=d.owner_user_id
+            WHERE c.id=? AND d.owner_user_id=? AND d.chat_agent_id=? AND d.chat_conversation_id=? AND d.chat_message_id=?");
+        $q->execute([$call['call_id'],$owner,$agent,$chat,$message]);
+        $row=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$row||($call['conversation_id']??null)!==(int)$row['conversation_id'])return null;
+        vp3_profile_call_integrity_pa3c($row);
+        vp3_profile_call_context_pa3c($pdo,$owner,(int)$row['conversation_id'],false,$row);
+        return 'call';
+    }
+    $handoff=$marker['profile_handoff']??null;
+    if(($handoff['contract']??null)!==VP3_PROFILE_HANDOFF_PA3||!is_int($handoff['turn_id']??null))return null;
+    $q=$pdo->prepare('SELECT t.* FROM profile_agent_handoff_deliveries_pa3 d
+        JOIN profile_agent_handoff_turns_pa3 t ON t.id=d.turn_id AND t.owner_user_id=d.owner_user_id
+        WHERE t.id=? AND d.owner_user_id=? AND d.chat_agent_id=? AND d.chat_conversation_id=? AND d.chat_message_id=? LIMIT 1');
+    $q->execute([$handoff['turn_id'],$owner,$agent,$chat,$message]);
+    $turn=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$turn||($handoff['conversation_id']??null)!==(int)$turn['conversation_id'])return null;
+    require_once __DIR__.'/profile-attention-pa4b.php';
+    $cid=(int)$turn['conversation_id'];
+    $current=vp3_profile_call_context_pa3c($pdo,$owner,$cid);
+    $verified=vp3_profile_attention_accepted_source_pa4b($pdo,['event_type'=>'message_received']+$turn,
+        $current['profile'],$current['agent'],$current['session'],$current['binding'],$cid,(int)$turn['visitor_message_id']);
+    return $verified===true?'conversation':null;
 }
 
 /** Keep recent terminal attempts visible even after the specialist resumed work. */
@@ -145,7 +262,8 @@ function vp3_initiative_engagement_specialist_jobs_v1(array $engagement,array $h
     $monitors=['gmail'=>'Monitoring Gmail findings','planning'=>'Monitoring planning changes','tasks'=>'Monitoring tasks and reminders',
         'media'=>'Monitoring new watch and listen findings','profile'=>'Monitoring verified visitor conversations and follow-ups'];
     $jobs=[];
-    foreach(['gmail','planning','tasks','media','profile','ob1','brainstorm','curiosity','app-suggestions','coding','image-generator'] as $family){
+    require_once __DIR__.'/agent-specialist-catalog-v1.php';
+    foreach(['ob1'=>[]]+vp3_specialist_catalog_v1() as $family=>$_){
         $own=$assignments[$family]??null;
         $lane=isset($lanes[$family])?($engagement['opportunity_checks'][$lanes[$family]]['assignment']??null):null;
         $work=$own??$lane??[];
@@ -265,6 +383,13 @@ function vp3_initiative_engagement_job_action_v1(string $family,array $work,stri
             ?'Design a one-page Canvas from a watch or listen':'Prepare a private Canvas workflow',
         'image-generator'=>($work['origin_specialist']??null)==='media'
             ?'Develop an image concept from a watch or listen':'Develop a private image concept',
+        'research'=>'Research the selected source','education'=>'Review learning goals',
+        'production'=>'Check production tasks','advertising'=>'Review campaign activity',
+        'curiosity'=>'Investigate a question','transcripts'=>'Review a recording','video'=>'Review a video submission',
+        'canvas'=>'Review a Canvas app','connected-sites'=>'Read connected site activity','mission'=>'Check mission progress',
+        'github'=>'Check repository changes','annotation'=>'Review an annotation','hardware'=>'Check a device project',
+        'commerce'=>'Review orders','eyes'=>'Review shared context','operator'=>'Review phone activity',
+        'marketing'=>'Review opportunities','location'=>'Check location alerts','development'=>'Review development work',
         default=>'Review the current assignment',
     };
 }
@@ -379,7 +504,7 @@ function vp3_initiative_engagement_post_v1(PDO $pdo,array $user,int $agentId,int
     $source=$row['source'];
     $context=json_decode((string)$row['context_json'],true);
     $gmail=in_array($source,['agent_connection_gmail_content','agent_connection_gmail_inbox_update'],true);
-    $at=$gmail?agent_job_utc_timestamp_v1900($row['created_at']):(int)$row['local_epoch'];
+    $at=($gmail||$source==='agent_initiative')?agent_job_utc_timestamp_v1900($row['created_at']):(int)$row['local_epoch'];
     $post=['message_id'=>$messageId,'at'=>$at>0?gmdate(DATE_ATOM,$at):'',
         'source'=>$gmail?'gmail':($source==='agent_coding_canvas'?'coding':'initiative'),
         'run_id'=>null,'specialist'=>null,'result'=>null,'includes_gmail'=>null,'proof'=>'saved_message'];
@@ -582,4 +707,27 @@ function vp3_initiative_engagement_preparation_v1(PDO $pdo,int $owner,array $run
         'opportunity_stage'=>$step==='image.prepare'&&($output['type']??null)==='initiative_image_concept'
             &&($output['status']??null)==='concept_ready'?'concept_ready':$stage,
         'message_id'=>$delivery==='delivered'&&$messageId!==false?$messageId:null];
+}
+
+/** One bounded result set for the six discovery cards. Aggregate IDs only,
+ * then recheck the complete decoded binding before displaying any job. */
+function vp3_initiative_latest_discoveries_v9(PDO $pdo,int $owner,int $agent,array $policy,array $lanes):array
+{
+    $lanes=array_values(array_intersect(VP3_INITIATIVE_OPPORTUNITY_LANES_V1,$lanes));
+    if(!$lanes)return [];
+    $lane=vp3_initiative_engagement_json_v1($pdo,'r.goal','opportunity_lane');
+    $marks=implode(',',array_fill(0,count($lanes),'?'));
+    $scope=vp3_initiative_queue_scope_sql_v1($pdo);
+    $checkpoint=vp3_initiative_db_wall_epoch_sql_v1($pdo,'COALESCE(j.updated_at,j.created_at)');
+    $q=$pdo->prepare("SELECT j.*,$checkpoint AS checkpoint_epoch FROM agent_workflow_runs j JOIN
+        (SELECT MAX(r.id) AS latest FROM agent_workflow_runs r
+         WHERE $scope AND $lane IN ($marks) GROUP BY $lane) d ON j.id=d.latest WHERE j.owner_user_id=?");
+    $q->execute([$owner,(string)$agent,(string)$policy['conversation_id'],$policy['revision'],...$lanes,$owner]);
+    $result=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $job){
+        $goal=json_decode($job['goal'],true);
+        if(($goal['binding']??null)===$policy&&in_array($goal['opportunity_lane']??null,$lanes,true))
+            $result[$goal['opportunity_lane']]=$job;
+    }
+    return $result;
 }

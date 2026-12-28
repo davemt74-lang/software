@@ -59,9 +59,33 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         ppd_check($sequence===['released','launch'],'fast event handoff runs only after releasing the client');
         ppd_check(vp3_cloud_push_backup_v1($db,$now,$send)==='checked','Cloud cron covers a missing worker');
         $current=$control('status',$identity);
+        $checks=array_column($current['push_debug']['checkpoints'],null,'mode');
+        ppd_check(($checks['cloud_backup']['stage']??'')==='finished','Scheduled worker checkpoint is recorded independently of receipts.');
         ppd_check($current['result']==='accepted'&&$current['observed']===0&&count($writes)===1&&!str_contains($writes[0]['body'],'voicemail'),'one encrypted alert with no display claim');
         ppd_check(vp3_cloud_push_backup_v1($db,$now,$send)==='covered'&&vp3_cloud_push_dispatch_v1($db,$now,$send)['main_feed']==='idle'&&count($writes)===1,'a second scheduler cannot repeat the alert');
+        $first=$db->query('SELECT * FROM vp3_main_receipts_v2')->fetch(PDO::FETCH_ASSOC);
+        ppd_check($first['category']!=='test'&&strlen($first['open_hash'])===64,'ordinary Main Feed pushes also have an independent tap proof');
+        $opening=vp3_phone_push_b64_v1(random_bytes(32));
+        $display=vp3_phone_push_b64_v1(random_bytes(32));
+        $match=['event'=>$first['event_ref'],'proof'=>$display]+$identity;
+        vp3_phone_sql_v1($db,'UPDATE vp3_main_receipts_v2 SET proof_hash=?,open_hash=? WHERE event_ref=?',
+            [hash('sha256',$display),hash('sha256',$opening),$first['event_ref']]);
+        ppd_check(vp3_main_push_confirm_v4($db,$match,$now)
+            &&!vp3_main_push_confirm_v4($db,['endpoint_hash'=>str_repeat('0',64)]+$match,$now)
+            &&!vp3_main_push_confirm_v4($db,$match,$now+601),'closed marker check is bound to the consented endpoint and short receipt window');
+        $stamp=['event'=>$first['event_ref'],'proof'=>$opening];
+        vp3_main_push_observed_v1($db,['action'=>'test_opened']+$stamp,$now);
+        ppd_check(!(int)$db->query('SELECT opened_epoch FROM vp3_main_receipts_v2')->fetchColumn(),'an activity tap cannot confirm a test');
+        vp3_main_push_observed_v1($db,['action'=>'displayed']+$match,$now);
+        vp3_main_push_observed_v1($db,['action'=>'opened']+$stamp,$now+1);
+        vp3_main_push_observed_v1($db,['action'=>'opened']+$stamp,$now+2);
+        ppd_check((int)$db->query('SELECT opened_epoch FROM vp3_main_receipts_v2')->fetchColumn()===$now+1
+            &&!vp3_main_push_confirm_v4($db,$match,$now),'activity display and opening are independently single-use');
         ppd_check($control('test',$identity)['result']==='queued'&&$control('test',$identity)['result']==='queued','double taps queue a single owner test');
+        $compact=vp3_main_push_control_v1($db,$owner,['action'=>'status']+$identity,$now,false);
+        ppd_check(!isset($compact['routes'])&&$compact['test_at']===$now&&$compact['subscribed']
+            &&$compact['installation']===$identity['installation']&&$compact['last_test']['stage']==='queued',
+            'the fast recovery read verifies this browser test without device audit queries');
         ppd_check(vp3_main_push_tick_v1($db,$now,$send)==='accepted'&&count($writes)===2,'owner test uses the same encrypted transport');
         ppd_check($control('status',$identity)['last_test']['stage']==='accepted','provider receipt alone cannot confirm opening');
         $event=$db->query('SELECT last_event FROM vp3_main_push_v1')->fetchColumn();
@@ -116,10 +140,12 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         foreach(vp3_specialist_catalog_v1() as $key=>$spec){
             vp3_phone_sql_v1($db,'INSERT OR REPLACE INTO agent_workflow_runs VALUES(42,1,?)',
                 [json_encode(['coordination_route'=>['specialist'=>$key],'private'=>'do not disclose'])]);
-            ppd_check($caption($initiative)===$spec['label'].' has an update for you.','published initiative uses the '.$key.' label only');
+            // A role label in an unverified goal is insufficient. The positive
+            // path uses a persisted open receipt in specialist-remediation-v8.php.
+            ppd_check($caption($initiative)===null,'unverified '.$key.' goal cannot create a push');
         }
         $db->exec('UPDATE agent_workflow_runs SET owner_user_id=2');
-        ppd_check($caption($initiative)==='A new agent result is ready in Main Feed.'&&$caption($initiative,'user')===null,
+        ppd_check($caption($initiative)===null&&$caption($initiative,'user')===null,
             'private workflow details from another owner and user text cannot supply a caption');
         foreach(['phone_feed_reference','agent_initiative_morning_brief','advertising_budget_notice','agent_coding_canvas',
             'music_folder_review_v1','agent_curiosity_activity','improvement_review_v1'] as $source){
@@ -195,7 +221,7 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         ppd_check($outcome($first)==='shown'&&$outcome($second)==='not_displayed','reverse-order receipts retain both outcomes without replay');
         ppd_check($control('status',$identity)['result']==='not_displayed'&&!$control('status',$identity)['observed'],
             'failed display never creates a successful display time');
-        $db->exec("CREATE TABLE notifications(id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,source_type TEXT,source_id INTEGER,is_read INTEGER DEFAULT 0)");
+        $db->exec("CREATE TABLE notifications(id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,source_type TEXT,source_id INTEGER,is_read INTEGER DEFAULT 0,body TEXT)");
         $notice=static function(int $n,int $account=1)use($db,$stamp){
             vp3_phone_sql_v1($db,"INSERT INTO notifications(id,user_id,type) VALUES(?,?,'github_update')",[$n,$account]);
             vp3_main_queue_v2($db,$account,'github_update',(string)$n,$stamp);
@@ -207,25 +233,75 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         $db->exec('UPDATE notifications SET is_read=1 WHERE id=102');
         ppd_check(vp3_main_push_tick_v1($db,$stamp,$fast)==='idle','already-read activity stays quiet');
         $notice(103);vp3_main_queue_v2($db,1,'github_update','103',$stamp);
+        $readMilestone=static fn()=>vp3_main_native_v2($db,['owner_user_id'=>1],
+            ['kind'=>'github_update','source_ref'=>'103','created_epoch'=>$stamp],$stamp)['body'];
+        $db->exec("UPDATE notifications SET source_type='github_tracking_v1',body='Private repository title' WHERE id=103");
+        ppd_check($readMilestone()==='A GitHub update is ready for review.','Unknown milestone text stays inside the workspace');
+        $db->exec("UPDATE notifications SET body='Checks passed. Open your private GitHub workspace for details.' WHERE id=103");
+        ppd_check($readMilestone()==='GitHub · Checks passed.','The lock screen reports the actual milestone without a private repo or URL');
         ppd_check(vp3_main_push_tick_v1($db,$stamp,$busy)==='retry'
             &&!vp3_cloud_alert_due_v1($db,$stamp+28)&&vp3_main_push_tick_v1($db,$stamp+30,$fast)==='accepted'
             &&!vp3_cloud_alert_due_v1($db,$stamp+30),'native alerts honor retry backoff and do not repeat');
+        ppd_check((int)$db->query("SELECT COUNT(DISTINCT event_ref) FROM vp3_main_receipts_v2
+            WHERE category='github_update' AND source_ref='103'")->fetchColumn()===2,
+            'Both attempts retain the native notice reference after the pending row is consumed');
         $db->exec("UPDATE vp3_main_push_v1 SET next_at=0");
         $countBefore=$eventWrites;
+        vp3_main_queue_v2($db,1,'github_update','103',$stamp);
+        ppd_check(vp3_main_push_tick_v1($db,$stamp+31,$fast)==='idle'&&$countBefore===$eventWrites,
+            'Recovering a pending row never repeats an accepted notice');
+        $notice(104);
+        $db->exec("INSERT INTO vp3_main_receipts_v2(event_ref,installation,category,post_epoch,attempt_epoch,source_ref)
+            SELECT 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',installation,'github_update',$stamp,$stamp,'104' FROM vp3_main_push_v1");
+        ppd_check(vp3_main_push_tick_v1($db,$stamp+32,$fast)==='idle'&&$countBefore===$eventWrites,
+            'A lost provider result blocks another native send');
         for($i=0;$i<5;$i++)$post(11);
         ppd_check(vp3_cloud_alert_drain_v2($db,$fast)==='checked'&&$eventWrites===$countBefore+5
             &&!vp3_cloud_alert_due_v1($db,time()),'a burst of five posts drains across bounded event passes');
         $snapshot=vp3_delivery_status_v1($db,$scope,$stamp+120);
         ppd_check($snapshot['main_day']['rejected']===1&&$snapshot['main_day']['unconfirmed']>0
             &&$snapshot['main_day']['prompt']>=1,'five-second metrics separate rejection and missing receipts');
+        $db->exec("INSERT INTO chat_conversations(id,user_id) VALUES(12,1)");
+        $fresh=static function(int $cid)use($db,$post):int{
+            $post($cid);$mid=(int)$db->lastInsertId();
+            vp3_owner_alert_event_v3($db,1,'agent_post',(string)$mid);
+            vp3_owner_alert_event_v3($db,1,'agent_post',(string)$mid);
+            return $mid;
+        };
+        $db->beginTransaction();$fresh(11);$db->rollBack();
+        ppd_check(!(int)$db->query('SELECT COUNT(*) FROM vp3_main_pending_v2')->fetchColumn(),'a rolled-back agent post leaves no push');
+        $begin=$eventWrites;
+        $a=$fresh(11);$b=$fresh(12);$fresh(21);
+        $db->exec("UPDATE chat_messages SET created_at='2000-01-01 00:00:00' WHERE id=$a");
+        vp3_cloud_alert_drain_v2($db,$fast);
+        $verify=$db->query("SELECT message_id FROM vp3_main_receipts_v2 WHERE category='agent_post' ORDER BY message_id")->fetchAll(PDO::FETCH_COLUMN);
+        ppd_check($eventWrites===$begin+2&&array_map('intval',$verify)===[$a,$b],
+            'one send per private post, including another saved Chat, despite host clock skew and duplicate producers');
+        $fresh(11);vp3_cloud_alert_drain_v2($db,$fast);
+        ppd_check($eventWrites===$begin+3&&vp3_main_push_tick_v1($db,time(),$fast)==='idle','normal feed cursor and immediate wake never double-send');
+        $post(11);$early=(int)$db->lastInsertId();
+        vp3_cloud_alert_drain_v2($db,$fast);
+        vp3_owner_alert_event_v3($db,1,'agent_post',(string)$early);
+        vp3_cloud_alert_drain_v2($db,$fast);
+        ppd_check($eventWrites===$begin+4,'a late producer cannot resend a post already sent by the Main Feed cursor');
         $post(11);
-        $control('disable',$identity);
+        $replacement=$sub;$replacement['endpoint'].='_renewed';
+        $recovery=['endpoint_hash'=>hash('sha256',$replacement['endpoint']),'installation'=>$identity['installation'],
+            'subscription'=>$replacement,'key_id'=>$status['key_id']];
+        $oldCursor=$db->query('SELECT cursor_id FROM vp3_main_push_v1')->fetchColumn();
+        ppd_check($control('status')['restore']===$identity['installation']&&$control('restore',$recovery)['subscribed']
+            &&$oldCursor===$db->query('SELECT cursor_id FROM vp3_main_push_v1')->fetchColumn(),'renew a previously approved browser without replaying the feed');
+        $control('disable',['endpoint_hash'=>$recovery['endpoint_hash']]+$identity);
+        $rejected=false;
+        try{$control('restore',$recovery);}catch(RuntimeException $e){$rejected=$e->getCode()===409;}
+        ppd_check($rejected,'Off cannot be reversed by a late recovery request');
         ppd_check(vp3_main_push_tick_v1($db,$now,$send)==='idle'&&count($writes)===3,'Off cancels pending Main Feed notifications');
         $control('enable',$request);$post(11);
         $db->exec('UPDATE chat_conversations SET is_shared=1 WHERE id=11');
         vp3_main_push_tick_v1($db,$now,$send);
         ppd_check(count($writes)===3&&!$db->query('SELECT COUNT(*) FROM vp3_main_push_v1')->fetchColumn(),'shared conversation cannot send owner alerts');
     }finally{
+        foreach(glob(STONEFELLOW_ROOT.'/private/phone-push-v1/checkpoint-*.json') as $checkpoint)unlink($checkpoint);
         @unlink(STONEFELLOW_ROOT.'/private/phone-push-v1/worker.lock');
         @rmdir(STONEFELLOW_ROOT.'/private/phone-push-v1');
         $GLOBALS['ppd_db']=$previous;$_SESSION=$session;

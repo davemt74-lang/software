@@ -179,8 +179,11 @@ function music_folder_post_v1(PDO $pdo,array $scope): void
                 VALUES (?,NULL,'assistant',?,?,CURRENT_TIMESTAMP)")->execute([$feed['conversation_id'],'New music upload needs review.',
                     json_encode(['source'=>'music_folder_review_v1'],JSON_THROW_ON_ERROR)]);
             $save=$pdo->prepare('UPDATE music_folder_files_v1 SET message_id=? WHERE item_id=? AND message_id IS NULL');
-            $save->execute([(int)$pdo->lastInsertId(),$item]);
+            $messageId=(int)$pdo->lastInsertId();
+            $save->execute([$messageId,$item]);
             require_once __DIR__.'/cloud-alert-wake-v1.php';
+            require_once __DIR__.'/owner-alert-events-v3.php';
+            vp3_owner_alert_event_v3($pdo,$uid,'agent_post',(string)$messageId);
             vp3_cloud_alert_wake_v1($pdo);
             if(!$save->rowCount())throw new RuntimeException('Another scan already handled this upload.',409);
         }

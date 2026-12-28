@@ -80,6 +80,12 @@ canvas_pipeline_check(!vp3_initiative_deliver_pending_v1($pdo,$owner,$agentId)
     && canvas_pipeline_count('chat_messages','conversation_id=11')===$initialChatCount+1,
     'a rule edit to watch withdraws an already verified pending question before it reaches Chat');
 $initialChatCount++;
+// The next case asks the same thread another question. Keep the spacing
+// policy and advance the first post beyond its five-minute window.
+canvas_pipeline_check(($preparedQuestion['ok']??false)&&$firstReceipt['initiative_message_id']>0,
+    'The earlier question has a stored message identity.');
+$pdo->prepare("UPDATE chat_messages SET created_at=? WHERE id=? AND conversation_id=11")
+    ->execute([gmdate('Y-m-d H:i:s',time()-301),$firstReceipt['initiative_message_id']]);
 
 $summary = 'The vendor moved delivery to Thursday before the rehearsal.';
 coordination_fixture_gmail_observe($pdo,$owner,3,$summary);
@@ -453,6 +459,10 @@ $unassigned = $gmailDebug($contextBinding);
 canvas_pipeline_check($unassigned[2]==='gmail_handoff_unassigned' && str_contains($unassigned[1],'No current Chat handoff'),
     'Gmail Debug does not mistake the supporting context in a posted Tasks question for a Gmail handoff');
 
+// The Gmail finding was supporting context on a still-open task. Revisit it
+// outside that related matter's pace window, with the task still open.
+$pdo->prepare('UPDATE chat_messages SET created_at=? WHERE id=? AND conversation_id=?')
+    ->execute([gmdate('Y-m-d H:i:s',time()-301),$taskContextReceipt['initiative_message_id'],$contextChat]);
 $resetScan();
 $contextResult = vp3_initiative_pump_v1($pdo,$owner,$agentId,$contextChat,$contextBinding['revision'],$warmModel);
 $contextGmail = array_values(array_filter(coordination_fixture_runs('coordination.review',$gmailRef),
@@ -541,6 +551,8 @@ canvas_pipeline_check($scanOutcome==='handoff_already_handled' && $initialHistor
     && canvas_pipeline_count('chat_messages','conversation_id=19')===$initialHistoryMessages
     && count(vp3_coordination_runs_v1($pdo,$owner,$historyBinding,null,36,'gmail'))===1,
     'an unchanged previously delivered Gmail finding does not repeat when optional history remains unchecked');
+$pdo->prepare('UPDATE chat_messages SET created_at=? WHERE conversation_id=? AND role=?')
+    ->execute([gmdate('Y-m-d H:i:s',time()-301),$historyChat,'assistant']);
 $newHistorySummary = 'The vendor now needs a response before the launch rehearsal.';
 coordination_fixture_gmail_observe($pdo,$owner,11,$newHistorySummary);
 $baselineRows = vp3_coordination_runs_v1($pdo,$owner,$historyBinding);
@@ -619,7 +631,8 @@ try{
     $later=['situation_id'=>'two','question'=>'Is the venue available?','evidence_revisions'=>['planning:event:7'=>'v2']]+$finding;
     $context=['source'=>'agent_initiative','initiative_work'=>['agent_id'=>7],'initiative_output'=>$finding,
         'initiative_followthrough_state'=>['state'=>'open']];
-    $gate=static fn(array $out,int $seconds,array $extra=[]):string=>vp3_coordination_question_gate_v1($pdo,$extra+$candidate,$out,$clock+$seconds);
+    coordination_fixture_presence('away',$historyChat);
+    $gate=static fn(array $out,int $seconds,array $extra=[]):string=>vp3_coordination_question_gate_v1($pdo,$extra+$candidate,$out,$clock+$seconds,$owner);
     $decisions=[$gate($finding,0)];
     $pdo->prepare("INSERT INTO chat_messages(conversation_id,role,message,context_json,created_at) VALUES(19,'assistant',?,?,?)")
         ->execute([$finding['question'],json_encode($context),gmdate('Y-m-d H:i:s',$clock)]);
@@ -627,21 +640,28 @@ try{
     $decisions[]=$gate($later,107);
     $decisions[]=$gate(['situation_id'=>'another','evidence_revisions'=>['office:task:11'=>'v1','gmail:8'=>'other']]+$finding,171);
     $decisions[]=$gate(['situation_id'=>'other','question'=>'Will the guests attend?']+$later,234);
-    canvas_pipeline_check($decisions===['ready','duplicate','question_spacing','duplicate','question_spacing']
+    canvas_pipeline_check($decisions===['ready','duplicate','ready','duplicate','ready']
+        &&$gate($later,0)==='ready'&&$gate($later,60)==='ready'
+        &&$gate($later,20,['coordination_priority'=>'high'])==='ready'
         &&$gate($later,300)==='ready'&&$gate($later,120,['coordination_priority'=>'high'])==='ready'
         &&$gate($later,120,['followthrough'=>[]])==='ready'&&$gate(['evidence_revisions'=>['office:task:11'=>'v2']]+$finding,300)==='ready',
-        'without an active Chat, routine questions retain the previous interval and priority and owner replies bypass it');
+        'independent topics are immediately eligible without active Chat while duplicates stay coalesced');
     coordination_fixture_presence('quiet',$historyChat);
-    $focused=static fn(array $out,int $age):string=>vp3_coordination_question_gate_v1($pdo,$candidate,$out,$clock+$age,$owner);
-    canvas_pipeline_check($focused($later,59)==='question_spacing' && $focused($later,60)==='ready'
+    $focused=static fn(array $out,int $age):string=>vp3_coordination_question_gate_v1($pdo,
+        ['primary'=>array_key_first($out['evidence_revisions'])]+$candidate,$out,$clock+$age,$owner);
+    canvas_pipeline_check($focused($later,0)==='ready' && $focused($later,60)==='ready'
         && $focused($finding,105)==='duplicate' && $focused(['situation_id'=>'followup','question'=>'New detail?']+$finding,105)==='question_spacing',
-        'focused Chat permits independent evidence at 60 seconds and keeps the related-question guard');
-    foreach(['busy','away'] as $presence){
-        coordination_fixture_presence($presence,$historyChat);
-        canvas_pipeline_check($focused($later,61)==='question_spacing','the focused cadence does not apply while '.$presence);
-    }
+        'focused Chat permits independent evidence immediately and keeps the related-question guard');
+    coordination_fixture_presence('busy',$historyChat);
+    $pdo->prepare("UPDATE agent_activity_state SET details_json=? WHERE user_id=1")
+        ->execute([json_encode(['conversation_id'=>$historyChat,'visible'=>true,'chat_focused'=>true,
+            'chat_busy'=>true,'chat_busy_reason'=>'typed_draft'])]);
+    canvas_pipeline_check($focused($later,61)==='question_spacing','An active draft still prevents interruption.');
+    coordination_fixture_presence('away',$historyChat);
+    canvas_pipeline_check($focused($later,61)==='ready','Closed Chat permits independent decisions.');
     coordination_fixture_presence('quiet',11);
-    canvas_pipeline_check($focused($later,61)==='question_spacing','another Chat cannot accelerate this conversation');
+    canvas_pipeline_check($focused($later,0)==='ready'&&$focused($later,61)==='ready',
+        'Another Chat cannot block independent decisions.');
 
 }finally{$pdo->rollBack();}
 
@@ -678,27 +698,15 @@ $officeRef = 'office:'.$oldOfficeRef;
 canvas_pipeline_check(!isset(vp3_coordination_sources_v1($pdo,$owner,$historyBinding)['items'][$officeRef])
     && vp3_coordination_sources_v1($pdo,$owner,$historyBinding,[$officeRef])['items'][$officeRef]['question']===$oldOfficeQuestion,
     'the older question is verified but lies beyond the newest report window');
-// Advance only the test clocks. A new checkpoint must not release a burst of questions.
-$advanceQuestions=static function()use($pdo):void{
-    $pdo->prepare("UPDATE chat_messages SET created_at=? WHERE conversation_id=19")->execute([gmdate('Y-m-d H:i:s',time()-310)]);
-    $pdo->exec("UPDATE agent_workflow_actions SET updated_at='2000-01-01 00:00:00'
-        WHERE status='completed' AND result_json LIKE '%question_spacing%'");
-};
-$advanceQuestions();
+// Keep all four questions open. No time jump or user answer should be required.
 $officeBeforeChat = canvas_pipeline_count('chat_messages','conversation_id=19');
 for ($scan=0;$scan<7;$scan++) {
     // Simulate the same checkpoint invalidation as a new Gmail finding.
     $resetScan();
     vp3_initiative_pump_v1($pdo,$owner,$agentId,$historyChat,$historyBinding['revision'],$model);
 }
-canvas_pipeline_check(canvas_pipeline_count('chat_messages','conversation_id=19')===$officeBeforeChat+1
-    && canvas_pipeline_count('agent_workflow_actions',"result_json LIKE '%question_spacing%'")>0,
-    'the first routine question posts once and independent work waits with a visible receipt');
-for ($interval=1;$interval<count($officeQuestions);$interval++) {
-    $advanceQuestions();
-    $resetScan();
-    vp3_initiative_pump_v1($pdo,$owner,$agentId,$historyChat,$historyBinding['revision'],$model);
-}
+canvas_pipeline_check(canvas_pipeline_count('chat_messages','conversation_id=19')===$officeBeforeChat+count($officeQuestions),
+    'one specialist advances four separate decisions with none answered and without moving the clock');
 $olderHandoffs = coordination_fixture_runs('coordination.review',$officeRef);
 $newerHandoffs = coordination_fixture_runs('coordination.review','office:task:1310');
 canvas_pipeline_check(count($newerHandoffs)===1 && count($olderHandoffs)===1
@@ -725,6 +733,7 @@ $openState = static fn(int $id): ?string => json_decode(coordination_fixture_mes
 canvas_pipeline_check($mailReceipt['initiative_delivery']==='delivered' && $openState($mailPostId)==='open',
     'the original verified Gmail question remains open without an owner reply');
 
+$pdo->prepare('UPDATE chat_messages SET created_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',time()-61),$mailPostId]);
 $start = (new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('+3 days')->setTime(18,0);
 $event->execute([940,1,'Piano lesson',$start->format('Y-m-d H:i:s'),$start->modify('+1 hour')->format('Y-m-d H:i:s')]);
 $event->execute([941,1,'Ceramics class',$start->modify('+30 minutes')->format('Y-m-d H:i:s'),$start->modify('+90 minutes')->format('Y-m-d H:i:s')]);
@@ -736,6 +745,18 @@ canvas_pipeline_check(($secondTick['coordination']??null)==='queued_chat_handoff
     && $secondReceipt['initiative_delivery']==='delivered' && $openState($mailPostId)==='open'
     && canvas_pipeline_count('chat_messages','conversation_id=21')===2,
     'Planning posts its verified conflict while the independent Gmail question still awaits a reply');
+
+// Replay the verified Planning claim while its handoff is still in flight.
+$pdo->beginTransaction();
+$pdo->prepare("UPDATE agent_workflow_runs SET status='executing',lease_expires_at=? WHERE id=?")
+    ->execute([gmdate('Y-m-d H:i:s',time()+60),$secondRun['id']]);
+$starterReady=static fn(string $name)=>vp3_initiative_suggestion_delivery_ready_v1($pdo,$owner,[
+    'tool'=>'coordination.review','binding'=>$twoOpenPolicy,'primary'=>'casual:'.$name,
+    'coordination_route'=>['specialist'=>'casual','trigger'=>$name]]);
+canvas_pipeline_check(vp3_coordination_pending_v1($pdo,$owner,$twoOpenPolicy,true,true,'planning')
+    &&$starterReady('starter-tasks')&&!$starterReady('starter-planning'),
+    'a Planning handoff holds only its own introduction while Tasks can still contribute');
+$pdo->rollBack();
 
 $pdo->prepare("UPDATE chat_messages SET created_at='2000-01-01 00:00:00' WHERE id=?")->execute([$mailPostId]);
 vp3_initiative_pump_v1($pdo,$owner,$agentId,$twoOpenChat,$twoOpenPolicy['revision'],$model);
@@ -775,7 +796,9 @@ $starterTurn();
 coordination_fixture_presence('busy',$starterChat);
 $tickStarter();
 canvas_pipeline_check($starterRuns()===[],'starter onboarding waits for a quiet focused Chat');
-coordination_fixture_presence('quiet',$starterChat);
+if(in_array('--closed-starter',$argv,true)){
+    coordination_fixture_presence('away',$starterChat);
+}else coordination_fixture_presence('quiet',$starterChat);
 $tickStarter();
 $runStarter = $starterRuns()[0]??null;
 $starterResult = $runStarter!==null?coordination_fixture_receipt($runStarter['id']):[];
@@ -789,18 +812,12 @@ canvas_pipeline_check(count($starterRuns())===1 && ($starterResult['initiative_d
 $tickStarter();
 $secondStarter = $starterRuns()[1]??null;
 $secondStarterResult = $secondStarter!==null?coordination_fixture_receipt($secondStarter['id']):[];
-canvas_pipeline_check(($secondStarterResult['initiative_delivery_reason']??null)==='question_spacing',
-    'the second starter waits instead of interrupting the first unanswered question');
-$pdo->prepare('UPDATE chat_messages SET created_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',time()-61),$starterId]);
-$pdo->prepare('UPDATE agent_workflow_actions SET updated_at=? WHERE run_id=?')->execute([gmdate('Y-m-d H:i:s',time()-31),$secondStarter['id']]);
 coordination_fixture_presence('quiet',$starterChat);
-$tickStarter();
-$secondStarterResult=coordination_fixture_receipt($secondStarter['id']);
 $secondStarterId = (int)($secondStarterResult['initiative_message_id']??0);
 canvas_pipeline_check(count($starterRuns())===2 && $secondStarter['goal']['primary']!==$runStarter['goal']['primary']
     && ($secondStarterResult['initiative_delivery']??null)==='delivered'
     && $openState($starterId)==='open' && $openState($secondStarterId)==='open',
-    'the foreground pump posts a different eligible specialist after one minute while the first remains unanswered');
+    'a different eligible specialist posts immediately while the first question remains open');
 require_once dirname(__DIR__).'/includes/agent-top-of-mind-v1.php';
 require_once dirname(__DIR__).'/includes/agent-specialist-task-history-v1.php';
 $starterHistory=vp3_specialist_recent_tasks_v1($pdo,$owner,$agentId,$starterChat,[],time());
@@ -840,6 +857,7 @@ $pdo->exec('CREATE TABLE agent_connection_sends_v1(operation_key VARCHAR(64));')
 $contextualScope=vp3_agent_activity_scope_v1($pdo,$owner,$agentId,$starterChat);
 canvas_pipeline_check(vp3_specialist_invitation_email_v1($pdo,$contextualScope,$starterBinding)['state']==='empty',
     'the native draft queue proves an empty mailbox before a generic contextual compose invitation');
+$pdo->prepare('UPDATE chat_messages SET created_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',time()-61),$secondStarterId]);
 $emailCount = count(coordination_fixture_runs('coordination.review','casual:email'));
 $starterTurn();
 $tickStarter();

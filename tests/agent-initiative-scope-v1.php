@@ -80,6 +80,18 @@ scope_check(vp3_initiative_policy_v1($one,17)===$before&&vp3_initiative_foregrou
     'participant presence cannot change or inspect owner-private Initiative');
 unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);
 
+// This fixture exercises the named planner. Mark the two separately
+// tested creative checks fresh on each new binding to keep its queue isolated.
+function scope_creative_checked_v9(array $user,int $agent):void
+{
+    vp3_initiative_in_scope_v1($user,$agent,static function()use($user,$agent):void{
+        $policy=vp3_initiative_policy_v1($user,$agent);
+        agent_brain_v122_upsert_system_memory($user,'initiative_sweep','opportunity-scheduling','Recent creative checks.',[
+            'conversation_id'=>$policy['conversation_id'],'revision'=>$policy['revision'],
+            'lanes'=>array_fill_keys(['brainstorm','curiosity_analysis'],['checked_at'=>time(),'state'=>'no_opportunity'])]);
+    });
+}
+foreach([[$one,0],[$one,17],[$one,18],[$two,19]] as [$user,$agent])scope_creative_checked_v9($user,$agent);
 vp3_initiative_sweep_v1($pdo,25);
 foreach([[1,0],[1,17],[1,18],[2,19]] as [$owner,$agent])scope_check(count(scope_runs($owner,$agent,'initiative.plan'))===1,
     "owner $owner Agent $agent receives exactly one scoped canonical review");
@@ -158,7 +170,7 @@ scope_check(vp3_initiative_policy_v1($one,18)['enabled']&&vp3_initiative_policy_
 // Exclude the optional Brain source so this checks core control authority,
 // rather than correctly failing freshness when a selected source is revoked.
 $pdo->exec("INSERT INTO user_agent_data_rules VALUES(17,'knowledge','brain:1002','deny')");
-scope_command($one,17,170,'on');$newPlan=scope_make_plan($one,17,'Source before Brain access revocation');
+scope_command($one,17,170,'on');scope_creative_checked_v9($one,17);$newPlan=scope_make_plan($one,17,'Source before Brain access revocation');
 $lostAccess=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$newPlan),static function(string $prompt,string $protocol):string{
     $answer=($GLOBALS['scopeModel'])($prompt,$protocol);$GLOBALS['initiativeBrainAccess']=false;return $answer;
 });
@@ -196,6 +208,7 @@ $q->execute([hash('sha256','copied-old-policy-pump-job')]);$copiedRun=(int)$q->f
 $systemRun=(int)scope_runs(1,0,'initiative.plan')[0]['id'];
 $foreignRun=(int)scope_runs(2,19,'initiative.plan')[0]['id'];
 scope_command($one,17,170,'off');scope_command($one,17,170,'on');
+scope_creative_checked_v9($one,17);
 $pumpPolicy=vp3_initiative_policy_v1($one,17);
 $pdo->exec("UPDATE initiative_scope_calendar SET title='A fresh named foreground situation' WHERE owner_id=1;
     UPDATE agent_memory_items SET last_seen_at='2000-01-01 00:00:00' WHERE user_id=1 AND user_agent_id=17 AND memory_type='initiative_sweep';

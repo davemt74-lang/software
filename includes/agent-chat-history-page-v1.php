@@ -30,8 +30,8 @@ final class Vp3ChatCardTimings
     }
 }
 
-/** Coordination reports and their replies need a fresh proof before any
- * saved content can leave the server. Only the slot id travels on first paint. */
+/** Private cards need a fresh proof before any saved content can leave
+ * the server. Only an empty slot travels on first paint. */
 function vp3_chat_history_brief_v1(array $row): bool
 {
     if(($row['role']??null)!=='assistant')return false;
@@ -39,11 +39,13 @@ function vp3_chat_history_brief_v1(array $row): bool
     return ($context['source']??null)==='agent_initiative_morning_brief';
 }
 
-function vp3_chat_history_finding_v1(array $row): bool
+function vp3_chat_history_finding_v1(array $row,?bool &$specialist=null): bool
 {
+    $specialist=false;
     if (($row['role']??null)!=='assistant') return false;
     $context=json_decode((string)($row['context_json']??''),true,32);
-    return ($context['initiative_output']['type']??null)==='initiative_coordination'
+    $specialist=($context['source']??null)==='specialist_event_v1';
+    return $specialist||($context['initiative_output']['type']??null)==='initiative_coordination'
         || (($context['initiative_coordination_reply_v1']??null)===true
             && ($context['initiative_coordination_source_changed_v1']??null)!==true);
 }
@@ -66,9 +68,12 @@ function vp3_chat_history_findings_v1(PDO $pdo,array $user,int $agent,int $cid,a
     $query=$pdo->prepare("SELECT id,role,message,context_json,created_at FROM chat_messages
         WHERE conversation_id=? AND role='assistant' AND id IN ($params) ORDER BY id");
     $query->execute([$cid,...$ids]);
-    $rows=array_values(array_filter($query->fetchAll(PDO::FETCH_ASSOC),
-        static fn(array $row):bool=>($input['briefs']??false)===true
-            ?vp3_chat_history_brief_v1($row):vp3_chat_history_finding_v1($row)));
+    $rows=array_values(array_filter($query->fetchAll(PDO::FETCH_ASSOC),static function(array $row)use($input):bool {
+        if(($input['briefs']??false)===true)return vp3_chat_history_brief_v1($row);
+        if(!vp3_chat_history_finding_v1($row,$specialist))return false;
+        // Older clients send all deferred findings in a single batch.
+        return ($input['specialist_events']??false)!==true||$specialist;
+    }));
     $timings=new Vp3ChatCardTimings();
     $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agent,$cid,$rows,$input,$timings);
     $metrics=$timings->serverTiming();
@@ -147,9 +152,10 @@ function vp3_chat_history_window_v1(PDO $pdo,int $conversation,array $input,int 
         &&empty($input['source_message_id'])) {
         foreach ($rows as $i=>$row) {
             $brief=$deferBriefs&&vp3_chat_history_brief_v1($row);
-            if (!$brief && (!$deferFindings||!vp3_chat_history_finding_v1($row))) continue;
+            if (!$brief && (!$deferFindings||!vp3_chat_history_finding_v1($row,$specialist))) continue;
             $rows[$i]=['id'=>(int)$row['id'],'role'=>'assistant','message'=>'','context_json'=>'{}',
-                'created_at'=>$row['created_at'],'finding_pending'=>true,'brief_pending'=>$brief];
+                'created_at'=>$row['created_at'],'finding_pending'=>true,'brief_pending'=>$brief,
+                'specialist_pending'=>!$brief&&$specialist];
         }
     }
     return ['rows'=>$rows,'page'=>['version'=>1,'has_more'=>$older,'before_message_id'=>$first,'limit'=>$limit,

@@ -474,7 +474,9 @@ try {
 
     $historicalOffer = inbox_message('historical_offer',(int)$policy['enabled_at_ms']+1,'offers@example.test',
         'Earlier offer',['INBOX','CATEGORY_PROMOTIONS']);
-    $checkBeforeRecovery = intdiv((int)$policy['enabled_at_ms'],1000)+1;
+    // Keep the historical offer strictly before the last check, even if
+    // enabling at .999 moves the fixture's first offer into the next second.
+    $checkBeforeRecovery = intdiv((int)$policy['enabled_at_ms']+1,1000)+1;
     $recoveredAt = ($checkBeforeRecovery+1)*1000;
     $remainingUs = $recoveredAt*1000-(int)floor(microtime(true)*1000000);
     if ($remainingUs > 0) usleep($remainingUs);
@@ -520,7 +522,7 @@ try {
     inbox_check($scanStatus()===array_replace($beforeRecovery,['in_progress'=>false]),
         'recovery preserves the last verified live scan while discarding incomplete page counts');
     inbox_check(str_starts_with($monitor()['scheduled_scan']['summary'],'Missed-mail recovery · 1 routine · 0 priority · 1 Chat post'),
-        'scheduled recovery counts the recovered live arrival and excludes older historical imports');
+        'scheduled recovery counts the recovered live arrival and excludes older historical imports: '.($monitor()['scheduled_scan']['summary']??'missing'));
     $recoveredArrival = $arrivalsView();
     inbox_check($recoveredArrival['total']===1 && array_column($recoveredArrival['items'],'subject')===['Offer received during the missed window']
         && agent_connection_gmail_inbox_item_v1($pdo,$owner,$recoveredArrival['items'][0]['item_ref'])['message_id']==='recovered_offer',

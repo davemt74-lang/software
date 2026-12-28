@@ -2,6 +2,9 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-role-journal-v3.php';
+require_once __DIR__.'/agent-report-attention-v8.php';
+require_once __DIR__.'/agent-owner-channels-v8.php';
+require_once __DIR__.'/agent-owner-evidence-v8.php';
 
 /** A projection of decisions, never another job queue. The original report,
  * outbox, Chat and delivery receipts remain authoritative. No free text. */
@@ -24,6 +27,8 @@ function vp3_owner_install_v6(PDO $db):void
         decision_id CHAR(64) NOT NULL,version_no BIGINT NOT NULL,action_name VARCHAR(20) NOT NULL,
         observed_epoch BIGINT NOT NULL,until_epoch BIGINT NOT NULL DEFAULT 0,
         PRIMARY KEY(decision_id,version_no))");
+    vp3_owner_evidence_install_v8($db);
+    vp3_attention_install_v8($db);
     $db->exec("CREATE TABLE IF NOT EXISTS vp3_owner_quiet_v6 (
         owner_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,chat_id BIGINT NOT NULL,policy_revision CHAR(32) NOT NULL,
         start_minute INT NOT NULL,end_minute INT NOT NULL,zone_name VARCHAR(64) NOT NULL,version_no BIGINT NOT NULL,
@@ -51,7 +56,7 @@ function vp3_owner_key_v6(array $scope,string $role,string $kind,string $report)
 /** Use the exact verified handoff or native occurrence. Replaying a receipt
  * must never renew its age, replace an owner choice or grant another post. */
 function vp3_owner_record_v6(PDO $db,array $scope,string $role,string $kind,string $report,string $topic,
-    string $authority,string $reason,string $priority,int $now,int $expires,int $run=0):string
+    string $authority,string $reason,string $priority,int $now,int $expires,int $run=0,bool $sharedCapture=false,array $sources=[],?string $primary=null):string
 {
     $key=vp3_owner_key_v6($scope,$role,$kind,$report);
     if(!vp3_owner_ready_v6($db))return $key;
@@ -63,8 +68,9 @@ function vp3_owner_record_v6(PDO $db,array $scope,string $role,string $kind,stri
     $db->prepare('INSERT INTO vp3_owner_decisions_v6
         (decision_id,owner_id,agent_id,chat_id,policy_revision,role_id,kind,report_id,topic,authority,
         reason,importance,created_epoch,changed_epoch,expiry_epoch,run_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'.$suffix)
-        ->execute([$key,...$scope,$role,$kind,$report,vp3_role_hash_v3([$scope,$role,$kind,$topic]),$authority,
+        ->execute([$key,...$scope,$role,$kind,$report,vp3_role_hash_v3([$scope,$sharedCapture?'capture':$role,$kind,$topic]),$authority,
             $reason,$priority==='normal'?'normal':vp3_owner_importance_v6($priority),$now,$now,$expires,$run]);
+    vp3_owner_link_evidence_v8($db,$scope,$key,$sources,$primary);
     return $key;
 }
 
@@ -114,9 +120,12 @@ function vp3_owner_reviewed_v6(PDO $db,array $user,array $policy,array $selected
             'buyer_followup','open_ticket_exception','component_conflict','simulation_fault','review_proof','creative_review'=>'normal',
             'saved_option_only'=>'low',default=>'informational'
         };
-        $topic=$item['case_ref']??$item['source_ref']??$entry;
-        vp3_owner_record_v6($db,$scope,$row['role_id'],'report',$entry,is_string($topic)?$topic:$entry,
-            $row['authority'],$reason,$priority,$now,(int)$row['expiry_epoch'],$run);
+        $topic=$item['shot_key']??$item['case_ref']??$item['case_key']??$item['source_ref']??$entry;
+        $key=vp3_owner_record_v6($db,$scope,$row['role_id'],'report',$entry,is_string($topic)?$topic:$entry,
+            $row['authority'],$reason,$priority,$now,(int)$row['expiry_epoch'],$run,vp3_attention_facts_v8($item)[0]);
+        $ref=$item['source_ref']??$item['shot_key']??$item['case_ref']??$item['case_key']??null;
+        if(is_string($ref))vp3_owner_link_evidence_v8($db,$scope,$key,[$ref=>$item['source_revision']??null],$ref);
+        vp3_attention_decide_v8($db,$scope,$item,$key,$now);
     }
 }
 
@@ -137,7 +146,7 @@ function vp3_owner_quiet_v6(PDO $db,array $scope,int $at):array
 function vp3_owner_hold_v6(array $row,int $now):string
 {
     if((int)$row['expiry_epoch']<=$now)return 'expired';
-    if(in_array($row['response'],['declined','dismissed','accepted'],true))return $row['response'];
+    if(in_array($row['response'],['declined','dismissed','accepted','corrected','performed'],true))return $row['response'];
     if($row['outcome']==='unhelpful')return 'unhelpful';
     if((int)$row['snooze_until']>$now)return 'deferred';
     if(!in_array(vp3_owner_importance_v6($row['owner_priority']?:$row['importance']),['high','critical'],true))return 'private';
@@ -148,22 +157,36 @@ function vp3_owner_hold_v6(array $row,int $now):string
  * revision gets its own decision. The owner can explicitly restore it. */
 function vp3_owner_preference_v6(PDO $db,array $scope,array $row,int $now):string
 {
-    if((int)$row['version_no']>1)return '';
-    $q=$db->prepare('SELECT response,outcome FROM vp3_owner_decisions_v6 WHERE '.VP3_ROLE_WHERE_V3.'
-        AND topic=? AND decision_id<>? AND version_no>1 AND expiry_epoch>? ORDER BY changed_epoch DESC,decision_id DESC LIMIT 1');
-    $q->execute([...$scope,$row['topic'],$row['decision_id'],$now]);
+    // Seen advances the optimistic lock, but never changes a preference. A
+    // forgotten history has no version 2 receipt and remains an explicit reset.
+    if((int)$row['version_no']>1){
+        $q=$db->prepare("SELECT COUNT(*) FROM vp3_owner_feedback_v6
+            WHERE decision_id=? AND action_name='seen' AND version_no BETWEEN 2 AND ?");
+        $q->execute([$row['decision_id'],$row['version_no']]);
+        if((int)$q->fetchColumn()!==(int)$row['version_no']-1)return '';
+    }
+    // Ignore seen-only siblings too. Reading an older decision must not
+    // reorder it ahead of a more recent substantive choice.
+    $q=$db->prepare("SELECT d.response,d.outcome FROM vp3_owner_decisions_v6 d WHERE ".VP3_ROLE_WHERE_V3."
+        AND topic=? AND decision_id<>? AND version_no>1 AND expiry_epoch>? AND authority=? AND role_id=?
+        AND d.version_no-1>(SELECT COUNT(*) FROM vp3_owner_feedback_v6 f
+            WHERE f.decision_id=d.decision_id AND f.action_name='seen' AND f.version_no BETWEEN 2 AND d.version_no)
+        ORDER BY COALESCE((SELECT MAX(f.observed_epoch) FROM vp3_owner_feedback_v6 f
+            WHERE f.decision_id=d.decision_id AND f.action_name<>'seen'),d.changed_epoch) DESC,d.decision_id DESC LIMIT 1");
+    $q->execute([...$scope,$row['topic'],$row['decision_id'],$now,$row['authority'],$row['role_id']]);
     $prior=$q->fetch(PDO::FETCH_ASSOC);
     return $prior&&($prior['response']==='declined'||$prior['outcome']==='unhelpful')?'prior_decline':'';
 }
 
-function vp3_owner_gate_v6(PDO $db,array $scope,string $key,int $now):string
+function vp3_owner_gate_v6(PDO $db,array $scope,string $key,int $now,?array $user=null):string
 {
     if(!vp3_owner_ready_v6($db))return '';
     $row=vp3_owner_lookup_v6($db,$scope,$key);
     if(!$row)return vp3_owner_quiet_v6($db,$scope,$now)['active']?'quiet':''; // Pre-upgrade entry.
     if($hold=vp3_owner_hold_v6($row,$now))return $hold;
+    if($user&&vp3_owner_corrections_v8($db,$scope,$user,[$key],$now))return 'corrected';
     if(vp3_owner_quiet_v6($db,$scope,$now)['active'])return 'quiet';
-    return $row['kind']==='opportunity'?vp3_owner_preference_v6($db,$scope,$row,$now):'';
+    return in_array($row['kind'],['opportunity','report'],true)?vp3_owner_preference_v6($db,$scope,$row,$now):'';
 }
 
 function vp3_owner_event_scope_v6(array $event):array
@@ -173,15 +196,15 @@ function vp3_owner_event_scope_v6(array $event):array
 
 function vp3_owner_event_id_v6(array $event):string
 {
-    return vp3_owner_key_v6(vp3_owner_event_scope_v6($event),$event['specialist'],$event['kind'],$event['source_key']);
+    return vp3_owner_key_v6(vp3_owner_event_scope_v6($event),$event['specialist'],
+        in_array($event['kind'],['report_decision','review_finding'],true)?'report':$event['kind'],$event['source_key']);
 }
 
 /** A provider or specialist cannot promote an arbitrary payload into an
- * interruption. Only the two native, independently rechecked OB1 paths
- * qualify. Required reminders, phone notices and requested replies stay native. */
+ * interruption. Each route requires its own independent proof. Required reminders, phone notices and requested replies stay native. */
 function vp3_owner_interruption_v6(array $event):bool
 {
-    return ($event['kind']==='ob1_adjustment'&&$event['specialist']==='ob1')
+    return $event['kind']==='report_decision'||($event['kind']==='ob1_adjustment'&&$event['specialist']==='ob1')
         ||($event['kind']==='opportunity'&&$event['specialist']==='brainstorm');
 }
 
@@ -200,7 +223,8 @@ function vp3_owner_alert_current_v6(PDO $db,array $event,array $user,int $now):b
     require_once __DIR__.'/agent-ob1-commitments-v4.php';
     if(!vp3_owner_interruption_v6($event)||!vp3_ob1_target_v4($db,$event))return false;
     $scope=vp3_owner_event_scope_v6($event);
-    if($scope[0]!== (int)$user['id']||vp3_owner_gate_v6($db,$scope,vp3_owner_event_id_v6($event),$now)!=='')return false;
+    if($scope[0]!== (int)$user['id']||vp3_owner_gate_v6($db,$scope,vp3_owner_event_id_v6($event),$now,$user)!=='')return false;
+    if($event['kind']==='report_decision')return vp3_attention_text_v8($db,$event,$user,$now)!==null;
     if($event['kind']==='opportunity'){
         require_once __DIR__.'/agent-opportunity-board.php';
         if(!vp3_owner_opportunity_allowed_v6($db,$event,$user))return false;
@@ -219,6 +243,9 @@ function vp3_owner_adjustment_v6(PDO $db,array $decision,int $now):void
     $scope=$decision['scope'];
     $key=vp3_owner_record_v6($db,$scope,'ob1','ob1_adjustment',$decision['key'],$decision['occurrence'],
         $decision['authority'],$decision['reason'],$decision['urgent']?'high':'normal',$now,$decision['window']['start']);
+    $links=$decision['sources']??[];
+    $calendar=array_values(array_filter(array_keys($links),static fn($ref)=>str_starts_with($ref,'planning:calendar:')));
+    vp3_owner_link_evidence_v8($db,$scope,$key,$links,count($calendar)===1?$calendar[0]:null);
     // The departure window can close without a new source revision.
     $priority=$decision['urgent']?'high':'normal';
     $db->prepare('UPDATE vp3_owner_decisions_v6 SET importance=?,reason=?,changed_epoch=?,version_no=version_no+1
@@ -247,13 +274,35 @@ function vp3_owner_optional_v6(array $goal):bool
 
 function vp3_owner_work_hold_v6(PDO $db,array $user,array $goal,int $run,int $now):bool
 {
-    if(!vp3_owner_optional_v6($goal)||!vp3_owner_ready_v6($db))return false;
+    if(!isset($goal['binding'])||!vp3_owner_ready_v6($db))return false;
+    $optional=vp3_owner_optional_v6($goal);
     $scope=vp3_role_scope_v3($user,$goal['binding']);
-    if(vp3_owner_quiet_v6($db,$scope,$now)['active'])return true;
+    if($optional&&vp3_owner_quiet_v6($db,$scope,$now)['active'])return true;
     $role=vp3_initiative_goal_specialist_v1($goal)??'ob1';
     $report=vp3_role_hash_v3(['work',$run,$goal['sources']??[]]);
     $row=vp3_owner_lookup_v6($db,$scope,vp3_owner_key_v6($scope,$role,'work',$report));
-    return $row&&($row['owner_priority']==='low'||!in_array(vp3_owner_hold_v6($row,$now),['','private'],true));
+    if(!$row)return false;
+    // Quiet hours and low priority only defer optional work. Corrections apply to
+    // every dependent announcement, including work already prepared for a push.
+    return ($optional&&($row['owner_priority']==='low'||!in_array(vp3_owner_hold_v6($row,$now),['','private'],true)))
+        ||vp3_owner_corrections_v8($db,$scope,$user,[$row['decision_id']],$now)!==[];
+}
+
+/** Bind late notifications to the original owner decision. Keep history readable. */
+function vp3_owner_alert_current_v8(PDO $db,array $loaded,string $role,int $mid,int $now):bool
+{
+    $context=$loaded['context'];$user=$loaded['user'];$goal=$loaded['goal'];
+    $run=(int)$context['initiative_run_id'];
+    if(!array_key_exists('owner_decision_id',$context))return !vp3_owner_work_hold_v6($db,$user,$goal,$run,$now);
+    if(!vp3_owner_ready_v6($db)||!is_string($context['owner_decision_id']))return false;
+    $scope=vp3_role_scope_v3($user,$goal['binding']);
+    $decision=vp3_owner_lookup_v6($db,$scope,$context['owner_decision_id']);
+    return $decision&&$decision['role_id']===$role&&$decision['kind']==='work'
+        &&(int)$decision['run_id']===$run&&(int)$decision['message_id']===$mid
+        &&$decision['report_id']===($context['owner_report_id']??null)
+        &&(!vp3_owner_optional_v6($goal)||($decision['owner_priority']!=='low'&&!vp3_owner_quiet_v6($db,$scope,$now)['active']))
+        &&in_array(vp3_owner_hold_v6($decision,$now),['','private'],true)
+        &&!vp3_owner_corrections_v8($db,$scope,$user,[$decision['decision_id']],$now);
 }
 
 function vp3_owner_opportunity_ref_v6(array $card):string
@@ -277,14 +326,16 @@ function vp3_owner_paired_v6(PDO $db,array $scope,int $now):array
 }
 
 /** No screen text, credentials, message bodies or recipient identifiers leave the store. */
-function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paired=[]):array
+function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paired=[],?array $companion=null):array
 {
     $ids=array_values(array_unique(array_filter(array_map('intval',$messages),static fn($n)=>$n>0)));
     if(!$ids||!schema_metadata_table_exists($db,'chat_messages'))return [];
     $params=implode(',',array_fill(0,count($ids),'?'));$out=[];
+    $bound=schema_metadata_column_exists($db,'chat_conversations','user_agent_id');
+    $guard=$bound?' AND COALESCE(c.user_agent_id,0)=CAST(? AS SIGNED)':'';
     $q=$db->prepare("SELECT m.id,m.role,m.user_id,m.context_json FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
-        WHERE c.user_id=? AND m.conversation_id=? AND m.id IN ($params)");
-    $q->execute([$scope[0],$scope[2],...$ids]);
+        WHERE c.user_id=? AND m.conversation_id=? $guard AND m.id IN ($params)");
+    $q->execute([$scope[0],$scope[2],...($bound?[$scope[1]]:[]),...$ids]);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
         $post=json_decode((string)$row['context_json'],true,32);
         $voice=$post['initiative_voice']??null;
@@ -296,7 +347,10 @@ function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paire
         $out[$mid]=['chat'=>'posted','voice'=>is_array($voice)&&($voice['message_id']??null)===$mid
             &&in_array($voice['status']??null,['claimed','suppressed','spoken'],true)?$voice['status']:'unconfirmed',
             'main_push'=>[],'phone_push'=>[]];
+        if(is_array($voice)&&($voice['message_id']??null)===$mid)$out[$mid]=vp3_voice_outcome_v8($voice,time())+$out[$mid];
         if(($post['source']??null)==='agent_initiative'){
+            $out[$mid]['voice']='unconfirmed';
+            unset($out[$mid]['voice_reason']);
             $out[$mid]['work']='unconfirmed';
             $exact[$mid]=[$post['owner_decision_id']??null,$post['initiative_run_id']??null];
         }
@@ -317,21 +371,42 @@ function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paire
             $mid=(int)$r['message_id'];
             if(($exact[$mid]??null)!==[$r['decision_id'],(int)$r['run_id']]||$r['receipt_json']!==$r['result_json'])continue;
             $result=json_decode((string)$r['result_json'],true,64);
-            if(!in_array($result['initiative_message_id']??null,[$mid,(string)$mid],true)||($result['initiative_delivery']??null)!=='delivered')continue;
+            if(($result['initiative_delivery']??'')==='private'){
+                require_once __DIR__.'/agent-review-obligations-v8.php';
+                $read=$db->prepare("SELECT message FROM chat_messages WHERE conversation_id=? AND id=? AND role='assistant'");
+                $read->execute([$scope[2],$mid]);
+                if(!vp3_review_summary_proof_v8($db,$scope,(int)$r['run_id'],$mid,(string)$read->fetchColumn(),$result))continue;
+            }elseif(!in_array($result['initiative_message_id']??null,[$mid,(string)$mid],true)||($result['initiative_delivery']??null)!=='delivered')continue;
             $out[$mid]['work']='verified';
             $voice=$result['initiative_voice']??null;
             if(isset($out[$mid])&&($voice['message_id']??null)===$mid
-                &&in_array($voice['status']??null,['claimed','suppressed','spoken'],true))$out[$mid]['voice']=$voice['status'];
+                &&is_array($voice))$out[$mid]=vp3_voice_outcome_v8($voice,time())+$out[$mid];
         }
     }
-    if(schema_metadata_table_exists($db,'vp3_main_receipts_v2')&&schema_metadata_column_exists($db,'vp3_main_receipts_v2','message_id')){
+    $mainReason='not_configured';
+    $destination=$scope[2];
+    if(schema_metadata_table_exists($db,'vp3_main_push_v1')){
+        // The scoped messages above may belong to another private Chat of the
+        // same agent. The browser registration always belongs to Main Feed.
+        if($bound&&schema_metadata_table_exists($db,'agent_main_feeds_v1')){
+            require_once __DIR__.'/main-feed-v1.php';
+            $feed=vp3_saved_main_feed_v1($db,(int)$scope[0]);
+            if($feed&&$feed['agent_id']===(int)$scope[1])$destination=$feed['conversation_id'];
+        }
+        $q=$db->prepare('SELECT 1 FROM vp3_main_push_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? LIMIT 1');
+        $q->execute([$scope[0],$scope[1],$destination]);
+        $mainReason=$q->fetchColumn()?'unavailable':'no_subscription';
+    }
+    if($mainReason==='unavailable'&&schema_metadata_table_exists($db,'vp3_main_receipts_v2')
+        &&schema_metadata_column_exists($db,'vp3_main_receipts_v2','message_id')){
+        $mainReason='no_matching_attempt';
         // Retain the most recent attempt separately per installation, even
         // when another recipient has already acknowledged the same message.
         $q=$db->prepare("SELECT r.message_id,r.installation,r.outcome,r.accepted_epoch,r.observed_epoch,r.opened_epoch
             FROM vp3_main_receipts_v2 r JOIN vp3_main_push_v1 s ON s.installation=r.installation
             WHERE s.owner_user_id=? AND s.agent_id=? AND s.conversation_id=? AND r.message_id IN ($params)
             ORDER BY r.attempt_epoch DESC,r.event_ref DESC");
-        $q->execute([$scope[0],$scope[1],$scope[2],...$ids]);$seen=[];
+        $q->execute([$scope[0],$scope[1],$destination,...$ids]);$seen=[];
         foreach($q as $r){
             $mid=(int)$r['message_id'];
             if(!isset($out[$mid])||isset($seen[$mid][$r['installation']]))continue;
@@ -339,38 +414,33 @@ function vp3_owner_channels_v6(PDO $db,array $scope,array $messages,array $paire
             $out[$mid]['main_push'][]=vp3_owner_push_state_v6($r['outcome'],$r['accepted_epoch'],$r['observed_epoch'],$r['opened_epoch']);
         }
     }
-    // Paired phones only get the native sources for which they already have a grant.
-    // Never infer a companion receipt from the Main Feed cursor or from the owner ID.
-    if($paired&&schema_metadata_table_exists($db,'vp3_phone_owner_notices_v1')&&schema_metadata_table_exists($db,'vp3_phone_push_outbox_v1')
-        &&schema_metadata_table_exists($db,'vp3_phone_agent_enrollments_v1')){
-        $q=$db->prepare("SELECT n.target_url,n.source_ref,o.state,o.provider_accepted_epoch,o.client_observed_epoch,o.opened_epoch
-            FROM vp3_phone_owner_notices_v1 n JOIN vp3_phone_push_outbox_v1 o
-            ON o.owner_user_id=n.owner_user_id AND o.source_type='owner_notice' AND o.source_id=n.notice_ref
-            JOIN vp3_phone_agent_enrollments_v1 g ON g.owner_user_id=o.owner_user_id AND g.device_id=o.device_id
-            AND g.grant_id=o.source_grant_id AND g.enabled=1 AND g.notifications_enabled=1
-            JOIN vp3_phone_devices_v1 dev ON dev.owner_user_id=o.owner_user_id AND dev.id=o.device_id
-            AND dev.token_hash=g.credential_hash AND dev.device_status='approved' AND dev.expires_at>?
-            WHERE n.owner_user_id=? AND n.kind='response' AND n.source_ref LIKE 'chat:%' ORDER BY o.created_epoch DESC LIMIT 80");
-        $q->execute([time(),$scope[0]]);
-        foreach($q as $row){
-            parse_str((string)parse_url($row['target_url'],PHP_URL_QUERY),$target);
-            $mid=filter_var($target['message_id']??null,FILTER_VALIDATE_INT);
-            if(!isset($out[$mid])||!in_array($mid,$paired,true)||$row['source_ref']!=='chat:'.$mid
-                ||($target['conversation_id']??null)!==(string)$scope[2]
-                ||!in_array($target['agent']??null,[$scope[1]?(string)$scope[1]:'system',(string)$scope[1]],true))continue;
-            $out[$mid]['phone_push'][]=vp3_owner_push_state_v6($row['state'],$row['provider_accepted_epoch'],
-                $row['client_observed_epoch'],$row['opened_epoch']);
-        }
+    $companion??=vp3_owner_companion_v8($db,$scope,time());
+    foreach($companion['events'] as $attempt){
+        $mid=$attempt['message'];
+        if(!isset($out[$mid])||($attempt['kind']==='owner_notice')!==in_array($mid,$paired,true))continue;
+        $out[$mid]['phone_push'][]=$attempt['state'];
     }
+    try{$bells=vp3_owner_bells_v8($db,$scope,$out);}
+    catch(PDOException){$bells=array_fill_keys(array_keys($out),'unavailable');}
+    foreach($out as $mid=>&$state){
+        $state['bell']=$bells[$mid]??'unconfirmed';
+        $state['bell_reason']=isset($bells[$mid])?($bells[$mid]==='unavailable'?'unavailable':'linked'):'no_linked_bell';
+        $state['main_reason']=$state['main_push']?'recorded':$mainReason;
+        if($state['voice']==='unconfirmed')$state['voice_reason']=($state['work']??'')==='unconfirmed'
+            ?'work_unverified':'no_verified_claim';
+        $state['phone_reason']=$state['phone_push']?'recorded':($companion['events']?'no_matching_attempt':$companion['reason']);
+    }
+    unset($state);
     return $out;
 }
 
 function vp3_owner_push_state_v6(string $state,int|string $accepted,int|string $observed,int|string $opened):string
 {
     if((int)$opened>0)return 'opened';
+    if($state==='not_displayed')return 'not_displayed';
     if((int)$observed>0)return 'observed';
     if((int)$accepted>0)return 'accepted';
-    return in_array($state,['failed','retry','pending','queued','cancelled','expired','disabled','invalid','sending'],true)
+    return in_array($state,['failed','retry','pending','queued','claimed','cancelled','expired','disabled','invalid','sending','uncertain'],true)
         ?$state:'unconfirmed';
 }
 
@@ -382,6 +452,8 @@ function vp3_owner_prune_v6(PDO $db,int $now):void
     $ids=$q->fetchAll(PDO::FETCH_COLUMN);
     if(!$ids)return;
     $slots=implode(',',array_fill(0,count($ids),'?'));
+    if(vp3_attention_ready_v8($db))$db->prepare("DELETE FROM vp3_report_attention_v8 WHERE decision_id IN ($slots)")->execute($ids);
+    if(vp3_owner_evidence_ready_v8($db))$db->prepare("DELETE FROM vp3_owner_evidence_v8 WHERE decision_id IN ($slots)")->execute($ids);
     foreach(['vp3_owner_feedback_v6','vp3_owner_decisions_v6'] as $table)
         $db->prepare("DELETE FROM $table WHERE decision_id IN ($slots)")->execute($ids);
 }

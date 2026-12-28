@@ -31,6 +31,7 @@ PHP;
 $bootstrap.="\nrequire_once ".var_export($repo.'/includes/user-calendar-v1300.php',true).";\n";
 file_put_contents($root.'/includes/bootstrap.php',$bootstrap);
 file_put_contents($root.'/includes/user-calendar-v1300.php','<?php require_once '.var_export($repo.'/includes/user-calendar-v1300.php',true).';');
+file_put_contents($root.'/includes/user-calendar-reminders-v1.php','<?php require_once '.var_export($repo.'/includes/user-calendar-reminders-v1.php',true).';');
 file_put_contents($root.'/includes/workspace-sidebar-v82.php','<aside class="chat-sidebar"></aside>');
 file_put_contents($root.'/includes/member-header.php','<header class="chat-header">Calendar</header>');
 foreach(['calendar-v1300.css','calendar-timezone-v1.js','chat.css','member-shell-v77.js'] as $asset)copy($repo.'/'.$asset,$root.'/'.$asset);

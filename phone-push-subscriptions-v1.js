@@ -98,7 +98,7 @@
         if(v!==version||!current(expected)||pendingEvent!==ref)return;
         if(document.hidden||!ready)return;
         const receipt=testResult(result,expected);
-        if(!receipt||receipt.event_ref!==ref||receipt.opened_epoch<1||!result.target||!['info','phone','location','chat','requests','agent','owner','editor','reminder'].includes(result.target.tab))throw Error('Notification source unavailable');
+        if(!receipt||receipt.event_ref!==ref||receipt.opened_epoch<1||!result.target||!['info','phone','location','chat','requests','agent','owner','editor','reminder','main_feed'].includes(result.target.tab))throw Error('Notification source unavailable');
         const target={tab:result.target.tab};
         const fields=target.tab==='reminder'?['tab','reminder_ref']:target.tab==='editor'?(result.target.assignment_ref?['tab','assignment_ref']:['tab','media_review_ref']):target.tab==='owner'?['tab','notice_ref']:target.tab==='chat'?['tab','request_id']:target.tab==='requests'?(Object.hasOwn(result.target,'mix_ref')?['tab','mix_ref']:Object.hasOwn(result.target,'shared_list_ref')?['tab','shared_list_ref','shared_task_id']:['tab','exchange_id']):target.tab==='agent'?(result.target.item_refs?['tab','item_refs']:['tab','item_ref']):['tab'];
         if(Object.keys(result.target).some(key=>!fields.includes(key)))throw Error('Invalid notification source');

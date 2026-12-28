@@ -179,6 +179,28 @@ function vp3_business_order_v5(PDO $db,array $order,DateTimeImmutable $now):arra
         }]);
 }
 
+/** Only exact Profile checkout lineage and completed payment receipts can
+ * turn a private refund observation into a question. Never authorize a refund. */
+function vp3_business_refund_payment_v5(PDO $db,array $order):bool
+{
+    require_once __DIR__.'/profile-commerce-ops-v900.php';
+    if(($order['payment_status']??null)!=='paid'||!empty($order['cancelled_at'])||!empty($order['refunded_at'])
+        ||in_array($order['order_status']??null,['cancelled','refunded','failed','payment_review'],true)
+        ||(int)$order['amount_refunded_cents']!==0||(int)$order['total_cents']!==(int)$order['amount_paid_cents']
+        ||!vp3_business_tables_v5($db,'agent_commerce_order_items_v800','profile_conversation_checkouts_pa5',
+            'agent_commerce_payments_v800','agent_commerce_checkout_attempts_v800'))return false;
+    $own=!$db->inTransaction();
+    if($own)$db->beginTransaction();
+    try{
+        $items=vp3_business_rows_v5($db,'SELECT product_id FROM agent_commerce_order_items_v800
+            WHERE order_id=? ORDER BY id LIMIT 2',[(int)$order['id']]);
+        return count($items)===1&&profile_commerce_verified_conversation_payment_pa5($db,$order,$items[0])>0;
+    }catch(RuntimeException $e){
+        if($e instanceof PDOException||$e->getCode()!==409)throw $e;
+        return false;
+    }finally{if($own&&$db->inTransaction())$db->rollBack();}
+}
+
 /** Each domain gets its own bounded slice. Old orders cannot displace current requests or the next catalog page. */
 function vp3_business_commerce_v5(PDO $db,array $scope,array $binding,int $offset,DateTimeImmutable $now):array
 {
@@ -208,11 +230,13 @@ function vp3_business_commerce_v5(PDO $db,array $scope,array $binding,int $offse
             $pending=$request['status']==='pending';
             $balance=(int)$order['amount_paid_cents']-(int)$order['amount_refunded_cents'];
             $decision=$pending&&$balance>0&&$request['requested_amount_cents']===$balance;
+            $confirmed=$decision&&vp3_business_refund_payment_v5($db,$order);
             $reports+=vp3_business_report_v5('commerce',$decision?'refund_request':'refund_reconciliation',
                 [$owner,$order['id'],$request['request_id'],$clock->getTimestamp(),$request['status'],$request['requested_amount_cents'],
                     $order['amount_paid_cents'],$order['amount_refunded_cents'],$order['payment_status']],[
                 'case_key'=>vp3_role_hash_v3([$owner,'request',$request['request_id']]),'request_epoch'=>$clock->getTimestamp(),
                 'request_state'=>$request['status'],'customer_decision'=>$decision,
+                ...($confirmed?['verified_payment'=>true]:[]),
                 'next'=>$decision?'Review the buyer request in the seller refund list. No refund has been authorized by this review.'
                     :'Reconcile the request with the payment and refund receipts. Submission does not establish settlement.']);
         }

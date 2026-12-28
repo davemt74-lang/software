@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-initiative-discovery-capacity-v2.php';
+
 require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
 require_once __DIR__.'/agent-curiosity-email-activity-v1.php';
 require_once __DIR__.'/agent-curiosity-screen-v1.php';
@@ -18,6 +20,12 @@ function vp3_curiosity_analysis_ref_v1(array $user,array $binding): string
 function vp3_curiosity_analysis_snapshot_v1(PDO $pdo,array $user,array $binding): array
 {
     $base=vp3_brainstorm_snapshot_v1($pdo,$user,$binding,includeCuriosity:false);
+    return vp3_curiosity_analysis_inputs_v10($pdo,$user,$binding,$base);
+}
+
+/** Complete the native brief with the independently permissioned Curiosity inputs. */
+function vp3_curiosity_analysis_inputs_v10(PDO $pdo,array $user,array $binding,array $base):array
+{
     $activity=vp3_curiosity_email_activity_v1($pdo,$user,$binding);
     $mail=vp3_curiosity_email_candidates_v1($pdo,$user,$binding);
     $screens=vp3_curiosity_screen_briefs_v1($pdo,$user,vp3_initiative_binding_agent_v1($binding));
@@ -217,7 +225,7 @@ function vp3_curiosity_analysis_prepare_v1(PDO $pdo,array $user,array $binding,a
     unset($outcome);
     foreach($replyReads as $ref=>$read){
         $current=vp3_curiosity_gmail_response_read_v1($pdo,$user,$binding,$snapshot['email_replies'][$ref],$authorize,$gmailHttp);
-        if($current['content_digest']!==$read['content_digest'])throw new Vp3InitiativeSourcesChangedV1();
+        if($current['content_digest']!==$read['content_digest'])throw new Vp3InitiativeSourcesChangedV1('curiosity_analysis');
     }
     $authorize();
     $result=['draft'=>$draft,'output'=>['type'=>'initiative_curiosity_analysis','status'=>'analysis_ready',
@@ -242,24 +250,46 @@ function vp3_curiosity_analysis_prepare_v1(PDO $pdo,array $user,array $binding,a
 
 function vp3_curiosity_analysis_result_current_v1(PDO $pdo,array $user,array $binding,array $goal,array $result): array
 {
+    // A separate source read is mandatory for each execution or save proof.
+    $snapshot=null;
+    return vp3_curiosity_analysis_compare_v10($pdo,$user,$binding,$goal,$result,$snapshot);
+}
+
+/** A lookup compares every receipt to the same current observation. The caller
+ * owns this local variable for one read only. Never cache it on a connection. */
+function vp3_curiosity_analysis_compare_v10(PDO $pdo,array $user,array $binding,array $goal,array $result,?array &$snapshot,?array $shared=null): array
+{
     $normalized=vp3_curiosity_analysis_tool_result_v1($result);$out=$normalized['output']??null;
     if($normalized===null||($goal['report']??null)!==false||$out['context_ref']!==vp3_curiosity_analysis_ref_v1($user,$binding)
-        ||($goal['sources']??null)!==[$out['context_ref']=>$out['context_revision']])throw new Vp3InitiativeSourcesChangedV1();
-    $snapshot=vp3_curiosity_analysis_snapshot_v1($pdo,$user,$binding);
+        ||($goal['sources']??null)!==[$out['context_ref']=>$out['context_revision']])throw new Vp3InitiativeSourcesChangedV1('curiosity_analysis');
+    if($snapshot===null){
+        if($shared===null)$snapshot=vp3_curiosity_analysis_snapshot_v1($pdo,$user,$binding);
+        else{
+            $live=vp3_initiative_access_v1($pdo,$user,$binding);
+            $snapshot=vp3_curiosity_analysis_inputs_v10($pdo,$live,$binding,$shared);
+        }
+    }
     if(!hash_equals($snapshot['revision'],$out['context_revision'])||$snapshot['input_specialists']!==$out['input_specialists']
-        ||vp3_curiosity_analysis_email_counts_v1($snapshot['email_activity'])!==$out['email_actions'])throw new Vp3InitiativeSourcesChangedV1();
-    if(vp3_curiosity_analysis_questions_v1($out['questions']??[],$snapshot['attachment_reviews'])===null)throw new Vp3InitiativeSourcesChangedV1();
+        ||vp3_curiosity_analysis_email_counts_v1($snapshot['email_activity'])!==$out['email_actions'])throw new Vp3InitiativeSourcesChangedV1('curiosity_analysis');
+    if(vp3_curiosity_analysis_questions_v1($out['questions']??[],$snapshot['attachment_reviews'])===null)throw new Vp3InitiativeSourcesChangedV1('curiosity_analysis');
     if(isset($out['lesson_sources'])&&vp3_discovery_basis_v1(array_keys($out['lesson_sources']),$snapshot)!==$out['lesson_sources']){
-        throw new Vp3InitiativeSourcesChangedV1();
+        throw new Vp3InitiativeSourcesChangedV1('curiosity_analysis');
     }
     foreach($out['email_outcomes']??[] as $outcome){
-        if(($snapshot['email_replies'][$outcome['source_ref']]['revision']??null)!==$outcome['source_revision'])throw new Vp3InitiativeSourcesChangedV1();
+        if(($snapshot['email_replies'][$outcome['source_ref']]['revision']??null)!==$outcome['source_revision'])throw new Vp3InitiativeSourcesChangedV1('curiosity_analysis');
     }
     return $normalized;
 }
 
 /** The same private receipt is consumed by both specialists; there is no copied findings ledger. */
 function vp3_curiosity_analysis_report_v1(PDO $pdo,array $user,array $binding): ?array
+{
+    return vp3_curiosity_analysis_lookup_v10($pdo,$user,$binding,null);
+}
+
+/** A nested Brainstorm read can supply its fresh local brief before adding
+ * Curiosity. Later requests and all write checks always re-read the source. */
+function vp3_curiosity_analysis_lookup_v10(PDO $pdo,array $user,array $binding,?array $shared):?array
 {
     if(!function_exists('agent_job_engine_schema_ready_v1900')||!agent_job_engine_schema_ready_v1900($pdo))return null;
     $binary=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'BLOB':'BINARY';
@@ -273,12 +303,13 @@ function vp3_curiosity_analysis_report_v1(PDO $pdo,array $user,array $binding): 
             AND r.status='completed' AND p.status='completed' AND CAST(a.result_json AS $binary)=CAST(p.result_json AS $binary)
         ORDER BY r.id DESC LIMIT 32");
     $q->execute([(int)$user['id'],(string)vp3_initiative_binding_agent_v1($binding)]);
+    $snapshot=null;
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
         $goal=json_decode((string)$row['goal'],true);$saved=json_decode((string)$row['result_json'],true);
         if(($goal['tool']??null)!=='curiosity.analyze'||($goal['binding']??null)!==$binding
             ||($saved['effect_state']??null)!=='private_draft_ready'||!is_array($saved['initiative_tool_result']??null)
             ||($saved['initiative_draft']??null)!==($saved['initiative_tool_result']['draft']??null))continue;
-        try{$result=vp3_curiosity_analysis_result_current_v1($pdo,$user,$binding,$goal,$saved['initiative_tool_result']);}
+        try{$result=vp3_curiosity_analysis_compare_v10($pdo,$user,$binding,$goal,$saved['initiative_tool_result'],$snapshot,$shared);}
         catch(PDOException $error){throw $error;}
         catch(RuntimeException $error){if(!in_array($error->getCode(),[403,404,409,503],true))throw $error;continue;}
         return ['run_id'=>(int)$row['id'],'key'=>hash('sha256',json_encode([$row['id'],$result],JSON_THROW_ON_ERROR)),
@@ -290,23 +321,48 @@ function vp3_curiosity_analysis_report_v1(PDO $pdo,array $user,array $binding): 
     return null;
 }
 
-function vp3_curiosity_analysis_schedule_v1(PDO $pdo,array $user,array $binding): string
+function vp3_curiosity_analysis_schedule_v1(PDO $pdo,array $user,array $binding,?array $superseded=null,
+    ?int &$queuedRun=null,?int $replacesRun=null,bool $wasSharing=false): string
 {
-    return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding):string{
+    $queuedRun=null;
+    $result=vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding,$superseded,$replacesRun,$wasSharing):string|int{
         vp3_initiative_owner_lock_v1($pdo,$user);$live=vp3_initiative_access_v1($pdo,$user,$binding);
-        if(vp3_initiative_runtime_runs_v1($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($binding),$binding,
-            pending:true,opportunityLane:'curiosity_analysis'))return 'already_handled';
+        $slots=vp3_discovery_capacity_v2($pdo,(int)$user['id'],$binding,'curiosity_analysis');
+        if($slots['full'])return 'capacity';
         $ref=vp3_curiosity_analysis_ref_v1($live,$binding);
+        if(isset($slots['paused'][$ref]))return 'blocked';
         $evidence=vp3_curiosity_analysis_evidence_v1($pdo,$live,$binding,[$ref]);
         if(!isset($evidence[$ref]))return 'no_opportunity';
+        if($wasSharing&&empty($evidence[$ref]['curiosity_context']['live_screen']))return 'share_withdrawn';
+        if(vp3_discovery_occupied_v2($slots,$ref,$evidence[$ref]['revision']))return 'already_handled';
         $goal=['binding'=>$binding,'tool'=>'curiosity.analyze','primary'=>$ref,'sources'=>[$ref=>$evidence[$ref]['revision']],
             'canonical_sources'=>[$ref=>$evidence[$ref]['revision']],'report'=>false,'opportunity_lane'=>'curiosity_analysis',
             'focus'=>'Analyze current specialist data and observed email activity for Brainstorming and OB1.'];
+        // Coalesce under the owner lock. Never replay an old model response, even when the
+        // only evidence that changed was a late verification of a watched conversation.
+        $revision=$evidence[$ref]['revision'];
+        if(vp3_brainstorm_hold_v5($pdo,$live,$binding,$revision,false,'curiosity'))return 'held_for_new_brief';
+        if($superseded!==null){
+            $depth=$superseded['curiosity_rebuild']??0;
+            if(!$replacesRun||$replacesRun<1||!is_int($depth)||$depth<0||($superseded['sources']??null)===$goal['sources']
+                ||($superseded['primary']??null)!==$ref||($superseded['binding']??null)!==$binding
+                ||($superseded['tool']??null)!=='curiosity.analyze'||($superseded['opportunity_lane']??null)!=='curiosity_analysis'
+                ||($superseded['report']??null)!==false)return 'already_handled';
+            if($depth>=2){
+                vp3_brainstorm_hold_v5($pdo,$live,$binding,$revision,true,'curiosity');
+                return 'held_for_new_brief';
+            }
+            $goal['curiosity_rebuild']=$depth+1;
+            $goal['replaces_run_id']=$replacesRun;
+        }
         $key=[$binding,'curiosity.analyze',$goal['sources']];
         $waiting=vp3_discovery_read_v1($pdo,$live,$binding)['body']['review_after']??null;
         if($waiting&&$waiting['revision']===$evidence[$ref]['revision']&&$waiting['time']<=time()
             &&$evidence[$ref]['curiosity_context']['discovery_ready'])$key[]=$waiting['time'];
         return vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$goal,
-            hash('sha256',json_encode($key,JSON_THROW_ON_ERROR)))?'queued':'already_handled';
+            hash('sha256',json_encode($key,JSON_THROW_ON_ERROR)),$id)?$id:'already_handled';
     });
+    if(!is_int($result))return $result;
+    $queuedRun=$result;
+    return 'queued';
 }

@@ -73,7 +73,25 @@ try{
     $user=profile_speech_owner_pa4a();if($method==='POST')profile_speech_csrf_pa4a($input);
     $recheckOwner=static function()use($user):void{profile_speech_refresh_session_pa4a();$live=current_user();if(!$live||(int)$live['id']!==(int)$user['id']||!has_permission('account.access',$live))vp3_profile_speech_error_pa4a('PROFILE_SPEECH_UNAVAILABLE',403);profile_speech_unlock_session_pa4a();};
     if($action==='owner_state')profile_speech_json_pa4a(true,vp3_profile_speech_state_pa4a($pdo,$user,$input));
-    if($action==='owner_delivery')profile_speech_json_pa4a(true,vp3_profile_speech_delivery_pa4a($pdo,$user,$input));
+    if($action==='owner_delivery'){
+        // Validate the shape and snapshot credentials before releasing the session.
+        // Database ownership and source checks still run under the delivery locks.
+        vp3_profile_speech_scope_pa4a($input);
+        $session=session_id();
+        $token=csrf_token();
+        if($session===''||session_status()!==PHP_SESSION_ACTIVE||!session_write_close())
+            vp3_profile_speech_error_pa4a('PROFILE_SPEECH_UNAVAILABLE',403);
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
+        $verify=static function()use($recheckOwner,$session,$token):void{
+            $recheckOwner();
+            if(!hash_equals($session,session_id())||!hash_equals($token,csrf_token()))
+                vp3_profile_speech_error_pa4a('PROFILE_SPEECH_UNAVAILABLE',403);
+        };
+        $result=vp3_profile_speech_delivery_pa4a($pdo,$user,$input,$verify);
+        $verify();
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('speech_complete');
+        profile_speech_json_pa4a(true,$result);
+    }
     if(in_array($action,['owner_claim','owner_retry','owner_play','owner_report'],true)){
         profile_speech_unlock_session_pa4a();
         $result=match($action){'owner_claim','owner_retry'=>vp3_profile_speech_claim_pa4a($pdo,$user,$input,$action==='owner_retry',$recheckOwner),'owner_play'=>vp3_profile_speech_play_pa4a($pdo,$user,$input,$recheckOwner),default=>vp3_profile_speech_report_pa4a($pdo,$user,$input)};

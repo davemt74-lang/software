@@ -22,7 +22,7 @@
     return window.VP3PhoneCameraPreview.post(config.endpoint, headers, {...scope, action:'camera_'+action, ...fields}, signal, keepalive);
   }
   const receiver = window.VP3PhoneCameraPreview.receive({
-    video, sessionId:config.sessionId, request, display,
+    video, soundBefore:stopButton, sessionId:config.sessionId, request, display,
     onName(deviceName) { name.textContent = deviceName + ' · Private preview'; },
     onEnd() { stopButton.hidden = true; dismiss.hidden = false; }
   });

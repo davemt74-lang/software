@@ -14,7 +14,9 @@ assert.match(sharedScroll, /\.calendar-main>\.chat-topbar\{[^}]*flex:0 0 58px;[^
 assert.match(sharedScroll, /\.calendar-main>\.calendar-canvas\{[^}]*flex:1 1 auto;[^}]*min-height:0;[^}]*max-height:calc\(100dvh - 58px\);[^}]*overflow-y:scroll/s,
   'Calendar canvas must be the explicit scroll owner');
 assert.match(sharedScroll, /-webkit-overflow-scrolling:touch/);
-assert.match(header, /member-page-scroll-20260912-calendar-flex/,
-  'Member scroll stylesheet build must be cache-busted when calendar scroll ownership changes');
+const build=header.match(/\$memberHeaderScrollBuild\s*=\s*'member-page-scroll-(\d{8})-[a-z0-9-]+'/);
+assert.ok(build&&build[1]>='20260912','the shared stylesheet build includes the calendar flex fix');
+assert.match(header,/member-page-scroll\.css\?v='\s*\.\s*\$memberHeaderScrollBuild/,
+  'the current build must version the shared scroll stylesheet URL');
 
 console.log('Calendar scroll v13.22 contract OK');

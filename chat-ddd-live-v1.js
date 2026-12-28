@@ -131,7 +131,7 @@ function workflowIssues(health,engagement,byId,options) {
     const id=byId.has(failure.specialist)?failure.specialist:
       failure.stage==='Assessment'&&run===health.latest_assessment_run?.run_id?'ob1':'agent';
     const name=byId.get(id)?.name || 'Initiative';
-    const {facts,key,recovered}=options.recoveryEvidence(failure,health);
+    const {facts,key,recovered,superseded}=options.recoveryEvidence(failure,health);
     const provider=({openai:'OpenAI',anthropic:'Anthropic'})[failure.model_provider];
     const auth=failure.model_diagnostic==='provider_authentication';
     const changed=failure.reason_code==='assessment_sources_changed';
@@ -158,7 +158,12 @@ function workflowIssues(health,engagement,byId,options) {
     else if (failure.reason_code==='source_unavailable') next='Check this source’s connection and availability.';
     else if (failure.reason_code==='lease_expired') next='Check the background worker’s last successful sweep.';
     else if (failure.reason_code==='assessment_unverified') next='Inspect the assessment validation code in the full report.';
-    if (recovered) {
+    if(failure.search_failure==='provider_refused')next='Automated search was declined. Use a configured alternate provider or review the route after cooldown.';
+    if(!pending&&failure.reason_code==='source_changed')next='Recheck the changed source. Look for a linked fresh assignment.';
+    if(superseded){
+      detail='Run '+recovered+' superseded this assessment. '+detail;
+      next='Compare the newer assessment with the earlier source changes.';
+    }else if (recovered) {
       next=auth?'A later request succeeded with the same provider and key source.':
         'A later run completed with a verified result.';
       detail='Run '+recovered+' verified recovery. '+detail;
@@ -173,7 +178,14 @@ function workflowIssues(health,engagement,byId,options) {
     if (Number.isInteger(failure.attempt)&&Number.isInteger(failure.max_attempts))
       rows.push(['Attempt',failure.attempt+' of '+failure.max_attempts]);
     if (Number.isSafeInteger(failure.action_id)&&failure.action_id>0) rows.push(['Action',String(failure.action_id)]);
-    const state=recovered?'Recovered':pending?'Retry scheduled':changed?'Inputs changed':auth?'Key rejected':'Failed';
+    const evidence=(options.failureRows?.(failure,health)||[]).filter(([label])=>
+      ['Database diagnostic','Public search','Office report rejection','Assessment rejection','AI diagnostic',
+       'Evidence','Code','Retry status','Retry scheduled for','Recorded at'].includes(label));
+    rows.push(...evidence);
+    const cause=evidence.find(([k])=>['Database diagnostic','Public search','Office report rejection','Assessment rejection'].includes(k));
+    if(cause&&!recovered)detail=cause.join(' · ')+(failure.phase?' · '+clean(failure.phase):'');
+    else if(failure.phase&&!recovered)detail=clean(failure.phase)+' · '+detail;
+    const state=superseded?'Superseded':recovered?'Recovered':pending?'Retry scheduled':changed?'Inputs changed':auth?'Key rejected':'Failed';
     result.push({key:'failure:'+run,type:id,run,at:date(failure.at),title:name+' · Run '+run,detail,impact,next,
       facts:rows.concat(facts),settings:recovered?'':key,recovered,state,level:recovered?'good':changed||pending?'waiting':'error'});
   }
@@ -351,8 +363,11 @@ function project(input, options, roster, previous) {
       [source,conversation,'Message ' + post.message_id].filter(Boolean).join(' · '),date(post.at),'',
       Number.isSafeInteger(post.run_id) && post.run_id>0 ? 'Run ' + post.run_id : '');
     for (const issue of issues) {
-      if (issue.recovered) add('verified:'+issue.run+':'+issue.recovered,issue.type,'Recovery verified',
-        issue.title+' · Verified by run '+issue.recovered,now,'good',issue.next);
+      if (issue.recovered) {
+        const replaced=issue.state==='Superseded';
+        add('verified:'+issue.run+':'+issue.recovered,issue.type,replaced?'New assessment':'Recovery verified',
+          issue.title+(replaced?' · Superseded by run ':' · Verified by run ')+issue.recovered,now,'good',issue.next);
+      }
     }
     if (workerInfo.restored && !previous?.workerInfo?.restored)
       add('worker:recovered:'+workerInfo.at,'agent',workerInfo.title,workerInfo.detail,workerInfo.at,'good');
@@ -391,6 +406,10 @@ function project(input, options, roster, previous) {
     const endpoint = /^[\w-]+\.php$/.test(row.endpoint) ? row.endpoint : '';
     if (!endpoint || !Number.isSafeInteger(row.id)) continue;
     const action = /^[\w.-]{1,50}$/.test(row.action) ? row.action : '';
+    // Inspecting a role must not evict real work from the 160-event replay.
+    // The process log retains request timing. Surface failed reads here as well.
+    if(endpoint==='cognitive-presentation-v510.php' && action==='initiative_diagnostics' &&
+       ['pending','complete','aborted'].includes(row.reason))continue;
     const type = byId.has(action) ? action : requestChannels[endpoint] || 'network';
     const title = action === 'initiative_diagnostics' ? 'Diagnostic snapshot' :
       nice(action) || nice(endpoint.replace(/(-v\d+)?\.php$/,'').replaceAll('-',' '));
@@ -400,7 +419,18 @@ function project(input, options, roster, previous) {
       row.reason === 'pending' ? 'waiting' : ['complete','aborted'].includes(row.reason) ? '' : 'error',
       [row.method === 'POST' ? 'POST' : 'GET',endpoint,action].join(' '));
   }
-  return {now,observed:snapshot?.observed_at,status,name,conversation,mode:modeLabel(health),
+  // A transport timeout does not refresh the observation or erase the last
+  // scoped counters. Never reuse a snapshot across a policy or Chat change.
+  const sameScope=snapshot&&snapshot.conversation_id===cid&&snapshot.agent_id===agentId&&!input.revoked;
+  const check=!fresh&&!input.revoked?input.checkpoint:null;
+  const loop=loopFrame(check?.loop||(sameScope?snapshot.loop:null),byId,
+    check?.loop?check.queue:health?.queue_review);
+  if(loop&&!fresh){
+    loop.observed=check?.loop?check.at:snapshot?.observed_at;
+    loop.last_status=loop.status;
+    loop.status=check?.loop?'checkpoint':'stale';
+  }
+  return {now,observed:snapshot?.observed_at,status,name,conversation,mode:modeLabel(health),loop,roles:roleFrame(input,options,lanes,fresh),
     uptime: Math.floor(performance.now()/1000),latency,latencySource:last?.endpoint || 'Chat history',cost,
     active,lanes,byId,waiting:waiting.length,errors:errors.length,runtime,objective,worker,workerInfo,issues,incidentCount,assessmentInfo,processLines:conn?.processLines,
     canvasKey:[canvas?.view,canvas?.ready,rendered,post?.message_id,canvas?.lastSync?.at].join('|'),
@@ -413,7 +443,9 @@ function layout() {
     '<div class="ddd-controls">' + control('prev','ChevronLeft','Previous specialists') +
     control('next','ChevronRight','Next specialists') + control('follow','Crosshair','Follow active specialists') +
     '<button type="button" data-do="motion" aria-pressed="true" aria-label="Animate waveforms"><span>Animate waveforms</span><i></i></button></div></div>' +
-    '<div class="ddd-rail" role="region" aria-label="Specialist activity slider"><div class="ddd-track"></div></div></div>' +
+    '<div class="ddd-rail" role="region" aria-label="Specialist activity slider"><div class="ddd-track"></div></div>' +
+    '<div class="ddd-connections" hidden>'+control('loops','Activity','Open continuous activity for all roles','Connections<small></small>')+
+    '<div class="ddd-handoffs" role="group" aria-label="Recent recorded handoffs"></div></div></div>' +
     '<svg class="ddd-wires" aria-hidden="true"></svg>' +
     '<div class="ddd-board"><aside class="ddd-info"><h3>Agent info</h3>' +
     '<div class="ddd-profile"><div class="ddd-avatar"><img alt=""></div><div><strong></strong><small></small></div></div>' +
@@ -496,6 +528,7 @@ function slider(root, roster, onMove, reduced, signal) {
   }
   function follow(id = ids[0], force = false) {
     clearTimeout(timeout);
+    if (root.closest('.ddd')?.querySelector('.ddd-role[open]'))return;
     if (force) manualUntil=0;
     if (!id || !ids.includes(id) || signal.aborted || !rail.clientWidth || root.hidden) return;
     if (!force && (dragging || performance.now() < manualUntil || rail.matches(':focus-within') && rail.querySelector(':focus-visible'))) {
@@ -675,6 +708,7 @@ const metricData = (frame,links) => [
   ['Coins','API cost '+frame.cost,'30-day ledger estimate. + means some requests are unpriced.'],
   ['Monitor','HomeServer','HomeServer connection and updates','home',links.home.state],
   ['Cpu','Hardware','Hardware connections and updates','hardware',links.hardware.state],
+  ['Bell','Notifications','Notification history, diagnostics and settings','notifications',window.VP3MainPushDiagnosticsV1?.().label||'Unavailable'],
   [frame.incidentCount?'TriangleAlert':'CircleCheck',frame.incidentCount?
     frame.incidentCount+' to review':'Recovery', 'View failures, server checks and verified recoveries']
 ];
@@ -773,7 +807,7 @@ function showProfile(root, frame, cid, links) {
   metrics.toggleAttribute('data-worker-warning',!!frame.worker);
   metrics.toggleAttribute('data-issues',!!frame.incidentCount);
   metricData(frame,links).forEach(([symbol,title,tooltip,connection,state],index)=>{
-    const key=connection||(index===0?'worker':index===7?'recovery':'');
+    const key=connection||(index===0?'worker':index===1?'conversation':index===2?'productivity':index===8?'recovery':'');
     const label=metrics.children[index]||el(key?'button':'span','');
     if (key) {
       label.type='button';label.dataset.do=key;label.setAttribute('aria-haspopup','dialog');
@@ -782,13 +816,24 @@ function showProfile(root, frame, cid, links) {
     label.title=tooltip;
     // A live update can run during pointerdown. Keep each equipment button's
     // icon and status mounted so the browser can finish the same click.
-    if(!connection || !label.parentNode){
+    if(key==='conversation'||key==='productivity'){
+      const productivity=key==='productivity';
+      const heading=productivity?'Productivity':'Conversation timeline';
+      label.setAttribute('aria-label',heading+' · '+title);
+      label.title=heading+' · '+(productivity?'Team results, warnings and OB1 decisions':tooltip);
+      if(!label.parentNode){
+        label.innerHTML=icon(symbol);
+        label.append(el('small','',title),el('b','',productivity?heading:'Timeline'));
+      }
+      const value=label.querySelector('small');
+      if(value.textContent!==title)value.textContent=title;
+    }else if(!connection || !label.parentNode){
       label.innerHTML=icon(symbol);
       label.append(title);
       if(connection)label.append(el('small','',state));
     }
     if(connection){
-      label.dataset.connected=String(connection==='home'?links.home.connected===true:parseInt(state,10)>0&&state.includes('/'));
+      label.dataset.connected=String(connection==='notifications'?state==='On':connection==='home'?links.home.connected===true:parseInt(state,10)>0&&state.includes('/'));
       const status=label.lastElementChild;
       if(status.textContent!==state)status.textContent=state;
     }
@@ -863,6 +908,772 @@ function timeline(root,frames,current,live,playing) {
 }
 
 
+// Read the active Chat only. The recorder remains independent of dashboard
+// polling and replay. Controls stay mounted while clocks and bars advance.
+function mountConversationTimeline(detail,options){
+  const trace=window.VP3ConversationTrace;
+  const inside=detail.querySelector('.ddd-inside');
+  detail.classList.add('ddd-conversation');
+  detail.querySelector('h3').textContent='Conversation timeline';
+  inside.replaceChildren();
+  if(!trace){
+    inside.append(el('p','','Capture is unavailable. Reload Agent Chat to load the conversation recorder.'));
+    return ()=>{};
+  }
+  const toolbar=el('div','ddd-turn-controls');
+  const select=el('select','');
+  select.setAttribute('aria-label','Conversation turn');
+  const button=label=>{const b=el('button','',label);b.type='button';return b;};
+  const follow=button('Latest'),pause=button('Pause capture'),clear=button('Clear history');
+  toolbar.append(select,follow,pause,clear);
+  const hint=el('p','ddd-turn-hint');
+  const body=el('section','ddd-turn-body');
+  const caption=el('p','ddd-turn-caption','Times start at the first recorded event. Bars show measured durations and dots mark events. Server offsets start at dispatch and may overlap. Network transit is included in browser timings.');
+  const privacy=el('p','ddd-turn-caption','Up to 50 turns in page memory. The DDD report includes the newest 16 here and omits names and message content from this timeline. Reloading clears these timings.');
+  inside.append(toolbar,hint,body,caption,privacy);
+  let picked=0,lastVersion=-1,running=false,disposed=false;
+  const put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+  const refresh=(force=false)=>{
+    if(disposed)return;
+    const snap=trace.snapshot(options.conversationId);
+    if(!force&&snap.version===lastVersion&&!running&&!snap.unavailable)return;
+    const entries=snap.rows;
+    let row=entries.find(r=>r.id===picked);
+    if(!row){picked=0;row=entries[0];}
+    running=!!row?.live;
+    if(force||lastVersion!==snap.version||snap.unavailable){
+      const choices=entries.map(r=>new Option(stamp(r.time)+' · '+r.label+' #'+r.id+' · '+r.status,String(r.id)));
+      select.replaceChildren(...choices.length?choices:[new Option('No turns yet','')]);
+      if(row)select.value=String(row.id);
+      select.disabled=!row;
+      follow.disabled=!picked;
+      pause.disabled=!!snap.unavailable;
+      put(pause,snap.enabled?'Pause capture':'Resume capture');
+      clear.disabled=!row;
+      lastVersion=snap.version;
+    }
+    caption.hidden=!row;
+    if(!row){
+      body.replaceChildren();
+      put(hint,snap.unavailable?'Open your own private Chat to view conversation timings.':
+        snap.enabled?'Send a message, speak or request an image in this Chat. Reopen Timeline to see each step.':'Capture paused. Resume to time new turns.');
+      return;
+    }
+    const last=row.events.at(-1);
+    const note=[snap.enabled?(picked?'Selected turn':'Following latest'):'Capture paused',entries.length+' of '+snap.maxTurns+' turns',
+      row.live?'Last event · '+last.label+' · '+ms(row.elapsed-row.last)+' ago':'',
+      row.trimmed?row.trimmed+' steps omitted':''].filter(Boolean).join('  ·  ');
+    put(hint,note);
+    const stats=el('div','ddd-turn-stats');
+    const metric=(name,value)=>{
+      const tile=el('div','');
+      tile.append(el('small','',name),el('strong','',value));
+      stats.append(tile);
+    };
+    metric(row.live?'Elapsed':'Total recorded',ms(row.elapsed));
+    if(row.responseMs!==null)metric('Dispatch to reply attachment',ms(row.responseMs));
+    for(const m of row.metrics)metric(m.label,ms(m.ms));
+    const summary=el('div','ddd-turn-focus');
+    const outcome=[...row.events].reverse().find(e=>/\.(failed|error|rejected|cancelled|stop|cancel)$/.test(e.code));
+    const focus=row.longest;
+    if(outcome||focus||row.serverMs!==null){
+      if(row.serverMs!==null)summary.append(el('span','','PHP total · '+ms(row.serverMs)+' · Outside measured stages · '+ms(row.otherMs)));
+      if(outcome)summary.append(el('span','',outcome.label+' · '+(trace.describe(outcome.fields,true)||'No reason recorded')));
+      if(focus)summary.append(el('span','','Longest measured server stage · '+focus.label+' · '+ms(focus.fields.duration_ms)));
+    }else summary.hidden=true;
+    const chart=el('ol','ddd-turn-chart');
+    chart.setAttribute('aria-label','Events in order');
+    const extent=Math.max(row.elapsed,1,...row.events.map(e=>e.at+(e.fields.duration_ms||0)));
+    for(const e of row.events){
+      const li=el('li','');
+      const fail=/\.(failed|error|rejected)$/.test(e.code)||e.fields.status==='error';
+      li.dataset.group=fail?'error':e.code.startsWith('server.')?'server':e.code.split('.')[0];
+      const text=el('div','');
+      text.append(el('b','',e.label+(e.repeats?' ×'+e.repeats:'')));
+      const meta=trace.describe(e.fields,true);
+      if(meta)text.append(el('small','',meta));
+      const scale=el('div','ddd-turn-scale'),bar=el('i','');
+      scale.setAttribute('aria-hidden','true');
+      bar.style.left=(100*e.at/extent)+'%';
+      if(e.fields.duration_ms)bar.style.width=(100*e.fields.duration_ms/extent)+'%';
+      scale.append(bar);
+      li.append(el('time','','+'+ms(e.at)),text,scale);
+      chart.append(li);
+    }
+    body.replaceChildren(stats,summary,chart);
+  };
+  select.onchange=()=>{picked=Number(select.value);refresh(true);};
+  follow.onclick=()=>{picked=0;refresh(true);};
+  pause.onclick=()=>{trace.pause(trace.enabled());refresh(true);};
+  clear.onclick=()=>{trace.clear();picked=0;refresh(true);};
+  const off=trace.subscribe(()=>refresh());
+  const ticking=setInterval(()=>{if(running)refresh();},500);
+  refresh(true);
+  return ()=>{disposed=true;off();clearInterval(ticking);inside.replaceChildren();};
+}
+
+// A frame contains a bounded projection of diagnostic fields. Do not keep the API response,
+// provider payloads, message text or the credentials used to fetch a later page.
+const reportCode=v=>typeof v==='string'&&/^[a-z0-9_:-]{1,64}$/.test(v)?v:'';
+const reportNumber=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+const reportArray=v=>Array.isArray(v)?v:[];
+// Keep only the scoped counters and directed handoffs in each replay frame.
+// A busy waveform, an OB1 decision or a queue entry is never a receipt.
+function loopFrame(raw,byId,dispatch){
+  if(!raw||!['running','late','off','pending','unavailable'].includes(raw.status))return null;
+  const number=reportNumber;
+  const roles={}, exchanges=[], labels={}, seen=new Set();
+  const code=v=>{
+    const k=reportCode(v);
+    if(k&&Object.hasOwn(raw.labels||{},k))labels[k]=clean(raw.labels[k],160);
+    return k;
+  };
+  const loop={status:raw.status,origin:['timer','cron'].includes(raw.origin)?raw.origin:'',
+    presence:['recent','away'].includes(raw.presence)?raw.presence:'unknown',
+    at:number(raw.at),began:number(raw.began),cycles:number(raw.cycles),fault:reportCode(raw.fault),roles,exchanges,labels};
+  if(!['running','late'].includes(raw.status))return loop;
+  for(const id of byId.keys()){
+    const item=raw.roles?.[id];
+    if(!item||typeof item!=='object'||Array.isArray(item))continue;
+    const r=roles[id]={action:code(item.action),reason:code(item.reason),coverage:reportCode(item.coverage)};
+    for(const k of ['at','next','cycles','waiting','running','expired','paused','found','inbox','sent','received',
+      'inspections','blocked','changes','away_cycles','last_change','last_inspection','last_ob1','model_calls','tokens'])r[k]=number(item[k]);
+  }
+  for(const [id,r] of Object.entries(roles)){
+    const src=raw.roles[id];
+    if(number(src.review_at)){
+      r.review_at=src.review_at;r.review_state=reportCode(src.review_state);
+      if(Object.hasOwn(roles,src.review_peer))r.review_peer=src.review_peer;
+    }
+  }
+  const trace=raw.management;
+  if(number(trace?.at)){
+    const records=(items,max)=>reportArray(items).slice(0,max).flatMap(x=>{
+      if(!x||!Object.hasOwn(roles,x.role)||!number(x.at)||x.peer&&!Object.hasOwn(roles,x.peer))return [];
+      const row={role:x.role,at:x.at};
+      for(const key of ['run','assessment','attempts','start','resolved','until','posted_at'])
+        if(number(x[key])!==null)row[key]=x[key];
+      for(const key of ['peer','status','code','action','output','delivery','reason'])
+        if(reportCode(x[key]))row[key]=x[key];
+      return [row];
+    });
+    loop.management={at:trace.at,partial:trace.partial===true,behind:trace.behind===true,omitted:number(trace.omitted),
+      assignments:records(trace.assignments,64),actions:records(trace.actions,24)};
+  }
+  if(Array.isArray(dispatch?.rows)){
+    loop.dispatch=dispatch.rows.slice(0,29).flatMap(x=>{
+      const role=x?.kind==='assessment'?'ob1':x?.specialist;
+      if(!Object.hasOwn(roles,role)||!number(x?.run_id))return [];
+      return [{role,run:x.run_id,age:number(x.age_seconds),due:number(x.due_seconds),reason:reportCode(x.reason),
+        attempts:number(x.attempts),due_at:date(x.due_at)?Math.floor(date(x.due_at)/1000):null}];
+    });
+    loop.more=dispatch.more===true;
+  }
+  for(const x of reportArray(raw.exchanges)){
+    if(!x||typeof x.id!=='string'||!/^[a-f0-9]{12}$/.test(x.id)||seen.has(x.id)||!number(x.at)||
+      typeof x.from!=='string'||typeof x.to!=='string'||!Object.hasOwn(roles,x.from)||!Object.hasOwn(roles,x.to)||x.from===x.to||
+      !['finding','report','progress','request','review'].includes(x.kind))continue;
+    seen.add(x.id);
+    exchanges.push({id:x.id,from:x.from,to:x.to,kind:x.kind,at:x.at,reason:code(x.reason),purpose:clean(x.purpose,220),
+      received:number(x.received),outcome:code(x.outcome),completed:number(x.completed),count:number(x.count),run_id:number(x.run_id),
+      offered_run:number(x.offered_run),compared_run:number(x.offered_run)&&x.compared_run===x.offered_run?x.compared_run:null});
+    if(exchanges.length===192)break;
+  }
+  exchanges.sort((a,b)=>handoffUpdated(b)-handoffUpdated(a));
+  return loop;
+}
+function loopExport(loop,id='ob1'){
+  if(!loop)return null;
+  const {labels,roles,exchanges,management,dispatch,...worker}=loop;
+  const include=x=>id==='ob1'||x.role===id||x.peer===id;
+  if(management)worker.management={...management,assignments:management.assignments.filter(include),actions:management.actions.filter(include)};
+  if(dispatch)worker.dispatch=dispatch.filter(include);
+  return {...worker,roles:id==='ob1'?roles:roles[id]?{[id]:roles[id]}:{},
+    exchanges:exchanges.filter(x=>id==='ob1'||x.from===id||x.to===id).map(({purpose,...item})=>item)};
+}
+function loopText(loop){
+  const data=loopExport(loop);
+  if(!data)return 'Continuous activity · No verified snapshot';
+  const {roles,exchanges,management,dispatch,...worker}=data;
+  const fields=row=>Object.entries(row).filter(([,v])=>v!==null&&v!=='').map(([k,v])=>k+'='+v).join(' ');
+  return ['Continuous activity · Server counters and recorded handoffs · Unix seconds',
+    'OB1 handoff receipt = local rule. last_ob1 = latest model receipt for the role.',fields(worker),
+    ...Object.entries(roles).map(([id,r])=>id+' · '+fields(r)),...exchanges.map(fields),
+    ...(dispatch||[]).map(x=>'Dispatch · '+fields(x)),
+    ...(management?['OB1 management · '+fields({at:management.at,partial:management.partial,behind:management.behind,omitted:management.omitted}),
+      ...management.actions.map(x=>'Intervention · '+fields(x)),...management.assignments.map(x=>'Assignment · '+fields(x))]:[])
+  ].join('\n');
+}
+const handoffUpdated=x=>Math.max(x.at,x.received||0,x.completed||0);
+function handoffResult(x,loop){
+  if(x.to==='ob1'&&x.received)return 'Local rule · '+(loop.labels[x.outcome]||nice(x.outcome));
+  return nice(x.outcome);
+}
+function handoffRoute(x,names){
+  return names.get(x.from)+' → '+names.get(x.to);
+}
+function paintConnections(root,frame){
+  const band=root.querySelector('.ddd-connections'),loop=frame.loop;
+  root.toggleAttribute('data-loop',!!loop);
+  band.hidden=!loop;
+  const list=band.querySelector('.ddd-handoffs');
+  if(!loop){list.replaceChildren();return;}
+  band.querySelector('small').textContent=nice(loop.status);
+  band.dataset.health=loop.status;
+  const names=new Map(frame.lanes.map(x=>[x.id,x.name]));
+  const kept=new Set();
+  for(const [i,x] of loop.exchanges.slice(0,8).entries()){
+    let b=list.querySelector('[data-exchange="'+x.id+'"]');
+    if(!b){
+      b=el('button','ddd-handoff');b.type='button';b.dataset.exchange=x.id;
+      b.append(el('b','',handoffRoute(x,names)),el('span',''));
+    }
+    b.lastChild.textContent=[nice(x.kind),handoffResult(x,loop),stamp(handoffUpdated(x)*1000)].filter(Boolean).join(' · ');
+    b.title=handoffRoute(x,names)+' · '+b.lastChild.textContent+' · Open handoff details';
+    b.setAttribute('aria-label',b.title);
+    b.dataset.state=['withdrawn','unavailable','partial'].includes(x.outcome)?'incomplete':
+      x.completed?'complete':x.received?'received':'sent';
+    if(list.children[i]!==b)list.insertBefore(b,list.children[i]||null);
+    kept.add(b);
+  }
+  for(const b of [...list.children])if(!kept.has(b))b.remove();
+  if(!kept.size)list.append(el('span','',loop.status==='running'?'No handoffs recorded in this window':'No current handoffs available'));
+}
+
+function roleFrame(input,options,lanes,fresh) {
+  if(!fresh)return null;
+  const e=input.snapshot?.engagement||{}, owner=e.owner_review||{}, reviews=e.role_reviews||{};
+  const roles=new Map(), rendered=new Set(reportArray(input.browserCanvas?.renderedMessageIds));
+  for(const {id} of lanes){
+    const signal=input.signals.get(id), hist=owner.roles?.[id]?.history;
+    const check=reviews.roles?.[id], d=check?.diagnostics, metrics=d?.workload;
+    const details=options.reportDetails?.(id,signal)||[];
+    const queue=reportArray(input.health?.execution_timeline)
+      .filter(x=>x?.specialist===id||(!x?.specialist&&x?.kind==='assessment'&&id==='ob1'))
+      .map(x=>({run:reportNumber(x.run_id),state:reportCode(x.state),at:date(x.queued_at),started:date(x.started_at),
+        finished:date(x.finished_at),pickup:reportNumber(x.pickup_seconds),waiting:reportNumber(x.waiting_seconds)}));
+    roles.set(id,{details:details.slice(0,70).map(([k,v])=>[clean(k,90),clean(String(v),420)]),
+      coverage:reportCode(check?.coverage),found:reportNumber(d?.findings??check?.found),history:reportCode(hist?.state),scope:reportCode(hist?.scope),
+      tasks:reportArray(hist?.rows).slice(0,5).map(reportTask),queue,checks:reportArray(d?.recent||check?.recent_checks).slice(0,5)
+        .map(r=>({at:reportNumber(r.at)*1000||date(r.at),coverage:reportCode(r.coverage),ms:reportNumber(r.ms),found:reportNumber(r.found)})),
+      running:reportNumber(metrics?.running),waiting:reportNumber(metrics?.waiting),due:date(check?.due),checked:date(check?.checked),
+      wait:reportNumber(d?.coverage_wait_seconds),handoff:!!check?.awaiting_ob1,review:reportCode(owner.roles?.[id]?.state),
+      ob1:reportNumber(d?.assessment_run_id),intro:clean(reviews.onboarding?.[id]?.label),
+      posts:[],decisions:[]});
+  }
+  for(const row of reportArray(owner.items).slice(0,64)){
+    if(!roles.has(row?.role)||!/^[a-f0-9]{12}$/.test(row?.id))continue;
+    const channels=row.channels;
+    roles.get(row.role).decisions.push({id:row.id,role:row.role,at:reportNumber(row.at)*1000,
+      summary:clean(row.summary,260),message:reportNumber(row.message),priority:reportCode(row.priority),
+      route:reportCode(row.route),response:reportCode(row.response),outcome:reportCode(row.outcome),work:reportCode(row.execution),
+      verified:row.verified===true,kind:reportCode(row.kind),due:reportNumber(row.review?.due)*1000,
+      why:reportCode(row.review?.reason),bell:reportCode(channels?.bell),voice:reportCode(channels?.voice),
+      main:reportArray(channels?.main_push).map(reportCode).filter(Boolean).join(', ')||reportCode(channels?.main_reason),
+      phone:reportArray(channels?.phone_push).map(reportCode).filter(Boolean).join(', ')||reportCode(channels?.phone_reason)});
+  }
+  for(const p of [...reportArray(e.card_history),...reportArray(e.recent_posts)]){
+    const role=p?.specialist||(p?.source==='gmail'?'gmail':null);
+    if(!roles.has(role)||!reportNumber(p.message_id))continue;
+    roles.get(role).posts.push({message:p.message_id,run:reportNumber(p.run_id),at:date(p.at),rendered:rendered.has(p.message_id),
+      state:reportCode(p.delivery||p.display),kind:reportCode(p.result||p.kind||p.source),copy:reportCode(p.copy)});
+  }
+  return roles;
+}
+
+function reportTask(t){
+  if(!/^(?:workflow|execution):[1-9]\d*$/.test(t?.id))return null;
+  const item={id:t.id,title:clean(t.title,140),receipt:t.receipt===true,conflict:t.clock_conflict===true};
+  for(const k of ['run_id','action_id','attempt','started_epoch','updated_epoch','created_epoch','last_engagement_epoch',
+    'retry_epoch','lease_expires_epoch','pickup_seconds','calls','tokens','measured','max_ms','cost'])item[k]=reportNumber(t[k]);
+  for(const k of ['phase','state','assignment_reason','delivery','failed_step','failure_code','search_failure'])item[k]=reportCode(t[k]);
+  if(t.storage)item.storage=[reportCode(t.storage.code),reportCode(t.storage.reference),reportNumber(t.storage.database_code)].filter(Boolean).join(' · ');
+  return item;
+}
+
+const profileNames={profile_visit:'Profile visit',profile_message:'Profile chat',profile_call:'Profile call'};
+const profileBlock={
+  feed_missing:'No saved Main Feed at posting time.',feed_changed:'This Chat no longer matched Main Feed at posting time.',
+  enqueue_failed:'The queue write failed. Check the notification worker and database in DDD.',
+  queue_unavailable:'The notification queue was unavailable. Check the installed database version.',
+  unlinked:'No linked Chat card. Older visits can predate visit tracking.'
+};
+const profileReasons={
+  owner_off:'Main Feed alerts were off for this phone.',phone_off:'The phone had notifications turned off.',
+  no_subscription:'No active subscription.',source_unavailable:'The worker could not verify the original source.',
+  outbox_missing:'A handoff was recorded but the delivery record is unavailable.',waiting:'Waiting for the worker.',
+  grant_changed:'Permission changed before delivery.',display_failed:'The app could not display this notification.',
+  preview_failed:'The app could not retrieve the preview.',worker_retry:'The worker will check again.',
+  expired:'Subscription expired.',key_changed:'The subscription key changed.',renew:'Renew the subscription.'
+};
+const profileStages={queued:'Queued',sending:'Sending',retry:'Retry scheduled',uncertain:'Delivery uncertain',
+  accepted:'Provider accepted',shown:'App accepted for display',opened:'Opened',skipped:'Skipped',expired:'Expired',
+  failed:'Failed',cancelled:'Cancelled',not_displayed:'Display failed',suppressed:'Suppressed',unknown:'Unknown'};
+function profileDelivery(raw){
+  if(!raw||!['ready','partial','unavailable','main_feed_only'].includes(raw.status))return null;
+  const result={status:raw.status,phones:reportNumber(raw.phones),enabled:reportNumber(raw.enabled),browsers:reportNumber(raw.browsers),events:[]};
+  if(!['ready','partial'].includes(raw.status))return result;
+  for(const event of reportArray(raw.events).slice(0,25)){
+    if(!event||!Object.hasOwn(profileNames,event.kind))continue;
+    const e={kind:event.kind,message_id:reportNumber(event.message_id),posted:reportNumber(event.posted),
+      recorded:reportNumber(event.recorded),block:Object.hasOwn(profileBlock,event.block)?event.block:'',routes:[]};
+    for(const route of reportArray(event.routes).slice(0,24)){
+      if(!['browser','owner'].includes(route?.channel))continue;
+      const r={channel:route.channel,stage:Object.hasOwn(profileStages,route.stage)?route.stage:'unknown',
+        trace:typeof route.trace==='string'&&/^[a-f0-9]{10}$/.test(route.trace)?route.trace:''};
+      if(Object.hasOwn(profileReasons,route.reason)||['no_browser','unavailable','delivery_disabled','transport_unavailable',
+        'provider_rejected','subscription_gone','timeout','source_missing','source_expired','source_changed','not_current','no_match','off'].includes(route.reason))r.reason=route.reason;
+      for(const k of ['number','created','worker','attempt','queued','accepted','shown','opened','expires','retry','failed','attempts','http']){
+        const n=reportNumber(route[k]);if(n!==null)r[k]=n;
+      }
+      e.routes.push(r);
+    }
+    result.events.push(e);
+  }
+  return result;
+}
+
+
+// One top-layer dialog. Neither inspection nor paging acknowledges work or dispatches an alert.
+function roleInspector(panel,options,roster,signal,showDetails){
+  const modal=el('dialog','ddd-role');
+  modal.setAttribute('aria-labelledby','ddd-role-title');
+  modal.innerHTML='<header><div class="dr-heading"><div><small>DDD &nbsp; / &nbsp; Specialist report</small><h2 id="ddd-role-title"></h2></div>'+
+    '<select aria-label="Switch specialist"></select><button type="button" data-r="close" aria-label="Close specialist report">×</button></div>'+
+    '<div class="dr-status"></div><nav aria-label="Report sections"></nav></header>'+
+    '<div class="dr-controls"><input type="search" placeholder="Find a run, decision or issue" aria-label="Search loaded records">'+
+    '<select aria-label="Time range"><option value="0">All loaded</option><option value="1">Last hour</option><option value="6">6 hours</option><option value="24">Day</option><option value="168">Week</option></select>'+
+    '<button type="button" data-r="refresh">Refresh</button><button type="button" data-r="export">Export</button></div>'+
+    '<div class="dr-note" role="status"></div><div class="dr-content" tabindex="0"></div>';
+  const q=s=>modal.querySelector(s), role=q('select'), search=q('input'), range=q('.dr-controls select'), body=q('.dr-content');
+  const pages=['Overview','Activity','Tasks','Reports & outputs','OB1 decisions','Errors & recovery','Analytics','Evidence','Delivery','Continuous activity'];
+  const button=(label,key)=>{const b=el('button','',label);b.type='button';b.dataset.r=key;return b;};
+  const when=t=>t>0&&t<8640000000000000?new Date(t).toLocaleString():'Unknown time';
+  const sec=n=>n===null||n===undefined?'—':(n>=60?Math.floor(n/60)+'m ':'')+n%60+'s';
+  const val=(title,v)=>v||v===0?title+' '+v:'';
+  const line=parts=>parts.filter(x=>x||x===0).join(' · ');
+  const count=(n,noun)=>n+' '+noun+(n===1?'':'s');
+  function mergedTasks(recent,history){
+    const map=new Map();
+    for(const t of [...history,...recent])if(t){
+      const saved=map.get(t.id);
+      if(!saved){map.set(t.id,t);continue;}
+      if(t.updated_epoch<saved.updated_epoch)continue;
+      // The live five carry the latest status. Keep the timings and usage from the paged read.
+      const row={...t};
+      for(const k of ['started_epoch','pickup_seconds','calls','measured','tokens','max_ms','cost'])
+        row[k]??=saved[k];
+      row.conflict=!!(t.conflict||saved.conflict);
+      map.set(t.id,row);
+    }
+    return [...map.values()];
+  }
+  const label=k=>nice(k)||'Unknown';
+  const tabs=pages.map((p,i)=>button(p,'tab'+i));
+  q('nav').append(tabs[0],tabs[8],tabs[9],...tabs.slice(1,8));
+  for(const {name,id} of roster)role.add(new Option(name,id));
+  panel.append(modal);
+  let frame,origin,tab=0,selectedExchange='',delivery=null,request,older=[],records=[],cursor=null,stamp='',last=0,mode='',status='',blocked=false;
+  const names=new Map(roster.map(x=>[x.id,x.name]));
+  const reset=()=>{request?.abort();request=null;selectedExchange='';delivery=null;cursor=null;records=[];older=[];stamp='';last=0;status='';blocked=false;};
+  function note(){
+    q('.dr-note').textContent=line([mode==='Replay'?'Recorded frame only':status, tab!==9&&cursor?'More history available':'',
+      tab!==9&&last?'History checked '+when(last):'', 'Times shown in '+Intl.DateTimeFormat().resolvedOptions().timeZone]);
+  }
+  function draw(){
+    const id=role.value,lane=frame?.byId.get(id),data=frame?.roles?.get(id);
+    if(!lane)return;
+    const name=lane.name, all=id==='ob1';
+    q('h2').textContent=name;
+    q('.dr-status').textContent=line([mode,lane.label,when(frame.now),'Chat '+options.conversationId]);
+    q('[data-r=refresh]').disabled=mode==='Replay';
+    tabs[8].hidden=id!=='profile';
+    search.placeholder=tab===9?'Find a role, handoff or outcome':'Find a run, decision or issue';
+    tabs.forEach((b,i)=>b.setAttribute('aria-pressed',String(tab===i)));
+    const focused=body.contains(document.activeElement)?document.activeElement.dataset.role:null;
+    body.replaceChildren();note();
+    if((!data&&!(tab===9&&frame.loop))||blocked){
+      body.append(el('p','dr-warning',blocked?'Report access changed. Refresh the current Chat.':'Waiting for a verified Chat snapshot.'));return;
+    }
+    const text=search.value.toLowerCase().trim(),from=Number(range.value)>0?frame.now-Number(range.value)*3600000:0;
+    const matches=(v,t)=>t>=from&&(!text||JSON.stringify(v).replaceAll('_',' ').toLowerCase().includes(text)||JSON.stringify(v).toLowerCase().includes(text));
+    const tasks=mergedTasks(data?.tasks||[],older).filter(t=>matches(t,1000*t.updated_epoch)).sort((a,b)=>b.created_epoch-a.created_epoch);
+    const decisions=(!data?[]:all?[...frame.roles.values()].flatMap(x=>x.decisions):data.decisions).filter(d=>matches(d,d.at)).sort((a,b)=>b.at-a.at);
+    const issues=frame.issues.filter(i=>i.type===id&&matches(i,i.at));
+    const posts=(data?.posts||[]).filter(p=>matches(p,p.at));
+    const ledger=records.filter(r=>matches(r,r.observed_epoch*1000));
+    const checks=(data?.checks||[]).filter(c=>matches(c,c.at));
+    const queue=(data?.queue||[]).filter(r=>matches(r,r.at));
+    const section=(title,sub='')=>{body.append(el('h3','',title));if(sub)body.append(el('p','dr-sub',sub));};
+    const card=(title,meta,desc='',tone='')=>{
+      const c=el('article','dr-card '+tone);c.append(el('strong','',title));
+      if(meta)c.append(el('small','',meta));if(desc)c.append(el('p','',desc));body.append(c);return c;
+    };
+    const facts=(c,rows)=>{
+      const dl=el('dl','');
+      for(const [k,v] of rows)if(v||v===0)dl.append(el('dt','',k),el('dd','',String(v)));
+      if(dl.childElementCount)c.append(dl);
+    };
+    const metrics=entries=>{
+      const row=el('div','dr-metrics');for(const [k,n] of entries){
+        const c=el('div','');c.append(el('small','',k),el('b','',String(n??'—')));row.append(c);
+      }body.append(row);
+    };
+    const trace=task=>line([task.id,task.action_id?'Action '+task.action_id:'',val('Attempt',task.attempt),label(task.state),nice(task.phase)]);
+    const renderTask=t=>{
+      const c=card(t.title||t.id,trace(t),line([nice(t.failed_step),nice(t.failure_code),nice(t.search_failure),t.storage,
+        t.conflict?'Clock conflict. Elapsed time excluded.':'']),t.failure_code?'dr-alert':'');
+      facts(c,[['Created',t.created_epoch&&when(t.created_epoch*1000)],['First claim',t.started_epoch?when(t.started_epoch*1000):''],
+        ['Pickup',t.pickup_seconds!==null?sec(t.pickup_seconds):''],['Updated',when(t.updated_epoch*1000)],
+        ['Result',line([t.receipt?'Matching receipt':'',nice(t.delivery)])],['Retry eligible',t.retry_epoch?when(t.retry_epoch*1000):''],
+        ['Owner action',t.last_engagement_epoch?when(t.last_engagement_epoch*1000):'No explicit decision linked'],
+        ['Usage',line([val('Calls',t.calls),val('Tokens',t.tokens),t.max_ms!==null?'Longest call '+t.max_ms+' ms':''])]]);
+    };
+    const renderIssue=i=>{
+      const c=card(i.title+' · '+i.state,when(i.at),i.detail,i.recovered?'':'dr-alert');
+      facts(c,[...i.facts,['Impact',i.impact],['Next',i.next]]);
+    };
+    if(tab===9){
+      const loop=frame.loop;
+      if(!loop){card('Continuous activity unavailable','No verified worker snapshot for this Chat.');return;}
+      const time=n=>n?when(n*1000):'';
+      const describe=k=>Object.hasOwn(loop.labels,k)?loop.labels[k]:nice(k);
+      const timing=(n,start)=>!n?'':line([time(n),start&&n>=start?sec(n-start)+' after send':'']);
+      const r=loop.roles[id];
+      const results=loop.exchanges.filter(x=>(!selectedExchange||x.id===selectedExchange)&&(all||id===x.from||id===x.to)&&matches([x,handoffRoute(x,names),describe(x.reason),handoffResult(x,loop)],handoffUpdated(x)*1000));
+      const handoffs=()=>{
+        if(selectedExchange)body.append(button('Show all handoffs','clear-exchange'));
+        else section('Recorded handoffs · '+results.length,all?'All visible roles, latest updates first.':'Incoming and outgoing, latest updates first.');
+        if(!results.length)body.append(el('p','dr-empty','No matching handoffs in this snapshot.'));
+        for(const x of results){
+          const c=card(handoffRoute(x,names),line([nice(x.kind),handoffResult(x,loop),x.id]),x.purpose);
+          facts(c,[['Why',describe(x.reason)],['Items',x.count],['Sent',time(x.at)],[x.to==='ob1'?'Rule receipt':'Received',timing(x.received,x.at)||'No receipt recorded'],
+            ['Completed',timing(x.completed,x.at)||'No completion recorded'],['Run',x.run_id||''],
+            ['Offered to OB1',x.offered_run?'Run '+x.offered_run:''],['Verified comparison',x.compared_run?'Run '+x.compared_run:'']]);
+        }
+      };
+      if(text||selectedExchange)handoffs();
+      const worker=card('Continuous activity · '+nice(loop.status),
+        line([loop.origin?'Worker · '+nice(loop.origin):'',loop.at?'Last check '+time(loop.at):'No worker check recorded']),
+        'Arrows show recorded handoffs. Lines from waveforms show active work. Rule checks run independently of model calls.',
+        loop.fault||['stale','late','unavailable'].includes(loop.status)?'dr-alert':'');
+      if(loop.observed)facts(worker,[['Last verified',when(date(loop.observed))],
+        ['Scope',loop.status==='checkpoint'?'Worker checkpoint only. Full dashboard pending.':'Historical reading. Waiting for a new snapshot.']]);
+      facts(worker,[['Started',time(loop.began)],['Cycles',loop.cycles],['Chat presence',loop.presence==='away'?'No recent Chat presence':
+        loop.presence==='recent'?'Recent Chat presence':'Unknown'],['Worker issue',nice(loop.fault)]]);
+      if(r){
+        section(name+' · Latest rule check',time(r.at)||'No check recorded');
+        const c=card(describe(r.action)||'No action recorded',describe(r.reason),'',r.action==='blocked'?'dr-alert':'');
+        facts(c,[['Next check',time(r.next)||'No time recorded'],['Coverage',nice(r.coverage)],['Findings',r.found],['Pending inputs',r.inbox],
+          ['Work',line([val('Queued',r.waiting),val('Running',r.running),val('Expired',r.expired),val('Paused',r.paused)])],
+          ['Last change',time(r.last_change)],['Last inspection',time(r.last_inspection)],['Latest OB1 model receipt',time(r.last_ob1)||'No receipt recorded']]);
+        if(r.review_at)facts(c,[['OB1 review',line([nice(r.review_state),time(r.review_at)])],['Peer',names.get(r.review_peer)]]);
+        section('Totals since joining the loop','Away cycles had no recent Chat presence. See Analytics for model usage by task.');
+        metrics([['Rule cycles',r.cycles],['Away cycles',r.away_cycles],['Inspections',r.inspections],['Changes',r.changes],
+          ['Blocked cycles',r.blocked],['Sent',r.sent],['Received',r.received],...(r.model_calls!==null?[['Model calls',r.model_calls],['Tokens',r.tokens]]:[])]);
+      }else body.append(el('p','dr-empty','No current loop record for '+name+'.'));
+      if(all&&!selectedExchange){
+        const items=[...names].filter(([key,title])=>loop.roles[key]&&matches([key,title,loop.roles[key]],loop.roles[key].at*1000));
+        section('Role checks · '+items.length,'Select a role to see its reasons, timings and handoffs.');
+        const grid=el('div','dr-loop-grid');
+        for(const [key,title] of items){
+          const row=loop.roles[key],b=button('','loop-role');b.dataset.role=key;
+          b.append(el('strong','',title),el('span','',describe(row.action)||'No action recorded'),
+            el('small','',line([row.at?time(row.at):'',val('Sent',row.sent),val('Received',row.received)])));
+          grid.append(b);
+        }
+        body.append(grid);
+        if(focused)[...grid.children].find(b=>b.dataset.role===focused)?.focus({preventScroll:true});
+      }
+      if(!selectedExchange){
+        const relevant=x=>all||id===x.role||id===x.peer;
+        const waiting=(loop.dispatch||[]).filter(x=>relevant(x)&&(!text||matches(x,frame.now)));
+        if(waiting.length){
+          section('Dispatch queue · '+waiting.length,loop.more?'More work exists outside this sample.':'Age starts at creation. A job may have been held before becoming due.');
+          for(const job of waiting){
+            const c=card(names.get(job.role)+' · Run '+job.run,nice(job.reason));
+            facts(c,[['Age',job.age===null?'Unknown':sec(job.age)],['Past due',job.due===null?'':sec(job.due)],
+              ['Scheduled',time(job.due_at)],['Attempts',job.attempts]]);
+          }
+        }
+        const audit=loop.management;
+        if(audit){
+          const jobs=audit.assignments.filter(x=>relevant(x)&&matches(x,x.at*1000));
+          const actions=audit.actions.filter(x=>relevant(x)&&matches(x,Math.max(x.at,x.resolved||0)*1000));
+          section('OB1 follow-through',line([time(audit.at),audit.behind?'Previous worker turn':'',
+            audit.partial?'Incomplete evidence':'',audit.omitted?audit.omitted+' older assignments outside this view':'']));
+          for(const action of actions){
+            const c=card(line([names.get(action.role),nice(action.action),nice(action.status)]),line([time(action.at),nice(action.code)]));
+            facts(c,[['Peer',names.get(action.peer)],['Run',action.run],['Resolved',time(action.resolved)]]);
+          }
+          for(const job of jobs){
+            const c=card(names.get(job.role)+' · Run '+job.run,line([nice(job.status),time(job.at)]));
+            facts(c,[['OB1 assessment',job.assessment?'Run '+job.assessment:''],['Created',time(job.start)],
+              ['Attempts',job.attempts],['Output',nice(job.output)],['Chat',line([nice(job.delivery),nice(job.reason),time(job.posted_at)])]]);
+          }
+          if(!actions.length&&!jobs.length)body.append(el('p','dr-empty','No matching assignments or interventions in this snapshot.'));
+        }
+      }
+      if(!text&&!selectedExchange)handoffs();
+      return;
+    }
+    if(tab===8&&id==='profile'){
+      section('Profile delivery timeline','Up to 25 recent events in the saved Main Feed. Refresh to check for new receipts.');
+      if(mode==='Replay'){card('Live evidence only','Exit replay to check delivery.');return;}
+      if(!delivery||delivery.status==='unavailable'){card(last?'Delivery records unavailable':'Waiting for delivery records',status||'Check the current Profile report again.');return;}
+      if(delivery.status==='main_feed_only'){card('Open Main Feed','Delivery history is available in the private Main Feed only.');return;}
+      if(delivery.status==='partial')body.append(el('p','dr-warning','Some delivery records could not be read. Counts may be incomplete.'));
+      // A message number must never match part of an internal epoch. Keep
+      // the selected date window while searching the visible event details.
+      const messageQuery=text.match(/^(?:(?:chat )?message +|#)?([0-9]+)$/);
+      const events=delivery.events.filter(e=>{
+        const stamp=1000*(e.posted||e.recorded);
+        if(messageQuery)return stamp>=from&&e.message_id>0&&String(e.message_id)===messageQuery[1];
+        return matches([e.kind,profileNames[e.kind],e.block,profileBlock[e.block],
+          ...e.routes.map(r=>[r.channel,r.number,r.stage,profileStages[r.stage],r.reason,
+            profileReasons[r.reason],r.trace,r.http?'HTTP '+r.http:''])],stamp);
+      });
+      const phones=events.flatMap(e=>e.routes).filter(r=>r.channel==='owner');
+      metrics([['Events',events.length],['Phone approvals on',delivery.enabled+' / '+delivery.phones],['Phone display receipts',phones.filter(r=>r.shown).length],['Phone opens',phones.filter(r=>r.opened).length]]);
+      section('From visit to notification',line([delivery.enabled?'Only current phone approvals are included':'No current owner phone approval. Check Notifications in Activity Center',
+        count(delivery.browsers,'registered browser')+' now','Provider acceptance alone cannot confirm a phone displayed the alert.']));
+      if(!events.length)body.append(el('p','dr-empty','No matching Profile events in this window.'));
+      for(const e of events){
+        const missing=!e.routes.some(r=>r.channel==='owner');
+        const explanation=profileBlock[e.block]||(missing?'No matching owner phone record for the current approvals.':'');
+        const c=card(profileNames[e.kind],line([when((e.posted||e.recorded)*1000),e.message_id?'Chat message '+e.message_id:'']),explanation,e.block||missing?'dr-alert':'');
+        const list=el('ol','dr-timeline');
+        const add=(time,title,detail)=>{
+          const li=el('li','');if(time)li.append(el('small','',when(time*1000)));li.append(el('strong','',title));
+          if(detail)li.append(el('span','',detail));list.append(li);
+        };
+        if(e.recorded)add(e.recorded,'Activity recorded');
+        if(e.posted)add(e.posted,'Posted in Main Feed');
+        for(const r of e.routes){
+          const name=(r.channel==='owner'?'Owner phone ':'Browser ')+r.number;
+          add(0,name+' · '+profileStages[r.stage],line([profileReasons[r.reason]||nice(r.reason||''),r.trace?'Trace '+r.trace:'',val('Attempts',r.attempts),val('HTTP',r.http)]));
+          for(const [key,title] of [['created','Alert captured'],['worker','Worker checked'],['queued','Queued'],['attempt','Send attempt'],
+            ['accepted','Provider accepted'],['shown','App accepted for display'],['opened','Opened'],['failed','Display failed'],['retry','Next retry']]){
+            if(r[key])add(r[key],title,r[key]>=e.posted&&e.posted?sec(r[key]-e.posted)+' after post':'');
+          }
+        }
+        if(list.childElementCount)c.append(list);
+      }
+      return;
+    }
+
+    if(tab===0){
+      metrics([['Running at check',data.running],['Waiting',data.waiting],['Findings',data.found],['Needs review',issues.filter(i=>!i.recovered).length]]);
+      if(id==='profile')body.append(button('View delivery timeline','tab8'));
+      section('Current work',line([label(data.review||lane.state),nice(data.coverage),data.intro]));
+      const c=card(lane.work||lane.label,line([lane.next, data.wait?'Full inspection overdue by '+sec(data.wait):'']));
+      facts(c,data.details.filter(([k])=>['Last attempt','Last verified inspection','Worker','Next inspection due','Cause','Retry','Handoff','Assignment','Next review','Work phase','Current job','Last task activity','Latest assignment'].includes(k)||k.startsWith('Coverage · ')));
+      if(issues.some(i=>!i.recovered))renderIssue(issues.find(i=>!i.recovered));
+      if(all){
+        section('Specialist handoffs','Select a specialist to inspect its activity. Counts reflect the latest available inspection.');
+        for(const r of frame.lanes.filter(x=>x.id!=='ob1')){
+          const d=frame.roles.get(r.id);
+          const b=button(r.name+' · '+r.label,'role');b.dataset.role=r.id;
+          const c=card('',line([nice(d.review),nice(d.coverage),val('Waiting',d.waiting),d.wait?'Coverage due '+sec(d.wait):'',val('Decisions',d.decisions.length)]));
+          c.firstChild.replaceWith(b);
+        }
+      }else{
+        section('Most recent assignments',tasks.length?'':'No matching workflow in this view.');
+        tasks.slice(0,2).forEach(renderTask);
+      }
+    }
+    if(tab===1){
+      section('Timeline','Recorded stages in local time. Blank intervals have no observation.');
+      const events=[];
+      const add=(at,kind,detail)=>{if(at&&at>=from)events.push({at,kind,detail});};
+      for(const t of tasks){
+        add(t.created_epoch*1000,'Queued',t.id+' · '+t.title);
+        add(t.started_epoch*1000,'First claim',line([t.id,t.pickup_seconds!==null?'Pickup '+sec(t.pickup_seconds):'']));
+        add(t.updated_epoch*1000,label(t.state),trace(t));
+        add(t.last_engagement_epoch*1000,'Owner decision',t.id);
+      }
+      for(const r of queue)if(!tasks.some(t=>t.run_id===r.run)){
+        add(r.at,'Queued','Run '+r.run+' · '+label(r.state));add(r.started,'First claim','Run '+r.run+' · '+sec(r.pickup));
+        add(r.finished,'Finished','Run '+r.run);
+      }
+      for(const c of checks)add(c.at,'Inspection',line([nice(c.coverage),val('Found',c.found),c.ms!==null?c.ms+' ms':'']));
+      for(const i of issues)add(i.at,i.state,i.title+' · '+i.detail);
+      for(const d of decisions)add(d.at,'Decision',names.get(d.role)+' · '+d.id+' · '+label(d.route));
+      for(const p of posts)add(p.at,'Chat card','Message '+p.message+' · '+nice(p.kind));
+      for(const r of ledger){add(r.observed_epoch*1000,label(r.kind),nice(r.status));add(r.ob1_epoch*1000,'OB1 received',nice(r.kind));}
+      const list=el('ol','dr-timeline');
+      for(const x of events.sort((a,b)=>b.at-a.at)){
+        const li=el('li','');li.append(el('small','',when(x.at)),el('strong','',x.kind),el('span','',x.detail));list.append(li);
+      }
+      if(list.childElementCount)body.append(list);
+    }
+    if(tab===2){
+      section('Tasks and questions',line([tasks.length+' matching',data.history?'Recent history '+label(data.history):'History unavailable',data.intro]));
+      for(const t of tasks)renderTask(t);
+      for(const r of queue)if(!tasks.some(t=>t.run_id===r.run))
+        card('Run '+r.run+' · '+label(r.state),when(r.at),line([r.waiting!==null?'Waiting '+sec(r.waiting):'',r.pickup!==null?'Pickup '+sec(r.pickup):'']));
+    }
+    if(tab===3){
+      section('Reports and saved outputs','Only verified metadata is shown. Open the original Chat or source for private content.');
+      for(const p of posts)card('Message '+p.message+' · '+label(p.kind||'specialist update'),line([when(p.at),p.run?'Run '+p.run:'']),
+        line([nice(p.state),nice(p.copy),p.rendered?'Loaded in this Chat view':'Outside the current view']));
+      for(const r of ledger)card(label(r.kind)+' · '+label(r.status),line([when(r.observed_epoch*1000),val('Items',r.item_count),r.run_id?'Run '+r.run_id:'',r.message_id?'Message '+r.message_id:'']),
+        line([r.ob1_epoch?'OB1 received '+when(r.ob1_epoch*1000):'',r.superseded?'Superseded':'','Retained through '+when(r.expiry_epoch*1000)]));
+      for(const d of decisions)if(d.verified||d.message)card(names.get(d.role)+' · '+(d.message?'Message '+d.message:'Verified output'),d.id+' · '+label(d.route),d.summary);
+      for(const t of tasks)if(t.delivery||t.state==='completed'||t.state==='step_completed')
+        card(t.title||t.id,trace(t),line([nice(t.delivery),t.receipt?'Receipt matched':'']));
+    }
+    if(tab===4){
+      section('OB1 decisions',count(decisions.length,'decision')+' across '+count(new Set(decisions.map(d=>d.role)).size,'role')+' in the latest review. Private decisions can still have pending work.');
+      for(const d of decisions){
+        const c=card(names.get(d.role)+' · '+label(d.route),line([when(d.at),d.id,nice(d.priority),nice(d.kind)]),d.summary);
+        facts(c,[['Decision',line([nice(d.response),nice(d.outcome),nice(d.why)])],['Preparation',line([nice(d.work),d.verified?'Verified':''])],
+          ['Reconsider',d.due?when(d.due):''],['Chat',d.message?'Message '+d.message:''],['Channels',line([val('Bell',d.bell),val('Voice',d.voice),val('Main',d.main),val('Phone',d.phone)])]]);
+      }
+    }
+    if(tab===5){
+      section('Errors and recovery','Failed attempts remain in history. Only a linked successor can verify completion of a failed assignment.');
+      const cause=data.details.filter(([k])=>/Cause|failure|Coverage ·|Retry|Last attempt|Worker|Next review/.test(k));
+      if(cause.length&&data.coverage!=='ready')facts(card('Source inspection',label(data.coverage)),cause);
+      for(const i of issues)renderIssue(i);
+      for(const t of tasks)if((t.failure_code||t.state==='failed')&&!issues.some(i=>i.run===t.run_id))renderTask(t);
+      for(const p of posts)if(p.copy&&!['sealed','not_required'].includes(p.copy))card('Saved copy · '+label(p.copy),'Message '+p.message,nice(p.state),'dr-alert');
+    }
+    if(tab===6){
+      const final=tasks.filter(x=>['completed','step_completed','failed'].includes(x.state)),failed=final.filter(t=>t.state==='failed');
+      const measured=tasks.filter(t=>!t.conflict);
+      const pickup=measured.filter(t=>t.pickup_seconds!==null).map(t=>t.pickup_seconds);
+      const paid=tasks.filter(t=>t.measured>0),sum=(rows,k)=>rows.reduce((n,r)=>n+(r[k]||0),0);
+      section('Performance', count(tasks.length,'loaded task')+' and '+count(checks.length,'retained inspection')+'. Failure rates exclude unfinished tasks.');
+      metrics([['Failed / terminal',failed.length+' / '+final.length],['Confirmed outputs',decisions.filter(x=>x.verified).length],
+        ['Posts loaded',posts.filter(x=>x.rendered).length+' / '+posts.length],['Clock conflicts',tasks.length-measured.length]]);
+      for(const [name,values,unit] of [['Queue to claim',pickup,'s'],['Inspection',checks.map(r=>r.ms).filter(v=>v!==null),'ms'],
+        ['Longest provider request per job',tasks.map(t=>t.max_ms).filter(v=>v!==null),'ms']]){
+        values.sort((a,b)=>a-b);
+        const pct=p=>values.length?values[Math.ceil(values.length*p)-1]+unit:'—';
+        card(name,count(values.length,'observation'),'Median '+pct(.5)+' · p95 '+pct(.95)+' · Maximum '+pct(1));
+      }
+      section('Usage','Only matched, measured workflow usage. Missing billing data is unknown.');
+      metrics([['Calls',tasks.some(t=>t.calls!==null)?sum(tasks,'calls'):null],['Measured calls',paid.length?sum(paid,'measured'):null],
+        ['Tokens',paid.length?sum(paid,'tokens'):null],['Estimated USD',paid.some(t=>t.cost!==null)?(sum(paid,'cost')/1e6).toFixed(5):null]]);
+      section('Outcomes','Select a status to filter the task history.');
+      for(const state of new Set(tasks.map(t=>t.state).filter(Boolean))){
+        const n=tasks.filter(t=>t.state===state).length;
+        const bar=button(label(state)+' · '+n,'filter');bar.dataset.filter=state;
+        const m=el('meter','');m.min=0;m.max=tasks.length;m.value=n;bar.append(m);body.append(bar);
+      }
+    }
+    if(tab===7){
+      section('Inspection evidence','Current Chat · '+frame.status+' · '+when(frame.now));
+      facts(card(name,lane.label,lane.work),data.details);
+      for(const row of queue)card('Run '+row.run+' · '+label(row.state),when(row.at),line([row.started?'Claim '+when(row.started):'',
+        row.pickup!==null?'Pickup '+sec(row.pickup):'',row.waiting!==null?'Waiting '+sec(row.waiting):'']));
+      body.append(button('Open classic diagnostics','classic'));
+    }
+    if(tab!==0&&!body.querySelector('article,ol,.dr-metrics'))body.append(el('p','dr-empty','No matching records in the loaded window.'));
+    if(cursor&&mode!=='Replay')body.append(button('Load older records','older'));
+    if(mode!=='Replay'&&!cursor&&last)body.append(el('small','dr-end','End of retained task and journal pages. Decisions, cards and inspections use their own recent windows.'));
+  }
+
+  async function read(next=false){
+    if(mode==='Replay'||!options.reportPage||!options.conversationId||!modal.open||!frame?.roles)return;
+    request?.abort();
+    const mine=new AbortController(),id=role.value, timer=setTimeout(()=>mine.abort(),10000);
+    request=mine;status='Checking saved history…';note();
+    try{
+      const page=await options.reportPage(id,next?cursor:null,mine.signal);
+      if(request!==mine||mine.signal.aborted||!modal.open||role.value!==id)return;
+      if(page.state==='restricted'||(next&&stamp!==page.scope)){
+        reset();blocked=true;draw();return;
+      }
+      stamp=page.scope;
+      const extra=page.rows.map(reportTask).filter(Boolean);
+      const journal=page.records.map(r=>({id:reportNumber(r.id),kind:reportCode(r.kind),status:reportCode(r.status),
+        item_count:reportNumber(r.item_count),observed_epoch:reportNumber(r.observed_epoch),expiry_epoch:reportNumber(r.expiry_epoch),
+        ob1_epoch:reportNumber(r.ob1_epoch),run_id:reportNumber(r.run_id),message_id:reportNumber(r.message_id),superseded:r.superseded===1}));
+      older=next?older.concat(extra):extra;records=next?records.concat(journal):journal;
+      if(!next)delivery=id==='profile'?profileDelivery(page.profile):null;
+      last=page.observed*1000;cursor=page.next;
+      status=page.state==='partial'?'Partial history · '+reportArray(page.issues).map(reportCode).map(nice).join(', '):'';
+      const y=body.scrollTop;draw();body.scrollTop=y;
+    }catch(err){
+      if(request!==mine||!modal.open)return;
+      if(err.message==='changed'||err.message==='access'){reset();blocked=true;draw();return;}
+      status='History check unavailable. Showing the dashboard snapshot. Refresh to retry.';
+      delivery=null;older=[];records=[];cursor=null;last=0;draw();
+    }finally{clearTimeout(timer);if(request===mine)request=null;}
+  }
+  function select(id,first=false,loop=false,exchange=''){
+    reset();role.value=id;selectedExchange=exchange;search.value='';range.value='0';
+    tab=loop?9:first&&frame.byId.get(id)?.state==='error'?5:0;
+    body.scrollTop=0;draw();if(tab!==9)void read();
+  }
+  function close(){if(modal.open)modal.close();reset();body.replaceChildren();frame=null;}
+  modal.addEventListener('cancel',event=>{event.preventDefault();event.stopPropagation();close();});
+  modal.addEventListener('close',()=>{
+    if(modal.open)return;
+    close();if(origin?.isConnected)origin.focus({preventScroll:true});origin=null;
+  });
+  modal.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}});
+  role.addEventListener('change',()=>select(role.value,false,tab===9));
+  search.addEventListener('input',()=>{selectedExchange='';body.scrollTop=0;draw();});
+  range.addEventListener('change',()=>{body.scrollTop=0;draw();});
+  modal.addEventListener('click',e=>{
+    const b=e.target.closest('button[data-r]');if(!b||!frame)return;
+    const k=b.dataset.r;
+    if(k==='close')close();
+    if(k==='refresh'){
+      if(tab===9)options.refreshLoop?.();
+      else void read();
+    }
+    if(k==='loop-role')select(b.dataset.role,false,true);
+    if(k==='clear-exchange'){selectedExchange='';body.scrollTop=0;draw();body.focus();}
+    if(k==='older'&&!request)void read(true);
+    if(k==='role')select(b.dataset.role);
+    if(k==='classic'){const id=role.value;origin=null;close();showDetails(id);}
+    if(k==='filter'){search.value=b.dataset.filter;tab=2;draw();body.scrollTop=0;}
+    if(k.startsWith('tab')){
+      selectedExchange='';tab=Number(k.slice(3));draw();body.scrollTop=0;
+      if(tab!==9&&!last&&!request&&!blocked)void read();
+    }
+    if(k==='export'){
+      // Export a closed set of numeric and categorical fields; no human text, URLs, tokens or IDs of people.
+      const d=frame.roles?.get(role.value);if(!d||blocked)return;
+      const file={format:'vp3-ddd-role-v1',role:role.value,as_of:new Date(frame.now).toISOString(),mode,
+        window_hours:Number(range.value),filter_active:!!search.value,more:!!cursor,history_checked:last,
+        coverage:d.coverage,queue:d.queue,checks:d.checks,records,posts:d.posts,
+        decisions:d.decisions.map(({summary,...r})=>r),
+        tasks:mergedTasks(d.tasks,older).map(({title,...r})=>r),
+        incidents:frame.issues.filter(i=>i.type===role.value).map(i=>({run:i.run,at:i.at,state:i.state,successor:i.recovered||null}))};
+      if(role.value==='profile'&&delivery)file.profile=delivery;
+      if(frame.loop)file.loop=loopExport(frame.loop,role.value);
+      const a=el('a','');a.href=URL.createObjectURL(new Blob([JSON.stringify(file,null,2)],{type:'application/json'}));
+      a.download='DDD-'+role.value+'-'+frame.now+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+      status='Exported loaded records without private text. Display filters do not limit this export.';note();
+    }
+  });
+  signal.addEventListener('abort',()=>{origin=null;close();modal.remove();},{once:true});
+  return {
+    open(id,current,replay,from,loop=false,exchange=''){
+      origin=from;frame=current;mode=replay?'Replay':'Live';modal.showModal();select(id,true,loop,exchange);q('[data-r=close]').focus();
+    },
+    clearReplayLoop(){
+      if(!modal.open||mode!=='Replay')return;
+      frame.loop=null;selectedExchange='';if(tab===9)draw();
+    },
+    refresh(snapshot){
+      if(!modal.open||mode==='Replay')return;
+      const id=role.value;
+      if(!snapshot.roles||frame?.roles?.get(id)?.scope!==snapshot.roles?.get(id)?.scope)reset();
+      frame=snapshot;
+      if(tab!==9&&body.contains(document.activeElement)&&snapshot.roles&&!blocked&&older.length){status='New observations available. Refresh to update this view.';note();return;}
+      const y=body.scrollTop;draw();body.scrollTop=y;
+      if(tab!==9&&!last&&!request&&!blocked)void read();
+    }
+  };
+}
+
+
 export function mount(panel,options) {
   const scope=new AbortController(), {signal}=scope;
   const header=panel.querySelector('.initiative-debug-header');
@@ -911,6 +1722,30 @@ export function mount(panel,options) {
   const roster=options.specialists.map(([id,name])=>({id,name})).sort((a,b)=>
     (firstRow.includes(a.id)?firstRow.indexOf(a.id):99)-(firstRow.includes(b.id)?firstRow.indexOf(b.id):99))
     .map((row,index)=>({...row,index}));
+  const reports=roleInspector(panel,options,roster,signal,diagnostics);
+  let productivity=null, loadingProductivity=false;
+  async function showProductivity(button){
+    if(loadingProductivity||signal.aborted||!options.live())return;
+    stopPlayback();
+    loadingProductivity=true;
+    button.setAttribute('aria-busy','true');
+    try{
+      if(!productivity){
+        const module=await import(asset('chat-ddd-productivity-v1.js'));
+        if(signal.aborted||!options.live())return;
+        productivity=module.createDashboard(panel,options,roster,signal,icon,id=>{
+          const latest=frames.at(-1);
+          if(options.live()&&latest?.roles?.has(id))reports.open(id,latest,false,button);
+        });
+      }
+      if(!panel.querySelector('dialog[open]'))productivity.open(button);
+    }catch{
+      if(!signal.aborted&&options.live()&&!panel.querySelector('dialog[open]'))
+        inspect({type:'ob1',title:'Productivity unavailable',detail:'Could not load the dashboard. Close this message and try again.'});
+    }finally{
+      button.removeAttribute('aria-busy');loadingProductivity=false;
+    }
+  }
   let current=null, paused=null, playing=false, timer=0, raf=0, animate=true;
   let frames=[], events=[], known=new Set(), filter='', seq=0;
   let lastSignature='', logItems=[];
@@ -972,6 +1807,7 @@ export function mount(panel,options) {
         if (!frame.active.some(s=>wire.dataset.wire==='energy-'+s.id)) wire.remove();
       }
     }
+    paintConnections(root,frame);
     strip.update(frame,seek);
     showProfile(root,frame,options.conversationId,links);
     if (seek || frame.events!==before?.events) {
@@ -987,6 +1823,20 @@ export function mount(panel,options) {
     if (signal.aborted || !options.live()) return;
     const prior=frames.at(-1);
     const frame=project(input,options,roster,prior);
+    // A removed role or a new access scope invalidates past directed edges too.
+    // Preserve prior scope markers only for comparing grants across transport gaps.
+    frame.scopes=frame.roles?new Map([...frame.roles].map(([id,r])=>[id,r.scope])):frame.loop?prior?.scopes:null;
+    if(prior?.loop&&(!frame.loop||Object.keys(prior.loop.roles).some(id=>
+      !frame.loop.roles[id]||prior.scopes?.get(id)!==frame.scopes?.get(id)))){
+      for(const row of frames)row.loop=null;
+      if(paused){paused.loop=null;paintConnections(root,paused);}
+      reports.clearReplayLoop();
+      productivity?.invalidate();
+    }else if(productivity&&prior?.roles&&frame.roles&&roster.some(({id})=>
+      prior.roles.get(id)?.scope!==frame.roles?.get(id)?.scope)){
+      // A permission change can also occur before the very first loop snapshot.
+      productivity.invalidate();
+    }
     const incoming=frame.updates.filter(item=>!known.has(item.key));
     delete frame.updates;
     for (const item of incoming) { known.add(item.key); item.seq=++seq; }
@@ -995,7 +1845,7 @@ export function mount(panel,options) {
       events=incoming.concat(events).sort((a,b)=>b.at-a.at || b.seq-a.seq).slice(0,160);
       frame.marker=events[0];
     }
-    const signature=JSON.stringify([frame.name,frame.status,frame.conversation,frame.mode,frame.observed,frame.objective,
+    const signature=JSON.stringify([frame.name,frame.status,frame.conversation,frame.mode,frame.observed,frame.objective,frame.loop,
       frame.runtime,frame.assessmentInfo,frame.issues,frame.workerInfo,frame.latency,frame.cost,frame.lanes.map(x=>[x.key,x.intensity])]);
     if (prior && !incoming.length && signature===lastSignature) return;
     lastSignature=signature;
@@ -1003,6 +1853,7 @@ export function mount(panel,options) {
     frame.events=events;
     frames.push(frame);
     while (frames.length>180 || frames.length>1 && frame.now-frames[0].now>300000) frames.shift();
+    reports.refresh(frame);
     if (!paused) paint(frame);
     else timeline(root,frames,current,false,playing);
   }
@@ -1071,6 +1922,8 @@ export function mount(panel,options) {
     if(reviews.length){
       const list=el('details','ddd-owner-review');
       list.append(el('summary','','OB1 decisions · '+reviews.length+' roles'));
+      const total=reviews.reduce((n,l)=>n+(snapshot.roles?.get(l.id)?.decisions.length||0),0);
+      list.append(el('p','ddd-caption',total+' decision records in this sample. Showing one per role. Private and posted are routing decisions.'));
       for(const lane of reviews)list.append(el('p','ddd-caption',lane.name+' · '+lane.review));
       inside.append(list);
     }
@@ -1166,23 +2019,141 @@ export function mount(panel,options) {
     if (btn?.dataset.specialist) diagnostics(btn.dataset.specialist);
     if (btn?.dataset.event) inspect(logItems.find(v=>v.key===btn.dataset.event));
   });
-  on(detail,'close',()=>{logItems=[];connectionPanel='';});
+  let notificationPanel=null;
+  function closeNotifications(){
+    notificationPanel?.dispose();
+    notificationPanel=null;
+    detail.classList.remove('ddd-notifications');
+  }
+  function openNotifications(){
+    detail.classList.add('ddd-notifications');
+    detail.querySelector('h3').textContent='Notifications';
+    const inside=detail.querySelector('.ddd-inside');
+    const nav=el('div','ddd-notification-nav'),warning=el('p','ddd-notification-warning');
+    const tabs=['History','Diagnostics','Settings'];
+    const sections=tabs.map(()=>el('section','ddd-notification-section'));
+    const [history,diagnostics,settings]=sections;
+    const controls=el('div','ddd-notification-controls');
+    const filter=el('select',''),list=el('div','ddd-notification-items');
+    filter.setAttribute('aria-label','Show notification history');
+    for(const label of ['All activity','Tests','Awaiting confirmation','Problems','Owner phones','Browsers','Connected Inbox']){
+      filter.append(el('option','',label));
+    }
+    const count=el('span','');
+    controls.append(filter,count);
+    history.append(controls,list);
+    const summary=el('div',''),routes=el('div',''),requests=el('div','');
+    for(const [title,node] of [['Worker and queues',summary],['Destinations',routes],['Requests on this page',requests]]){
+      diagnostics.append(el('h4','',title),node);
+    }
+    const choices=tabs.map((name,index)=>{
+      const button=el('button','',name);
+      button.type='button';
+      button.onclick=()=>select(index);
+      nav.append(button);
+      sections[index].setAttribute('aria-label',name);
+      return button;
+    });
+    function select(index){
+      choices.forEach((button,i)=>{
+        button.setAttribute('aria-pressed',String(i===index));
+        sections[i].hidden=i!==index;
+      });
+      detail.scrollTop=0;
+    }
+    const refresh=el('button','ddd-link-refresh','Refresh');
+    refresh.type='button';
+    refresh.onclick=()=>notificationPanel?.refresh();
+    nav.append(refresh);
+    warning.setAttribute('role','status');
+    const updated=el('p','ddd-notification-time');
+    inside.replaceChildren(nav,updated,warning,...sections);
+    let snapshot;
+    function renderHistory(){
+      if(!snapshot)return;
+      const rows=snapshot.entries.filter(e=>[
+        true,e.title==='Test'||e.title.startsWith('Test #'),
+        ['queued','claimed','sending','accepted','retry','uncertain','unconfirmed'].includes(e.stage),
+        ['failed','expired','not_displayed','cancelled','skipped','retry','uncertain'].includes(e.stage),
+        e.label.startsWith('Owner phone'),/browser/i.test(e.label),/Inbox/.test(e.label)
+      ][filter.selectedIndex]);
+      count.textContent=rows.length+' '+(rows.length===1?'event':'events');
+      list.replaceChildren();
+      if(!rows.length)list.append(el('p','ddd-caption',filter.selectedIndex?'No matching notifications.':
+        snapshot.busy?'Checking recent notifications…':'No history returned for these destinations. Check Diagnostics for routing and queue status.'));
+      for(const row of rows){
+        const item=el('article',''),head=el('div',''),status=el('span','',row.state);
+        head.append(el('strong','',row.title),el('span','',row.label));
+        status.dataset.tone=['opened','shown'].includes(row.stage)?'good':
+          ['failed','expired','not_displayed','cancelled','skipped','uncertain'].includes(row.stage)?'bad':'pending';
+        item.append(head,status);
+        const times=el('dl','ddd-notification-steps');
+        for(const {name,at,elapsed} of row.steps){
+          const date=new Date(at*1000);
+          const day=date.toLocaleDateString(undefined,{month:'short',day:'numeric'});
+          times.append(el('dt','',name),el('dd','',day+' · '+date.toLocaleTimeString()),el('dd','',elapsed));
+        }
+        if(times.childElementCount)item.append(times);
+        if(row.note)item.append(el('p','',row.note));
+        list.append(item);
+      }
+    }
+    filter.onchange=renderHistory;
+    function renderNotifications(){
+      if(!options.live()||!detail.open)return;
+      snapshot=window.VP3MainPushDiagnosticsV1?.();
+      if(!snapshot){
+        warning.textContent='Notification controls are unavailable for this session. Open Chat as the signed-in owner.';
+        refresh.disabled=true;
+        return;
+      }
+      refresh.disabled=snapshot.busy;
+      updated.textContent=snapshot.busy?'Checking notifications…':snapshot.at?'Checked '+new Date(snapshot.at*1000).toLocaleString()+' · Latest events':'Waiting for a full status check';
+      warning.hidden=!snapshot.warning;
+      warning.textContent=snapshot.warning;
+      renderHistory();
+      for(const [node,rows] of [[summary,snapshot.summary],[routes,snapshot.routes],[requests,snapshot.requests]]){
+        node.replaceChildren(...(rows.length?rows:['No reading yet.']).map(line=>el('p','',line)));
+      }
+      if(!snapshot.busy)options.connectionChanged?.();
+    }
+    select(0);
+    detail.showModal();
+    notificationPanel=window.VP3MainPushMountV1?.(settings,renderNotifications);
+    renderNotifications();
+  }
+  let stopTimeline=null;
+  function closeTimeline(){
+    stopTimeline?.();stopTimeline=null;detail.classList.remove('ddd-conversation');
+  }
+  on(detail,'close',()=>{closeTimeline();closeNotifications();logItems=[];connectionPanel='';});
   on(detail,'keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
   on($('.ddd-filter select'),'change',e=>{filter=e.target.value;displayList();});
   on($('input'),'input',e=>choose(frames.findLast(f=>f.now<=Number(e.target.value)) || frames[0]));
   on(root,'click',e=>{
     const btn=e.target.closest('button');
     if (!btn || !current) return;
+    if(btn.dataset.do==='loops'||btn.dataset.exchange){
+      const exchange=current.loop?.exchanges.find(x=>x.id===btn.dataset.exchange);
+      if(!current.loop||btn.dataset.exchange&&!exchange)return;
+      stopPlayback();
+      reports.open(exchange?.from||'ob1',current,!!paused,btn,true,exchange?.id);
+      return;
+    }
     if (btn.dataset.id) {
-      const issue=current.issues.find(row=>row.type===btn.dataset.id && !row.recovered);
-      if (issue && current.byId.get(btn.dataset.id)?.state==='error') inspect(issue);
-      else diagnostics(btn.dataset.id);
+      stopPlayback();
+      reports.open(btn.dataset.id,current,!!paused,btn);
       return;
     }
     if (btn.dataset.event) { inspect(current.events.find(row=>row.key===btn.dataset.event));return; }
     switch (btn.dataset.do) {
+      case 'productivity': void showProductivity(btn);break;
       case 'recovery': recoveryList();break;
       case 'worker': inspect(current.workerInfo);break;
+      case 'conversation':
+        stopTimeline=mountConversationTimeline(detail,options);
+        detail.showModal();detail.scrollTop=0;break;
+      case 'notifications': openNotifications();break;
       case 'home': case 'hardware': openConnection(btn.dataset.do);break;
       case 'assessment': {
         const info=current.assessmentInfo;
@@ -1335,10 +2306,11 @@ export function mount(panel,options) {
     clearInterval(linkTimer);linkRequest?.abort();
     clearInterval(clockTimer);scope.abort();observer.disconnect();cancelAnimationFrame(raf);
     if (detail.open) detail.close();
+    closeTimeline();closeNotifications();
     detail.remove(); root.remove();back.remove();tag.remove();mark.remove();badge.remove();
     iconsAdded.forEach(node=>node.remove());
     old.hidden=false; panel.classList.remove('ddd','ddd-details');
     frames=[]; events=[];current=paused=null;known.clear();
   }
-  return {update,destroy,diagnostics,connectionReport};
+  return {update,destroy,diagnostics,connectionReport,loopReport:()=>loopText(frames.at(-1)?.loop)};
 }

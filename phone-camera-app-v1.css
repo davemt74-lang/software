@@ -1,28 +1,67 @@
 dialog.phone-camera-app { box-sizing:border-box; margin:1rem 0; padding:0; border:1px solid #cddbd6; border-radius:1rem; color:inherit; background:#fff; }
 dialog.phone-camera-app[open]:not(:modal) { display:block; position:relative; width:100%; max-width:100%; margin:0 0 .5rem; border-color:#8cb7a9; }
-.phone-camera-app[open]:not(:modal) .camera-heading { padding:.55rem .75rem .2rem; }
-.phone-camera-app[open]:not(:modal) .camera-stage { padding:0 .75rem .35rem; }
+.phone-camera-app[open]:not(:modal) .camera-stage { padding:.55rem .75rem .35rem; }
+.phone-camera-app[open]:not(:modal) #phone-camera-title { margin:0 48px .25rem 0; font-size:1.15rem; }
+.phone-camera-app[open]:not(:modal) #phone-camera-close { position:absolute; right:.5rem; top:.25rem; width:44px; margin:0; padding:0; }
 .phone-camera-app[open]:not(:modal) .camera-toolbar { padding:.1rem .75rem .55rem; }
-.phone-camera-app[open]:not(:modal) #phone-camera-destination { display:none; }
-.phone-camera-app[open]:not(:modal) #phone-camera-close { margin-left:auto; min-width:44px; min-height:44px; }
-.phone-camera-app .camera-heading, .phone-camera-app .camera-toolbar { display:flex; align-items:center; gap:.65rem; padding:.75rem 1rem; }
-.phone-camera-app .camera-heading h2 { margin:0; font-size:1.15rem; line-height:1.1; }
-.phone-camera-app #phone-camera-destination { font-size:.75rem; }
-.phone-camera-app .camera-stage { padding:0 1rem; }
-.phone-camera-app #phone-camera-status { margin:0; font-size:.9rem; }
-.phone-camera-app .camera-toolbar button, .phone-camera-app .camera-heading button { margin:0; width:auto; }
+.phone-camera-app .camera-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:.55rem; }
+.phone-camera-app .camera-toolbar button { margin:0; width:auto; }
+.phone-camera-app .camera-feedback p { margin:0; font-size:.9rem; }
+.phone-camera-app .camera-feedback p:empty { display:none; }
 .phone-camera-app::backdrop { background:#06080d; }
-dialog.phone-camera-app:modal { inset:0; margin:0; width:100%; max-width:none; height:100%; height:100dvh; max-height:none; border:0; border-radius:0; overflow:hidden; display:flex; flex-direction:column; color:#f6f7fb; background:#0d111b; color-scheme:dark; }
-.phone-camera-app:modal .camera-heading { background:#131927; padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left)); min-height:54px; }
-.phone-camera-app:modal .camera-heading h2 { font-size:1.2rem; font-weight:800; color:white; }
-.phone-camera-app:modal #phone-camera-destination { color:#b8cdc9; }
-.phone-camera-app:modal #phone-camera-close { margin-left:auto; background:#ffffff12; color:white; border:1px solid #ffffff35; border-radius:10px; font-size:1.45rem; line-height:1; padding:0; height:44px; width:44px; }
-.phone-camera-app:modal .camera-stage { flex:1; min-height:0; position:relative; display:grid; place-items:center; background:#06080d; padding:0; }
+dialog.phone-camera-app:modal {
+  inset:0; margin:0; width:100%; max-width:none; height:100%; height:100dvh; max-height:none;
+  border:0; border-radius:0; overflow-y:auto; display:flex; flex-direction:column;
+  color:#f6f7fb; background:#0d111b; color-scheme:dark;
+  --camera-top:calc(env(safe-area-inset-top,0px) + 12px);
+  --camera-left:max(14px,env(safe-area-inset-left));
+  --camera-right:max(14px,env(safe-area-inset-right));
+}
+/* Keep the inline request heading as the dialog's accessible name. */
+.phone-camera-app:modal #phone-camera-title { display:none; }
+.phone-camera-app:modal .camera-stage { flex:1; min-height:154px; position:relative; background:#06080d; isolation:isolate; }
 .phone-camera-app:modal #phone-camera-preview { display:block; position:absolute; inset:0; width:100%; height:100%; max-height:none; object-fit:cover; margin:0; border-radius:0; }
-.phone-camera-app:modal #phone-camera-mode { position:absolute; left:max(16px,env(safe-area-inset-left)); top:16px; padding:.35rem .7rem; border-radius:2rem; background:#1d3236e6; color:white; font-size:.75rem; font-weight:750; }
-.phone-camera-app:modal #phone-camera-mode[data-sharing="true"] { background:#17553b; }
-.phone-camera-app:modal #phone-camera-status { position:absolute; bottom:14px; margin-inline:14px; padding:.45rem .8rem; border:1px solid #ffffff33; border-radius:12px; color:#fff; background:#111724df; text-align:center; font-size:.84rem; max-width:38rem; }
-.phone-camera-app:modal .camera-toolbar { justify-content:center; flex-wrap:wrap; background:#131927; padding:12px max(8px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left)); }
-.phone-camera-app:modal .camera-toolbar button { background:#242c3d; color:#f4f4f9; border:1px solid #ffffff35; border-radius:14px; padding:.45rem .65rem; font-size:.83rem; line-height:1.2; min-height:48px; }
-.phone-camera-app:modal #phone-camera-start { background:#274b49; border-color:#69b9a6; }
-.phone-camera-app:modal #phone-camera-stop { background:#144d41; border-color:#83ddc0; }
+.phone-camera-app:modal #phone-camera-close {
+  position:absolute; z-index:2; top:var(--camera-top); left:var(--camera-left); width:46px; height:46px; min-height:46px;
+  border:1px solid #ffffff60; border-radius:50%; background:#090f19bd; color:#fff;
+  margin:0; padding:0; font-size:1.78rem; font-weight:500; line-height:1;
+}
+.phone-camera-app:modal #phone-camera-mode {
+  position:absolute; z-index:2; top:calc(var(--camera-top) + 6px); right:var(--camera-right);
+  padding:.46rem .8rem; border:1px solid #ffffff35; border-radius:2rem; background:#101924cf; color:#fff;
+  font-size:.79rem; font-weight:700;
+}
+.phone-camera-app:modal #phone-camera-mode[data-sharing="true"] { background:#074b39ed; }
+.phone-camera-app:modal #phone-camera-mode[data-sharing="true"]::before {
+  content:"";display:inline-block; width:8px; height:8px; margin-right:7px; border-radius:50%; background:#76f1b5;
+}
+.phone-camera-app:modal .camera-feedback {
+  position:absolute; z-index:2; left:var(--camera-left); right:var(--camera-right); bottom:14px;
+  display:grid; justify-items:center; gap:5px; text-align:center; pointer-events:none;
+}
+.phone-camera-app:modal .camera-feedback p { padding:.42rem .75rem; border:1px solid #ffffff33; border-radius:12px; color:#fff; background:#0b121fdb; font-size:.82rem; max-width:36rem; }
+.phone-camera-app:modal .camera-feedback #clip-camera-status { font-weight:650; }
+.phone-camera-app:modal .camera-toolbar {
+  order:1; flex:none; position:sticky; bottom:0; z-index:3; justify-content:center;
+  padding:12px var(--camera-right) max(14px,env(safe-area-inset-bottom)) var(--camera-left);
+  background:#101725; border-top:1px solid #ffffff24;
+}
+.phone-camera-app:modal .camera-toolbar button {
+  flex:1 1 0; min-width:0; max-width:13rem; min-height:50px; border:1px solid #ffffff35; border-radius:15px;
+  background:#252f40; color:#f6f8fb; padding:.42rem .35rem; font-size:.86rem; line-height:1.2; font-weight:700;
+}
+.phone-camera-app:modal #phone-camera-settings { flex:0 0 48px; padding:8px; }
+.phone-camera-app:modal #phone-camera-settings svg {display:block; width:24px; height:24px; margin:auto}
+.phone-camera-app:modal #phone-camera-start, .phone-camera-app:modal #phone-camera-stop { background:#126354; border-color:#5cae9e; }
+.phone-camera-app:modal #clip-controls { flex:1 1 0; max-width:13rem; min-width:0; }
+.phone-camera-app:modal #clip-record { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; background:#f7f9fb; color:#101725; }
+.phone-camera-app #clip-record:not([data-state="review"])::before { content:""; flex:none; display:inline-block; width:15px; height:15px; border-radius:50%; background:#e22743; }
+.phone-camera-app #clip-record[data-state="recording"]::before { border-radius:3px; }
+@media (max-width:360px) {
+  .phone-camera-app:modal .camera-toolbar { gap:6px; }
+  .phone-camera-app:modal .camera-toolbar button { font-size:.8rem; }
+}
+@media (max-height:430px) {
+  .phone-camera-app:modal .camera-toolbar { padding-top:6px; padding-bottom:max(6px,env(safe-area-inset-bottom)); }
+  .phone-camera-app:modal .camera-feedback { bottom:7px; }
+}

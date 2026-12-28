@@ -13,11 +13,20 @@ function vp3_cloud_alert_release_v1(): ?string
     return null;
 }
 
+/** Match only installations enrolled with the active public key, before
+ * limiting a worker batch. A stale enrollment must not keep event wakes busy. */
+function vp3_main_due_key_v2(PDO $pdo):string
+{
+    if(!schema_metadata_table_exists($pdo,'vp3_phone_push_config_v1'))return '';
+    $public=$pdo->query('SELECT public_key FROM vp3_phone_push_config_v1 WHERE id=1')->fetchColumn();
+    return $public?hash('sha256',$public):'';
+}
+
 function vp3_main_due_sql_v2(PDO $pdo):string
 {
     $pending=schema_metadata_table_exists($pdo,'vp3_main_pending_v2')
         ?' OR EXISTS(SELECT 1 FROM vp3_main_pending_v2 p WHERE p.installation=s.installation)':'';
-    return "s.next_at<=? AND s.last_result<>'expired' AND (s.test_pending=1 $pending OR EXISTS(
+    return "s.next_at<=? AND s.key_id=? AND s.last_result<>'expired' AND (s.test_pending=1 $pending OR EXISTS(
         SELECT 1 FROM chat_messages m WHERE m.conversation_id=s.conversation_id AND m.id>s.cursor_id))";
 }
 
@@ -35,9 +44,14 @@ function vp3_cloud_alert_due_v1(PDO $pdo,int $now): bool
         $q->execute([$now,$now,$now]);
         if ($q->fetchColumn()) return true;
     }
+    if(schema_metadata_table_exists($pdo,'vp3_alert_targets_v4')){
+        $q=$pdo->prepare('SELECT 1 FROM vp3_alert_targets_v4 WHERE next_epoch>0 AND next_epoch<=? LIMIT 1');
+        $q->execute([$now]);
+        if($q->fetchColumn())return true;
+    }
     if (!schema_metadata_table_exists($pdo,'vp3_main_push_v1')) return false;
     $q=$pdo->prepare('SELECT 1 FROM vp3_main_push_v1 s WHERE '.vp3_main_due_sql_v2($pdo).' LIMIT 1');
-    $q->execute([$now]);
+    $q->execute([$now,vp3_main_due_key_v2($pdo)]);
     return (bool)$q->fetchColumn();
 }
 
@@ -73,7 +87,12 @@ function vp3_cloud_alert_gate_v1(string $directory,int $now,callable $run,?calla
 function vp3_cloud_alert_handoff_v1(PDO $pdo,callable $release,callable $launch):void
 {
     if ($pdo->inTransaction() || (function_exists('vp3_phone_transaction_active_v1') && vp3_phone_transaction_active_v1($pdo))) return;
-    if ($release()===false || !vp3_cloud_alert_due_v1($pdo,time())) return;
+    if ($release()===false) return;
+    if(function_exists('vp3_owner_alert_hints_v3')){
+        try{vp3_owner_alert_hints_v3($pdo);}
+        catch(Throwable $e){error_log('VP3 device alerts deferred to the scheduled inbox sweep ('.get_class($e).').');}
+    }
+    if (!vp3_cloud_alert_due_v1($pdo,time())) return;
     $launch();
 }
 
@@ -81,12 +100,16 @@ function vp3_cloud_alert_start_v1(PDO $pdo):void
 {
     require_once __DIR__.'/phone-push-cron-v1.php';
     $cron=vp3_phone_push_cron_v1();
-    if (!$cron['can_run']) return;
-    vp3_cloud_alert_gate_v1(STONEFELLOW_ROOT.'/private/phone-push-v1',time(),static function() use($cron):void {
+    require_once __DIR__.'/notification-diagnostics-v1.php';
+    $start=time();
+    if (!$cron['can_run']){vp3_notification_mark_v1('wake','cli_unavailable',$start);return;}
+    vp3_notification_mark_v1('wake','launching',$start);
+    $result=vp3_cloud_alert_gate_v1(STONEFELLOW_ROOT.'/private/phone-push-v1',time(),static function() use($cron):void {
         $handles=[['file','/dev/null','r'],['file','/dev/null','a'],['file','/dev/null','a']];
         $child=@proc_open([$cron['path'],$cron['worker'],'--events'],$handles,$pipes,STONEFELLOW_ROOT);
         if (!is_resource($child) || proc_close($child)!==0) throw new RuntimeException('Notification startup failed.');
     },static fn()=>vp3_cloud_alert_due_v1($pdo,time()));
+    vp3_notification_mark_v1('wake',$result,$start);
 }
 
 function vp3_cloud_alert_wake_v1(PDO $pdo): void
@@ -101,6 +124,8 @@ function vp3_cloud_alert_wake_v1(PDO $pdo): void
             if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
             vp3_cloud_alert_handoff_v1($pdo,$finish,static fn()=>vp3_cloud_alert_start_v1($pdo));
         } catch (Throwable $e) {
+            require_once __DIR__.'/notification-diagnostics-v1.php';
+            vp3_notification_mark_v1('wake','failed',time(),vp3_notification_issue_v1($e));
             error_log('VP3 event wake unavailable. Scheduled delivery will retry.');
         }
     });

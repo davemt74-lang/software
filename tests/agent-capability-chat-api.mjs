@@ -21,7 +21,13 @@ function vp3_agent_runtime_preference_readonly_v420(PDO $pdo,int $owner,int $age
     return ['effective_preference'=>'vp3_cloud'];
 }
 `);
-fs.copyFileSync('tests/fixtures/capability-chat-bootstrap.php',path.join(tmp,'includes/bootstrap.php'));
+// Exercise real claims, locks and receipt storage in the isolated site.
+let bootstrap=fs.readFileSync('tests/fixtures/capability-chat-bootstrap.php','utf8');
+for(const name of ['agent_runtime_v125_idempotency_claim','agent_runtime_v125_idempotency_complete',
+    'agent_runtime_v125_trace','agent_runtime_v125_trace_id','agent_runtime_v125_span','agent_background_v125_enqueue']){
+ bootstrap=bootstrap.replace('function '+name+'(', 'function fixture_'+name+'(');
+}
+fs.writeFileSync(path.join(tmp,'includes/bootstrap.php'),bootstrap+"\nrequire_once __DIR__.'/agent-runtime-v125.php';\n");
 const gelatoConnector=path.join(tmp,'includes/connected-gelato-v1.php');
 const gelatoSource=fs.readFileSync(gelatoConnector,'utf8');
 const fixtureGelato=gelatoSource.replace(/function vp3_gelato_transport_v1\([\s\S]*?(?=\nfunction vp3_gelato_discover_v1)/,
@@ -169,7 +175,7 @@ agent_connection_youtube_results_save_v1($pdo,1,$conversationId,$messageId,['que
     'expires_at'=>time()+600,'videos'=>$videos]);
 echo json_encode(['message_id'=>$messageId]);`);
 const reserve=net.createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const port=reserve.address().port;await new Promise(r=>reserve.close(r));
-const child=spawn(process.env.VP3_PHP_BINARY||'php',['-S',`127.0.0.1:${port}`,'-t',tmp],{
+const child=spawn(process.env.VP3_PHP_BINARY||'php',['-d','session.save_path='+tmp,'-S',`127.0.0.1:${port}`,'-t',tmp],{
  stdio:['ignore','ignore','pipe'],env:{...process.env,VP3_GMAIL_CLIENT_ID:'fixture-gmail-id',
   VP3_GMAIL_CLIENT_SECRET:'fixture-gmail-secret',VP3_GMAIL_REDIRECT_URI:'https://fixture.example.test/connection-oauth.php'},
 });let logs='';child.stderr.on('data',x=>logs+=x);
@@ -186,6 +192,10 @@ const observationState=async(domain,headers={},reset=false)=>{const r=await fetc
 function check(ok,why){assert.ok(ok,why);checks++;console.log('PASS '+why.split(': {')[0]);}
 try{
  for(let i=0;i<60;i++){try{await fetch(base+'/state.php');break;}catch{await new Promise(r=>setTimeout(r,50));}}
+ if(process.env.VP3_TEST_PROFILE_CONTENTION==='1'){
+  const {checkProfileContention}=await import('./fixtures/profile-chat-contention-v1.mjs');
+  await checkProfileContention(tmp,post);
+ }else{
  for(const endpoint of ['chat-v236.php','chat-v236.php?agent=7']){
   const creation=await post(endpoint,'',{action:'new'});
   check(creation.data?.conversation_id>0,'Owner created the fixture conversation through '+endpoint);
@@ -626,6 +636,50 @@ try{
  }
  for(const endpoint of ['chat-v236.php?agent=7','chat-stream-v121.php','chat.php']){
   const agent=endpoint.includes('v236')?7:0,context=endpoint.includes('stream')?{agent_context:{user_agent_id:agent}}:{};
+  // Deliberately disable image planning by the text model. Each direct
+  // request must reach the real tool through the Chat controller itself.
+  const noPlan={...imageHeaders,'X-Fixture-Participant-Owner-Plan':JSON.stringify({operation:'continue',ids:[]})};
+  for(const reply of ['Cancel','Never mind','Check my email','Wait for my approval','Add milk to my shopping list','A blue fox in snow']){
+   const before=await imageState(), first=await post(endpoint,'Generate an image',context,noPlan);
+   check(first.data?.tool_receipt?.status==='clarification_required',endpoint+' asks for a scene before starting work');
+   const args={...context,conversation_id:first.data.conversation_id};
+   const follow=await post(endpoint,reply,args,imageModelHeaders),valid=reply==='A blue fox in snow';
+   check(follow.data?.ok===true&&(follow.data.canvas_media?.generation_ids?.length||0)===(valid?1:0)
+     &&(await imageState()).generations===before.generations+(valid?1:0),
+     endpoint+' only an actual scene can complete the pending brief, even with a model requesting generation: '+reply);
+   if(valid)await cancelQueuedImage(follow.data,agent);
+  }
+  for(const message of ['Generate an image of a wolf, but show me the prompt first.',
+    'Create a logo for my shop. Wait for my approval before generating it.', 'Can you create images with text?']){
+   const before=await imageState(),result=await post(endpoint,message,context,imageModelHeaders);
+   check(result.data?.ok===true&&!result.data.canvas_media?.generation_ids?.length&&(await imageState()).generations===before.generations,
+     endpoint+' a proposed model tool call cannot override preview, deferral or capability questions: '+message);
+  }
+  for(const [message,asset] of [['Generate two 3D images of a fox',0],['Make the sky blue',1]]){
+   const args={...context,idempotency_key:'image-transport-'+endpoint.split('.')[0]+'-'+asset,
+     ...(asset?{image_reference_asset_id:asset}:{})};
+   const turn=await queuedImage(endpoint,message,args,agent,asset?1:2,asset,noPlan);
+   const after=await imageState(),counts=await state(),retry=await post(endpoint,message,args,noPlan);
+   check(retry.data?.replayed===true&&retry.data.assistant_message_id===turn.assistant_message_id
+    &&retry.data.canvas_media?.generation_ids?.[0]===turn.canvas_media.generation_ids[0]
+    &&(await imageState()).generations===after.generations&&(await state()).messages===counts.messages,
+    endpoint+' an exact transport retry reuses the saved image card with no new messages or job');
+   const changed=await post(endpoint,message+' instead',args,noPlan);
+   check(changed.data?.ok!==true&&!changed.body.includes(turn.canvas_media.generation_ids[0])
+    &&(await imageState()).generations===after.generations,endpoint+' a changed prompt cannot reuse a saved image receipt');
+   await cancelQueuedImage(turn,agent);
+  }
+  for(const [message,asset] of [['Design a square album cover for Night Shift with a neon skyline',0],
+    ['Use this image as a reference and generate a logo for a coffee shop',1]]){
+   const turn=await queuedImage(endpoint,message,asset?{...context,image_reference_asset_id:asset}:context,agent,1,asset,noPlan);
+   const {data}=await imageControl('get',turn,agent);
+   check(data.generation.prompt===message,endpoint+' preserves the design brief even when text planning offers no image tool');
+   await cancelQueuedImage(turn,agent);
+  }
+  const beforePrompt=await imageState();
+  const promptOnly=await post(endpoint,'Generate an image prompt for a desert sunrise',context,imageModelHeaders);
+  check(promptOnly.data?.ok===true&&!promptOnly.data?.canvas_media?.generation_ids?.length
+    &&(await imageState()).generations===beforePrompt.generations,endpoint+' a prompt-only request cannot authorize a model-proposed paid job');
   const batch=await queuedImage(endpoint,'Create four images of a small desert observatory under a star-filled sky.',context,agent,4);
   await cancelQueuedImage(batch,agent);
   const edit=await queuedImage(endpoint,'Edit this image into a watercolor desert with a violet sky.',{...context,image_reference_asset_id:1},agent,1,1);
@@ -665,7 +719,8 @@ try{
   }
   for(const prompt of ['What changes would suit this image?','Do not add a hat to the character',
    'Add headphones on both sides tomorrow','Add a hat to the character and publish it',
-   'Add milk to my prep list','Move this image into my media folder','Remove the uploaded image']){
+   'Add milk to my prep list','Move this image into my media folder','Remove the uploaded image',
+   'Add this to my notes','Change my timezone to Phoenix','Remove this from the conversation']){
    const beforeDiscussion=await imageState();
    const discussion=await post(endpoint,prompt,{...context,image_reference_asset_id:1},imageModelHeaders);
    check(!discussion.data?.canvas_media?.generation_ids?.length&&(await imageState()).generations===beforeDiscussion.generations,
@@ -1361,4 +1416,5 @@ try{
   &&!revokedPrep.body.includes(priorPassage)&&revokedPrepRows?.length===3&&!JSON.stringify(revokedPrepRows).includes(priorPassage),
   'prior meeting access revocation withdraws the old prep evidence from replay and Chat history');
  console.log(`CAPABILITY_CHAT_API=PASS (${checks} cases; production typed/voice/stream/legacy endpoints, fixture model)`);
+ }
 }catch(error){console.error(error);console.error(logs.slice(-4000));throw error;}finally{const exited=child.exitCode!==null||child.signalCode!==null?Promise.resolve():new Promise(r=>child.once('exit',r));child.kill();await exited;fs.rmSync(tmp,{recursive:true,force:true});}

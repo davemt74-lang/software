@@ -79,6 +79,14 @@ $image=cycle_mysql_run(1,7,42,'image-generator','',-9,'image_generation');
 $pdo->prepare("UPDATE agent_workflow_runs SET origin='chat' WHERE id=?")->execute([$image]);
 $imageSource=$pdo->query('SELECT source_key FROM agent_workflow_runs WHERE id='.$image)->fetchColumn();
 $pdo->prepare('INSERT INTO agent_image_generations_v1 VALUES(?,1,7,42,?,?)')->execute([$imageSource,$image,'{}']);
+// Native wall-clock creation and explicit UTC job timestamps share a timeline.
+$pdo->exec("SET time_zone='-07:00'");
+$zoneRun=cycle_mysql_run(1,7,44,'planning','calendar.read',-25200-20);
+$pdo->exec("UPDATE agent_workflow_runs SET started_at='".gmdate('Y-m-d H:i:s',$now-14)."' WHERE id=".$zoneRun);
+$zonePage=['role'=>'planning','runs'=>0,'steps'=>0];$zoneFaults=[];$zoneHistory=vp3_specialist_recent_tasks_v1($pdo,$user,7,44,[],$now,$zoneFaults,null,true,$zonePage);
+cycle_mysql_check($zoneHistory['planning'][0]['created_epoch']===$now-20
+    && $zoneHistory['planning'][0]['pickup_seconds']===6,'local creation time and UTC pickup yield real queue duration');
+$pdo->exec("SET time_zone='+00:00'");
 $history=vp3_specialist_recent_tasks_v1($pdo,$user,7,42,[],$now);
 foreach(['tasks','planning','research'] as $id){
     cycle_mysql_check(array_column($history[$id],'run_id')===array_reverse(array_slice($ids[$id],-5)),
@@ -147,6 +155,21 @@ $usage->execute([1,7,42,null,'gmail','gmail_inbox',hash('sha256','later-reject')
 $activity=vp3_specialist_task_activity_v1($pdo,1,7,[],['conversation_id'=>42,'revision'=>'fixture'])['gmail'];
 cycle_mysql_check($activity['last_work_epoch']===$now-2&&$activity['last_attempt_epoch']===$now,
     'rejection changes only attempt history');
+
+// A single role used to occupy all 25 planner slots. Distinct agents,
+// Chats and accounts cannot crowd the selected role's five entries.
+$pdo->beginTransaction();
+$roles=array_keys(vp3_specialist_catalog_v1());
+for($n=0;$n<32;$n++)cycle_mysql_run(1,7,421,'tasks','tasks.read');
+foreach($roles as $role)cycle_mysql_run(1,7,421,$role,'work.prepare_private');
+$foreign=[cycle_mysql_run(2,7,421,'planning','calendar.read'),cycle_mysql_run(1,8,421,'planning','calendar.read'),
+    cycle_mysql_run(1,7,422,'planning','calendar.read')];
+$allOpen=vp3_specialist_open_assignments_v1($pdo,1,7,['agent_id'=>7,'conversation_id'=>421,'revision'=>'fixture']);
+$frequencies=array_count_values(array_column($allOpen,'role_id'));
+cycle_mysql_check(count($frequencies)===28&&$frequencies['tasks']===5&&$frequencies['planning']===1
+    &&!array_intersect($foreign,array_column($allOpen,'id')),
+    'OB1 sees every role behind 32 Tasks jobs while unrelated accounts, agents and Chats stay out');
+$pdo->rollBack();
 
 // Model an upgrade on the same native table, with fabricated legacy success and one bad sibling.
 $pdo->beginTransaction();
@@ -264,4 +287,93 @@ require __DIR__.'/fixtures/inspection-inbox-v7.php';
 inspection_inbox_cases_v7($pdo,$peer,'cycle_mysql_check');
 require __DIR__."/fixtures/specialist-concurrency-v1.php";
 stress_workers_v1($pdo,$database,$runInsert,$actionInsert);
+// The hosting database can use a local zone even though JSON review
+// deadlines are absolute. A future review must also stay future.
+require_once dirname(__DIR__).'/includes/agent-initiative-v1.php';
+require_once dirname(__DIR__).'/includes/agent-cognitive-loop-v310.php';
+if(!function_exists('agent_runtime_v125_trace')){function agent_runtime_v125_trace(string $event,array $data=[]):void{}}
+$pdo->exec("SET time_zone='-07:00'");
+$pdo->exec("INSERT INTO agent_memory_items(user_id,user_agent_id,memory_type,subject,memory_text,memory_hash,
+    memory_scope_version,confidence,occurrence_count,first_seen_at,last_seen_at,is_active,metadata_json)
+    VALUES(1,7,'initiative_policy','owner-opt-in','',SHA1('owner-test'),1,1,1,NOW(),NOW(),1,'{\"enabled\":true}')");
+$deadline=$pdo->prepare("UPDATE agent_memory_items SET metadata_json=? WHERE user_id=1 AND user_agent_id=7
+    AND memory_type='initiative_sweep' AND subject='specialist-work-cycle'");
+$deadline->execute([json_encode(['next_review_epoch'=>time()-10])]);
+$due=vp3_initiative_sweep_v1($pdo,1,true);
+$pdo->exec("SET time_zone='+05:30'");
+$deadline->execute([json_encode(['next_review_epoch'=>time()+180])]);
+$future=vp3_initiative_sweep_v1($pdo,1,true);
+cycle_mysql_check($due['visited']===1&&$future['visited']===0,'a non-UTC SQL session neither starves nor advances an absolute review deadline');
+$pdo->exec("SET time_zone='+00:00'");
+if(!function_exists('has_permission')){function has_permission(...$args):bool{return true;}}
+if(!function_exists('personal_capability_has_v242')){function personal_capability_has_v242(...$args):bool{return true;}}
+if(!function_exists('personal_knowledge_available')){function personal_knowledge_available(...$args):bool{return true;}}
+require_once dirname(__DIR__).'/includes/agent-curiosity-screen-v1.php';
+$pdo->exec("CREATE TABLE agent_screen_sessions_v1(owner_user_id INT,agent_id INT,session_id VARCHAR(48) COLLATE utf8mb4_general_ci,status VARCHAR(10));
+    CREATE TABLE agent_screen_reviews_v1(owner_user_id INT,capture_id VARCHAR(48) COLLATE utf8mb4_general_ci,state VARCHAR(16));
+    CREATE TABLE agent_screen_captures_v1(owner_user_id INT,session_id VARCHAR(48),capture_id VARCHAR(48),memory_id INT,
+        revision VARCHAR(64),captured_at VARCHAR(32),body_json TEXT,kind VARCHAR(16))");
+cycle_mysql_check(vp3_curiosity_screen_briefs_v1($pdo,$user,7)===[],'old and new screen tables with different collations can be inspected together');
+
+// Studio pins its own collation. A saved Agent Eyes reference can inherit a
+// different hosting default. Consent revisions are exact tokens, not names.
+require_once dirname(__DIR__).'/includes/agent-specialist-connected-v5.php';
+require_once dirname(__DIR__).'/includes/agent-eyes-photoshoot.php';
+require_once dirname(__DIR__).'/includes/agent-try-on-v1.php';
+$pdo->exec("CREATE TABLE studio_participants(id BIGINT UNSIGNED PRIMARY KEY,owner_user_id INT UNSIGNED,
+    is_active TINYINT,local_visual_consent TINYINT,local_visual_consent_revision CHAR(32) NOT NULL,display_name VARCHAR(30))
+    ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+vp3_shoot_install($pdo);
+$pdo->exec("ALTER TABLE vp3_eyes_account_looks MODIFY visual_revision CHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL");
+$visual=str_repeat('ab',16);
+$pdo->prepare('INSERT INTO studio_participants VALUES(501,1,1,1,?,NULL)')->execute([$visual]);
+$pdo->prepare("INSERT INTO vp3_eyes_account_looks(owner_id,agent_id,chat_id,participant_id,visual_revision,revision,photo)
+    VALUES(1,7,170,501,?,?,'PRIVATE IMAGE BYTES')")->execute([$visual,str_repeat('c',32)]);
+$pdo->exec("CREATE TABLE vp3_participant_creative_photos_v1(
+    owner_user_id INT,agent_id INT,conversation_id INT,participant_id BIGINT UNSIGNED,
+    photo BLOB,visual_revision CHAR(32),revision CHAR(32)) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+$pdo->exec('INSERT INTO vp3_participant_creative_photos_v1 SELECT owner_id,agent_id,chat_id,participant_id,
+    photo,visual_revision,revision FROM vp3_eyes_account_looks');
+$portraits=static fn():array=>[
+    (bool)vp3_shoot_looks($pdo,[1,7,170]),
+    (bool)vp3_shoot_account_reference($pdo,[1,7,170],'profile:501:'.$visual),
+    (bool)vp3_try_on_portraits($pdo,1,7,170),
+];
+cycle_mysql_check($portraits()===[true,true,true],'Photo lists, single references and Try On use exact matching consent');
+$eyesPage=static fn(int $chat=170,int $agent=7,int $owner=1):array=>vp3_connected_eyes_page_v5($pdo,
+    ['user'=>['id'=>$owner],'agent_id'=>$agent,'conversation_id'=>$chat],0);
+[$coverage,$reports]=$eyesPage();
+cycle_mysql_check($coverage==='ready'&&array_column($reports,'observed')===['authorized_reference_only']
+    &&!str_contains(json_encode($reports,JSON_THROW_ON_ERROR),'PRIVATE IMAGE BYTES'),
+    'Agent Eyes reads only authorized reference metadata across different Studio and account collations');
+cycle_mysql_check(!$eyesPage(171)[1]&&!$eyesPage(170,8)[1]&&!$eyesPage(170,7,2)[1],
+    'Agent Eyes references cannot cross Chat, agent or owner boundaries');
+$consent=$pdo->prepare('UPDATE studio_participants SET local_visual_consent_revision=?,local_visual_consent=? WHERE id=501');
+$consent->execute([str_repeat('d',32),1]);
+cycle_mysql_check(!$eyesPage()[1],'Agent Eyes excludes a stale consent revision');
+$consent->execute([strtoupper($visual),1]);
+cycle_mysql_check(!$eyesPage()[1],'Agent Eyes excludes a case-only consent mismatch under case-insensitive collations');
+cycle_mysql_check($portraits()===[false,false,false],'Neither Photoshoot nor Try On accepts case variants');
+$consent->execute([$visual,0]);
+cycle_mysql_check($portraits()===[false,false,false],'Revocation immediately hides both types of portrait');
+cycle_mysql_check(!$eyesPage()[1],'Agent Eyes excludes a revoked reference even when revisions match');
+// Use native time boundaries, correlated receipts and mixed-collation image joins.
+require_once dirname(__DIR__).'/includes/ddd-productivity-v1.php';
+require_once dirname(__DIR__).'/includes/ddd-productivity-sources-v1.php';
+$pdo->exec("ALTER TABLE agent_image_generations_v1 ADD COLUMN asset_id BIGINT NULL");
+$prodScope=[1,7,42,'fixture'];$prodIssues=[];
+$nativeRuns=vp3_prod_run_rows_v1($pdo,$prodScope,$now-3600,[],$prodIssues);
+cycle_mysql_check(!$prodIssues&&in_array($image,array_map('intval',array_column($nativeRuns,'id')),true)
+    &&in_array($coding,array_map('intval',array_column($nativeRuns,'id')),true),'DDD joins real workflow rows, receipt attempts and scoped image records');
+$slot=intdiv($now,VP3_PROD_SLOT_V1);
+$epochs=['ob1'=>str_repeat('c',64)];
+vp3_initiative_in_scope_v1($user,7,static function()use($user,$slot,$epochs,$prodScope,$now):void{
+    $payload=['at'=>$now,'began'=>$now,'events'=>[],'epochs'=>$epochs,'minutes'=>[$now=>['ob1'=>[$now,1,0]]],'issues'=>[]];
+    agent_brain_v122_upsert_system_memory($user,'initiative_sweep',vp3_prod_key_v1($slot),'Native test.',
+        ['slot'=>$slot,'scope'=>$prodScope,'conversation_id'=>42,'history'=>vp3_prod_pack_v1($payload)]);
+});
+$historyBlocks=iterator_to_array(vp3_prod_blocks_v1($pdo,$prodScope,$epochs,$slot-1,$slot,$prodIssues));
+cycle_mysql_check(!$prodIssues&&($historyBlocks[$slot]['minutes'][$now]['ob1']??null)===[$now,1,0]
+    &&!iterator_to_array(vp3_prod_blocks_v1($pdo,[1,7,43,'fixture'],$epochs,$slot-1,$slot,$prodIssues)),
+    'Compressed history round-trips through the native database and checks the complete policy scope');
 echo "SPECIALIST_WORK_CYCLE_MYSQL_V1=PASS ($checks cases)\n";

@@ -10,6 +10,11 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now
         ||!is_int($source['expires_epoch']??null)||($source['expires_epoch']<=$now && !($opening&&in_array($source['type']??null,['agent_item','draft_bundle','owner_notice'],true))))return null;
     $type=$source['type']??null;$id=$source['id']??null;$revision=$source['revision']??null;
+    if($type==='owner_feed'||($type==='test'&&isset($source['grant_id']))){
+        require_once __DIR__.'/owner-phone-alerts-v1.php';
+        if($revision!==1||!vp3_owner_pwa_caption_v1($pdo,$d,$source,$now,false))return null;
+        return ['tab'=>$type==='test'?'info':'main_feed'];
+    }
     if($type==='shared_list'){
         require_once __DIR__.'/agent-task-controls-v1.php';
         $target=vp3_task_ft_push_target_v4($pdo,$d,$source,$now);
@@ -18,6 +23,8 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
         return vp3_trip_list_push_target_v1($pdo,$d,$source,$now);
     }
     if($type==='task_reminder'){
+        require_once __DIR__.'/owner-phone-alerts-v1.php';
+        if(!$opening&&vp3_owner_pwa_handles_v1($pdo,$d,'reminder',(string)$id))return null;
         require_once __DIR__.'/task-reminder-followthrough-v2.php';
         return vp3_task_daily_push_target_v2($pdo,$d,$source,$now);
     }
@@ -185,8 +192,7 @@ function vp3_phone_action_caption_v1(string $kind,string $actor): array
 function vp3_phone_agent_item_caption_v1(PDO $pdo,array $scope,string $ref,string $mode): array
 {
     $item=vp3_phone_agent_workspace_item_v1($pdo,$scope,$ref)['item'];
-    $actor=($scope['agent']['id'] ? vp3_phone_push_caption_v1($scope['agent']['name'],40) : '')
-        ?: vp3_phone_lock_screen_agent_v1($pdo,(int)$scope['user']['id']);
+    $actor=vp3_phone_push_caption_v1((string)($scope['agent']['name']??''),40)?:'Your agent';
     $caption=vp3_phone_action_caption_v1($item['source_kind'],$actor);
     if ($mode==='preview') {
         if ($item['source_kind']==='gmail_arrival' && $item['priority']==='important') {
@@ -203,10 +209,11 @@ function vp3_phone_push_inbox_sender_v1(PDO $pdo,array $device,string $fallback)
 {
     $owner=(int)$device['owner_user_id'];
     $grant=vp3_phone_agent_workspace_enrollment_v1($pdo,$owner,$device['id']);
-    $id=(int)($grant['selected_agent_id']??0);
-    if(!$id)return $fallback;
+    if(!is_array($grant)||!isset($grant['selected_agent_id']))return $fallback;
+    // Resolve the approved Inbox, including an original Main Feed, by ID.
+    $id=(int)$grant['selected_agent_id'];
     $agent=vp3_phone_agent_workspace_agent_v1($pdo,$owner,$id);
-    return vp3_phone_push_caption_v1($agent['name'],40) ?: $fallback;
+    return vp3_phone_push_caption_v1($agent['name'],40) ?: 'Your agent';
 }
 
 /** A place suggestion and a task change use the same list route, with different actions. */
@@ -253,9 +260,19 @@ function vp3_phone_push_background_action_v1(PDO $pdo,array $input,int $now):arr
         $key=vp3_phone_push_decode_v1($sub['keys']['auth'],16);
         vp3_phone_push_delivery_need_v1(hash_equals($event['payload_hash'],hash('sha256',json_encode($sub,JSON_THROW_ON_ERROR)))
             &&$key!==null&&hash_equals(hash_hmac('sha256','vp3-phone-action-preview-v1:'.$ref,$key,true),$proof),404);
-        // Only the current event's action caption may leave this route. The regular holder path supplies excerpts.
-        return vp3_phone_push_activity_preview_v1($pdo,$ctx['device'],['event_ref'=>$ref],$now,'',true);
+        return vp3_phone_push_bound_caption_v1($pdo,$ctx['device'],$event,$now);
     });
+}
+
+/** Only agent activities with a dedicated owner grant can carry detail without
+ * the holder cookie. Revalidate the grant, device mode and source inside the same lock.
+ * Paired Inbox, direct messages and other events still require the holder for excerpts. */
+function vp3_phone_push_bound_caption_v1(PDO $pdo,array $device,array $event,int $now):array
+{
+    $ownerActivity=$event['source_type']==='owner_feed'&&!empty($event['source_grant_id'])
+        &&in_array(explode(':',$event['source_id'],2)[0],
+            ['agent_post','image_ready','opportunity','listening','youtube_play','playlist_play'],true);
+    return vp3_phone_push_activity_preview_v1($pdo,$device,['event_ref'=>$event['event_ref']],$now,'',!$ownerActivity);
 }
 
 /** Verify the current recipient and source again before showing details on a locked phone. */
@@ -275,6 +292,12 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
         if ($mode==='private') return $empty+['preview_result'=>'private'];
         if ($actionOnly) $mode='action';
         $owner=(int)$current['owner_user_id'];
+        if($type==='owner_feed'||($type==='test'&&isset($source['grant_id']))){
+            require_once __DIR__.'/owner-phone-alerts-v1.php';
+            $caption=vp3_owner_pwa_caption_v1($pdo,$current,$source,$now,$mode==='preview');
+            if(!$caption)return $empty+['preview_result'=>'unavailable'];
+            return ['activity_preview'=>$caption,'already_seen'=>!empty($empty['already_seen'])];
+        }
         $sender=vp3_phone_lock_screen_agent_v1($pdo,$owner);
         $empty['sender_name']=$sender;
         if($type==='owner_trip_delay'){
@@ -347,7 +370,7 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                 if (vp3_phone_push_caption_v1($first,160)!=='') $caption[1]=$first;
             }
         }elseif($type==='owner_notice'){
-            $notice=vp3_phone_sql_v1($pdo,'SELECT n.kind,n.source_ref,n.owner_user_id,n.device_id,d.device_name FROM vp3_phone_owner_notices_v1 n JOIN vp3_phone_devices_v1 d ON d.owner_user_id=n.owner_user_id AND d.id=n.device_id WHERE n.owner_user_id=? AND n.notice_ref=?',[$owner,$id])->fetch(PDO::FETCH_ASSOC);
+            $notice=vp3_phone_sql_v1($pdo,'SELECT n.*,d.device_name FROM vp3_phone_owner_notices_v1 n JOIN vp3_phone_devices_v1 d ON d.owner_user_id=n.owner_user_id AND d.id=n.device_id WHERE n.owner_user_id=? AND n.notice_ref=?',[$owner,$id])->fetch(PDO::FETCH_ASSOC);
             if (!$notice) return $empty;
             $phoneName=vp3_phone_push_caption_v1($notice['device_name'],40);
             $caption=match ($notice['kind']) {
@@ -358,8 +381,15 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                 },
                 'editor'=>[$phoneName.(str_starts_with($notice['source_ref'],'recording:')?' submitted a camera recording':' submitted media to the editor')],
                 'stream'=>[$phoneName.' started streaming'],
+                'location'=>[$phoneName.' started sharing live location'],
                 default=>null,
             };
+            if(in_array($notice['kind'],['listening','youtube_play','playlist_play','opportunity'],true)){
+                require_once __DIR__.'/owner-alert-events-v3.php';
+                $activity=vp3_owner_activity_current_v3($pdo,$notice,$now,$mode==='preview');
+                if(!$activity)return $empty;
+                $caption=[rtrim($activity['body'],'.')];
+            }
             $take=vp3_phone_assignment_submission_v1($pdo,$notice);
             if ($mode==='preview' && ($notice['kind']==='response' || $take)) {
                 try {
@@ -430,6 +460,37 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                     if ($error instanceof PDOException || !in_array($error->getCode(),[401,403],true)) throw $error;
                 }
             }
+        }
+        if($type==='agent_item'&&($kind??null)==='agent_result'){
+            $saved=vp3_phone_sql_v1($pdo,"SELECT agent_id,source_id FROM vp3_phone_agent_items_v1
+                WHERE owner_user_id=? AND item_ref=? AND source_kind='agent_result'",[$owner,$id])->fetch(PDO::FETCH_ASSOC);
+            if(!$saved)return $empty;
+            $item=vp3_phone_agent_workspace_source_v1($pdo,vp3_phone_agent_workspace_user_v1($pdo,$owner),
+                (int)$saved['agent_id'],'agent_result',$saved['source_id'],$now,isset($caption[1]));
+            if(!$item||empty($item['notification_eligible']))return $empty;
+            $body=$item['alert_caption']??$item['title'];
+        }
+        if($type==='agent_item'&&($kind??null)==='gmail_arrival'){
+            // The action-only mode must also use the selected agent and scan count.
+            $saved=vp3_phone_sql_v1($pdo,'SELECT agent_id,source_id FROM vp3_phone_agent_items_v1
+                WHERE owner_user_id=? AND item_ref=? AND source_kind=?',[$owner,$id,$kind])->fetch(PDO::FETCH_ASSOC);
+            if(!$saved)return $empty;
+            $agentId=(int)$saved['agent_id'];
+            $mail=vp3_phone_agent_workspace_source_v1($pdo,vp3_phone_agent_workspace_user_v1($pdo,$owner),
+                $agentId,'gmail_arrival',$saved['source_id'],$now,isset($caption[1]));
+            if(!$mail||empty($mail['notification_eligible']))return $empty;
+            // Only successful holder and Inbox verification above can select a preview.
+            $body=$mail['alert_preview']??null;
+            unset($caption[1]);
+            if(!empty($mail['arrival_ref'])){
+                $agent=vp3_phone_agent_workspace_agent_v1($pdo,$owner,$agentId);
+                $sender=vp3_phone_push_caption_v1($agent['name'],40)?:$sender;
+                $caption[0]=$mail['arrival_count'].' new email'.($mail['arrival_count']===1?'':'s').' in Gmail';
+            }
+        }
+        if($type==='agent_item'&&!empty($body)){
+            $line=(!empty($source['wake_revision'])?'Reminder · ':'').$body;
+            return $empty+['activity_preview'=>['title'=>$sender,'body'=>vp3_phone_push_caption_v1($line,160)]];
         }
         if(!$caption)return $empty+['preview_result'=>'no_template'];
         if($type==='agent_item'&&!empty($source['wake_revision']))$caption[0]='Reminder · '.$caption[0];

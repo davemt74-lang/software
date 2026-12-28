@@ -53,7 +53,7 @@ function vp3_agent_activity_inventory_page_v1(PDO $pdo, array $scope, string $co
         $params = [$owner];
         $zone = user_calendar_default_timezone_v1300($pdo, $user);
         $stamp = reminder_utc_v1($now);
-        $occurrence = $pdo->prepare("SELECT wake_at,status FROM agent_reminder_occurrences_v1
+        $occurrence = $pdo->prepare("SELECT scheduled_at,wake_at,status FROM agent_reminder_occurrences_v1
             WHERE reminder_id=? AND owner_user_id=? AND status='pending' ORDER BY wake_at,id LIMIT 1");
     } else {
         vp3_task_list_authorize_v1($pdo, $user, $principal, 0);

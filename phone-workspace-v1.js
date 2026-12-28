@@ -3668,7 +3668,10 @@
         if(!captionCurrent(entry,session)||session.phase!=='listening')return;
         if(message.data?.activity===true){session.participation?.activity();return;}
         const phase=session.participation?.snapshot.phase;
-        if(phase&&!['listening','closed','paused'].includes(phase))return;
+        if(phase&&!['listening','closed','paused'].includes(phase)){
+          session.participation?.missedCaption?.();
+          return;
+        }
         if(phase==='paused'&&session.participation.snapshot.pending)return;
         void sendRemoteCaption(entry,session,message.data);
       };
@@ -4674,7 +4677,9 @@
     voice('Last announcement',event?.playback||'None this session',event?.playback==='browser reported playback'?'ok':'neutral',join(event?.claim,ago(event?.at)));
     voice('Acknowledgment',event?.ack||'None expected',event?.ack==='unconfirmed'?'warn':event?.ack==='playback recorded'?'ok':'neutral');
     const workers=section('Workers');
-    const delivery=state?.delivery_status,notifications=state?.notification_health;
+    const delivery=state?.delivery_status,push=window.VP3MainPushWorkerV1?.();
+    const notifications={worker:push?.worker||state?.notification_health?.worker,
+      latest_test:push?.latest_test||state?.notification_health?.latest_test};
     const labels={never_seen:'No check-in',observed:'Checked in',stale:'Stale',completed:'Completed',overdue:'Overdue',limited:'Partial',
       busy:'Busy',failed:'Failed',processing:'Processing',idle:'Idle',dispatch:'Dispatch mode',prepare:'Preparation only'};
     const minute=workerObservation(conversation,agent,observation);

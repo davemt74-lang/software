@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-initiative-discovery-capacity-v2.php';
+
 require_once __DIR__.'/agent-initiative-opportunity-view-v1.php';
 require_once __DIR__.'/agent-initiative-followthrough-v1.php';
 require_once __DIR__.'/agent-initiative-followup-conditions-v1.php';
@@ -10,11 +12,11 @@ require_once __DIR__.'/agent-catch-up-missions-v1.php';
 require_once __DIR__.'/cloud-missions-v1.php';
 
 /** The native Mission remains authoritative about approval, execution and dependencies. */
-function vp3_initiative_mission_followups_v1(PDO $pdo,array $scope,DateTimeImmutable $now): array
+function vp3_initiative_mission_followups_v1(PDO $pdo,array $scope,DateTimeImmutable $now,array $slots=[]): array
 {
     $user=$scope['user'];
     [$coverage,$items]=vp3_catch_up_missions_v1($pdo,$user,$scope['principal'],$now);
-    $reviews=[];
+    $reviews=[];$occupied=false;
     foreach($items as $item){
         $status=$item['status']??null;
         $focus=match($status){
@@ -25,6 +27,8 @@ function vp3_initiative_mission_followups_v1(PDO $pdo,array $scope,DateTimeImmut
         };
         if($focus===null||($status==='awaiting_review'&&$item['time']>$now->getTimestamp()-900))continue;
         $ref=$item['id'];$id=substr($ref,strlen('mission:'));
+        // Exclude occupied subjects before a second read of their dependencies.
+        if(vp3_discovery_occupied_v2($slots,$ref)){$occupied=true;continue;}
         try{
             $target=vp3_initiative_followup_mission_target_v1($pdo,$scope,$id);
             if(($target['identity']['conversation_id']??null)!==$scope['conversation_id'])continue;
@@ -41,10 +45,10 @@ function vp3_initiative_mission_followups_v1(PDO $pdo,array $scope,DateTimeImmut
         }
         $reviews[$ref]=$focus;
     }
-    return [$coverage,$reviews];
+    return [$coverage,$reviews,$occupied];
 }
 
-/** Keep one pending discovery per Chat and avoid duplicate work admitted during Brainstorm. */
+/** Keep historical equivalent assignments separate from active and paused subjects. */
 function vp3_initiative_mission_assignments_v1(PDO $pdo,array $user,array $binding): array
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
@@ -60,19 +64,19 @@ function vp3_initiative_mission_assignments_v1(PDO $pdo,array $user,array $bindi
             AND CAST($conversation AS CHAR)=? AND ($lane='missions' OR $tool='missions.prepare' OR $primary LIKE 'mission:%')
         ORDER BY r.id DESC LIMIT 80");
     $query->execute([(int)$user['id'],(string)vp3_initiative_binding_agent_v1($binding),(string)$binding['conversation_id']]);
-    $handled=[];$inProgress=false;
+    $handled=[];
     foreach($query->fetchAll(PDO::FETCH_ASSOC) as $run){
         $goal=json_decode((string)$run['goal'],true);$primary=$goal['primary']??null;
         if(!is_string($primary)||isset($goal['followthrough'])||isset($goal['followup']))continue;
         $waiting=in_array($run['status'],['approved','queued','executing','paused'],true);
-        if(($goal['opportunity_lane']??null)==='missions'&&$waiting&&($goal['binding']??null)===$binding)$inProgress=true;
         $revision=$goal['sources'][$primary]??null;
         if(!is_string($revision)||($waiting&&($goal['binding']??null)!==$binding))continue;
         if(($goal['tool']??null)==='missions.prepare'||(str_starts_with($primary,'mission:')&&($goal['report']??null)===true)){
             $handled[$primary][$revision]=true;
         }
     }
-    return [$inProgress,$handled];
+    $slots=vp3_discovery_capacity_v2($pdo,(int)$user['id'],$binding,'missions');
+    return [$slots['full'],$handled,$slots];
 }
 
 function vp3_initiative_mission_enqueue_v1(PDO $pdo,array $user,array $binding,string $tool,string $primary,string $focus,array $evidence): bool
@@ -96,10 +100,9 @@ function vp3_initiative_schedule_missions_v1(PDO $pdo,array $user,array $binding
     return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding,$now):string{
         vp3_initiative_owner_lock_v1($pdo,$user);
         $scope=vp3_initiative_tools_scope_v1($pdo,$user,$binding);$live=$scope['user'];$agent=$scope['agent_id'];
-        [$inProgress,$handled]=vp3_initiative_mission_assignments_v1($pdo,$live,$binding);
-        if($inProgress)return 'already_handled';
-        [$coverage,$followups]=vp3_initiative_mission_followups_v1($pdo,$scope,$now);
-        $matched=false;
+        [$full,$handled,$slots]=vp3_initiative_mission_assignments_v1($pdo,$live,$binding);
+        if($full)return 'capacity';
+        [$coverage,$followups,$matched]=vp3_initiative_mission_followups_v1($pdo,$scope,$now,$slots);
         if($followups){
             $evidence=vp3_initiative_evidence_v1($pdo,$live,$now,selectedRefs:array_keys($followups),agentId:$agent);
             foreach($followups as $ref=>$focus){
@@ -117,7 +120,8 @@ function vp3_initiative_schedule_missions_v1(PDO $pdo,array $user,array $binding
             $ref=$idea['primary'];$sources=array_intersect_key($ideas['evidence'],$idea['source_revisions']);
             if(array_filter($sources,static fn(array $row):bool=>in_array($row['kind']??null,['mission','mission_evidence','workbench_review'],true)))continue;
             $matched=true;
-            if($idea['status']!=='considered'||isset($handled[$ref][$sources[$ref]['revision']]))continue;
+            if($idea['status']!=='considered'||vp3_discovery_occupied_v2($slots,$ref)
+                ||isset($handled[$ref][$sources[$ref]['revision']]))continue;
             if(vp3_initiative_mission_enqueue_v1($pdo,$live,$binding,'missions.prepare',$ref,$idea['objective'],$sources))return 'queued';
         }
         if($matched)return 'already_handled';

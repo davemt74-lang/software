@@ -99,11 +99,12 @@ function vp3_participant_chat_tool_v1(PDO $pdo,array $u,array $p,array $actor,st
 function vp3_participant_chat_send_v1(PDO $pdo,array $u,array $p,array $input,array $actor,int $cid,?callable $authority=null): array
 {
     if($authority)$authority();vp3_task_list_authorize_v1($pdo,$u,$p,$cid);$query=trim($input['message']);$ephemeral=!empty($input['ephemeral_protocol']);$mid=0;$aid=0;
-    if(!$ephemeral){$q=$pdo->prepare('INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(?,?,?,?)');$q->execute([$cid,(int)$u['id'],'user',$query]);$mid=(int)$pdo->lastInsertId();}
+    $speaker=['participant_tasks_v1'=>['participant_id'=>(int)($actor['participant_id']??0),'input_attributed'=>true],'skip_brain_archive'=>true];
+    if(!$ephemeral){$q=$pdo->prepare('INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(?,?,?,?,?)');$q->execute([$cid,(int)$u['id'],'user',$query,json_encode($speaker,JSON_THROW_ON_ERROR)]);$mid=(int)$pdo->lastInsertId();}
     if($ephemeral)$actor=['blocked'=>true,'answer'=>'Open normal Chat to request participant updates.'];
     try{$r=vp3_participant_chat_tool_v1($pdo,$u,$p,$actor,$query,$cid,$mid,null,$authority);}
     catch(Throwable $e){$r=['answer'=>$e->getCode()===403?'Participant access changed or this action is not shared. Ask the account owner to review sharing.':'This participant action could not be verified. Check the shared updates before trying again.','sticky_notes'=>[],'tool_receipt'=>vp3_tool_receipt_v1('tasks.read','list',$e->getCode()===403?'blocked':'failed',$e->getCode()===403?'permission_denied':'execution_failed')];}
-    $ctx=['participant_tasks_v1'=>['participant_id'=>$actor['participant_id']??0],'sticky_notes'=>$r['sticky_notes']??[],'actions'=>$r['actions']??[],'tool_receipt'=>$r['tool_receipt']];
+    $ctx=$speaker+['sticky_notes'=>$r['sticky_notes']??[],'actions'=>$r['actions']??[],'tool_receipt'=>$r['tool_receipt']];
     if(!$ephemeral){$q=$pdo->prepare('INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(?,NULL,?,?,?)');$q->execute([$cid,'assistant',$r['answer'],json_encode($ctx,JSON_THROW_ON_ERROR)]);$aid=(int)$pdo->lastInsertId();$pdo->prepare('UPDATE chat_conversations SET updated_at=NOW() WHERE id=?')->execute([$cid]);}
     return ['ok'=>true,'conversation_id'=>$cid,'user_message_id'=>$mid,'assistant_message_id'=>$aid,'answer'=>$r['answer'],'sticky_notes'=>$ctx['sticky_notes'],'tool_receipt'=>$r['tool_receipt'],'sources'=>[],'actions'=>$ctx['actions'],'media'=>[],'stem_media'=>[],'cards'=>[],'input_mode'=>$input['input_mode']??'text','agent_id'=>(int)($p['agent_id']??0),'agent_name'=>$p['display_name']??'Agent','execution'=>chat_execution_v019_tool(),'turn'=>[],'ephemeral_protocol'=>$ephemeral];
 }

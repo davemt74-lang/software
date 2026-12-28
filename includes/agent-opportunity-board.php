@@ -35,14 +35,16 @@ function vp3_opportunity_card(array $idea,array $evidence,int $run): ?array
     // Match the source order used by the native preparation queue.
     $revisions=array_intersect_key(array_column($evidence,'revision','ref'),$revisions);
     $capabilities=vp3_initiative_capability_source_map_v1($evidence,array_keys($revisions));
-    $priority=$primary['priority']??'normal';
-    if(!in_array($priority,['high','normal','low'],true))$priority='normal';
-    if(str_contains($primary['kind'],'readiness')||$primary['kind']==='creative_starter')$priority='low';
-    $key=hash('sha256',json_encode([$idea['tool'],$primary['canonical_ref']??$idea['primary']],JSON_THROW_ON_ERROR));
+    $priority=vp3_idea_priority_v8($idea,$primary,time());
+    $origin=[$idea['tool'],$primary['canonical_ref']??$idea['primary']];
+    $legacy=hash('sha256',json_encode($origin,JSON_THROW_ON_ERROR));
+    $key=hash('sha256',json_encode([...$origin,vp3_idea_intent_v8($idea['objective'])['key']],JSON_THROW_ON_ERROR));
+    $previous=vp3_initiative_brainstorm_identity_v1($idea['tool'],$idea['primary'],$revisions);
     $state=$idea['status']??'considered';
     $native=$state!=='considered'||!empty($primary['presentation_owner'])||!empty($primary['profile_presentation_owned'])
         ||(($primary['routing']??'')==='ask'&&$idea['tool']==='work.prepare_private')||in_array($idea['tool'],['gmail.prepare_reply','chat.check_in','youtube.playback_offer','reminders.read','tasks.read','tasks.lists.read','playlist.prepare'],true);
-    return ['id'=>$key,'revision'=>vp3_initiative_brainstorm_identity_v1($idea['tool'],$idea['primary'],$revisions),
+    return ['id'=>$key,'revision'=>vp3_initiative_brainstorm_identity_v1($idea['tool'],$idea['primary'],$revisions,$idea['objective']),
+        'previous'=>['id'=>$legacy,'revision'=>$previous],
         'objective'=>$idea['objective'],'rationale'=>$idea['rationale'],'priority'=>$priority,'state'=>$state,
         'lead'=>$catalog[$lead]['label']??'Main Agent','contributors'=>array_values($contributors),'sources'=>array_values($sources),
         'can_prepare'=>$idea['tool']==='image.prepare'&&$state==='considered','run'=>$run,'native'=>$native,
@@ -66,7 +68,7 @@ function vp3_opportunity_save_control(array $user,array $binding,string $key,arr
 /** Include prepared visual ideas with a verified purpose and still-current source evidence. */
 function vp3_opportunity_image_reports(PDO $pdo,array $user,int $agent,array $binding):array
 {
-    $runs=vp3_initiative_runtime_runs_v1($pdo,(int)$user['id'],$agent,$binding,opportunityLane:'media_images');
+    $runs=vp3_initiative_runtime_runs_v1($pdo,(int)$user['id'],$agent,$binding,opportunityLane:'media_images',completedOnly:true);
     $runs=array_column(array_filter($runs,static fn($run)=>$run['status']==='completed'),'goal','id');
     if(!$runs)return [];
     $ids=implode(',',array_fill(0,count($runs),'?'));
@@ -100,9 +102,9 @@ function vp3_opportunity_image_reports(PDO $pdo,array $user,int $agent,array $bi
 }
 
 /** Project only receipt-verified ideas whose evidence still belongs to this private Chat. */
-function vp3_opportunity_board(PDO $pdo,array $user,int $agent,int $chat):array
+function vp3_opportunity_board(PDO $pdo,array $user,int $agent,int $chat,?array &$published=null):array
 {
-    return vp3_initiative_in_scope_v1($user,$agent,static function()use($pdo,$user,$agent,$chat):array{
+    return vp3_initiative_in_scope_v1($user,$agent,static function()use($pdo,$user,$agent,$chat,&$published):array{
         $binding=vp3_initiative_policy_v1($user,$agent);
         if(vp3_participant_scope_v1()!==null||empty($binding['enabled'])||$chat<1||$binding['conversation_id']!==$chat)
             throw new RuntimeException('Open the private Initiative conversation.',403);
@@ -110,7 +112,7 @@ function vp3_opportunity_board(PDO $pdo,array $user,int $agent,int $chat):array
         try{$general=vp3_initiative_verified_opportunities_v1($pdo,$live,$agent);}
         catch(Vp3InitiativeSourcesChangedV1 $error){$general=[];}
         $evidence=[];
-        $creative=vp3_specialist_runtime_access_v1($pdo,$live,'brainstorm',true)['allowed']?vp3_brainstorm_report_v1($pdo,$live,$binding,$evidence):null;
+        $creative=vp3_specialist_runtime_access_v1($pdo,$live,'brainstorm',true)['allowed']?vp3_brainstorm_report_v1($pdo,$live,$binding,$evidence,published:$published):null;
         $groups=[[$general['rows']??[],$general['evidence']??[],$general['run_id']??0],
             [$creative['report']['ideas']??[],$evidence,$creative['run_id']??0],
             ...vp3_opportunity_image_reports($pdo,$live,$agent,$binding)];
@@ -121,9 +123,19 @@ function vp3_opportunity_board(PDO $pdo,array $user,int $agent,int $chat):array
                 if(!vp3_creative_feedback_allows_v1($idea,$feedback,$sources))continue;
                 $card=vp3_opportunity_card($idea,$sources,$run);
                 if(!$card)continue;
+                // A closed board item can still be read in its original private
+                // post. Collect only verified cards, before presentation filters.
+                if($published!==null&&!$card['native'])$published[]=$card;
                 $key=$card['id'];
                 if(isset($cards[$key])&&($cards[$key]['state']!=='considered'||$cards[$key]['run']>=$run))continue;
                 $control=vp3_opportunity_controls($live,$binding,$key);
+                // Before intent identities the owner could only close the entire source/tool pair.
+                if(!$control){
+                    $legacy=$card['previous'];
+                    $prior=$legacyControls[$legacy['id']]??=vp3_opportunity_controls($live,$binding,$legacy['id']);
+                    if(!empty($prior['closed'])||($prior['until']??0)>time()
+                        ||($prior['await_revision']??null)===$legacy['revision'])continue;
+                }
                 if(!empty($control['closed'])||($control['until']??0)>time()
                     ||($control['await_revision']??null)===$card['revision'])continue;
                 $cards[$key]=$card;
@@ -137,7 +149,7 @@ function vp3_opportunity_board(PDO $pdo,array $user,int $agent,int $chat):array
 
 function vp3_opportunity_public_board(array $board):array
 {
-    foreach($board['items'] as &$card)unset($card['work'],$card['native'],$card['run']);
+    foreach($board['items'] as &$card)unset($card['work'],$card['native'],$card['run'],$card['previous']);
     return $board;
 }
 
@@ -165,7 +177,7 @@ function vp3_opportunity_action(PDO $pdo,array $user,int $agent,int $chat,array 
                 if($action==='prepare'){
                     if(!$card['can_prepare'])throw new RuntimeException('This idea cannot be prepared.',409);
                     $work=$card['work']+['binding'=>$binding,'report'=>true,'focus'=>$card['objective']];
-                    $key=hash('sha256',json_encode([$binding,$work['tool'],$work['primary'],$work['sources']],JSON_THROW_ON_ERROR));
+                    $key=hash('sha256',json_encode([$binding,$work['tool'],$work['primary'],$work['sources'],$card['id']],JSON_THROW_ON_ERROR));
                     if(!vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$work,$key))throw new RuntimeException('Preparation is already queued or unavailable.',409);
                 }
                 // Keep the native opportunity board and owner review on the same occurrence.
@@ -212,12 +224,13 @@ function vp3_opportunity_announce(PDO $pdo,array $user,array $binding):void
             $ref=vp3_owner_opportunity_ref_v6($card);
             // An in-place upgrade may already have delivered the previous stable-ID event.
             $prior??=$pdo->prepare("SELECT message_id FROM vp3_specialist_events_v1 WHERE ".VP3_ROLE_WHERE_V3."
-                AND specialist='brainstorm' AND kind='opportunity' AND source_key=?
+                AND specialist='brainstorm' AND kind='opportunity' AND source_key IN (?,?,?)
                 AND state IN ('pending','posted','recovered') LIMIT 1");
-            $prior->execute([...$scope,$card['id']]);
+            $prior->execute([...$scope,$card['id'],$card['previous']['id'],vp3_owner_opportunity_ref_v6($card['previous'])]);
             if($prior->fetchColumn()!==false)continue;
             vp3_owner_record_v6($pdo,$scope,'brainstorm','opportunity',$ref,$card['id'],$authority,
-                'opportunity',$card['priority'],$now,$now+604800,(int)$card['run']);
+                'opportunity',$card['priority'],$now,$now+604800,(int)$card['run'],
+                sources:$card['work']['sources'],primary:$card['work']['primary']);
         }
         if(!$board['alerts']||$card['priority']!=='high')continue;
         require_once __DIR__.'/specialist-events-v1.php';
@@ -229,10 +242,18 @@ function vp3_opportunity_announce(PDO $pdo,array $user,array $binding):void
 function vp3_opportunity_event_card(PDO $pdo,array $row,array $user):?array
 {
     $board=vp3_opportunity_board($pdo,$user,(int)$row['agent_id'],(int)$row['chat_id']);
-    if(!$board['alerts'])return null;
-    foreach($board['items'] as $card){
+    return $board['alerts']?vp3_opportunity_match_event_v1($row,$board['items']):null;
+}
+
+function vp3_opportunity_match_event_v1(array $row,array $items):?array
+{
+    $counts=array_count_values(array_column(array_column($items,'previous'),'id'));
+    foreach($items as $card){
         require_once __DIR__.'/agent-owner-decisions-v6.php';
-        if(in_array($row['source_key'],[$card['id'],vp3_owner_opportunity_ref_v6($card)],true)&&$card['priority']==='high'&&!$card['native']){
+        $keys=[$card['id'],vp3_owner_opportunity_ref_v6($card)];
+        $legacy=$card['previous'];
+        if($counts[$legacy['id']]===1)array_push($keys,$legacy['id'],vp3_owner_opportunity_ref_v6($legacy));
+        if(in_array($row['source_key'],$keys,true)&&$card['priority']==='high'&&!$card['native']){
             $binding=['agent'=>(int)$row['agent_id'],'chat'=>(int)$row['chat_id'],'revision'=>$row['policy_revision']];
             $hash=hash('sha256',json_encode([(int)$row['owner_id'],'brainstorm','opportunity',$row['source_key'],$binding],JSON_THROW_ON_ERROR));
             if(hash_equals($hash,$row['dedupe']))return $card;
@@ -254,6 +275,7 @@ function vp3_opportunity_digest(PDO $pdo,array $user,int $agent,int $chat):array
             $id=vp3_owner_key_v6($scope,'brainstorm','opportunity',vp3_owner_opportunity_ref_v6($card));
             $row=vp3_owner_lookup_v6($pdo,$scope,$id);
             if($row&&(vp3_owner_hold_v6($row,$now)!=='private'||vp3_owner_preference_v6($pdo,$scope,$row,$now)
+                ||vp3_owner_corrections_v8($pdo,$scope,$user,[$id],$now)
                 ||vp3_owner_importance_v6($row['owner_priority']?:$row['importance'])!=='medium'))continue;
         }
         $out[]=$card;

@@ -10,7 +10,7 @@ function vp3_try_on_portraits(PDO $db,int $owner,int $agent,int $chat): array
     $q=$db->prepare('SELECT p.id,p.display_name,g.revision FROM vp3_participant_creative_photos_v1 g
         JOIN studio_participants p ON p.id=g.participant_id AND p.owner_user_id=g.owner_user_id
         WHERE g.owner_user_id=? AND g.agent_id=? AND g.conversation_id=? AND p.is_active=1 AND p.local_visual_consent=1
-        AND p.local_visual_consent_revision=g.visual_revision AND g.photo IS NOT NULL ORDER BY p.display_name,p.id');
+        AND HEX(p.local_visual_consent_revision)=HEX(g.visual_revision) AND g.photo IS NOT NULL ORDER BY p.display_name,p.id');
     $q->execute([$owner,$agent,$chat]);return $q->fetchAll(PDO::FETCH_ASSOC);
 }
 

@@ -96,6 +96,13 @@ scope_check($fallbackPlanned['ok']&&count($fallbackRuns)===1&&($fallbackGoal['to
     && ($fallbackGoal['report']??null)===true,
     'an empty model assessment admits one exact authorized transcript research job');
 
+// Test OB1 selection and fallback without the independent Research scan
+// claiming a different question in the same worker pass.
+vp3_initiative_in_scope_v1($user,17,static function()use($user,$binding){
+    agent_brain_v122_upsert_system_memory($user,'initiative_sweep','opportunity-scheduling','Recent independent scan.',[
+        'conversation_id'=>$binding['conversation_id'],'revision'=>$binding['revision'],
+        'lanes'=>['research'=>['checked_at'=>time(),'state'=>'no_opportunity']]]);
+});
 $remaining = array_diff_key($sourceByItem,['public-guidance'=>true]);
 $planId = scope_make_plan($user, 17, 'Transcript research pipeline fixture');
 $planned = vp3_initiative_execute_v1($pdo, $user, scope_claim($user, $planId),

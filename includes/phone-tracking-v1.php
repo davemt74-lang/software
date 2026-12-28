@@ -641,6 +641,12 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
             $row['last_seen_at']=$now;
             vp3_phone_save_row_v1($pdo,$row);
         }
+        // Wait for a usable fix, then notify once per share. Stops and a new
+        // generation invalidate the old reference without retaining coordinates.
+        if($action==='fix'&&$previousFix===null&&$row['location_state']==='live'&&$row['first_fix_at']!==null){
+            vp3_phone_owner_activity_notice_v1($pdo,$owner,$row['id'],'location',
+                $row['generation'].':'.$row['first_fix_at'],'phone-tracking.php?device_id='.$row['id'],$now);
+        }
         $public=vp3_phone_holder_public_v1($pdo,$row,$now);
         $public['communication']=vp3_phone_communication_project_v1($pdo,$row,$now,true);
         $public['dialer']=vp3_phone_dialer_view_v1($pdo,$row,$now,true);

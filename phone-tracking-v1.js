@@ -113,6 +113,7 @@
   let linkedDevice = new URLSearchParams(location.search).get('device_id');
   const initialHealth=location.hash==='#phone-push-owner';
   const initialInformation=new URLSearchParams(location.search).get('profile')==='information';
+  const initialAccess=new URLSearchParams(location.search).get('section')==='access';
   const initialManaged=new URLSearchParams(location.search).get('profile')==='managed';
   const initialTrip=new URLSearchParams(location.search).get('profile')==='trip';
   let openManagedFromLink=initialManaged;
@@ -831,12 +832,12 @@
     const host=byId('phone-communication-profile');if(!host)return;
     host.hidden=!d;
     if(!d){exchange?.bind(null,false,false);host.replaceChildren();profileDevice='';profileSignature='';return;}
-    if(profileDevice!==d.id){profileDevice=d.id;profileTab=initialInformation&&linkedDevice===d.id?'information':'communication';profileSignature='';}
+    if(profileDevice!==d.id){profileDevice=d.id;profileTab=initialAccess?'permissions':initialInformation&&linkedDevice===d.id?'information':'communication';profileSignature='';}
     exchange?.bind(d,available&&!document.hidden,profileTab==='information');
     if(profileTab==='information'&&exchange&&host.contains(exchange.root)&&host.dataset.exchangeDevice===d.id)return;
     const p=d.communication;
     const extra=profileTab==='activity'?[connection(d),d.last_seen_at,effectiveState(d),d.history_state,d.history_retention_days,Boolean(camera.liveCamera(d)),Boolean(d.agent_chat?.conversation_id)]:profileTab==='permissions'?[d.allow_location,d.holder_can_save_places,Boolean(camera.liveCamera(d)),writing]:[d.agent_chat,connectedCallReady(d)];
-    const sig=JSON.stringify([d.id,d.generation,p,profileTab,extra,d.push,d.agent_access,d.editor_access,editorProjects]);
+    const sig=JSON.stringify([d.id,d.generation,p,profileTab,extra,d.push,d.agent_access,d.owner_pwa,d.editor_access,editorProjects]);
     if(sig===profileSignature)return;
     // Do not overwrite an in-progress permission form on an unrelated GPS poll.
     const focused=host.contains(document.activeElement)&&document.activeElement.closest('form');
@@ -869,26 +870,42 @@
       const allow=element('input');allow.type='checkbox';allow.checked=access?.enabled===true;allow.disabled=writing||access?.ready!==true;
       const allowLabel=element('label',undefined,'phone-profile-check');allowLabel.append(allow,element('span','Allow Inbox access on this phone without signing in'));
       const agentChoice=element('select');agentChoice.setAttribute('aria-label','Agent for this phone');
-      for(const a of workspaceAgents){const option=element('option',a.name);option.value=String(a.id);agentChoice.append(option);}agentChoice.value=String(access?.revision?access.agent_id:access?.main_feed_agent??0);agentChoice.disabled=writing;
+      const mainAgent=workspaceAgents.find(a=>a.id===access?.main_feed_agent);
+      for(const a of workspaceAgents){
+        const label=(a===mainAgent?'Main Feed · ':'')+a.name+(a.id===0?' · Original Chat':'');
+        const option=element('option',label);option.value=String(a.id);agentChoice.append(option);
+      }
+      agentChoice.value=String(access?.revision?access.agent_id:access?.main_feed_agent??0);agentChoice.disabled=writing;
       const warning={
         renew_approval:'The saved approval needs confirmation for the current account. Confirm Inbox access for this phone again.',
         pairing_changed:'The earlier approval belongs to a different pairing. Check this phone’s number before approving.',
         owner_session_only:'Inbox access currently requires a signed-in owner. Approve this phone for use without sign-in.',
         agent_unavailable:'The saved Agent is unavailable. Choose an active Agent.',
-        no_private_chat:'Inbox is approved. This Agent has no private Chat. Choose the Agent where you create drafts and images, or use + in Chats to start a conversation with this Agent.'
+        no_private_chat:d.owner_pwa?'This Inbox has no linked private Chat. Owner notifications work independently.':'Inbox is approved. This Agent has no private Chat. Choose the Agent where you create drafts and images, or use + in Chats to start a conversation with this Agent.'
       }[access?.approval_reason];
       const grant=element('button','Save Inbox access','phone-primary');grant.type='submit';grant.disabled=writing||access?.ready!==true;
       agentForm.append(element('h4','Inbox access'),element('p',d.name+' (#'+d.id.slice(0,8)+') · '+(access?.enabled?'Approved':'Not approved'),'phone-detail-meta'),allowLabel,element('p','Share private email review and confirmed sends, canvases, images and results from the selected Agent. For requests, also select Allow information requests below and save permissions.'),agentChoice,grant);
       if(warning)agentForm.insertBefore(element('p',warning,'phone-detail-meta'),allowLabel);
-      const mainAgent=workspaceAgents.find(a=>a.id===access?.main_feed_agent);
-      if(mainAgent){
-        const advice=element('p',undefined,'phone-detail-meta');
-        const explain=()=>{advice.hidden=!agentChoice.value||Number(agentChoice.value)===mainAgent.id;
-          advice.textContent='For Main Feed drafts, images and email alerts, choose '+mainAgent.name+' and save Inbox access.';};
-        agentChoice.addEventListener('change',explain);explain();agentForm.insertBefore(advice,grant);
+      if(d.owner_pwa){
+        agentForm.insertBefore(element('p','Manage owner alerts in Agent Chat → Notifications. This setting only changes the phone’s Inbox.','phone-detail-meta'),allowLabel);
+      }else if(mainAgent){
+        const advice=element('p',undefined,'phone-detail-meta'),useFeed=element('button','Use Main Feed');
+        useFeed.type='button';useFeed.disabled=writing||access?.ready!==true;
+        const explain=()=>{
+          const toFeed=agentChoice.value===String(mainAgent.id);
+          const changed=access.enabled&&agentChoice.value!==String(access.agent_id);
+          useFeed.hidden=toFeed||!allow.checked;
+          advice.hidden=!allow.checked;
+          advice.textContent=(toFeed?'Main Feed selected for '+d.name+'. ':
+            'This Inbox is separate from Main Feed. Main Feed alerts will skip this phone. ')+
+            (changed?'Save Inbox access to replace the existing Inbox permission on this phone. The pairing and Chat history stay intact.':'');
+        };
+        useFeed.addEventListener('click',()=>{agentChoice.value=String(mainAgent.id);explain();grant.focus();});
+        allow.addEventListener('change',explain);agentChoice.addEventListener('change',explain);explain();
+        agentForm.insertBefore(advice,grant);agentForm.insertBefore(useFeed,grant);
       }
       if(access?.ready!==true)agentForm.append(element('p','Run Database Upgrade to enable approval from the main app.'));
-      agentForm.addEventListener('submit',event=>{event.preventDefault();if(allow.checked&&!agentChoice.value){agentChoice.focus();return;}if(event.isTrusted&&selected()?.id===d.id&&!writing&&access?.ready)void mutate('agent_access',d,{expected_revision:access.revision,enabled:allow.checked,confirmed:allow.checked,agent_id:Number(agentChoice.value),notifications_enabled:d.push?.default_enabled!==false});});
+      agentForm.addEventListener('submit',event=>{event.preventDefault();if(allow.checked&&!agentChoice.value){agentChoice.focus();return;}if(event.isTrusted&&selected()?.id===d.id&&!writing&&access?.ready)void mutate('agent_access',d,{expected_revision:access.revision,enabled:allow.checked,confirmed:allow.checked,agent_id:Number(agentChoice.value),notifications_enabled:access.enabled?access.notifications_enabled===true:d.push?.default_enabled!==false});});
       host.append(agentForm);
 
       const editor=d.editor_access,editorForm=element('form',undefined,'phone-profile-form');

@@ -28,14 +28,103 @@
   let accountError = null;
   let timer = 0;
   let profileAttentionTimer = 0;
+  function specialistFaultDetail(fault){
+    if(!fault)return '';
+    if(window.VP3TopOfMindFeedV1?.specialistFault)return window.VP3TopOfMindFeedV1.specialistFault(fault);
+    return [fault.stage,fault.code,fault.sqlstate,fault.database_code,fault.reference]
+      .filter(x=>x&&/^[a-z0-9_]{1,40}$/i.test(String(x))).join(' · ');
+  }
+  function debugHistory(history){
+    if(!history)return [];
+    const entries=[['History',history.state],['History failure',specialistFaultDetail(history.failure)]];
+    const when=x=>Number.isSafeInteger(x)&&x>0&&x<1e11?initiativeDebugTime(new Date(x*1000).toISOString()):'';
+    if(when(history.verified))entries.push(['History verified',when(history.verified)]);
+    for(const task of (Array.isArray(history.rows)?history.rows:[]).slice(0,5)){
+      if(!/^(workflow|execution):[1-9][0-9]*$/.test(task?.id))continue;
+      const detail=window.VP3TopOfMindFeedV1?.taskEvidence?.(task)||task.failure_code;
+      entries.push([task.id,[task.state,task.phase,detail,when(task.created_epoch)&&'Created '+when(task.created_epoch),
+        when(task.updated_epoch)&&'Updated '+when(task.updated_epoch),when(task.last_engagement_epoch)?'Engaged '+when(task.last_engagement_epoch):'No linked engagement'].filter(Boolean).join(' · ')]);
+    }
+    return entries.filter(([,value])=>value);
+  }
   function reviewDetails(check){
     if(!check)return [];
     const coverage={ready:'Complete',limited:'Partial',unconfigured:'Source inactive',unavailable:'Read failed',
       invalid:'Record unavailable',queue_only:'Work queue only',unobserved:'Awaiting first inspection'};
     const pairs=[['Coverage',Object.hasOwn(coverage,check.coverage)?coverage[check.coverage]:'Unknown']];
-    for(const [k,label] of [['attempt','Last attempt'],['checked','Last verified inspection'],['due','Original deadline'],['retry','Retry']]){
+    for(const [k,label] of [['attempt','Last attempt'],['attempt_due','Deadline for that attempt'],['checked','Last verified inspection'],['due','Next inspection due'],['retry','Retry']]){
       const value=check[k]&&initiativeDebugTime(check[k]);
       if(value&&value!=='—')pairs.push([label,value]);
+    }
+    for(const [field,label] of [['eligible_delay_seconds','Wait after becoming eligible'],['attempt_gap_seconds','Time between attempts']]){
+      if(Number.isSafeInteger(check[field])&&check[field]>=0)pairs.push([label,check[field]+'s']);
+    }
+    const stamp=epoch=>Number.isSafeInteger(epoch)&&epoch>0&&epoch<1e11
+      ?initiativeDebugTime(new Date(epoch*1000).toISOString()):'';
+    const timing=check.discovery;
+    if(timing){
+      const states={checking:'Checking',queued:'Queued',capacity:'Waiting for capacity',waiting:'Awaiting selection',
+        already_handled:'Already handled',no_opportunity:'No new work found',not_ready:'Source not ready',
+        blocked:'Blocked by a requirement',failed:'Check failed',held_for_new_brief:'Waiting for a new brief',
+        limited:'Partial coverage',unconfigured:'Source inactive'};
+      const add=(label,row)=>{
+        if(!row||!Object.hasOwn(states,row.state))return;
+        const parts=[states[row.state]];
+        if(stamp(row.checked_at))parts.push('checked '+stamp(row.checked_at));
+        if(stamp(row.due_at))parts.push('eligible again from '+stamp(row.due_at));
+        pairs.push([label,parts.join(' · ')]);
+      };
+      add('Discovery',timing);
+      for(const [key,label] of [['task','Tasks'],['task-list','Lists'],['reminder','Reminders']])add(label,timing.office?.[key]);
+      for(const [key,label] of [['chat','Chat'],['worker','Server']]){
+        const at=stamp(timing[key+'_at']),next=stamp(timing[key+'_due_at']);
+        if(at&&next)pairs.push([label+' coordination',at+' · eligible again from '+next]);
+        else if(at)pairs.push([label+' coordination',at]);
+      }
+    }
+    const d=check.diagnostics;
+    if(d){
+      const phase={off:'Paused',inspecting:'Checking sources',retry_scheduled:'Waiting for retry',inspection_interrupted:'Check expired before save',
+        due:'Waiting for a worker',first_review:'Waiting for first check',awaiting_ob1:'Awaiting OB1',scheduled:'Next check scheduled'};
+      if(Object.hasOwn(phase,d.phase))pairs.push(['Worker',phase[d.phase]]);
+      if(d.phase!=='off'&&stamp(d.eligible_epoch))pairs.push(['Inspection eligible from',stamp(d.eligible_epoch)]);
+      if(d.phase==='inspecting'&&stamp(d.inspection_until))pairs.push(['Claim expires',stamp(d.inspection_until)]);
+      for(const [key,reason] of Object.entries(check.coverage_detail||d.detail||{}))
+        if(['native','catalog','inputs','watch','briefs','pages'].includes(key)&&/^[a-z_]{2,32}$/.test(reason))
+          pairs.push(['Coverage · '+key,reason.replaceAll('_',' ')]);
+      if(Number.isSafeInteger(d.last_partial_change_epoch)&&d.last_partial_change_epoch>0&&d.last_partial_change_epoch<1e11)
+        pairs.push(['Partial findings',(d.partial_changed?'Changed':'Last changed')+' · '+initiativeDebugTime(new Date(d.last_partial_change_epoch*1000).toISOString())]);
+      if(d.reflection?.label)pairs.push(['Next review',d.reflection.label+' Target interval '+d.reflection.interval+'s.']);
+      const nextReview={source_inactive:'Check for an active source. No inspection credit or failure recorded.',
+        reader_retry:'Retry the failed source read.',queue_only:'Only the work queue was available.',
+        confirm_pages:'Verify the completed traversal against a second scan.',continue_pages:'Continue with the next page.',
+        restart_pages:'Restart from the first page. The previous scan could not verify every page.',
+        catalog_retry:'Retry the unavailable catalog. Native results remain partial.',
+        partial_changed:'Recheck changed findings while full coverage is pending.',
+        partial_active:'Check open work again while the source remains partial.',
+        partial_unchanged:'Recheck incomplete inputs on the retry schedule.'};
+      if(Object.hasOwn(nextReview,d.review_reason))pairs.push(['Review plan',nextReview[d.review_reason]]);
+      if(Number.isSafeInteger(d.inactive_since_epoch)&&d.inactive_since_epoch>0&&d.inactive_since_epoch<1e11)
+        pairs.push(['Inactive since',initiativeDebugTime(new Date(d.inactive_since_epoch*1000).toISOString())]);
+      if(d.workload)pairs.push(['Work at inspection',['running','waiting','expired','paused'].map(k=>k+' '+d.workload[k]).join(' · ')]);
+      for(const [field,label] of [['eligible_epoch','Eligible for work'],['inspection_until','Check expires'],['last_work_epoch','Last task activity']]){
+        if(Number.isSafeInteger(d[field])&&d[field]>0&&d[field]<8640000000000)pairs.push([label,initiativeDebugTime(new Date(d[field]*1000).toISOString())]);
+      }
+      for(const [field,label] of [['worker_wait_seconds','Worker delay'],['coverage_wait_seconds','Unverified coverage age'],
+        ['failures','Retry counter'],['findings','Findings'],['assessment_run_id','OB1 run']]){
+        if(Number.isSafeInteger(d[field])&&d[field]>=0)pairs.push([label,String(d[field])+(field.endsWith('_seconds')?'s':'')]);
+      }
+      if(['none','queued','admitted','unassigned'].includes(d.assignment))pairs.push(['Assignment',d.assignment]);
+      for(const field of ['reader_fault','queue_fault','coordination_fault']){
+        const reason=specialistFaultDetail(d[field]);if(reason)pairs.push(['Cause',reason]);
+        if(d[field]?.operation==='eyes_consent_join')pairs.push(['Operation','Agent Eyes consent check']);
+        if(/^[a-f0-9]{12}$/.test(d[field]?.failure_build))pairs.push(['Failure build',d[field].failure_build]);
+      }
+      for(const entry of (Array.isArray(d.recent)?d.recent:[]).slice(0,5)){
+        if(!Object.hasOwn(coverage,entry?.coverage)||!Number.isSafeInteger(entry.at)||entry.at<=0||entry.at>=8640000000000)continue;
+        pairs.push(['Recent check',[initiativeDebugTime(new Date(entry.at*1000).toISOString()),coverage[entry.coverage],
+          Number.isSafeInteger(entry.ms)?entry.ms+' ms':'',Number.isSafeInteger(entry.found)?entry.found+' found':'',specialistFaultDetail(entry.failure)].filter(Boolean).join(' · ')]);
+      }
     }
     if(check.checking===true)pairs.push(['Inspection','In progress']);
     if(check.awaiting_ob1===true)pairs.push(['Handoff','Waiting for OB1']);
@@ -538,7 +627,7 @@
       candidate_selection:'Selecting a specialist finding',checkpoint:'Saving the scan checkpoint',commit:'Committing the scan'
     },
     opportunity_check: {
-      checking:'Checking sources',queued:'Queued preparation',already_handled:'An equivalent assignment already exists',
+      checking:'Checking sources',queued:'Queued preparation',already_handled:'No new assignment admitted',capacity:'Pending work limit reached for this category',
       no_opportunity:'No eligible opportunity in the current sources',not_ready:'Waiting for a required capability',
       blocked:'Required access is unavailable',failed:'The opportunity check failed'
     },
@@ -577,6 +666,7 @@
     },
     scan_disposition: {
       native_presentation:'The existing visitor, call, task, or morning briefing presentation owns this update',
+      shared_question:'Grouped with the same question from another specialist',
       queued:'Queued for Chat',existing_handoff:'Already queued for Chat',handoff_pending:'Held behind an assignment for this specialist',
       already_handled:'Skipped because the finding was already handled',
       dedupe_conflicts:'Skipped because a matching assignment was already recorded',
@@ -590,7 +680,7 @@
       route_unavailable:'Held because the required execution route is unavailable',
       observe_only:'Observed on a source-check pass',next_scan:'No assignment selected for this finding on this pass',
       transcript_history:'Kept in Transcriptions because the saved analysis is older',
-      question_spacing:'Another question is open. Independent questions can follow after a minute in focused Chat',
+      question_spacing:'Held for an active Chat turn, quiet settings or a recent question on this subject',
       transcript_pacing:'Waiting after a recent Transcriptions post'
     },
     post_source: {initiative:'Top of Mind',gmail:'Gmail',coding:'Coding'},
@@ -618,10 +708,45 @@
       delivery_held:'Waiting to retry delivery',
       public_topic_unavailable:'The topic could not be turned into a public research query',
       transcript_history:'Kept in Transcriptions because the saved analysis is older',
-      question_spacing:'Another question is open. Independent questions can follow after a minute in focused Chat',
+      question_spacing:'Held for an active Chat turn, quiet settings or a recent question on this subject',
       transcript_pacing:'Waiting after a recent Transcriptions post'
     }
   };
+
+  // Use one redacted projection for the specialist inspector and Copy report.
+  function findingDecisionRows(summary,time,role='') {
+    if(summary==null)return role?[]:[['Chat decisions','Could not verify the decision history']];
+    const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=256;
+    const {reviewed,posted,held}=summary;
+    if(![reviewed,posted,held,summary.private].every(valid)||posted+held+summary.private!==reviewed||
+      !Array.isArray(summary.rows))return [];
+    const states={posted:'Posted',held:'Held',private:'Private',pending:'Queued',withdrawn:'Withdrawn',superseded:'Replaced'};
+    const why={
+      posted:'Saved to Chat',owner_choice:'Your preference or earlier decision applies',
+      composing:'Waiting for you to finish writing',quiet:'Waiting for quiet hours to end',
+      question_spacing:'Waiting after a recent Chat post about this subject or a burst of questions',source_changed:'Source or access changed',
+      awaiting_evidence:'Waiting for current source evidence',delivery_unavailable:'Chat delivery unavailable',
+      unchanged:'Already offered for this finding',capture_deadline:'A capture deadline needs a decision',
+      review_finding:'Verified finding awaits a final source check',expired:'Review window ended',
+      destination_changed:'Chat or agent settings changed',private_review:'No matching Chat rule for this review',
+      low_priority:'Below the Chat priority threshold',informational:'Informational review only',
+      monitoring:'Monitoring for a change',elapsed:'The deadline passed',unverified:'Delivery could not be verified'
+    };
+    const names=new Map(debugSpecialists);
+    const rows=role?[]:[['Chat decisions',reviewed+' reviewed · '+posted+' posted · '+held+' waiting · '+summary.private+' kept out of Chat']];
+    let reported=0;
+    for(const row of summary.rows.slice(0,40)){
+      if(!names.has(row?.role)||(role&&role!==row.role)||!Object.hasOwn(states,row.status)||!Object.hasOwn(why,row.reason)||
+        (row.status==='posted')!==(row.reason==='posted')||!Number.isSafeInteger(row.run_id)||row.run_id<1||
+        !Number.isSafeInteger(row.at)||row.at<1||row.at>=1e11)continue;
+      const when=time(new Date(row.at*1000).toISOString());
+      rows.push([role?'Chat decision':names.get(row.role)+' · Run '+row.run_id,
+        [states[row.status],why[row.reason],role?'Run '+row.run_id:'',when].filter(Boolean).join(' · ')]);
+      if(++reported>=(role?3:reviewed))break;
+    }
+    if(!role&&reported<reviewed)rows.push(['Decision history',reported+' recent decisions shown out of '+reviewed+' reviewed']);
+    return rows;
+  }
 
   function initiativeEngagementRows(engagement,time) {
     const label = (group,value) => typeof value === 'string' && Object.hasOwn(initiativeEngagementLabels[group],value)
@@ -657,18 +782,63 @@
       }
     }
 
+    if(Object.hasOwn(engagement,'chat_decisions'))rows.push(...findingDecisionRows(engagement.chat_decisions,time));
     const reviews=engagement.role_reviews;
     if(reviews?.roles){
       const count=value=>Number.isSafeInteger(value)&&value>=0?String(value):'—';
-      rows.push(['Specialist reviews',count(reviews.overdue)+' due · '+count(reviews.oldest_wait_seconds)+'s oldest wait · '+
+      const eligible=debugSpecialists.filter(([id])=>['eligible','coordinator'].includes(reviews.authority?.[id]?.review));
+      if(eligible.length&&reviews.decisions!==null){
+        const records=eligible.map(([id])=>reviews.decisions?.[id]);
+        const validated=records.filter(r=>r?.decision_validated===true).length;
+        const missing=records.filter(r=>!r).length;
+        rows.push(['Latest OB1 decisions',validated+' validated · '+(records.length-validated-missing)+' unvalidated · '+missing+' without a receipt']);
+      }
+      if(Number.isSafeInteger(reviews.worker_overdue)){
+        rows.push(['Worker queue',count(reviews.worker_overdue)+' eligible now · '+count(reviews.oldest_worker_wait_seconds)+'s longest delay · '+
+          count(reviews.inspecting)+' checking · '+count(reviews.retrying)+' scheduled retries']);
+      }
+      rows.push(['Specialist reviews',count(reviews.overdue)+' awaiting full coverage · '+count(reviews.oldest_wait_seconds)+'s oldest wait for full coverage · '+
         count(reviews.awaiting_ob1)+' awaiting OB1 · '+count(reviews.invalid)+' damaged records']);
+      if(Number.isSafeInteger(reviews.inactive))rows.push(['Last inspection results',count(reviews.complete)+' complete · '+
+        count(reviews.partial)+' partial · '+count(reviews.inactive)+' inactive sources · '+count(reviews.failed)+' read failures'+
+        (reviews.queue_only?' · '+count(reviews.queue_only)+' queue only':'')+(reviews.unobserved?' · '+count(reviews.unobserved)+' unobserved':'')]);
+      if(Number.isSafeInteger(reviews.active_overdue))rows.push(['Excluding inactive sources',
+        count(reviews.active_overdue)+' past due for full coverage · '+count(reviews.oldest_active_wait_seconds)+'s oldest wait']);
       for(const [family] of debugSpecialists){
+        const decision=reviews.decisions?.[family];
+        if(decision?.decision_status)rows.push([label('specialist',family)+' decision',
+          reviewDecisionLines(reviews,family).filter(line=>/^(Decision status|Subject |Assignments |Engagement )/.test(line)).join(' · ')]);
         const check=reviews.roles[family];
         if(!check)continue;
         const details=reviewDetails(check);
         if(details.length)rows.push([label('specialist',family)+' review',details.map(([k,v])=>k+' '+v).join(' · ')]);
       }
     }else if(reviews===null)rows.push(['Specialist reviews','Review records unavailable']);
+    if(engagement.owner_review?.failure)rows.push(['Task history',specialistFaultDetail(engagement.owner_review.failure)]);
+    for(const [id,name] of debugSpecialists){
+      const owner=engagement.owner_review?.roles?.[id],intro=reviews?.onboarding?.[id];
+      const details=debugHistory(owner?.history);
+      const info=[owner?.state,intro?.label,specialistFaultDetail(intro?.failure),...details.map(([k,v])=>k+' '+v)].filter(Boolean);
+      if(info.length)rows.push([name+' activity',info.join(' · ')]);
+    }
+    for(const item of (Array.isArray(engagement.card_history)?engagement.card_history:[])){
+      if(!debugDashboardId(item.message_id)||!debugSpecialists.some(([id])=>item.specialist===id))continue;
+      rows.push(['Saved card '+item.message_id,[item.specialist,item.kind,item.display,item.copy]
+        .filter(v=>/^[a-z][a-z0-9_-]{0,40}$/.test(v||'')).concat(initiativeDebugTime(item.at)).join(' · ')]);
+    }
+    if(engagement.review_fault)rows.push(['Review failure',specialistFaultDetail(engagement.review_fault)]);
+    const reminders=engagement.reminder_checks;
+    if(reminders?.failure)rows.push(['Reminder check',specialistFaultDetail(reminders.failure)]);
+    if(Array.isArray(reminders?.items))for(const item of reminders.items.slice(0,12)){
+      if(!Number.isSafeInteger(item.series)||!Number.isSafeInteger(item.occurrence))continue;
+      const schedule=[item.repeat_label,item.schedule_zone].filter(Boolean).join(' · ');
+      const fields=[item.state,schedule?'Schedule '+schedule:'',item.message?'Chat #'+item.message:'No linked post',
+        Number.isSafeInteger(item.deliveries)?item.deliveries+' delivery events':''];
+      for(const [field,label] of [['scheduled_at','Scheduled'],['wake_at','Wake'],['notified_at','Notified'],['presented_at','Presented'],['next_at','Next repeat']]){
+        if(item[field])fields.push(label+' '+initiativeDebugTime(item[field]));
+      }
+      rows.push(['Reminder #'+item.series+' · Occurrence #'+item.occurrence,fields.filter(Boolean).join(' · ')]);
+    }
     const scan = engagement.specialist_scan;
     if (time(scan?.at) !== '—') {
       rows.push(['Specialist counts','Findings and rule matches are from the saved scan below.']);
@@ -831,6 +1001,7 @@
     if (['storage_error','storage_schema','storage_contention','storage_duplicate','storage_collation','invalid_internal_type','invalid_data',
       'access_changed','state_changed','verification_unavailable','code_error','unconfirmed'].includes(diagnostic?.code)) {
       rows.push([checkLabel,diagnostic.code]);
+      if(diagnostic.code==='storage_schema')rows.push(['Database setup','A required table or column is missing. Check the VP3 database upgrade.']);
     }
     if (/^[A-Z0-9]{5}$/.test(diagnostic?.sqlstate || '')) {
       const code = Number.isSafeInteger(diagnostic.database_code) && diagnostic.database_code >= 1 && diagnostic.database_code <= 65535
@@ -1040,7 +1211,7 @@
       /^[a-z_0-9-]{1,64}$/.test(row.action||'')?row.action:''].filter(Boolean).join(' ');
     const held=row=>(row.minimum?'at least ':'')+ms(row.held);
     const marks=row=>Object.entries(row?.marks||{}).filter(([k,v])=>
-      /^(opening|identity|features|account|gates|runtime|maintenance_begin|runtime_jobs|commerce|referrals|cognition|outcomes|radar|controller|signal_scan|owner_lock|owner_locked|account_read|session_rechecked|activity_saved|eyes_write|eyes_saved|eyes_memory|adoption|notices|diagnostic_core|specialist_read|complete)$/.test(k)&&ms(v)!=='unknown')
+      /^(opening|identity|features|account|gates|runtime|maintenance_begin|runtime_jobs|commerce|referrals|cognition|outcomes|radar|controller|signal_scan|owner_lock|owner_locked|account_read|session_rechecked|activity_saved|eyes_write|eyes_saved|eyes_memory|adoption|notices|diagnostic_core|specialist_read|speech_lookup|speech_access|speech_lock|speech_locked|speech_append|speech_project|speech_verify|speech_complete)$/.test(k)&&ms(v)!=='unknown')
       .map(([k,v])=>k+' +'+v).join(' · ');
     const lines=[],phone=['Phone Operator'];
     const observed=new Map();
@@ -1109,6 +1280,18 @@
     const lines=['Chat connection: '+(labels[connection.state]||'Unavailable'),
       'Browser network: '+(connection.online?'Online':'Offline'),
       'Voice and Canvas: '+(connection.ready?'Chat ready':'Waiting for Chat')];
+    const turn=connection.turn;
+    if(turn){
+      const stages={preparing:'Preparing',request:'Waiting for response',response:'Reading response',
+        decoded:'Building reply',reply:'Reply added to Chat',failed:'No reply returned',cancelled:'Stopped or timed out'};
+      const parts=[turn.mode+' message',stages[turn.state],(turn.total??turn.wait)+' ms since Send'];
+      for(const [name,end,start] of [['Preparation',turn.request,0],['Request to response',turn.response,turn.request],
+          ['Read response',turn.decoded,turn.response],['Add reply',turn.state==='reply'?turn.total:null,turn.decoded],
+          ['Send to next frame with reply',turn.frame,0]]){
+        if(Number.isFinite(end)&&Number.isFinite(start))parts.push(name+' '+Math.max(0,end-start)+' ms');
+      }
+      lines.push(parts.join(' · '));
+    }
     const nav=connection.navigation;
     for (const [key,label] of [['requestDelay','Before document request'],['dns','DNS lookup'],['connect','Connection setup'],
       ['worker','Service worker start to request'],['downloadEnd','HTML received after navigation'],
@@ -1184,6 +1367,17 @@
       lines.push('Top of Mind history check: '+[proof.reason==='pending'?'Pending':proof.reason==='complete'?'Completed':'Unavailable',
         proof.status?'HTTP '+proof.status:'',(proof.durationMs??proof.waitMs)+' ms',
         Number.isFinite(checked)?checked+' ms verifying cards on server':''].filter(Boolean).join(' · '));
+    }
+    const specialist=connection.specialistRequest;
+    if(specialist){
+      lines.push('Specialist history check after first paint: '+[
+        specialist.reason==='pending'?'Pending':specialist.reason==='complete'?'Completed':'Unavailable',
+        specialist.status?'HTTP '+specialist.status:'',(specialist.durationMs??specialist.waitMs)+' ms',
+        initiativeDebugTime(specialist.at)].filter(Boolean).join(' · '));
+      for(const label of ['Specialist access','Opportunity board','Saved specialist copy','Specialist event']){
+        const ms=specialist.cardTimes?.[label];
+        if(Number.isFinite(ms))lines.push('  '+label+' · '+ms+' ms');
+      }
     }
     const phone=connection.phone;
     if(phone){
@@ -1318,6 +1512,51 @@
     return lines;
   }
 
+  function notificationDebugLines(){
+    const lines=['Notifications · Main Feed and connected phones'];
+    const view=window.VP3MainPushDiagnosticsV1?.();
+    if(!view)lines.push('Notification diagnostics unavailable for this session.');
+    else{
+      if(view.warning)lines.push(view.warning);
+      lines.push(...view.summary,...view.routes);
+      lines.push('Notification history · Recent activity and tests, newest first');
+      for(const e of view.entries)lines.push([e.label,e.title,e.state,e.detail].filter(Boolean).join(' · '));
+      if(!view.entries.length)lines.push('No delivery history returned for the current destinations.');
+      lines.push('Notification requests · This session');
+    }
+    const push=window.VP3MainPushHealthV1?.();
+    if(['network','session','response','server','browser','timeout','offline','cancelled','queue','redirect'].includes(push?.problem))
+      lines.push('Main Feed route check failed · '+push.problem);
+    for(const row of window.VP3MainPushTransportV1?.()||[]){
+      if(!['status','test','enable','restore','disable','preview','phone_enable','phone_disable','phone_test'].includes(row?.action)
+        ||!['network','session','response','server','timeout','offline','cancelled','queue','redirect','confirmed','verified'].includes(row.state)
+        ||!Number.isSafeInteger(row.ms)||!Number.isSafeInteger(row.status))continue;
+      lines.push('Main Feed request · '+initiativeDebugTime(row.at)+' · '+row.action+' · '+
+        (row.state==='verified'?'confirmed by status check':row.state+(row.status?' · HTTP '+row.status:' · no HTTP response'))+' · '+row.ms+' ms'+
+        (['lock_timeout','deadlock','row_busy','busy','rate_limited','version_changed','main_feed_required'].includes(row.reason)?' · '+row.reason:''));
+    }
+    if(push?.checked){
+      const r=push.routes;
+      if(r){
+        lines.push('Main Feed browsers · '+r.browsers+' subscriptions');
+        lines.push('Connected Inbox routes · '+r.authorized+' of '+r.phones+' authorized · '+r.registered+' subscriptions · '+r.wrong_agent+' other agent · '+r.renew+' approval expired · '+r.off+' off · '+r.deferred+' routed to briefing or Chat');
+        if(r.last)lines.push('Last non-test push on this browser · '+r.last);
+      }
+      const states={queued:'Queued',accepted:'Accepted by push service',shown:'Browser accepted, opening unconfirmed',
+        expired_before_pickup:'Expired before pickup · 0 attempts',retry_expired:'Retry window expired',
+        opened:'Opened on this device',not_displayed:'Display failed',failed:'Delivery failed',expired:'Expired',
+        retry:'Retry pending',unconfirmed:'Opening unconfirmed'};
+      lines.push('Main Feed push on this browser · '+(push.subscribed?'Subscribed':'Not subscribed'));
+      const steps={blocked:'Allow VP3 notifications in this browser, then open Activity Center.',
+        permission:'In Activity Center, turn on Main Feed notifications and allow browser permission.',
+        reconnect:'Reconnect Main Feed notifications in Activity Center.',off:'Turn on Main Feed notifications in Activity Center.'};
+      if(!push.subscribed&&Object.hasOwn(steps,push.reason))lines.push('Gmail device alerts · '+steps[push.reason]);
+      if(push.subscribed&&Object.hasOwn(states,push.stage)&&Number.isSafeInteger(push.seconds)&&push.seconds>=0&&push.seconds<=86400)
+        lines.push('Main Feed test · '+states[push.stage]+' · '+push.seconds+' seconds since test');
+    }
+    return lines;
+  }
+
   function eyesDebugLines(capture, status, voice) {
     if (!capture && !status) return [];
     const captureLabels = {
@@ -1343,19 +1582,6 @@
     const h=capture?.history;
     if(h&&[h.waiting,h.busy,h.delayed,h.recovered,h.discarded].every(n=>Number.isSafeInteger(n)&&n>=0&&n<10000000)){
       lines.push('Camera event history: '+h.waiting+' waiting · '+h.busy+' lock conflicts · '+h.delayed+' retries scheduled · '+h.recovered+' recovered · '+h.discarded+' discarded');
-    }
-    const push=window.VP3MainPushHealthV1?.();
-    if(push?.checked){
-      const states={queued:'Queued',accepted:'Accepted by push service',shown:'Browser accepted, opening unconfirmed',
-        opened:'Opened on this device',not_displayed:'Display failed',failed:'Delivery failed',expired:'Expired',
-        retry:'Retry pending',unconfirmed:'Opening unconfirmed'};
-      lines.push('Main Feed push on this browser · '+(push.subscribed?'Subscribed':'Not subscribed'));
-      const steps={blocked:'Allow VP3 notifications in this browser, then open Activity Center.',
-        permission:'In Activity Center, turn on Main Feed notifications and allow browser permission.',
-        reconnect:'Reconnect Main Feed notifications in Activity Center.',off:'Turn on Main Feed notifications in Activity Center.'};
-      if(!push.subscribed&&Object.hasOwn(steps,push.reason))lines.push('Gmail device alerts · '+steps[push.reason]);
-      if(push.subscribed&&Object.hasOwn(states,push.stage)&&Number.isSafeInteger(push.seconds)&&push.seconds>=0&&push.seconds<=86400)
-        lines.push('Main Feed test · '+states[push.stage]+' · '+push.seconds+' seconds since test');
     }
     const controls=initiativeDebug?.panel.querySelector('.ddd-motion[data-pose-stage]');
     const poseBar=controls?.dataset;
@@ -1484,6 +1710,13 @@
       facts.push([[changeLabels[item.changed_source],channel,item.input_code].filter(Boolean).join(' · '),
         changeDetails[item.detail]+' · '+changeSteps[item.change_checkpoint]]);
     }
+    for(const [kind,label] of Object.entries({changed:'Changed',withdrawn:'Removed',revoked:'Permission withdrawn',
+      unavailable:'Unavailable',invalid:'Invalid record'})){
+      const n=record?.['ob1_mission_'+kind];
+      if(Number.isSafeInteger(n)&&n>0&&n<=20)facts.push(['Missions skipped · '+label,String(n)]);
+    }
+    if([1,2].includes(record?.ob1_save_retries))facts.push(['Database recovery',
+      'Saved on attempt '+(1+record.ob1_save_retries)+' using the same model response']);
     if(!facts.length)return [];
     facts.push(['Review logic',[2,3].includes(record.ob1_review_version)?'Activity check v'+record.ob1_review_version:'Version not recorded']);
     const count=record.ob1_change_count;
@@ -1507,7 +1740,9 @@
     const provider=['openai','anthropic'].includes(failure.model_provider)?failure.model_provider:'';
     const key=auth && provider && Object.hasOwn(keySources,failure.key_source)?failure.key_source:'';
     if (key) facts.push(['Key source',keySources[key]]);
-    if (changed && Object.hasOwn(changeLabels,failure.changed_source)) {
+    for(const [k,label] of [['failure_build','Failure build'],['source_revision','Source revision']])
+      if(/^[a-f0-9]{12}$/.test(failure[k]||''))facts.push([label,failure[k]]);
+    if ((changed||failure.reason_code==='source_changed'||failure.changed_source) && Object.hasOwn(changeLabels,failure.changed_source)) {
       facts.push(['Changed source',changeLabels[failure.changed_source]]);
       if (Object.hasOwn(changeKinds,failure.change_kind)) facts.push(['Change',changeKinds[failure.change_kind]]);
       if (Object.hasOwn(changeSteps,failure.change_checkpoint)) facts.push(['Detected',changeSteps[failure.change_checkpoint]]);
@@ -1522,16 +1757,23 @@
     const later=proof=>debugDashboardId(proof?.run_id) && proof.run_id!==run && Number.isFinite(stamp) &&
       (debugActivityDate(proof.at)>stamp || (debugActivityDate(proof.at)===stamp && proof.run_id>run));
     const verified=Array.isArray(health?.verified_work)?health.verified_work.slice(0,25):[];
-    let recovered=null;
-    if (auth && key) {
-      recovered=verified.find(proof=>later(proof) && proof.model_provider===provider && proof.key_source===key);
-    } else if (changed && failure.specialist==='ob1' && failure.stage==='Assessment' && later(health?.last_assessment)) {
-      recovered=health.last_assessment;
-    } else if (!auth && !changed && failure.specialist && failure.step) {
-      recovered=verified.find(proof=>later(proof) && proof.specialist===failure.specialist && proof.step===failure.step);
-    }
-    if (recovered) facts.push([auth?'Credential verified':'Recovery verified','Run '+recovered.run_id+' · '+initiativeDebugTime(recovered.at)]);
-    return {facts,key,recovered:recovered?.run_id || null};
+    const match=proof=>later(proof)&&proof.specialist===failure.specialist&&proof.step===failure.step;
+    // An operational provider, a newer review and a fulfilled assignment are independent proofs.
+    const recovered=verified.find(proof=>match(proof)&&proof.replaces_run_id===run);
+    const credential=auth&&key&&verified.find(proof=>later(proof)&&proof.model_provider===provider&&proof.key_source===key);
+    const assessment=changed&&failure.specialist==='ob1'&&failure.stage==='Assessment'&&later(health?.last_assessment)
+      ?health.last_assessment:null;
+    const activity=verified.find(match);
+    const proofText=row=>'Run '+row.run_id+' · '+initiativeDebugTime(row.at);
+    if(credential)facts.push(['Credential verified',proofText(credential)]);
+    if(recovered)facts.push(['Recovery verified',proofText(recovered)]);
+    else if(assessment)facts.push(['New assessment',proofText(assessment)+' · earlier plan superseded']);
+    else if(activity)facts.push(['Later activity',proofText(activity)+' · no confirmed link to this assignment']);
+    if(failure.search_retry_after&&initiativeDebugTime(failure.search_retry_after)!=='—')
+      facts.push(['Search route eligible',initiativeDebugTime(failure.search_retry_after)]);
+    for(const field of ['report_schema','report_field'])if(/^[a-z][a-z0-9_.-]{0,60}$/.test(failure[field]||''))
+      facts.push([field==='report_schema'?'Report schema':'Rejected field',failure[field]]);
+    return {facts,key,recovered:recovered?.run_id||assessment?.run_id||null,superseded:!!assessment&&!recovered};
   }
 
   function debugWorkflowFailureRows(failure,health) {
@@ -1549,6 +1791,8 @@
       ['Evidence','evidence'],['AI diagnostic','model_diagnostic']]) {
       if (/^[a-z][a-z0-9_-]{0,63}$/.test(failure[key] || '')) rows.push([label,failure[key]]);
     }
+    const storage=specialistFaultDetail(failure.storage_diagnostic);
+    if(storage)rows.push(['Database diagnostic',storage]);
     const searchReasons={missing_extension:'PHP cURL or DOM extension unavailable',timeout:'Search request timed out',transport:'Connection failed',
       rate_limit:'Provider rate limit',provider_refused:'Provider declined automated search',http_error:'Provider returned an HTTP error',unverified_page:'Search results could not be verified'};
     if(Object.hasOwn(searchReasons,failure.search_failure))rows.push(['Public search',searchReasons[failure.search_failure]]);
@@ -1574,11 +1818,85 @@
     rows.push(...recovery.facts);
     const at = initiativeDebugTime(failure.at), retry = initiativeDebugTime(failure.retry_at);
     if (at !== '—') rows.push(['Recorded at',at]);
-    if (failure.status === 'failed') rows.push(['Retry status',recovery.recovered?'A later run succeeded. This run is closed.':
+    if (failure.status === 'failed') rows.push(['Retry status',recovery.superseded?'A newer assessment superseded this plan.':recovery.recovered?'A later run succeeded. This run is closed.':
       recovery.facts.some(([label])=>['Fresh review eligible','Normal review eligible'].includes(label))?
         'Stopped before using stale inputs. A separate review can start at the time above.':'Run ended. No retry scheduled.']);
     if (failure.status === 'approved' && retry !== '—') rows.push(['Retry scheduled for',retry]);
     return rows;
+  }
+
+  // The planner describes a decision. Only the saved delivery record can prove a Chat post.
+  function reviewDecisionLines(reviews,id) {
+    const access=reviews?.authority?.[id];
+    if(!access)return [];
+    const words=code=>typeof code==='string'&&/^[a-z_]{1,48}$/.test(code)?code.replaceAll('_',' '):'unavailable';
+    const lines=['Background review · '+words(access.review)];
+    const route=reviews.engagement_routes?.[id];
+    const paths={owner_rules:'Your saved Chat rules apply',prepare_privately:'Prepare privately',watch_only:'Watch only',
+      verified_finding:'Ask only about a verified decision',specialist_workflow:'Use this specialist’s existing workflow',
+      native_controls:'Use the feature’s own controls',rules_unavailable:'Waiting for saved rules',coordinate:'Review specialist reports',
+      inactive:'Background review unavailable'};
+    if(Object.hasOwn(paths,route))lines.push('Engagement · '+paths[route]);
+    if(access.review==='eligible'){
+      const routes=Object.values(access.routes||{});
+      const counts=['ask','report','prepare','watch'].map(action=>[action,routes.filter(value=>value===action).length]);
+      lines.push('Shared rules · '+(routes.length?counts.filter(([,n])=>n).map(([key,n])=>key+' '+n).join(' · '):words(access.shared_rules)));
+    }
+    const record=reviews.decisions?.[id];
+    if(!record){
+      if(access.review==='eligible'||id==='ob1')lines.push(reviews.decisions===null?
+        'Decision receipt unavailable':'No current decision receipt');
+      return lines;
+    }
+    const count=value=>Number.isSafeInteger(value)&&value>=0?String(value):'unknown';
+    if(record.decision_status){
+      lines.push('Decision status · '+words(record.decision_status)+' · '+words(record.contract_mode)+' contract'+
+        (record.repair_attempted===true?' · repair attempted':'')+
+        (record.preserved_holds>0?' · preserved holds '+count(record.preserved_holds):'')+
+        (record.learned_style===true?' · learned preference supplied':'')+
+        (record.open_overflow===true?' · more active work outside the sample':''));
+    }
+    if(Array.isArray(record.assignment_runs)&&record.assignment_runs.length)
+      lines.push('Assignments · '+record.assignment_runs.slice(0,12).map(run=>'Run '+count(run)).join(', '));
+    if(Array.isArray(record.subject_outcomes))for(const subject of record.subject_outcomes.slice(0,12)){
+      if(!Number.isSafeInteger(subject?.subject)||subject.subject<1)continue;
+      lines.push('Subject '+subject.subject+' in this plan · '+words(subject.state)+
+        (subject.state==='queued'?' · Run '+count(subject.run_id):''));
+    }
+    if(record.inspections_received>0){
+      const at=epoch=>Number.isSafeInteger(epoch)&&epoch>0&&epoch<1e11?new Date(epoch*1000).toLocaleString():'unknown';
+      lines.push('Inspected '+at(record.inspected_epoch)+' · OB1 received '+count(record.inspections_received)+
+        (record.inspections_received===1?' inspection at ':' inspections at ')+at(record.received_epoch));
+    }
+    lines.push('Last assessment · '+count(record.evidence_count)+' sources · '+count(record.report_count)+
+      ' reports · '+count(record.assigned_count)+' prior assignments · '+count(record.tools_ready)+' ready tools');
+    if(record.depth){
+      lines.push((record.decision_validated===true?'Decision validated':'Planner reported')+' · '+words(record.depth)+' · '+words(record.basis)+' · preference '+words(record.preference)+
+        ' · alternative '+words(record.alternative)+' · next '+words(record.next));
+      const inspection=record.inspection;
+      if(inspection){
+        const seconds=inspection.recheck-inspection.reviewed;
+        const gap=inspection.gap==='none'?'no gap reported':words(inspection.gap);
+        const due=Number.isSafeInteger(seconds)&&seconds>0&&seconds<=300?' · review after '+seconds+'s':'';
+        lines.push('Evidence · '+words(inspection.fact)+' · '+count(inspection.observations)+' checked · '+gap+due);
+      }
+      const comparison=record.comparison;
+      if(comparison&&comparison.outcome!=='solo'){
+        const advisor=typeof comparison.advisor==='string'&&/^[a-z0-9-]{1,48}$/.test(comparison.advisor)?
+          comparison.advisor.replaceAll('-',' '):'';
+        const label=advisor?(advisor==='ob1'?'OB1':advisor):'Peer review';
+        const effect=comparison.effect?' · '+words(comparison.effect):'';
+        lines.push(label+' · '+words(comparison.outcome)+effect+' · solo '+words(comparison.solo)+' · next '+words(record.next));
+      }else if(!inspection&&(record.source_bound||record.peer_input)){
+        lines.push([record.source_bound?'Source matched':'',record.peer_input?'Peer input cited':''].filter(Boolean).join(' · '));
+      }
+    }else lines.push('Instruction use unverified');
+    const why={no_validated_decision:'No valid role decision was returned',hold:'Held for review',verify:'Verification needed',
+      idle:'No further action recommended',existing_work:'Continuing an existing assignment',
+      no_new_assignment:'No new job was admitted. No further reason was recorded.'};
+    lines.push(record.outcome==='queued'?'Assignment queued':'No new assignment for this role'+
+      (Object.hasOwn(why,record.no_assignment_reason)?' · '+why[record.no_assignment_reason]:''));
+    return lines;
   }
 
   function debugWorkflowFailures(snapshot) {
@@ -1594,12 +1912,38 @@
 
   // Display evidence supplied by the scoped status read. Never interpolate raw
   // goals, exception text, route data, or unrecognized timeline strings.
+  function dispatchRows(health) {
+    const q=health?.queue_review;
+    if(q===null)return [['Dispatch queue','Could not verify queue eligibility']];
+    if(!Array.isArray(q?.rows))return [];
+    const names=new Map(debugSpecialists);
+    const seconds=n=>Number.isSafeInteger(n)&&n>=0?n+'s':'unknown';
+    const rows=[['Dispatch queue',q.rows.length+' jobs shown'+(q.more?' · more pending':'')+
+      ' · oldest past due '+seconds(q.oldest_due_seconds)+' · due time excludes recorded holds only']];
+    for(const item of q.rows.slice(0,29)){
+      if(!debugDashboardId(item?.run_id))continue;
+      const reasons={due:'due for pickup',backoff:'retry scheduled',action_backoff:'action retry scheduled',
+        pause:'paused',leased:'lease active',lease_expired:'lease recovery due',active:'executing',
+        action_unavailable:'action unavailable',dependency:'waiting on dependency',budget:'budget hold',
+        portfolio:'portfolio hold',capacity:'worker at capacity',unverified:'eligibility unverified'};
+      rows.push(['Dispatch run '+item.run_id,[
+        names.get(item.specialist)||(item.kind==='assessment'?'OB1':'Preparation'),
+        Object.hasOwn(reasons,item.reason)?reasons[item.reason]:'eligibility unverified',
+        'age '+seconds(item.age_seconds),'past due '+seconds(item.due_seconds),
+        item.due_at?'due '+initiativeDebugTime(item.due_at):'',
+        item.deadline_at?'source deadline '+initiativeDebugTime(item.deadline_at):'',
+        Number.isSafeInteger(item.attempts)?'attempts '+item.attempts:''
+      ].filter(Boolean).join(' · ')]);
+    }
+    return rows;
+  }
+
   function executionTimelineRows(health) {
     if (health.execution_timeline === null) return [['Run timeline','Temporarily unavailable']];
     if (!Array.isArray(health.execution_timeline)) return [];
     const names = new Map(debugSpecialists), rows = [];
     const seconds = n => Number.isSafeInteger(n) && n >= 0;
-    for (const run of health.execution_timeline.slice(0,8)) {
+    for (const run of health.execution_timeline.slice(0,debugSpecialists.length)) {
       if (!debugDashboardId(run?.run_id) || !['approved','executing','completed','failed','paused',
           'cancelled','approval_pending','queued'].includes(run.state)) continue;
       const parts = [names.get(run.specialist) || (run.kind === 'assessment' ? 'Assessment' : 'Preparation'),
@@ -1626,6 +1970,11 @@
           if (run.delivery === 'posted' && debugDashboardId(run.message_id) && initiativeDebugTime(run.posted_at) !== '—')
             when('Chat message '+run.message_id+' posted',run.posted_at);
           else parts.push(['private','pending','withheld'].includes(run.delivery)?'delivery '+run.delivery:'delivery unverified');
+          const why={native_presentation:'delivered by the source app if eligible',duplicate:'already covered',
+            specialist_report:'sent to OB1 for review',question_spacing:'question spacing',transcript_history:'historical transcript',
+            transcript_pacing:'transcript schedule',source_changed:'source changed',meeting_changed:'meeting changed',
+            delivery_held:'waiting for delivery check',result_unavailable:'result unavailable',policy_changed:'permissions changed'};
+          if(Object.hasOwn(why,run.delivery_reason))parts.push(why[run.delivery_reason]);
         }
       } else if (['completed','failed'].includes(run.state)) parts.push('receipt unverified');
       rows.push(['Run '+run.run_id,parts.join(' · ')]);
@@ -1663,6 +2012,8 @@
       ['Last saved proactive post',saved?.delivery === 'posted' && debugPostIdentity(saved)
         ? time(saved.at) + ' · Message ' + saved.message_id : 'Could not verify'],
       ['Sources last checked',time(health.last_checked_at)],
+      ...(health.change_check_at?[['OB1 can recheck changes from',time(health.change_check_at)]]:[]),
+      ...(health.routine_check_at?[['OB1 routine check due',time(health.routine_check_at)]]:[]),
       ['Last execution',time(health.last_execution_at)]
     ];
     const minute=health.minute_schedule;
@@ -1680,7 +2031,7 @@
       }
       if(['delayed','overdue'].includes(pass.state))rows.push(['Worker pickup','Check Background delivery and Cloud processes in Admin.']);
     }
-    rows.push(...executionTimelineRows(health));
+    rows.push(...dispatchRows(health),...executionTimelineRows(health));
     if(['completed','never_seen','limited','failed','overdue','busy','unknown'].includes(minute?.state)){
       if(Number.isSafeInteger(health.pickup_run_id)&&health.pickup_run_id>0)rows.push(['Queue pickup','Approved run '+health.pickup_run_id+' · worker rechecks eligibility']);
       const configured=[60,300,900].includes(minute.configured_seconds)?minute.configured_seconds:0;
@@ -1937,7 +2288,6 @@
   };
   const debugRefreshInterval = 12000;
   const debugSnapshotMaxAge = 40000;
-  const debugActionableSpecialists = new Set(['gmail','planning','tasks','media','ob1','brainstorm']);
   const debugJobPhases = {analyzing:'Analyzing',researching:'Researching',brainstorming:'Brainstorming',coordinating:'Coordinating',
     presenting:'Presenting',reviewing:'Reviewing',preparing:'Preparing',monitoring:'Monitoring'};
   const debugJobDestinations = {chat:'Agent Chat',top_of_mind:'Top of Mind',private_preparation:'Private preparation',
@@ -2007,6 +2357,32 @@
     }
   }
 
+  // The short check is independent of the full dashboard. Do not borrow its
+  // observation time for an older snapshot or show a previous policy's data.
+  function workCheckpoint(current,id) {
+    const check=current.checkpoint;
+    if(!check||initiativeSupersededRevisions.has(check.revision)||performance.now()-check.started>=debugSnapshotMaxAge
+      ||!Object.hasOwn(check.roles||{},id))return null;
+    const item=check.roles[id];
+    const names={inspecting:'Inspecting sources',retry_scheduled:'Retry scheduled',inspection_interrupted:'Review interrupted',
+      due:'Review due',first_review:'First review scheduled',awaiting_ob1:'Awaiting OB1 review',scheduled:'Review scheduled',
+      on_request:'On request',paused:'Paused',invalid:'Review unavailable',off:'Off',unobserved:'No verified review yet',
+      coordinating:'Coordinating',reviewed:'Assessment verified',queued:'Queued',failed:'Assessment failed',unverified:'Receipt missing'};
+    if(!Object.hasOwn(names,item?.phase))return null;
+    const pairs=[['Worker check',initiativeDebugTime(check.at)]];
+    if(['ready','limited','unavailable','unconfigured','queue_only','unobserved'].includes(item.coverage))
+      pairs.push(['Source coverage',item.coverage.replaceAll('_',' ')]);
+    if(Number.isSafeInteger(item.findings)&&item.findings>=0)pairs.push(['Findings',String(item.findings)]);
+    for(const [key,label] of [['attempt_epoch','Last attempt'],['checked_epoch','Last verified review'],['eligible_epoch','Next eligible review']])
+      if(Number.isSafeInteger(item[key])&&item[key]>0&&item[key]<1e11)pairs.push([label,initiativeDebugTime(new Date(item[key]*1000).toISOString())]);
+    if(debugDashboardId(item.run_id))pairs.push(['Run',String(item.run_id)]);
+    if(Number.isSafeInteger(item.waiting_seconds)&&item.waiting_seconds>0)pairs.push(['Waiting for pickup',item.waiting_seconds+'s']);
+    if(item.retry_at&&initiativeDebugTime(item.retry_at)!=='—')pairs.push(['Retry',initiativeDebugTime(item.retry_at)]);
+    for(const fault of [item.reader_fault,item.queue_fault,item.coordination_fault])
+      if(fault)pairs.push(['Blocker',specialistFaultDetail(fault)]);
+    return {label:names[item.phase],pairs};
+  }
+
   function debugSpecialistActivity(current,id,clock) {
     const view = (state,label,expires = null,intensity = 0) => ({state,label,expires,intensity});
     if(id==='operator'){
@@ -2016,6 +2392,10 @@
     }
     const {snapshot} = current;
     if (current.conversationId === 0) return view('inactive',current.connectionState&&current.connectionState!=='ready'?'Waiting for Chat':'Save this Chat');
+    if(!snapshot||!clock||current.readFailed){
+      const proof=workCheckpoint(current,id);
+      if(proof)return view('waiting',proof.label);
+    }
     if (!snapshot || !clock) return current.readFailed ? view('stale','Latest read unavailable') : view('inactive','Waiting for a snapshot');
     if (current.readFailed || clock.age >= debugSnapshotMaxAge) {
       const scan = snapshot.engagement?.specialist_scan;
@@ -2031,7 +2411,6 @@
     if (snapshot.initiative?.state === 'linked_elsewhere') return view('inactive','Linked to another Chat');
     if (snapshot.initiative?.state === 'unavailable') return view('error','Runtime unavailable');
     const engagement = snapshot.engagement || {};
-    const actionable = debugActionableSpecialists.has(id);
     const projectedJob = engagement.specialist_jobs?.[id];
     const projected = debugProjectedJob(projectedJob,clock);
     const direct = engagement.specialist_activity?.[id];
@@ -2095,7 +2474,6 @@
     if (assignment?.status === 'paused') return view('inactive','Paused');
     if (['approved','queued'].includes(assignment?.status) || handoff?.state === 'queued') return view('waiting','Queued');
     if (handoff?.state === 'waiting') return view('waiting','Awaiting Chat delivery');
-    if (!actionable && handoff?.state === 'posted' && handoff.reply_state === 'open') return view('waiting','Awaiting reply');
     if (assignment?.status === 'failed' || opportunity?.state === 'failed') return view('error','Last work failed');
     if (assignment?.status === 'unavailable' || scan?.coverage === 'unavailable') return view('error','Could not verify');
     if (id === 'gmail' && Array.isArray(snapshot.gmail?.stages) && snapshot.gmail.stages.some(stage =>
@@ -2106,7 +2484,6 @@
       if (stages.some(stage => stage?.label === 'Content analysis' && stage.state === 'partial')) return view('checked','Partial inbox analysis');
       if (stages.some(stage => stage?.label === 'Classification' && stage.state === 'complete')) return view('checked','Inbox classification complete');
     }
-    if (!actionable && scan?.offer_gate === 'awaiting_reply') return view('waiting','Awaiting reply');
     if (scan?.offer_gate === 'handoff_pending') return view('waiting','Awaiting Chat delivery');
     const waitingGate = scan?.handoff_gate || scan?.offer_gate;
     if (['cooldown','idle_spacing','owner_turn_pending','quiet_chat_required','recent_proactive_post','playing','higher_priority'].includes(waitingGate)) {
@@ -2118,7 +2495,7 @@
     if (scan?.coverage === 'unconfigured' || (id === 'marketing' && snapshot.marketing?.coverage === 'unconfigured')) {
       return view('inactive','Source inactive');
     }
-    if (actionable && ['ready','limited'].includes(scan?.coverage)) {
+    if (['ready','limited'].includes(scan?.coverage) && !engagement.role_reviews?.roles?.[id]) {
       const at = debugActivityDate(engagement.specialist_scan?.at);
       if (Number.isFinite(at) && at <= clock.now) {
         return {...view('checked','Monitoring'),work:'Last specialist check',details:[['Checkpoint observed',initiativeDebugTime(engagement.specialist_scan.at)]]};
@@ -2154,17 +2531,29 @@
     const lines=['','OB1 review · '+status.replaceAll('_',' ')+(view.quiet===true?' · Quiet hours':'')];
     if(!Array.isArray(view.items))return lines;
     const valid=value=>/^[a-z_]{2,25}$/.test(value||'')?value.replaceAll('_',' '):'unknown';
-    const devices=items=>Array.isArray(items)&&items.length?items.map(valid).join(', '):'no receipt';
+    const devices=(items,reason)=>Array.isArray(items)&&items.length?items.map(valid).join(', '):valid(reason||'no_receipt');
+    const bell=c=>valid(c?.bell==='unconfirmed'?c.bell_reason||c.bell:c?.bell);
+    if(view.companion){
+      const receipt=view.companion;
+      lines.push('Phone dispatch · '+valid(receipt.reason)+(Number.isSafeInteger(receipt.oldest_unsent)?
+        ' · oldest pending '+receipt.oldest_unsent+'s':'')+(receipt.limited?' · partial history':''));
+      for(const e of (receipt.events||[]).slice(0,12)){
+        lines.push(valid(e.kind)+' · '+valid(e.state)+' · revision '+Number(e.revision)+' · attempts '+Number(e.attempts)
+          +['dispatch_started','provider_replied','accepted'].filter(k=>e[k]===true&&e.state!==k).map(k=>' · '+valid(k)).join('')
+          +' · display '+valid(e.display)+(e.opened&&e.state!=='opened'?' · opened':''));
+      }
+    }
     for(const phone of (Array.isArray(view.phone)?view.phone:[]).slice(0,8)){
       if(Number.isSafeInteger(phone?.message)&&phone.message>0)lines.push('Message '+phone.message+' · Main push '+
-        devices(phone.channels?.main_push)+' · Paired phone '+devices(phone.channels?.phone_push));
+        devices(phone.channels?.main_push,phone.channels?.main_reason)+' · Paired phone '+
+        devices(phone.channels?.phone_push,phone.channels?.phone_reason)+' · Bell '+bell(phone.channels));
     }
     for(const item of view.items.slice(0,64)){
       if(!/^[a-f0-9]{12}$/.test(item?.id)||!debugSpecialists.some(([id])=>id===item.role))continue;
       const c=item.channels;
-      lines.push([item.id,item.role,valid(item.priority),valid(item.route),valid(item.response),valid(item.outcome),
+      lines.push([item.id,item.role,valid(item.priority),valid(item.route),valid(item.stage),valid(item.response),valid(item.outcome),
         ...(item.execution?['Preparation '+valid(item.execution),item.verified?'Result verified':'Result unconfirmed']:[]),
-        ...(c?['Voice '+valid(c.voice),'Main push '+devices(c.main_push),'Phone '+devices(c.phone_push)]:[])].join(' · '));
+        ...(c?['Bell '+bell(c),'Voice '+valid(c.voice)+(c.voice_reason?' ('+valid(c.voice_reason)+')':''),'Main push '+devices(c.main_push,c.main_reason),'Phone '+devices(c.phone_push,c.phone_reason)]:[])].join(' · '));
     }
     return lines;
   }
@@ -2318,9 +2707,17 @@
     const {snapshot,conversationId} = current;
     if (conversationId === 0) return {status:current.connectionState&&current.connectionState!=='ready'?'Waiting for Chat':'Save this Chat',tone:'muted',summary:''};
     if(id==='operator')return {status:signal?.label||'Phone status unavailable',tone:debugJobTone[signal?.state]||'muted',summary:'Incoming routing and voicemail',pairs:signal?.details||[],groups:[]};
-    const mailboxPairs = [];
+    const mailboxPairs = workCheckpoint(current,id)?.pairs||[];
     if (id === 'gmail') {
-      const m = snapshot?.gmail?.monitor || window.VP3GmailInboxInitialV1?.scanDiagnostics?.(conversationId);
+      const local=window.VP3GmailInboxInitialV1?.scanDiagnostics?.(conversationId);
+      const m = snapshot?.gmail?.monitor || local;
+      if(Number.isSafeInteger(local?.lastArrivalCount)&&local.lastArrivalCount>0)
+        mailboxPairs.push(['Last nonempty inbox review',initiativeDebugTime(local.lastArrivalAt)+' · '+local.lastArrivalCount+' messages']);
+      if(local?.pending===true)mailboxPairs.push(['Gmail delivery','Waiting for a private Chat post']);
+      if(debugDashboardId(local?.messageId)&&debugDashboardId(local?.chatId)){
+        const place=local.chatId!==conversationId?'in another private Chat':local.rendered?'card loaded in this Chat':'missing from this view';
+        mailboxPairs.push(['Last saved Gmail post','Chat '+local.chatId+' · Message '+local.messageId+' · '+place]);
+      }
       if (m) {
         for (const [label,result] of [['Scheduled Gmail worker',m.scheduled_scan],['Latest Gmail scan',m.scan_result]]) {
           if (result?.summary) mailboxPairs.push([label,initiativeDebugTime(result.at)+' · '+result.summary]);
@@ -2355,7 +2752,10 @@
     const matches = Number.isSafeInteger(scan?.chat_matches) && scan.chat_matches >= 0 ? String(scan.chat_matches) : '';
     const pairs = [
       ...mailboxPairs,
+      ...findingDecisionRows(engagement.chat_decisions,initiativeDebugTime,id),
       ...reviewDetails(engagement.role_reviews?.roles?.[id]),
+      ['Introduction',engagement.role_reviews?.onboarding?.[id]?.label],
+      ...debugHistory(engagement.owner_review?.roles?.[id]?.history),
       ...(signal?.details || []),
       ['Source coverage',debugCoverage[scan?.coverage]],['Source findings',findings],
       ['Last source scan',scan && initiativeDebugTime(engagement.specialist_scan?.at)],
@@ -2467,6 +2867,7 @@
     const metrics=current?.panel.querySelector('.ddd-motion')?.poseMetrics?.();
     if(metrics)previousPoseAttempt={conversationId:current.conversationId,metrics:{...metrics,ended:metrics.ended||'released'}};
     initiativeDebug = null;
+    current?.tests?.dispose();
     current?.visual?.destroy();
     current?.request?.abort();
     current?.checkpointRequest?.abort();
@@ -2474,6 +2875,7 @@
     window.clearTimeout(current?.activityTimer);
     window.clearTimeout(current?.noticeTimer);
     window.clearTimeout(current?.canvasTimer);
+    window.clearInterval(current?.notificationTimer);
     if (current?.panel.open) current.panel.close();
     current?.panel.remove();
     if (restoreFocus && current?.returnFocus?.isConnected) current.returnFocus.focus({preventScroll:true});
@@ -2519,6 +2921,9 @@
           signals, connection, browserCanvas, browserVoice, motion: browserEyes?.motion,
           verifiedPosts: debugVerifiedPosts(current.snapshot?.engagement),
           brief: state?.brief, snapshot: current.snapshot, clock,
+          checkpoint: current.checkpoint&&!initiativeSupersededRevisions.has(current.checkpoint.revision)
+            &&performance.now()-current.checkpoint.started<debugSnapshotMaxAge?current.checkpoint:null,
+          revoked: initiativeSupersededRevisions.has(current.snapshot?.initiative?.policy_revision),
           health: current.snapshot?.initiative ?? initiativeHealth(),
           readFailed: !!current.readFailed, stale: !!clock && clock.age >= debugSnapshotMaxAge,
           summary: Array.from(current.summary, node => node.textContent)
@@ -2542,9 +2947,27 @@
     const waitingSpecialists=[];
     const roster = debugSpecialists.map(([id,name]) => {
       const signal=signals.get(id),job=current.snapshot?.engagement?.specialist_jobs?.[id];
-      const read=reportReads.get(id);
+      const read=reportReads.get(id)??reportReads.get('task-history')??reportReads.get('overview');
       const role=current.snapshot?.engagement?.owner_review?.roles?.[id];
       const parts=[name+': '+(signal?.label||'No activity verified'),'Panel: '+readLabel(read)];
+      parts.push(...reviewDecisionLines(current.snapshot?.engagement?.role_reviews,id));
+      const intro=current.snapshot?.engagement?.role_reviews?.onboarding?.[id];
+      if(intro?.label)parts.push('Introduction · '+intro.label);
+      if(intro?.failure)parts.push(specialistFaultDetail(intro.failure));
+      if(role?.history){
+        if(role.history.failure)parts.push('Task history · '+specialistFaultDetail(role.history.failure));
+        const h=role.history;
+        if(['ready','empty','partial','unavailable'].includes(h.state)){
+          const entries=(Array.isArray(h.rows)?h.rows:[]).slice(0,5).filter(t=>
+            /^(workflow|execution):[1-9][0-9]*$/.test(t?.id)&&/^[a-z_]{2,32}$/.test(t?.state));
+          parts.push('Recent tasks · '+h.state+(entries.length?' · '+entries.map(t=>t.id+' '+t.state.replaceAll('_',' ')).join(' · '):'')
+            +(/^[a-f0-9]{12}$/.test(h.trace)?' · reference '+h.trace:''));
+          const started=entries.filter(t=>Number.isSafeInteger(t.attempt)&&t.attempt>0);
+          if(started.length)parts.push('Work started · '+started.map(t=>t.id+' attempt '+t.attempt).join(' · '));
+        }
+      }
+      const posted=debugVerifiedPosts(current.snapshot?.engagement).find(post=>post.specialist===id);
+      if(posted)parts.push('Posted in Chat · '+debugPostIdentity(posted));
       if(role&&Object.hasOwn(ownerReviewLabels,role.state)){
         parts.push(ownerReviewLabels[role.state][1]);
         for(const [field,title] of [['attempt','Attempt'],['checked','Completed'],['next','Next review'],['reviewed_by_ob1','OB1 read']]){
@@ -2587,12 +3010,16 @@
     current.features.textContent=features.join('\n');
     const captured=current.receivedAt ? initiativeDebugTime(current.receivedAt) : 'No snapshot received';
     const opened=Number.isFinite(performance.timeOrigin)?initiativeDebugTime(new Date(performance.timeOrigin).toISOString()):'Unavailable';
+    const turns=window.VP3ConversationTrace?.report?.(current.conversationId);
     report.current=['Browser observed · '+initiativeDebugTime(new Date().toISOString()),'Report updated · '+captured,'Page navigation started · '+opened,
       'DDD display · '+(current.visual?'Dashboard':current.canvasLoading?'Opening':'Compact')+
-        (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'',...processes.phone,'','Specialists in this build',...roster,...ownerReviewLines(current.snapshot?.engagement?.owner_review),
-      ...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
+        (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'',...(turns?[turns,'']:[]),...processes.phone,'','Specialists in this build',...roster,...ownerReviewLines(current.snapshot?.engagement?.owner_review),
+      '',...notificationDebugLines(),...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
+    if(current.visual?.loopReport)report.current+='\n\n'+current.visual.loopReport();
     if(current.visual?.connectionReport)report.current+='\n\n'+current.visual.connectionReport();
     if(current.gmailTrace)report.current+='\n\n'+current.gmailTrace;
+    const testsReport=current.tests?.report();
+    if(testsReport)report.current=testsReport+'\n\n'+report.current;
     if (current.report.textContent !== report.current) current.report.textContent = report.current;
     if (current.historyReport.textContent !== report.history) current.historyReport.textContent = report.history;
     current.history.hidden = !report.history;
@@ -2646,6 +3073,7 @@
     if (window.VP3PageLeavingV1?.()||!canRefreshInitiativeDebug(current)||current.request!==full) return;
     const controller=new AbortController();
     current.checkpointRequest=controller;
+    const started=performance.now();
     const timeout=window.setTimeout(()=>controller.abort(),4000);
     try{
       const url=endpoint('initiative_diagnostics');
@@ -2654,17 +3082,32 @@
       const data=await readUntilCancelled(controller.signal,async()=>{
         const response=await fetch(url,{credentials:'same-origin',cache:'no-store',priority:'high',signal:controller.signal,
           headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
+        if([401,403,404].includes(response.status)){
+          if(initiativeDebug===current&&current.request===full&&!controller.signal.aborted)closeInitiativeDebug();
+          return null;
+        }
         return presentationResponse(response,controller.signal);
       });
       const check=data?.checkpoint;
       const hasRun=Number.isSafeInteger(check?.run_id)&&check.run_id>0;
-      if(controller.signal.aborted||current.request!==full||!canRefreshInitiativeDebug(current)
-          ||check?.agent_id!==pageAgent||check.conversation_id!==current.conversationId
-          ||(!hasRun&&check.state!=='waiting')||!/^[a-z_]{2,32}$/.test(check.state||'')||!/^[a-f0-9]{32}$/.test(check.revision||'')
-          ||!Number.isFinite(Date.parse(check.observed_at))||initiativeSupersededRevisions.has(check.revision))return;
+      const unavailable=!hasRun&&check?.state==='unavailable'&&check.assessment_diagnostic;
+      if(controller.signal.aborted||current.request!==full||!canRefreshInitiativeDebug(current))return;
+      if(!check)return;
+      if(check.agent_id!==pageAgent||check.conversation_id!==current.conversationId
+          ||initiativeSupersededRevisions.has(check.revision)
+          ||(current.snapshot?.initiative?.policy_revision&&check.revision!==current.snapshot.initiative.policy_revision)){
+        current.checkpoint=null;
+        current.snapshot=null;
+        closeInitiativeDebug();
+        return;
+      }
+      if((!hasRun&&!unavailable&&check.state!=='waiting')||!/^[a-z_]{2,32}$/.test(check.state||'')||!/^[a-f0-9]{32}$/.test(check.revision||'')
+          ||!Number.isFinite(Date.parse(check.observed_at)))return;
       // A fresh checkpoint must never re-date old specialist or delivery evidence.
       const state=check.state==='completed'&&check.verified_run_id!==check.run_id?'unverified':check.state;
-      const facts=['OB1 check',hasRun?'Run '+check.run_id:'No run recorded',state.replaceAll('_',' ')];
+      const facts=unavailable?['OB1 assessment could not be verified',
+        ...initiativeDebugCheckRows(check.assessment_diagnostic,'Assessment read','Database code').map(pair=>pair.join(' '))]
+        :['OB1 check',hasRun?'Run '+check.run_id:'No run recorded',state.replaceAll('_',' ')];
       if(hasRun&&Number.isFinite(Date.parse(check.run_at)))facts.push('Run time '+initiativeDebugTime(check.run_at));
       for(const [label,key] of [['Chat wake','wake'],['Server worker','worker'],[[300,900].includes(check.schedule_seconds)?(check.schedule_seconds/60)+'-minute worker':'Minute worker','minute']]){
         if(typeof check[key]==='string'&&/^[a-z_]{2,32}$/.test(check[key]))facts.push(label+' '+check[key].replaceAll('_',' '));
@@ -2672,10 +3115,11 @@
       if(Number.isFinite(Date.parse(check.last_sweep)))facts.push('Last sweep '+initiativeDebugTime(check.last_sweep));
       facts.push('Checked '+initiativeDebugTime(check.observed_at));
       // These observations never turn a stale dashboard into a live one.
-      const jobs=executionTimelineRows(check);
+      const jobs=[...dispatchRows(check),...executionTimelineRows(check)];
       const details=jobs.length?'\nRecent specialist runs at '+initiativeDebugTime(check.observed_at)+'\n'
         +jobs.map(([key,value])=>key+' · '+value).join('\n'):'';
-      current.checkpoint={text:facts.join(' · ')+'.'+details,revision:check.revision,processes:check.processes};
+      current.checkpoint={text:facts.join(' · ')+'.'+details,revision:check.revision,processes:check.processes,
+        roles:check.work_protocol,loop:check.loop,queue:check.queue_review,at:check.observed_at,started};
       updateInitiativeDebug();
     }catch{/* Keep the last good snapshot and its actual observation time. */}
     finally{
@@ -2684,17 +3128,46 @@
     }
   }
 
+  // Only secondary diagnostic panels use this short-lived page-local sample.
+  // Worker, queue, role status and active work always come from the new read.
+  function debugOptionalRead(current,automatic,now) {
+    const prior=current.snapshot;
+    if (!automatic || current.readFailed || current.inspectOptional || !prior?.initiative?.enabled ||
+        !/^[a-f0-9]{24}$/.test(prior.report_scope || '') || !prior.release ||
+        !prior.initiative.policy_revision || !prior.gmail || !prior.learning || !prior.marketing ||
+        !Number.isFinite(current.optionalStarted) || now<current.optionalStarted ||
+        now-current.optionalStarted>=30000) return null;
+    return prior;
+  }
+
+  function debugReuseOptional(previous,next,started,now) {
+    if (!previous || next.remaining!=='extras' || now<started || !(now-started<30000) ||
+        !next.initiative?.enabled || previous.agent_id!==next.agent_id ||
+        previous.conversation_id!==next.conversation_id || previous.release!==next.release ||
+        previous.report_scope!==next.report_scope ||
+        previous.initiative.policy_revision!==next.initiative.policy_revision) return false;
+    const at=previous.optional_observed_at || previous.observed_at;
+    const age=Date.parse(next.observed_at)-Date.parse(at);
+    if (!Number.isFinite(age) || age<0 || age>=30000) return false;
+    // Never transplant the old activity or lease, or advance the section clock.
+    Object.assign(next,{marketing:previous.marketing,gmail:previous.gmail,learning:previous.learning,optional_observed_at:at});
+    delete next.remaining;
+    return true;
+  }
+
   async function refreshInitiativeDebug(current, automatic = false) {
     if (window.VP3PageLeavingV1?.()) return;
     if (!canRefreshInitiativeDebug(current) || current.request || !requireCurrentConfiguration()) return;
-    if(current.selected==='operator')void window.VP3PhoneWorkspaceV1?.refresh?.();
     const requestedAt = performance.now();
     if (automatic && current.refreshDue && requestedAt < current.refreshDue) return;
+    if(current.selected==='operator')void window.VP3PhoneWorkspaceV1?.refresh?.();
+    const previous=debugOptionalRead(current,automatic,requestedAt);
     window.clearTimeout(current.refreshTimer);
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(),8000);
     current.request = controller;
-    current.checkpoint = null;
+    if(current.checkpoint&&(initiativeSupersededRevisions.has(current.checkpoint.revision)
+      ||performance.now()-current.checkpoint.started>=debugSnapshotMaxAge))current.checkpoint=null;
     current.refresh.disabled = true;
     // Give a slow first snapshot a short head start. One independent scoped
     // read can report OB1 while the expensive specialist panels are pending.
@@ -2706,18 +3179,18 @@
       current.readStatus = 'Reading a fresh diagnostic snapshot…';
       updateInitiativeDebug();
     }
-    let received = false;
+    let received = false, scopeMismatch = false;
     try {
       const url = endpoint('initiative_diagnostics');
-      if(!current.snapshot||current.readFailed)url.searchParams.set('parts','overview');
+      if(!current.snapshot||current.readFailed||previous)url.searchParams.set('parts','overview');
       url.searchParams.set('conversation_id',String(current.conversationId));
       const {status,data} = await readUntilCancelled(controller.signal,async () => {
-        const response = await fetch(url,{credentials:'same-origin',cache:'no-store',priority:'high',signal:controller.signal,
+        const response = await fetch(url,{credentials:'same-origin',cache:'no-store',priority:automatic?'low':'high',signal:controller.signal,
           headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
         return {status:response.status,data:response.ok ? await presentationResponse(response,controller.signal) : null};
       });
       if (initiativeDebug!==current) return;
-      if (status === 401 || status === 403) {
+      if ([401,403,404].includes(status)) {
         current.snapshot = null;
         closeInitiativeDebug();
         return;
@@ -2729,8 +3202,15 @@
       }
       const snapshot = data.diagnostics;
       const serverAt = debugActivityDate(snapshot?.observed_at);
-      if (snapshot?.agent_id !== pageAgent || snapshot?.conversation_id !== current.conversationId
-          || !Number.isFinite(serverAt) || !initiativeHealth(snapshot.initiative,current.conversationId)) {
+      scopeMismatch=!!snapshot && (snapshot.agent_id!==pageAgent||snapshot.conversation_id!==current.conversationId);
+      if(scopeMismatch){
+        // Another scope is not a transient network error. Withdraw even a
+        // formerly valid receipt and cancel in-flight recovery for this read.
+        current.checkpointRequest?.abort();
+        current.checkpoint=null;
+        current.snapshot=null;
+      }
+      if (!snapshot || scopeMismatch || !Number.isFinite(serverAt) || !initiativeHealth(snapshot.initiative,current.conversationId)) {
         current.readStatus = 'The server did not return a diagnostic snapshot for this Chat.';
         return;
       }
@@ -2743,6 +3223,11 @@
       current.activityObservation = {serverAt,started:requestedAt};
       current.readStatus = '';
       received = true;
+      if(!current.inspectOptional && debugReuseOptional(previous,snapshot,current.optionalStarted,performance.now())){
+        current.readStatus='Gmail, learning and marketing last sampled '+initiativeDebugTime(snapshot.optional_observed_at)+'. Refresh to sample now.';
+        return;
+      }
+      current.optionalStarted=null;
       if(snapshot.remaining==='extras'){
         window.clearTimeout(early);
         current.readFailed=false;
@@ -2766,8 +3251,10 @@
         if(gmail&&snapshot.engagement)(snapshot.engagement.specialist_activity??={}).gmail=gmail;
         Object.assign(snapshot,{marketing:extra.marketing,learning:extra.learning,gmail:extra.gmail});
         delete snapshot.remaining;
+        snapshot.optional_observed_at=extra.observed_at;
         current.readStatus='';
       }
+      current.optionalStarted=requestedAt;
     } catch (error) {
       if(received&&canRefreshInitiativeDebug(current))current.readStatus='Overview ready. Optional reports delayed. Retrying automatically.';
       else if (canRefreshInitiativeDebug(current)) current.readStatus = controller.signal.aborted
@@ -2779,11 +3266,11 @@
         current.readStatus+=' Last full snapshot · '+initiativeDebugTime(current.snapshot?.observed_at)+'.';
         current.readFailed=true;
         updateInitiativeDebug();
-        if(navigator.onLine!==false){
+        if(!scopeMismatch&&navigator.onLine!==false){
           if(checkpoint)await checkpoint;
           // A timeout of the overview does not invalidate a separately scoped
           // checkpoint. Give it one chance after congestion clears.
-          if(!current.checkpoint&&canRefreshInitiativeDebug(current))await readAssessmentCheckpoint(current,controller);
+          if((!current.checkpoint||current.checkpoint.started<requestedAt)&&canRefreshInitiativeDebug(current))await readAssessmentCheckpoint(current,controller);
         }
       }
       if (initiativeDebug === current) {
@@ -2859,12 +3346,54 @@
       current.panel.querySelector('[data-initiative-debug-copy-status]').textContent='';
       current.visual = mount(current.panel, {
         get conversationId() { return current.conversationId; }, agentId: pageAgent,
-        specialists: debugSpecialists, live, recoveryEvidence, assessmentChanges, keySettings:cfg.debugKeySettings,
+        specialists: debugSpecialists, live, recoveryEvidence, failureRows:debugWorkflowFailureRows, assessmentChanges, keySettings:cfg.debugKeySettings,
         connections:cfg.connections,csrf:cfg.csrf,connectionChanged:()=>{if(live())updateInitiativeDebug();},
         assetIssue(name) {
           if(!live()||!['portrait','icons'].includes(name))return;
           current.assetIssues.add(name);
           if(current.visual)updateInitiativeDebug();
+        },
+        refreshLoop(){if(live())void refreshInitiativeDebug(current);},
+        reportDetails(id,signal) {
+          const info=debugSpecialistStatus(current,id,[],signal);
+          return (info.pairs||[]).filter(([k,v])=>v&&!/^(workflow|execution):/.test(k));
+        },
+        async productivity(hours,signal) {
+          if(!live()||participantContext()||!canRefreshInitiativeDebug(current))throw new Error('stale');
+          const chat=current.conversationId,url=endpoint('initiative_diagnostics');
+          url.searchParams.set('scope','productivity');
+          url.searchParams.set('conversation_id',String(chat));
+          url.searchParams.set('hours',String(hours));
+          const res=await fetch(url,{cache:'no-store',credentials:'same-origin',signal,priority:'low',
+            headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
+          if(!live()||signal.aborted||participantContext()||current.conversationId!==chat)throw new Error('stale');
+          if([401,403,404].includes(res.status)){closeInitiativeDebug();throw new Error('access');}
+          if(!res.ok)throw new Error(res.status===409?'changed':'failed');
+          const data=await res.json(),result=data?.productivity;
+          if(!live()||participantContext()||signal.aborted||!canRefreshInitiativeDebug(current)||current.conversationId!==chat||
+            !data?.ok||result?.agent_id!==pageAgent||result.conversation_id!==chat||result.hours!==hours||
+            !/^[a-f0-9]{24,64}$/.test(result.stamp)||!result.coverage||!Number.isSafeInteger(result.now)||
+            !result.team||!result.ob1||!result.roles||!result.growth||!Array.isArray(result.warnings)||
+            !Array.isArray(result.events)||!Array.isArray(result.brief)||!Array.isArray(result.journeys))
+              throw new Error('unavailable');
+          return result;
+        },
+        async reportPage(role,cursor,signal) {
+          if(!live()||participantContext()||!canRefreshInitiativeDebug(current))throw new Error('stale');
+          const chat=current.conversationId, url=endpoint('initiative_diagnostics');
+          url.searchParams.set('scope','role_report');
+          url.searchParams.set('conversation_id',String(chat));
+          url.searchParams.set('role',role);
+          for(const key of ['stamp','runs','steps','journal'])if(cursor&&Object.hasOwn(cursor,key))url.searchParams.set(key,String(cursor[key]));
+          const res=await fetch(url,{cache:'no-store',credentials:'same-origin',signal,
+            headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
+          if([401,403,404].includes(res.status)&&live()){closeInitiativeDebug();throw new Error('access');}
+          if(!res.ok)throw new Error(res.status===409?'changed':'failed');
+          const data=await res.json(), page=data?.report;
+          if(!live()||participantContext()||!canRefreshInitiativeDebug(current)||current.conversationId!==chat||
+            !data?.ok||page?.agent_id!==pageAgent||page.conversation_id!==chat||page.role!==role||
+            !/^[a-f0-9]{24}$/.test(page.scope)||!Array.isArray(page.rows)||!Array.isArray(page.records))throw new Error('failed');
+          return page;
         },
         inspect(id) { if (live()) current.tiles.get(id)?.button.click(); }
       });
@@ -2880,7 +3409,47 @@
     }
   }
 
+  function mountDebugTests(current) {
+    if(!cfg.tests||!pageChatOwner||!pageBinding||participantContext())return;
+    const {panel,conversationId:chat}=current;
+    const button=document.createElement('button');
+    button.type='button';button.dataset.dddTests='';
+    button.setAttribute('aria-label','Engagement tests');
+    button.title='Engagement tests';
+    button.innerHTML='<svg aria-hidden="true" class="ddd-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="14" r="8"/><path d="M9 2h6m-3 8v5l3 1m3-8 2-2"/></svg>Tests';
+    current.refresh.before(button);
+    const live=()=>canRefreshInitiativeDebug(current)&&!participantContext()&&current.conversationId===chat;
+    const load=async show=>{
+      if(!live()||button.disabled)return;
+      button.disabled=true;
+      try{
+        if(!current.tests){
+          const [url,module,style]=['url','module','style'].map(k=>new URL(cfg.tests[k],location.href));
+          if([url,module,style].some(u=>u.origin!==location.origin))throw Error();
+          if(!document.querySelector('link[data-ddd-tests]')){
+            const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=style.href;sheet.dataset.dddTests='';
+            sheet.onerror=()=>sheet.remove();document.head.append(sheet);
+          }
+          const {mountTests}=await import(module.href);
+          if(!live())return;
+          current.tests=mountTests({panel,url:url.href,owner:pageChatOwner,agent:pageAgent,chat,
+            binding:pageBinding,csrf:cfg.csrf,live,saved:cfg.tests.saved,changed:()=>{
+              if(!live())return;
+              cfg.tests.saved=true;
+              updateInitiativeDebug();
+            }});
+        }
+        if(show)current.tests.open();
+      }catch{
+        if(live())panel.querySelector('[data-initiative-debug-copy-status]').textContent='Could not load engagement tests. Retry Tests.';
+      }finally{button.disabled=false;}
+    };
+    button.addEventListener('click',()=>void load(true));
+    if(cfg.tests.saved)queueMicrotask(()=>void load(false));
+  }
+
   function mountDebugTrace(current) {
+    mountDebugTests(current);
     const {panel,conversationId}=current;
     const report=document.createElement('a');
     const url=new URL('specialist-engagements.php',location.href);
@@ -2985,6 +3554,9 @@
       tile.append(name,state,description);
       tile.addEventListener('click',() => {
         current.selected = id;
+        // Explicit inspection opts into full refreshes while this detail is selected.
+        current.inspectOptional=['gmail','marketing','education','curiosity','research'].includes(id);
+        if(current.inspectOptional && current.snapshot?.optional_observed_at)void refreshInitiativeDebug(current);
         if(id==='operator')void window.VP3PhoneWorkspaceV1?.refresh?.().then(()=>{if(initiativeDebug===current)updateInitiativeDebug();});
         updateInitiativeDebug();
         if (window.matchMedia('(max-width: 58rem)').matches) {
@@ -2996,7 +3568,12 @@
       grid.append(tile);
     }
     current.detail.title.tabIndex = -1;
-    refresh.addEventListener('click',() => void refreshInitiativeDebug(current));
+    const readNotifications=async()=>{
+      if(initiativeDebug!==current||!current.panel.open)return;
+      await window.VP3MainPushRefreshV1?.();
+      if(initiativeDebug===current&&current.panel.open)updateInitiativeDebug();
+    };
+    refresh.addEventListener('click',() => {void current.tests?.refresh();void readNotifications();void refreshInitiativeDebug(current);});
     initiativeDebug = current;
     if (!updateInitiativeDebug()) return;
     panel.querySelector('[data-initiative-debug-download]').addEventListener('click',()=>{
@@ -3035,6 +3612,8 @@
     document.body.append(panel);
     panel.showModal();
     showCompactDashboard(current);
+    void readNotifications();
+    current.notificationTimer=window.setInterval(readNotifications,30000);
     void attachDebugCanvas(current);
     void refreshInitiativeDebug(current);
   }
@@ -3196,6 +3775,7 @@
 
   function renderLiveContext(context, agentName = liveAgentName) {
     if (!liveHost) return;
+    const sameSource = !liveHost.hidden && liveState?.attention?.key === context?.attention?.key;
     liveState = context || null;
     liveAgentName = String(agentName || 'Agent');
     updateOrbInitiativeStatus();
@@ -3231,7 +3811,11 @@
       liveHost.innerHTML = markup;
       liveHost.hidden = !markup;
       if (markup) {
-        thread.append(liveHost);
+        // Insert at the same boundary as saved Chat turns. Updating the same
+        // card in place keeps a newer cross-tab reply ahead for follow-ups.
+        if (!sameSource || liveHost.parentNode !== thread) {
+          thread.insertBefore(liveHost,thread.querySelector(':scope > .chat-listening-continuation'));
+        }
         if (item?.control_kind) bindLiveTask();
         if (nearBottom && !input?.value.trim()) thread.scrollTop = thread.scrollHeight;
       }
@@ -4250,6 +4834,7 @@
     closePopup();
   });
   document.addEventListener('keydown', event => {
+    if (initiativeDebug?.panel.querySelector('dialog.ddt[open]'))return;
     if (event.key === 'Escape') {
       closePopup();
       closeInitiativeDebug(true);
@@ -4400,13 +4985,13 @@
   window.VP3_COGNITIVE_PRESENTATION = {
     refresh:refresh,openBrief,openDetails:openPopup,closeBrief:closePopup,openDiagnostics,mountInitiativeSettings,
     allowsMusicOffer:() => initiativeMayAdvance() && initiativeHealth()?.enabled === true,
-    followUpReference(conversationId) {
+    followUpReference(conversationId,{explicitOnly=false}={}) {
       const key = String(liveState?.attention?.key || '');
       if (pageController.signal.aborted || !liveHost || liveHost.hidden || liveConversation() !== conversationId
         || !/^[a-f0-9]{64}$/.test(key)) return null;
       const messages = thread.querySelectorAll('.message');
       const latestMessage = messages[messages.length - 1];
-      return explicitlySelectedReference === key || liveHost.contains(latestMessage) ? key : null;
+      return explicitlySelectedReference === key || (!explicitOnly && liveHost.contains(latestMessage)) ? key : null;
     }
   };
   function participantChanged() {

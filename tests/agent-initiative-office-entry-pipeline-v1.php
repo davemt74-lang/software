@@ -86,7 +86,7 @@ function office_entry_fixture_due(): void
         AND memory_type='initiative_sweep' AND subject='office-entry-scan'");
     foreach($query->fetchAll(PDO::FETCH_ASSOC) as $row){
         $checkpoint=json_decode($row['metadata_json'],true,32,JSON_THROW_ON_ERROR);
-        $checkpoint['scanned_at']=time()-60;
+        $checkpoint['checked_at']=$checkpoint['scanned_at']=time()-60;
         db()->prepare('UPDATE agent_memory_items SET metadata_json=? WHERE id=?')
             ->execute([json_encode($checkpoint,JSON_THROW_ON_ERROR),$row['id']]);
     }
@@ -548,6 +548,7 @@ $diagnostic=vp3_initiative_runtime_failure_v1($pdo,1,$run,true);
 canvas_pipeline_check($badReview['reason']==='model_unavailable'&&$run['status']==='approved'
     &&($diagnostic['model_diagnostic']??null)==='invalid_response'
     &&($diagnostic['office_report_error']??null)==='unexpected_fields'
+    &&($diagnostic['report_schema']??null)==='office_entry_review.v1'&&($diagnostic['report_field']??null)==='heading'
     &&($diagnostic['reason']??null)==='The model added fields outside the report format.'
     &&!str_contains(json_encode($diagnostic,JSON_THROW_ON_ERROR),'OFFICE_EXTRA_FIELD_FIXTURE')
     &&($diagnostic['attempt']??null)===2
@@ -560,6 +561,8 @@ $beforeRetryMessages=canvas_pipeline_count('chat_messages');
 $GLOBALS['pipelineModel']=static function(string $prompt,string $protocol):string{
     $request=json_decode($prompt,true,32,JSON_THROW_ON_ERROR);
     canvas_pipeline_check($protocol===VP3_INITIATIVE_OFFICE_REPORT_PROTOCOL_V1&&isset($request['format_repair'])
+        &&$request['report_contract']['allowed_keys']===vp3_initiative_office_report_fields_v1('office_entry_review')
+        &&$request['report_contract']['additional_keys']===false
         &&!str_contains($prompt,'OFFICE_EXTRA_FIELD_FIXTURE'),
         'the retry applies a tighter Office format without sending rejected model text back to the provider');
     return '{"office_disposition":"review","draft":"The venue booking still needs confirmation.","owner_attention":false}';

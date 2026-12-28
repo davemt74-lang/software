@@ -65,6 +65,19 @@ function vp3_casual_starter_specialist_v1(string $ref): ?string
     return str_starts_with($ref,'casual:')?VP3_SPECIALIST_STARTERS_V1[substr($ref,strlen('casual:'))]['specialist']??null:null;
 }
 
+// Keep legacy identifiers readable for replies even when an invitation is forbidden.
+function vp3_starter_ask_capable_v8(string $role,?array $settings=null): bool
+{
+    require_once __DIR__.'/agent-coordination-rules-v1.php';
+    $rules=vp3_coordination_rule_definitions_v1()[$role]['triggers']??null;
+    if($rules===null)return in_array($role,array_column(VP3_SPECIALIST_STARTERS_V1,'specialist'),true);
+    foreach($rules as $key=>$definition){
+        if(isset($definition['actions'])&&!in_array('ask',$definition['actions'],true))continue;
+        if($settings===null||vp3_coordination_route_v1($settings,$role,[$key])['action']==='ask')return true;
+    }
+    return false;
+}
+
 function vp3_casual_starter_available_v1(PDO $pdo,array $scope,string $kind): bool
 {
     $user=$scope['user'];
@@ -75,8 +88,7 @@ function vp3_casual_starter_available_v1(PDO $pdo,array $scope,string $kind): bo
     require_once __DIR__.'/agent-coordination-rules-v1.php';
     if(isset(vp3_coordination_rule_definitions_v1()[$specialist])){
         if(!agent_brain_schema_ready())return false;
-        $choices=vp3_coordination_rules_v1($pdo,$user,$scope['agent_id'])['rules'][$specialist]??[];
-        if(!in_array('ask',$choices,true))return false;
+        if(!vp3_starter_ask_capable_v8($specialist,vp3_coordination_rules_v1($pdo,$user,$scope['agent_id'])))return false;
     }
     $owner=(int)$user['id'];
     // These are introductions, not permission to read records, start capture, generate or call.
@@ -132,15 +144,17 @@ function vp3_casual_starter_offers_v1(array $delivery): array
 
 function vp3_casual_starter_eligible_roles_v2(PDO $pdo,array $user,int $cid,array $delivery): array
 {
-    if(count(vp3_casual_starter_offers_v1($delivery))===count(VP3_SPECIALIST_STARTERS_V1))return [];
+    // Prior offers must remain readable by the reply validator. Discovery
+    // excludes seen examples separately when constructing the offer list.
+    $possible=array_fill_keys(array_filter(array_column(VP3_SPECIALIST_STARTERS_V1,'specialist'),'vp3_starter_ask_capable_v8'),true);
     $json="CASE WHEN JSON_VALID(context_json) THEN context_json ELSE '{}' END";
     // A genuine Chat turn starts onboarding. Pending replies to other specialists do not end it.
     $turn=$pdo->prepare("SELECT 1 FROM chat_messages WHERE conversation_id=? AND user_id=? AND role='user'
         AND JSON_EXTRACT($json,'$.casual_checkin_reply_v1') IS NULL
         AND JSON_EXTRACT($json,'$.initiative_reply_anchor_v1') IS NULL LIMIT 1");
     $turn->execute([$cid,(int)$user['id']]);
-    if($turn->fetchColumn()!==false)return array_fill_keys(array_column(VP3_SPECIALIST_STARTERS_V1,'specialist'),true);
-    // A new opted-in account can begin onboarding after its worker-owned resting interval,
+    if($turn->fetchColumn()!==false)return $possible;
+    // A new opted-in account can begin onboarding after its first verified review,
     // without first knowing which Chat command to type. Status GETs cannot create this checkpoint.
     require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
     $agentId=vp3_agent_memory_scope_current_v410($user);
@@ -152,14 +166,67 @@ function vp3_casual_starter_eligible_roles_v2(PDO $pdo,array $user,int $cid,arra
     $eligible=[];
     foreach($cycle['specialists']??[] as $id=>$row){
         if(!empty($access[$id]['allowed'])&&$row['stamp']===vp3_specialist_runtime_stamp_v1($access[$id])
-            &&$row['idle_since_epoch']<=time()-VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1
+            &&(($row['coverage']==='ready'&&$row['checked_epoch']>0&&$row['checked_epoch']<=time())
+                ||$row['idle_since_epoch']<=time()-VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1)
             &&!in_array($row['outcome'],['paused','on_request'],true))$eligible[$id]=true;
     }
-    return $eligible;
+    return array_intersect_key($eligible,$possible);
 }
 
 function vp3_casual_starter_may_offer_v1(PDO $pdo,array $user,int $cid,array $delivery,?string $kind=null): bool
 {
     $eligible=vp3_casual_starter_eligible_roles_v2($pdo,$user,$cid,$delivery);
-    return $kind===null?(bool)$eligible:isset($eligible[VP3_SPECIALIST_STARTERS_V1[$kind]['specialist']??'']);
+    if($kind!==null)return isset($eligible[VP3_SPECIALIST_STARTERS_V1[$kind]['specialist']??'']);
+    $unseen=array_diff_key(VP3_SPECIALIST_STARTERS_V1,vp3_casual_starter_offers_v1($delivery));
+    return (bool)array_intersect(array_keys($eligible),array_column($unseen,'specialist'));
+}
+
+
+/** A closed Chat does not disable an opted-in introduction. A busy
+ * composer, active media or unknown presence still prevents admission.
+ * The normal exact-source, access, spacing and delivery checks still run. */
+function vp3_starter_background_v1(PDO $pdo,array $user,int $cid):bool
+{
+    if($cid<1||vp3_participant_scope_v1()!==null||
+        !in_array(vp3_initiative_presence_v1($pdo,$user,$cid,true),['no_heartbeat','stale','not_visible','not_focused','other_chat'],true))return false;
+    if(vp3_initiative_report_gate_v1($pdo,$user,$cid)!=='ready')return false;
+    $q=$pdo->prepare('SELECT details_json,last_heartbeat_at,CURRENT_TIMESTAMP AS checked_at FROM agent_activity_state WHERE user_id=?');
+    $q->execute([(int)$user['id']]);$row=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$row||!vp3_initiative_heartbeat_current_v1($row))return true;
+    $details=json_decode((string)$row['details_json'],true);
+    return is_array($details)&&empty($details['chat_busy'])&&empty($details['media_playing'])&&empty($details['page_busy']);
+}
+
+/** A read can explain the next step without admitting or sending it. */
+function vp3_starter_status_v1(PDO $pdo,array $user,int $agent,int $cid,array $policy,array $access):array
+{
+    if($cid<1||empty($policy['enabled'])||($policy['conversation_id']??0)!==$cid
+        ||vp3_initiative_binding_agent_v1($policy)!==$agent)return [];
+    require_once __DIR__.'/agent-casual-checkin-v1.php';
+    try{
+        $delivery=vp3_casual_checkin_delivery_v1($pdo,(int)$user['id']);
+        $offered=vp3_casual_starter_offers_v1($delivery);
+        $eligible=vp3_casual_starter_eligible_roles_v2($pdo,$user,$cid,$delivery);
+        $rules=vp3_coordination_rules_v1($pdo,$user,$agent);
+        $presence=vp3_initiative_presence_v1($pdo,$user,$cid,true);
+        $out=[];
+        foreach(VP3_SPECIALIST_STARTERS_V1 as $kind=>$definition){
+            $id=$definition['specialist'];$grant=$access[$id]??[];
+            if(empty($grant['allowed']))continue;
+            [$state,$label]=match(true){
+                isset($offered[$kind])=>['offered','Already offered. The same introduction will not repeat.'],
+                ($grant['activity_mode']??null)!=='proactive'=>['on_request','Automatic introductions are off.'],
+                !vp3_starter_ask_capable_v8($id,$rules)=>['rules','Chat rules do not allow an introduction.'],
+                empty($eligible[$id])=>['waiting','Waiting for the first eligible review or a new Chat turn.'],
+                $presence==='busy'=>['busy','Waiting for the current conversation to finish.'],
+                $presence==='unavailable'=>['unavailable','Chat availability could not be checked.'],
+                default=>['candidate','Awaiting source verification, priority and question spacing.']
+            };
+            $out[$id]=compact('state','label');
+        }
+        return $out;
+    }catch(Throwable $error){
+        return array_fill_keys(array_keys(array_filter($access,static fn($r)=>!empty($r['allowed']))),
+            ['state'=>'unavailable','label'=>'Introduction check failed.','failure'=>vp3_specialist_fault_v1($error,'onboarding')]);
+    }
 }

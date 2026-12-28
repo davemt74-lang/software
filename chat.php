@@ -11,8 +11,10 @@ $controlBuild = 'voice-learning-v1-20261101';
 $controlBuild .= '-vrss-outcome-cards-s8b-20261103';
 $controlBuild .= '-profile-doorbell-pa3-20261103';
 $controlBuild .= '-profile-direct-calls-pa3c-20261104';
-$controlBuild .= '-profile-attention-pa4b-' . substr(hash_file('sha256',__DIR__.'/chat.js'),0,12);
-$controlBuild .= '-style-' . substr(hash_file('sha256', __DIR__ . '/chat.css'), 0, 12);
+$chatScriptVersion = substr(hash_file('sha256', __DIR__.'/chat.js'),0,16);
+$chatStyleVersion = substr(hash_file('sha256', __DIR__.'/chat.css'),0,16);
+$controlBuild .= '-profile-attention-pa4b-' . substr($chatScriptVersion,0,12);
+$controlBuild .= '-style-' . substr($chatStyleVersion,0,12);
 $controlBuild .= '-canvas-image-generation-v1-listening-continuation-v1-live-player-history-v1-audio-debug-v1-recognition-reliability-v1-participant-conversation-v2-20261102-participant-updates-20261102-navigation-routing-20261101-task-notes-20261101-screen-v1353-reminders-v1354-longfellow-r3-transcripts-s3';
 $controlBuild .= '-eyes-cross-tab-v1';
 $controlBuild .= '-connected-sites-v1-initiative-workbench-v1';
@@ -73,7 +75,11 @@ $cognitivePresentationAssetBuild .= '-' . substr(hash('sha256',
     hash_file('sha256', __DIR__ . '/chat-cognitive-presentation-v510.js')
     . hash_file('sha256', __DIR__ . '/chat-cognitive-presentation-v510.css')
     . hash_file('sha256', __DIR__ . '/chat-ddd-live-v1.js')
+    . (is_file(__DIR__.'/chat-ddd-tests-v10.js')?hash_file('sha256',__DIR__.'/chat-ddd-tests-v10.js'):'')
+    . (is_file(__DIR__.'/chat-ddd-tests-v10.css')?hash_file('sha256',__DIR__.'/chat-ddd-tests-v10.css'):'')
     . hash_file('sha256', __DIR__ . '/chat-ddd-live-v1.css')
+    . (is_file(__DIR__ . '/chat-ddd-productivity-v1.js') ? hash_file('sha256', __DIR__ . '/chat-ddd-productivity-v1.js') : '')
+    . (is_file(__DIR__ . '/chat-ddd-productivity-v1.css') ? hash_file('sha256', __DIR__ . '/chat-ddd-productivity-v1.css') : '')
     . hash_file('sha256', __DIR__ . '/chat-ddd-icons-v1.js')
     . (is_file(__DIR__ . '/modules/ddd-wire-v1.js') ? hash_file('sha256', __DIR__ . '/modules/ddd-wire-v1.js') : '')
     . (is_file(__DIR__ . '/modules/ddd-editor-v1.js') ? hash_file('sha256', __DIR__ . '/modules/ddd-editor-v1.js') : '')
@@ -124,11 +130,9 @@ $html = str_replace($chatScript,
     . $chatScript, $html);
 $html = str_replace('</head>', '<link rel="manifest" href="'.e(url('/main-feed.webmanifest')).'">'
     . '<link rel="apple-touch-icon" href="'.e(url('/assets/phone-pwa/icon-180.png')).'"></head>', $html);
-// Fetch the core script while the browser parses the workspace views.
-$html = str_replace('<head>', '<head><link rel="preload" as="script" fetchpriority="high" href="'
-    . e(url('/chat.js?v=' . $controlBuild)) . '">', $html);
-$html = str_replace('chat.js?v=101', 'chat.js?v=' . $controlBuild, $html);
-$html = str_replace('chat.css?v=206-source-light-20260905', 'chat.css?v=' . $controlBuild, $html);
+// Keep the source fallback short and version it independently of unrelated controls.
+$html = str_replace('chat.js?v=101', 'chat.js?v=' . $chatScriptVersion, $html);
+$html = str_replace('chat.css?v=206-source-light-20260905', 'chat.css?v=' . $chatStyleVersion, $html);
 $html = str_replace('agent-activity-v94.js?v=101', 'agent-activity-v94.js?v=' . $activityBuild, $html);
 
 // The Create (+) feature is retained in the legacy source for later use but is
@@ -836,6 +840,10 @@ $cognitivePresentationPre = '<link rel="stylesheet" data-cognitive-presentation-
         'agentId'=>(int)($activeUserAgent['id'] ?? 0),
         'workingAttentionBinding'=>$workingAttentionBinding,
         'specialistLabels'=>array_column(vp3_specialist_catalog_v1(),'label','id'),
+        'tests'=>['url'=>url('/api/ddd-tests-v10.php'),
+            'module'=>url('/chat-ddd-tests-v10.js?v='.$cognitivePresentationAssetBuild),
+            'style'=>url('/chat-ddd-tests-v10.css?v='.$cognitivePresentationAssetBuild),
+            'saved'=>defined('STONEFELLOW_ROOT')&&is_file(STONEFELLOW_ROOT.'/private/runtime-v125/ddd-tests-v10/owner-'.(int)$user['id'].'.json')],
         'debugCanvas'=>url('/chat-ddd-live-v1.js?v=' . $cognitivePresentationAssetBuild),
         'connections'=>['owner'=>(int)$user['id'],'url'=>url('/api/ddd-connections-v1.php'),
             'inventory'=>url('/api/homeserver-model-inventory-v1.php')],
@@ -856,10 +864,11 @@ $cognitivePresentationPost = '<script data-initiative-voice-v1 src="' . e(url('/
     . '<script data-cognitive-presentation-v510 src="' . e(url('/chat-cognitive-presentation-v510.js?v=' . $cognitivePresentationAssetBuild)) . '"></script>'
     . '<script defer src="' . e(url('/chat-model-picker-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-model-picker-v1.js'),0,12))) . '"></script>';
 
+require_once __DIR__.'/includes/cloud-mission-routing-v1.php';
 $agentTeamsA3Build = 'agent-teams-' . substr(hash('sha256', (string)hash_file('sha256', __DIR__.'/chat-agent-teams-a3.js') . (string)hash_file('sha256', __DIR__.'/chat-agent-teams-a3.css')), 0, 12);
 $agentTeamsA3Runtime = '<link rel="stylesheet" data-agent-teams-a3 href="' . e(url('/chat-agent-teams-a3.css?v=' . $agentTeamsA3Build)) . '">'
     . '<script data-agent-teams-config-a3>window.VP3_AGENT_TEAMS_A3='
-    . json_encode(['endpoint'=>url('/api/agent-missions-cloud-v1.php'), 'csrf'=>csrf_token(), 'version'=>'A3', 'knowledgeUrl'=>url('/knowledge.php'), 'openSourceCatalog'=>(($_GET['mission_sources']??'')==='1')], JSON_UNESCAPED_SLASHES)
+    . json_encode(['endpoint'=>url('/api/agent-missions-cloud-v1.php'), 'csrf'=>csrf_token(), 'version'=>'A3', 'cloudMissionCommand'=>VP3_CLOUD_MISSION_COMMAND_V1, 'knowledgeUrl'=>url('/knowledge.php'), 'openSourceCatalog'=>(($_GET['mission_sources']??'')==='1')], JSON_UNESCAPED_SLASHES)
     . ';</script>'
     . '<script data-agent-teams-a3 src="' . e(url('/chat-agent-teams-a3.js?v=' . $agentTeamsA3Build)) . '" defer></script>'
     . '<script>window.VP3_CHAT_RESEARCH={endpoint:' . json_encode(url('/api/chat-browser-research-v1.php'),JSON_UNESCAPED_SLASHES) . ',csrf:' . json_encode(csrf_token()) . '};</script>'
@@ -977,7 +986,7 @@ $runtime = $headerUiRuntime
          . $voiceConfig
          . '<script src="' . e(url('/voice-lease-v122.js?v=interactive-capture-native-receiver-20261023')) . '"></script>'
          . '<script data-premium-voice-v142 data-premium-audio-unlock="v147" src="' . e(url('/premium-voice-v117.js?v=' . $premiumVoiceBuild)) . '"></script>'
-         . '<script data-agent-context-v142 src="' . e(url('/agent-context-v131.js?v=' . $controlBuild . '&participants=section5-20261004')) . '"></script>'
+         . '<script data-agent-context-v142 src="' . e(url('/agent-context-v131.js?v=' . substr(hash_file('sha256',__DIR__.'/agent-context-v131.js'),0,16))) . '"></script>'
          . '<script data-chat-voice data-chat-echo-guard="canonical" data-chat-streaming="enabled" data-chat-processed-input="enabled" data-chat-barge="speech-recognition" data-chat-turn-pause="1800" data-chat-lifecycle="canonical" src="' . e(url('/chat-voice.js?v=' . $voiceCacheBuild . '&capture=interactive-listening-section2-20261003')) . '"></script>'
          . $agentIdentityRuntime
          . $profileWorkspaceRuntime

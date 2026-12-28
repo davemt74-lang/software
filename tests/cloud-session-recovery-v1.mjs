@@ -34,9 +34,100 @@ try{
     $db->exec("UPDATE users SET role='admin' WHERE id=1;
       INSERT OR IGNORE INTO permissions VALUES ('admin.access'),('users.manage');
       INSERT OR IGNORE INTO role_permissions VALUES ('admin','admin.access'),('admin','chat.access'),('admin','account.access'),('admin','users.manage');
-      CREATE TABLE IF NOT EXISTS cognitive_presentation_state_v510(test_id INTEGER);
-      CREATE TABLE IF NOT EXISTS cognitive_return_digests_v510(test_id INTEGER)");
+      CREATE TABLE IF NOT EXISTS cognitive_presentation_state_v510(
+        owner_user_id INTEGER NOT NULL,agent_namespace TEXT NOT NULL,last_meaningful_at TEXT NOT NULL,
+        baseline_notification_id INTEGER NOT NULL DEFAULT 0,last_voice_notification_id INTEGER NOT NULL DEFAULT 0,
+        last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(owner_user_id,agent_namespace));
+      CREATE TABLE IF NOT EXISTS cognitive_return_digests_v510(
+        id INTEGER PRIMARY KEY,public_id TEXT NOT NULL UNIQUE,owner_user_id INTEGER NOT NULL,
+        agent_namespace TEXT NOT NULL,start_notification_id INTEGER NOT NULL DEFAULT 0,
+        end_notification_id INTEGER NOT NULL DEFAULT 0,idle_minutes INTEGER NOT NULL DEFAULT 0,
+        summary TEXT NOT NULL,items_json TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'presented',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,acknowledged_at TEXT,dismissed_at TEXT,
+        UNIQUE(owner_user_id,agent_namespace,end_notification_id))");
   `,join(temp,'data.sqlite')]);
+  const httpOnly=process.argv.includes('--phase2-http');
+  const phase2=httpOnly||process.argv.includes('--phase2');
+  if(phase2){
+    // Persist the actual owner and agent scope for the voice-candidate read.
+    // The temporary site has no live presence, so the reader should defer.
+    execFileSync(php,['-r',`
+      require $argv[1].'/includes/agent-brain-v82.php';
+      require $argv[1].'/includes/agent-brain-v122.php';
+      require $argv[1].'/includes/agent-memory-scope-v410.php';
+      $db=new PDO('sqlite:'.$argv[2]);
+      $db->exec("ALTER TABLE agent_chat_archive ADD COLUMN source_message_id INTEGER;
+        ALTER TABLE agent_chat_archive ADD COLUMN role TEXT;
+        ALTER TABLE agent_chat_archive ADD COLUMN input_mode TEXT;
+        ALTER TABLE agent_chat_archive ADD COLUMN message_text TEXT;
+        ALTER TABLE agent_chat_archive ADD COLUMN archived_at TEXT;
+        CREATE UNIQUE INDEX fixture_archive_source ON agent_chat_archive(user_id,source_message_id);
+        ALTER TABLE team_user_presence ADD COLUMN presence_mode TEXT DEFAULT 'online';
+        ALTER TABLE team_user_presence ADD COLUMN social_chat_enabled INTEGER DEFAULT 1;
+        ALTER TABLE team_user_presence ADD COLUMN sound_enabled INTEGER DEFAULT 1;
+        ALTER TABLE team_user_presence ADD COLUMN agent_voice_enabled INTEGER DEFAULT 1;
+        ALTER TABLE team_user_presence ADD COLUMN auto_greet_enabled INTEGER DEFAULT 0;
+        INSERT INTO team_user_presence(user_id,presence_mode,social_chat_enabled,sound_enabled,agent_voice_enabled,auto_greet_enabled)
+        VALUES (1,'online',1,1,1,0)");
+      $policy=['enabled'=>true,'owner_user_id'=>1,'agent_id'=>7,'conversation_id'=>8,'revision'=>str_repeat('a',32)];
+      $hash=vp3_agent_memory_scope_hash_v410(7,agent_brain_v122_memory_hash('initiative_policy','owner-opt-in'));
+      $db->prepare("INSERT INTO agent_memory_items
+        (user_id,user_agent_id,subject,memory_text,memory_hash,memory_type,is_active,metadata_json,last_seen_at)
+        VALUES (1,7,'owner-opt-in','Fixture policy',?,'initiative_policy',1,?,CURRENT_TIMESTAMP)")
+        ->execute([$hash,json_encode($policy,JSON_THROW_ON_ERROR)]);
+    `,root,join(temp,'data.sqlite')]);
+    // A real policy enables the Brain archive during Chat bootstrap and Send.
+    // Translate its three MySQL upserts on the disposable copy, retaining
+    // the unique source and memory constraints and returning the written ID.
+    for(const [file,count] of [['agent-brain-v82.php',2],['agent-brain-v122.php',1]]){
+      const path=join(root,'includes',file),source=readFileSync(path,'utf8');
+      let converted=0;
+      const sql=source.replace(/'INSERT INTO (agent_chat_archive|agent_memory_items)\b[^']*?ON DUPLICATE KEY UPDATE[^']*'/g,query=>{
+        converted++;
+        return query.slice(0,-1).replaceAll('NOW()','CURRENT_TIMESTAMP')
+          .replace('ON DUPLICATE KEY UPDATE','ON CONFLICT DO UPDATE SET')
+          .replace('id=LAST_INSERT_ID(id),','').replaceAll('GREATEST(','MAX(')
+          .replace(/VALUES\(([a-z_]+)\)/g,'excluded.$1')+" RETURNING id'";
+      });
+      assert.equal(converted,count,file);
+      writeFileSync(path,sql.replaceAll('$pdo->lastInsertId()','$stmt->fetchColumn()'));
+    }
+    // Check the same table and index names against the SQLite catalogue.
+    edit('includes/agent-memory-scope-v410.php',
+      "'SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? AND index_name=? LIMIT 1'",
+      `"SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name=? AND name=? LIMIT 1"`);
+    const presentation='api/cognitive-presentation-v510.php';
+    edit(presentation,'$pdo=db();',"$pdo=db(); if($pdo)$pdo->sqliteCreateFunction('UTC_TIMESTAMP',static fn()=>gmdate('Y-m-d H:i:s'));");
+    edit('includes/cognitive-presentation-v510.php','DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE)',"datetime('now','-5 minutes')");
+    edit(presentation,'    http_response_code($status);',`
+      global $action,$e;
+      if($status>=400){
+        $code=$payload['error']??'';
+        $where=($e??null) instanceof Throwable?basename($e->getFile()).':'.$e->getLine():'';
+        file_put_contents(dirname(STONEFELLOW_ROOT).'/presentation-failure.log',
+          json_encode([$status,$action??'',preg_match('/^[a-z_]+$/D',$code)?$code:'',$where]).PHP_EOL,FILE_APPEND);
+      }
+      http_response_code($status);`);
+    const runtime='includes/agent-chat-runtime-v2160.php';
+    edit('api/chat-v236.php',"$brainAllowed=personal_capability_has_v242(",
+      "$pdo->sqliteCreateFunction('NOW',static fn()=>gmdate('Y-m-d H:i:s')); $brainAllowed=personal_capability_has_v242(");
+    const calendarStart='$horizonDays=max(1,min(VP3_CALENDAR_SCHEDULE_AWARENESS_MAX_HORIZON_DAYS_V1330,$horizonDays));';
+    edit('includes/calendar-schedule-awareness-v1330.php',calendarStart,
+      "if(isset($_GET['stallCalendar'])&&$includeHomeServer){"+
+      "if(session_status()===PHP_SESSION_ACTIVE||db()->inTransaction())throw new LogicException('Calendar under lock'); "+
+      gate('calendar')+"}"+calendarStart);
+    const route="$out=$model?$model($prompt):ai_generate_chat_response($prompt,[],[],$user,'main_ai',['surface'=>'tool_json','protocol'=>'vp3.capability-plan.v1']);";
+    edit('includes/agent-capability-chat-v1.php',route,
+      "if(session_status()===PHP_SESSION_ACTIVE||db()->inTransaction())throw new LogicException('Router under lock'); "+
+      "if(isset($_GET['stallRoute'])){"+gate('route')+"}"+
+      "$out=['ok'=>true,'answer'=>json_encode(['operation'=>'continue','ids'=>[]])];");
+    const plan="$runtimePlan=vp3_agent_runtime_plan_v420($pdo,$user,$activeAgentId,'chat',$serviceContext);";
+    edit(runtime,plan,plan+" $runtimePlan['try_homeserver']=false; $runtimePlan['route']='vp3_cloud'; $runtimePlan['cloud']['ready']=true;");
+    edit(runtime,'$result=knowledge_retrieval_v162_generate_answer($query,',
+      "if(session_status()===PHP_SESSION_ACTIVE||db()->inTransaction())throw new LogicException('Model under lock'); "+
+      "return ['answer'=>'Offline acknowledgment 817','context'=>[]]; $result=knowledge_retrieval_v162_generate_answer($query,");
+  }
   const sessionCases=[
     ['agent-activity-hub-v1','GET','',true],['agent-coordination-rules-v1','GET','',true],
     ['specialist-management-v1','GET','',true],['homeserver-status','GET','',true],
@@ -47,6 +138,7 @@ try{
     ['agent-page-engagement-v1','GET','pulse',false],['agent-page-engagement-v1','POST','state',false],
     ['specialist-management-v1','POST','save',false],['agent-coordination-rules-v1','POST','save',false],
     ['phone-test-mode-v1','POST','arm',false],['phone-test-mode-v1','POST','cancel',false],
+    ['agent-task-controls-v1','POST','attention_execute',true],['agent-task-controls-v1','POST','save',false],
     ...['chat','chat-v236'].flatMap(name=>[['GET','load',false],['POST','load',true],['POST','send',false],
       ['POST','load',true,'form'],['POST','send',false,'form']].map(row=>[name,...row]))
   ];
@@ -55,6 +147,12 @@ try{
     if(!existsSync(dest))cpSync(join(repo,'api',name+'.php'),dest);
   }
   // Delay only the user lookup, before authorization is handed to the API.
+  edit('api/agent-task-controls-v1.php','    echo json_encode(vp3_task_controls_execute_v1(',
+    `    if(isset($_GET['stallAttention'])){
+       if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Attention retained the session');
+       ${gate('attention')} echo 'released';exit;
+    }
+    echo json_encode(vp3_task_controls_execute_v1(`);
   edit('includes/auth.php',"$pdo = db();",`
     if(isset($_GET['slowAccount'])){${gate('slowAccount')}}
     if(isset($_GET['switchedAccount'])){${gate('switchedAccount')}}
@@ -71,10 +169,10 @@ try{
         in_array(basename($_SERVER['SCRIPT_FILENAME']),['chat.php','upgrade.php','cognitive-presentation-v510.php'],true) &&
         session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Lock held across feature loading');
     require_once __DIR__.'/homeserver-vp3.php';`);
-  // This small SQLite site has no workflow schema. Supply only the fixture
-  // policy, after the real private conversation and principal checks.
+  // The SQLite site has no job engine. Phase 2 uses the persisted policy
+  // and the production principal, Chat and agent authorization checks.
   edit('includes/agent-initiative-runtime-v1.php','if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo)){',
-    `return ['user'=>$live,'policy'=>['enabled'=>true,'conversation_id'=>8,'revision'=>str_repeat('a',32)]];
+    phase2?'if(!agent_brain_schema_ready()){':`return ['user'=>$live,'policy'=>['enabled'=>true,'conversation_id'=>8,'revision'=>str_repeat('a',32)]];
      if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo)){`);
   edit('api/agent-voice-v117.php','[$apiKey, $credentialState] = ai_elevenlabs_credential();',
     "[$apiKey, $credentialState] = ['fixture-only', 'ready'];");
@@ -84,7 +182,9 @@ try{
     'return true;');
   edit('api/agent-voice-v117.php','$verification = stonefellow_voice_v244_verify($apiKey, $voiceId);',
     `if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Voice held the session');
-     if($agentId===7){${gate('voice')}}else{${gate('revokedVoice')}}
+     if(isset($_SERVER['HTTP_X_FIXTURE_STALL_VOICE'])){
+       if($agentId===7){${gate('voice')}}else{${gate('revokedVoice')}}
+     }else{file_put_contents(dirname(STONEFELLOW_ROOT).'/background-warm.log',"warm\n",FILE_APPEND);}
      $verification=['ready'=>true,'verified'=>true,'status'=>200];`);
   edit('api/agent-voice-v117.php',"$ticketSource=(string)($ticket['voice_source']??'elevenlabs');",
     "if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Stream held the session'); http_response_code(204);exit;");
@@ -136,9 +236,23 @@ try{
     echo 'observed';
   `);
   writeFileSync(join(root,'fault.php'),`<?php require __DIR__.'/includes/bootstrap.php';require __DIR__.'/includes/sample-fault.php';`);
+  // Track PHP entry and exit on the disposable workers. Record filenames
+  // only, so failures show the active request without dumping private input.
+  const fileProbe=join(temp,'browser-probe.php');
+  if(phase2)writeFileSync(fileProbe,`<?php
+    $route8=basename($_SERVER['SCRIPT_FILENAME']);
+    file_put_contents(__DIR__.'/browser-probe.log','start '.$route8.PHP_EOL,FILE_APPEND);
+    register_shutdown_function(static function()use($route8){
+      file_put_contents(__DIR__.'/browser-probe.log','end '.$route8.PHP_EOL,FILE_APPEND);
+      $last=error_get_last();
+      if($last&&in_array($last['type'],[E_ERROR,E_PARSE,E_COMPILE_ERROR,E_CORE_ERROR],true)){
+        preg_match('/no such (?:column|table|function): [a-z0-9_.]+|syntax error|database is locked|undefined function [a-z0-9_]+/i',$last['message'],$match);
+        file_put_contents(__DIR__.'/browser-fatal.log',$route8.' '.basename($last['file']).':'.$last['line'].' '.($match[0]??'').PHP_EOL,FILE_APPEND);
+      }
+    });`);
   for(let i=0;i<4;i++){
     const port=await localPort();
-    servers.push(spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',root],{stdio:process.env.VP3_TEST_VERBOSE?'inherit':'ignore'}));
+    servers.push(spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0',...(phase2?['-d','auto_prepend_file='+fileProbe]:[]),'-S','127.0.0.1:'+port,'-t',root],{stdio:process.env.VP3_TEST_VERBOSE?'inherit':'ignore'}));
     urls.push('http://127.0.0.1:'+port+'/');
   }
   await Promise.all(urls.map(async u=>{
@@ -194,6 +308,20 @@ try{
   assert.equal(offline.status,503);assert.equal(offline.headers.get('retry-after'),'3');
   assert.equal((await request(1,diagnostics)).status,200);
   console.log('PASS slow authentication does not block a parallel poll and storage failure preserves the session');
+  const task=request(0,'api/agent-task-controls-v1.php?stallAttention=1',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify({owner_key:'1',agent_id:7,conversation_id:8,action:'attention_execute',csrf_token:owner.csrf})});
+  await started('attention');
+  try{
+    const start=Date.now();
+    const [messages,info]=await Promise.all([
+      request(1,'api/chat-v236.php?agent=7',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+        body:JSON.stringify({conversation_id:8,action:'messages_after',after_id:102,csrf_token:owner.csrf}),signal:AbortSignal.timeout(5000)}),
+      request(2,diagnostics,{signal:AbortSignal.timeout(5000)})]);
+    assert.equal(messages.status,200);assert.ok((await messages.json()).messages.some(row=>Number(row.id)===103));
+    assert.equal(info.status,200);assert.equal((await info.json()).diagnostics.conversation_id,8);
+    console.log('PASS Chat sync and DDD during a stalled attention action · '+(Date.now()-start)+' ms');
+  }finally{release('attention');}
+  assert.equal(await (await task).text(),'released');
   const eyes=request(0,'api/agent-eyes.php?stallRead=1',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
     body:JSON.stringify({csrf_token:owner.csrf})});
   await started('eyes');
@@ -250,7 +378,105 @@ try{
   release('schema');assert.deepEqual(await (await check).json(),{complete:false});
   // Check loadEventEnd separately. Saved history can look ready for many
   // seconds while optional styles and scripts are stuck behind background work.
-  if(process.argv.includes('--phase7')){
+  if(phase2){
+    const {contention}=await import('./fixtures/specialist-performance-v8.mjs');
+    // This site deliberately has no workflow tables yet. Exercise the fast
+    // checkpoint directly even if a fast full report wins the browser race.
+    const assessmentRead=await request(1,diagnostics+'&scope=assessment',nav());
+    assert.equal(assessmentRead.status,200);
+    const {checkpoint}=await assessmentRead.json();
+    assert.equal(checkpoint.state,'unavailable');
+    assert.equal(checkpoint.assessment_diagnostic.code,'storage_schema');
+    assert.equal(checkpoint.run_id,null);
+    assert.equal(checkpoint.verified_run_id,null);
+    assert.doesNotMatch(JSON.stringify(checkpoint.assessment_diagnostic),/agent_workflow|SELECT|no such table/);
+    console.log('PASS OB1 reports a missing workflow schema without an invented run or private SQL');
+    const alternate='second'+owner.session;
+    cpSync(join(sessions,'sess_'+owner.session),join(sessions,'sess_'+alternate));
+    const changed=await request(1,'api/agent-activity-v94.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+      body:JSON.stringify({action:'heartbeat',csrf_token:owner.csrf,context:{owner_user_id:2}})});
+    assert.equal(changed.status,409);assert.equal((await changed.json()).code,'activity_changed');
+    const voiceStall=request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'X-Fixture-Stall-Voice':'1','Content-Type':'application/json'},
+      body:JSON.stringify({action:'warm',agent:7,csrf_token:owner.csrf})});
+    await started('voice');
+    const failures=join(temp,'presentation-failure.log');
+    rmSync(failures,{force:true});
+    const began=performance.now();
+    try{
+      const snapshot=await request(3,endpoint+'?action=state&agent_id=7&conversation_id=8&include_return_digest=0&include_working_attention=0&include_live_context=1&include_initiative_runtime=1',nav());
+      assert.equal(snapshot.status,200,'Full Chat state during voice verification');
+      assert.ok((await snapshot.json()).state);
+      const candidates=await request(1,endpoint,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+        body:JSON.stringify({action:'voice_candidates',agent_id:7,conversation_id:8,working_attention_binding:owner.binding,
+          activity_tab:'e'.repeat(32),csrf_token:owner.csrf})});
+      assert.equal(candidates.status,200,'Authorized voice candidate check');
+      const voiceResult=await candidates.json();
+      assert.equal(voiceResult.owner_user_id,1);
+      assert.equal(voiceResult.agent_id,7);
+      assert.equal(voiceResult.conversation_id,8);
+      assert.deepEqual(voiceResult.candidates,[]);
+      console.log('PASS full Chat state and authorized voice check during the provider delay');
+      await contention({origin:urls[3].slice(0,-1),owner,alternate,request,headers,php,temp,httpOnly});
+      assert.ok(!existsSync(failures),'Presentation API failures on foreground pages');
+      if(!httpOnly){
+        const {autonomousColdStarts}=await import('./fixtures/autonomous-cold-v7.mjs');
+        await autonomousColdStarts(urls[3].slice(0,-1),owner.session,read,diagnostics,began,true);
+      }else{
+        for(const at of [0,60000,125000]){
+          await wait(Math.max(0,Math.ceil(at-(performance.now()-began))));
+          for(const uri of ['upgrade.php',diagnostics]){
+            const t=performance.now();
+            const text=await (await read(uri)).text();
+            if(uri===diagnostics)assert.equal(JSON.parse(text).diagnostics.conversation_id,8);
+            else assert.match(text,/id="upgradeStatus"/);
+            const ms=Math.ceil(performance.now()-t);
+            console.log('PROBE8',uri===diagnostics?'DDD':'Upgrade',ms);
+            assert.ok(ms<2000);
+          }
+        }
+      }
+      console.log('VOICE8',Math.floor(performance.now()-began));
+      assert.ok(!existsSync(failures),'Presentation API failures on cold starts');
+    }catch(error){
+      const probe=join(temp,'browser-probe.log');
+      if(existsSync(probe))console.log('BROWSER8',readFileSync(probe,'utf8').trim().split('\n').slice(-8));
+      throw error;
+    }finally{
+      release('voice');
+      if(existsSync(failures))console.log('PRESENTATION8 issues',[...new Set(readFileSync(failures,'utf8').trim().split('\n'))].slice(-10));
+      const warmLog=join(temp,'background-warm.log');
+      console.log('WARM8 additional browser checks',existsSync(warmLog)?readFileSync(warmLog,'utf8').trim().split('\n').length:0);
+    }
+    assert.equal((await voiceStall).status,200);
+    rmSync(join(temp,'voice.started'));rmSync(join(temp,'voice.release'));
+    // Separate sessions ensure each delayed operation starts with valid
+    // credentials and must notice its own concurrent change.
+    const calendarSession='calendar'+owner.session;
+    cpSync(join(sessions,'sess_'+owner.session),join(sessions,'sess_'+calendarSession));
+    for(const [stage,session,flag,message] of [
+      ['route',alternate,'stallRoute','Synthetic stale route 818'],
+      ['calendar',calendarSession,'stallCalendar','What is on my calendar next week?'],
+    ]){
+      const alternateBinding=execFileSync(php,['-d','session.save_path='+sessions,'-r',`
+        require $argv[1].'/includes/functions.php';
+        require $argv[1].'/includes/auth.php';
+        require $argv[1].'/includes/agent-catch-up-v1.php';
+        session_id($argv[2]);session_start();
+        echo vp3_catch_up_page_binding_v1(['id'=>1]);session_write_close();
+      `,root,session],{encoding:'utf8'});
+      const oldHeaders={...headers,Cookie:'PHPSESSID='+session,'X-VP3-Working-Attention':alternateBinding,'Content-Type':'application/json'};
+      const stale=request(0,'api/chat-v236.php?agent=7&'+flag+'=1',{method:'POST',headers:oldHeaders,
+        body:JSON.stringify({action:'send',message,conversation_id:8,csrf_token:owner.csrf})});
+      await started(stage);
+      try{
+        const switched=await request(1,'change-binding.php',{headers:oldHeaders,signal:AbortSignal.timeout(2000)});
+        assert.equal(switched.status,200);
+      }finally{release(stage);}
+      assert.equal((await stale).status,403);
+      console.log('PASS stale '+stage+' result rejected after a concurrent session change');
+    }
+  }
+  if(!phase2&&process.argv.includes('--phase7')){
     const {autonomousColdStarts}=await import('./fixtures/autonomous-cold-v7.mjs');
     await autonomousColdStarts(urls[3].slice(0,-1),owner.session,read,diagnostics,stallStart);
   }else if(process.env.VP3_REPLAY_BROWSER){
@@ -359,7 +585,7 @@ try{
   assert.equal(spoken.status,204);
   assert.equal((await request(1,stream)).status,404);
   console.log('PASS one-use voice ticket and playback skipped unrelated maintenance');
-  const warm=agent=>request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+  const warm=agent=>request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'X-Fixture-Stall-Voice':'1','Content-Type':'application/json'},
     body:JSON.stringify({action:'warm',agent,csrf_token:owner.csrf})});
   const voice=warm(7);
   await started('voice');
@@ -397,5 +623,7 @@ try{
   console.log('PASS session overlap attribution, access fences, duplicate prevention, release, read-only Upgrade and scoped DDD');
 }finally{
   for(const s of servers)s.kill();
+  const fatal=join(temp,'browser-fatal.log');
+  if(existsSync(fatal))console.log('PHP8',Array.from(new Set(readFileSync(fatal,'utf8').trim().split('\n'))).slice(-6));
   rmSync(temp,{recursive:true,force:true});
 }

@@ -250,12 +250,13 @@ function vp3_connected_eyes_page_v5(PDO $db,array $scope,int $offset):array
     }
     // A separately saved account reference is usable only in its original Chat.
     // Review the permission and revision, never the image, name or identity.
+    // HEX compares the exact consent bytes across legacy table collations.
     if(schema_metadata_table_exists($db,'vp3_eyes_account_looks')&&schema_metadata_table_exists($db,'studio_participants')){
         $args=[(int)$scope['user']['id'],$scope['agent_id'],$scope['conversation_id']];
         [$looks,$next]=vp3_evidence_rows_v5($db,'SELECT l.participant_id,l.visual_revision,l.revision
             FROM vp3_eyes_account_looks l JOIN studio_participants p ON p.id=l.participant_id AND p.owner_user_id=l.owner_id
             WHERE l.owner_id=? AND l.agent_id=? AND l.chat_id=? AND l.photo IS NOT NULL AND LENGTH(l.photo)>0
-            AND p.is_active=1 AND p.local_visual_consent=1 AND p.local_visual_consent_revision=l.visual_revision
+            AND p.is_active=1 AND p.local_visual_consent=1 AND HEX(p.local_visual_consent_revision)=HEX(l.visual_revision)
             ORDER BY l.participant_id',$args,$offset);
         foreach($looks as $look){
             if(!preg_match('/^[0-9a-f]{32}$/D',$look['revision'])||!preg_match('/^[0-9a-f]{32}$/D',$look['visual_revision'])){

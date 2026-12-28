@@ -92,7 +92,7 @@
         view.firstFrameTimer = setTimeout(() => {
           view.receiver?.finish('unavailable', 'No live video arrived from this phone.');
         }, 45000);
-        view.receiver = preview.receive({video, sessionId:camera.session_id, deviceId:device.id, request:view.request,
+        view.receiver = preview.receive({video, soundBefore:retry, sessionId:camera.session_id, deviceId:device.id, request:view.request,
           initial, onEnd:() => release(view), display(state, message) {
             if (state === 'live') clearTimeout(view.firstFrameTimer);
             display(state, message);

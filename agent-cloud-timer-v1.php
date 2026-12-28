@@ -34,6 +34,10 @@ function vp3_timer_run_v1(string $by):int
     }
     $io=[['file','/dev/null','r'],['file','/dev/null','a'],['file','/dev/null','a']];
     $lastBeat=0;$attempt=0;$children=[];$state='running';
+    // This child has no access to the main worker's slots or interval claim.
+    // A slow planner must not suppress local observations, or vice versa.
+    $loopWorker=__DIR__.'/agent-loop-worker-v1.php';
+    $loopChild=null;$loopNext=0;$loopStarted=0;
     $since=time();
     $version=hash_file('sha256',__FILE__);
     try{
@@ -67,6 +71,27 @@ function vp3_timer_run_v1(string $by):int
                     $lastBeat=0;
                 }
             }
+            if(is_resource($loopChild)){
+                $result=proc_get_status($loopChild);
+                if(!$result['running']){
+                    if($result['exitcode']!==0)error_log('Agent loop child exited before completion.');
+                    proc_close($loopChild);
+                    $loopChild=null;
+                }elseif(function_exists('proc_terminate')&&hrtime(true)-$loopStarted>=8000000000){
+                    // Only the local loop has a watchdog. Provider calls run separately.
+                    @proc_terminate($loopChild,hrtime(true)-$loopStarted>=12000000000?9:15);
+                }
+            }
+            if(!$loopChild&&($now>=$loopNext||$loopNext>$now+10)){
+                $loopNext=$now+10;
+                if(is_file($loopWorker)&&!is_link($loopWorker)){
+                    $loopStarted=hrtime(true);
+                    try{
+                        $loopChild=@proc_open([PHP_BINARY,'-d','register_argc_argv=1',$loopWorker,'--timer'],$io,$pipes,__DIR__);
+                    }catch(Throwable){$loopChild=null;}
+                    if(!is_resource($loopChild))error_log('Agent loop launch unavailable.');
+                }
+            }
             if($now-$lastBeat>=10||$lastBeat>$now){
                 $tmp=$pulse.'.'.bin2hex(random_bytes(6)).'.tmp';
                 $data=json_encode(['at'=>$now,'since'=>$since,'by'=>$by,'state'=>$state],JSON_THROW_ON_ERROR);
@@ -78,6 +103,7 @@ function vp3_timer_run_v1(string $by):int
             }
             // Wake at the requested second, with short sleeps for configuration edits.
             $delay=$next>$now?$next-microtime(true):2;
+            if($loopNext>$now)$delay=min($delay,$loopNext-microtime(true));
             usleep(max(10000,min(2000000,(int)($delay*1000000))));
         }
     }finally{

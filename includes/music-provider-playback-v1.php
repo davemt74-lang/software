@@ -252,9 +252,19 @@ function music_provider_v1_playback_session(PDO $pdo,string $sessionId,int $now,
     music_provider_v1_playback_origin($site,$context);
     $query=$pdo->prepare('SELECT * FROM music_provider_sessions_v1 WHERE session_id=?'.($lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$query->execute([$sessionId]);$session=$query->fetch(PDO::FETCH_ASSOC);
     if(!$session||$session['site_id']!==$siteId||($key!==null&&!hash_equals((string)$session['playback_key_hash'],hash('sha256',$key))))music_provider_v1_error('unavailable',404,'This playback is unavailable.');
-    if((int)$session['site_revision']!==(int)$site['revision']||(int)$session['selection_revision']!==(int)$site['selection_revision']||$session['state']==='revoked')music_provider_v1_error('unavailable',404,'This playback is unavailable.');
+    if((int)$session['site_revision']!==(int)$site['revision']||$session['state']==='revoked')music_provider_v1_error('unavailable',404,'This playback is unavailable.');
+    if((int)$session['selection_revision']!==(int)$site['selection_revision']){
+        // A previous build replaced selections wholesale. Never recover one
+        // of its older grants after removal and later re-selection.
+        $selected=$pdo->prepare('SELECT selected_ms FROM music_provider_selections_v1 WHERE site_id=? AND recording_id=?');
+        $selected->execute([$siteId,$session['recording_id']]);
+        $since=$selected->fetchColumn();
+        if($since===false||(int)$since>(int)$session['created_ms'])music_provider_v1_error('unavailable',404,'This playback is unavailable.');
+    }
     if($now<(int)$session['created_ms']||$now>=(int)$session['expires_ms'])music_provider_v1_error('session_expired',410,'This playback session expired.');
-    music_provider_v1_public_recording($pdo,$site,(string)$session['recording_id'],true);
+    // Recheck public visibility and selection. This session already pins its own
+    // immutable bytes, so there is no need to fetch a newer publication map.
+    music_provider_v1_public_recording($pdo,$site,(string)$session['recording_id'],true,[]);
     return ['session'=>$session,'site'=>$site];
 }
 

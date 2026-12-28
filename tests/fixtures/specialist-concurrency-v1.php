@@ -47,6 +47,19 @@ function stress_workers_v1(PDO $pdo,string $database,PDOStatement $runs,PDOState
             $actions->execute([$id,1,$cap]);
             $batch[$id]=$role;
         }
+        $binding=['agent_id'=>77,'conversation_id'=>421,'revision'=>'fixture'];
+        $activity=vp3_specialist_task_activity_v1($pdo,1,77,[],$binding);
+        $inventory=vp3_specialist_open_assignments_v1($pdo,1,77,$binding);
+        $counts=array_count_values(array_column($inventory,'role_id'));
+        foreach(array_slice($roles,1) as $role){
+            $row=$activity[$role]??[];
+            $review=vp3_review_reflect_v1($row+['checked_epoch'=>0],['found'=>0],time());
+            if(($row['workload']['waiting']??0)!==$rounds||($counts[$role]??0)!==min(5,$rounds)
+                ||$review['reason']!=='check_queue'||$review['interval']!==($rounds>=5?30:60)){
+                throw new RuntimeException("Chat $mode failed to schedule $role with $rounds open tasks");
+            }
+        }
+        cycle_mysql_check(count($counts)===28,"Chat $mode gives OB1 scoped work from all 28 queues, with independent review deadlines");
         $workers=[];$claims=0;$polls=0;$active=0;
         try{
             // Four workers compete for each run. An active Chat also has a
@@ -86,6 +99,13 @@ function stress_workers_v1(PDO $pdo,string $database,PDOStatement $runs,PDOState
             "Chat $mode: $count claims, $active competing workers, $polls live timeline reads");
         $q=$pdo->query('SELECT COUNT(*),COUNT(DISTINCT run_id) FROM agent_workflow_receipts WHERE run_id IN ('.implode(',',array_keys($batch)).')');
         cycle_mysql_check(array_map('intval',$q->fetch(PDO::FETCH_NUM))===[$count,$count],"Chat $mode: exactly one durable receipt per run");
+        $after=vp3_specialist_task_activity_v1($pdo,1,77,[],$binding);
+        foreach(array_slice($roles,1) as $role){
+            if(!isset($after[$role])||array_sum($after[$role]['workload'])||!$after[$role]['last_work_epoch'])
+                throw new RuntimeException("Chat $mode left stale or missing work for $role");
+        }
+        cycle_mysql_check(vp3_specialist_open_assignments_v1($pdo,1,77,$binding)===[],
+            "Chat $mode retires all assignments after completion without leaving a stale busy state");
         stress_timeline_v1($pdo,$batch,true);
         cycle_mysql_check(true,"Chat $mode: all 29 roles verified after refresh or reopen");
     }

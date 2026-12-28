@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/../includes/chat-owner-history-v1.php';
 require_once __DIR__.'/../includes/agent-connection-gmail-inbox-initial-summary-v1.php';
 require_once __DIR__.'/../includes/agent-connection-gmail-thread-analysis-v1.php';
 require_once __DIR__.'/../includes/ai-runtime-v100.php';

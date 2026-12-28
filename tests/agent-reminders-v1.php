@@ -90,4 +90,22 @@ $pdo->exec('UPDATE users SET is_active=1 WHERE id=1');
 $beforeSetup=countrows('agent_reminders_v1');$r=reminder_chat_v1($pdo,['id'=>1,'is_active'=>1],'Can you set a reminder','setup:chat','bare-setup-request',1,'America/Phoenix',fn()=>throw new RuntimeException('Incomplete setup must not require a model call'));
 check($r['handled']&&$r['reminder_pending']&&str_contains($r['answer'],'when?')&&countrows('agent_reminders_v1')===$beforeSetup,'bare setup asks what and when without creating or guessing a schedule');
 check(!empty(reminder_state_v1($pdo,1,'setup:chat')['pending']),'bare setup is retained for the following user answer');
+$month=(new DateTimeImmutable('first day of next month',new DateTimeZone('America/Phoenix')))->modify('+5 days')->setTime(11,30);
+$dates=['title'=>'Review orders','timezone'=>'America/Phoenix','start_local'=>$month->format('Y-m-d\TH:i:s'),
+    'recurrence'=>'monthly','month_days'=>[6,17,27],'delivery'=>'both'];
+$attempts=0;
+$monthly=static function($prompt)use(&$attempts,$dates){
+    $candidate=++$attempts===1?array_replace($dates,['recurrence'=>'daily']):$dates;
+    if($attempts===1)unset($candidate['month_days']);
+    return ['ok'=>true,'answer'=>json_encode(['operation'=>'create','schedule'=>$candidate])];
+};
+$response=reminder_chat_v1($pdo,['id'=>1],'Remind me to review orders on the 6th, 17th and 27th of each month at 11:30 AM',
+    'monthly:chat','new-monthly-reminder',1,'America/Phoenix',$monthly);
+check($attempts===2&&str_contains($response['answer'],'Monthly on 6th, 17th, 27th')&&countrows('agent_reminders_v1')===$beforeSetup+1,
+    'Chat rejects a daily approximation and saves one reviewed monthly series with all requested days');
+$invalid=static fn()=>['ok'=>true,'answer'=>json_encode(['operation'=>'create','schedule'=>array_replace($dates,['month_days'=>[6]])])];
+$response=reminder_chat_v1($pdo,['id'=>1],'Remind me every month on the 6th and 21st at 11:30 AM',
+    'monthly:chat','bad-monthly-reminder',1,'America/Phoenix',$invalid);
+check(countrows('agent_reminders_v1')===$beforeSetup+1&&!empty($response['handled']),
+    'dropping a requested day cannot silently create a partial schedule');
 echo "AGENT_REMINDERS_V1=PASS ($checks cases)\n";

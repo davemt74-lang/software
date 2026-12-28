@@ -36,14 +36,19 @@ function vp3_curiosity_screen_briefs_v1(PDO $pdo,array $user,int $agent): array
     foreach(['agent_screen_sessions_v1','agent_screen_captures_v1','agent_memory_items'] as $table)if(!table_exists($table))return [];
     [$where,$args]=vp3_agent_memory_scope_sql_v410($agent);
     $reviewed=table_exists('agent_screen_reviews_v1');
-    $join=$reviewed?'LEFT JOIN agent_screen_reviews_v1 review ON review.owner_user_id=c.owner_user_id AND review.capture_id=c.capture_id':'';
+    // Session IDs, capture IDs and observation keys are case sensitive.
+    // Older Brain and screen tables may have different default collations.
+    $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+    $equal=static fn(string $a,string $b):string=>$sqlite?"$a=$b":"CAST($a AS BINARY)=CAST($b AS BINARY)";
+    $join=$reviewed?'LEFT JOIN agent_screen_reviews_v1 review ON review.owner_user_id=c.owner_user_id AND '.$equal('review.capture_id','c.capture_id'):'';
     $filter=$reviewed?" AND (review.state IS NULL OR review.state='active')":'';
     $concat=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?"'screen-capture:'||c.capture_id":"CONCAT('screen-capture:',c.capture_id)";
+    $session=$equal('s.session_id','c.session_id');$subject=$equal('m.subject',$concat);
     $q=$pdo->prepare("SELECT c.session_id,c.capture_id,c.revision,c.captured_at,c.body_json,m.metadata_json
         FROM agent_screen_captures_v1 c JOIN agent_screen_sessions_v1 s
-            ON s.owner_user_id=c.owner_user_id AND s.session_id=c.session_id
+            ON s.owner_user_id=c.owner_user_id AND $session
         JOIN agent_memory_items m ON m.id=c.memory_id AND m.user_id=c.owner_user_id AND m.is_active=1
-            AND m.memory_type='screen_observation' AND m.subject=$concat
+            AND m.memory_type='screen_observation' AND $subject
         $join WHERE c.owner_user_id=? AND s.agent_id=? AND s.status<>'deleted' AND c.kind='screen'
             AND $where AND c.captured_at>=?$filter ORDER BY c.captured_at DESC,c.capture_id DESC LIMIT 6");
     $q->execute([(int)$user['id'],$agent,...$args,gmdate('Y-m-d\TH:i:s\Z',time()-7*86400)]);

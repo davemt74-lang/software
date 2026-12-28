@@ -99,9 +99,19 @@ $GLOBALS['scopeModel']=static function(string $prompt,string $protocol)use($nati
         &&array_column($input['evidence'],'title','ref')[$native]==='Dawn Ensemble','native listening appears in the existing artist specialist catalog');
     return json_encode(['jobs'=>[['tool'=>'artist.research','primary'=>$native,'refs'=>[$native],'focus'=>'overview','report'=>true]]],JSON_THROW_ON_ERROR);
 };
+$existing=array_column(scope_runs(1,17,'initiative.prepare'),'id');
 $planId=scope_make_plan($user,17,'New native artist research');
 scope_check(vp3_initiative_execute_v1($pdo,$user,scope_claim($user,$planId))['ok'],'the existing governed planner queues one artist research job');
-$run=(int)array_slice(scope_runs(1,17,'initiative.prepare'),-1)[0]['id'];
+// The same planner turn can admit other specialists. Bind this check to
+// the new artist job and fail on a duplicate for the same source.
+$matches=[];
+foreach(scope_runs(1,17,'initiative.prepare') as $candidate){
+    if(in_array($candidate['id'],$existing,true))continue;
+    $goal=json_decode($candidate['goal'],true,24,JSON_THROW_ON_ERROR);
+    if(($goal['tool']??null)==='artist.research'&&($goal['primary']??null)===$native)$matches[]=(int)$candidate['id'];
+}
+scope_check(count($matches)===1,'one newly admitted artist job owns the exact native source');
+$run=$matches[0];
 $pdo->prepare('UPDATE agent_workflow_runs SET created_at=NOW() WHERE id=?')->execute([$run]);
 $progress=vp3_initiative_research_status_v1($pdo,$user,17,170)['specialist'];
 scope_check($progress['run_id']===$run&&$progress['subject']==='Dawn Ensemble'&&$progress['state']==='queued',

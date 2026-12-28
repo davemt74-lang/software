@@ -238,6 +238,102 @@ function agent_worker_runner_dispatch_v2(int $uid,mixed $runner,callable $dispat
     }
 }
 
+/**
+ * Start the independent admission budget after each selected owner has had a
+ * normal turn. Never extend it during a supplemental call. One slow primary
+ * pass may receive one catch-up turn, subject to the absolute admission cap.
+ * These are start deadlines, not timeouts on an already committed claim.
+ */
+function agent_worker_admission_v11(int $start,int $now):array
+{
+    $elapsed=max(0,$now-$start);
+    $until=min($now+8_000_000_000,$start+25_000_000_000);
+    $limit=$now>=$until?0:($elapsed>=8_000_000_000?1:2);
+    return [$until,$limit];
+}
+
+/** Preserve the order of the normal pass. Rotate only the extra opportunities. */
+function agent_worker_independent_order_v11(array $owners):array
+{
+    $size=count($owners);
+    if($size<2||!function_exists('agent_job_window_v2'))return $owners;
+    $offset=agent_job_window_v2('independent-owner-v11')%$size;
+    agent_job_window_v2('independent-owner-v11',($offset+1)%$size);
+    return array_slice($owners,$offset,null,true)+array_slice($owners,0,$offset,true);
+}
+
+function agent_worker_claim_stats_v11(array &$counts,?string $role,?int $age):void
+{
+    if($role===null)return;
+    // Aggregate counts only. Never log an owner, role name, lease or goal.
+    $counts['role_claims']=($counts['role_claims']??0)+1;
+    if($age!==null)$counts['oldest_claim_seconds']=max($counts['oldest_claim_seconds']??0,$age);
+}
+
+/** One general runner plus at most one already detached claim. A second
+ * runner may use the remaining slot for a different specialist even when
+ * the first still owns the account lock. Never detach that second action. */
+function agent_worker_independent_rounds_v9(PDO $pdo,mixed $runner,array $byOwner,int $until,array &$counts,int $limit=2):void
+{
+    require_once __DIR__.'/includes/agent-initiative-fairness-v1.php';
+    $remaining=min(2,max(0,$limit));
+    if(!$remaining||hrtime(true)>=$until||$pdo->inTransaction()){
+        $counts['independent_stop']=$pdo->inTransaction()?'transaction':'budget';
+        return;
+    }
+    $byOwner=agent_worker_independent_order_v11($byOwner);
+    for($round=0;$round<2&&$byOwner;$round++){
+        foreach($byOwner as $uid=>$served){
+            if(!$remaining||hrtime(true)>=$until||$pdo->inTransaction()){
+                $counts['independent_stop']=!$remaining?'limit':($pdo->inTransaction()?'transaction':'budget');
+                return;
+            }
+            $yielded=false;
+            $role=$age=null;
+            try{
+                $user=agent_cognitive_loop_v310_user($uid);
+                if(!$user){unset($byOwner[$uid]);continue;}
+                $attempt=static function(?callable $onClaim,bool $overlap=false)use($pdo,$user,$uid,$served,&$role,&$age,$until):array{
+                    $allowed=vp3_independent_roles_v9($pdo,$uid,$served,$overlap);
+                    if(hrtime(true)>=$until)return ['ok'=>true,'reason'=>'budget'];
+                    if(!$allowed)return ['ok'=>true,'reason'=>'capacity_or_lease'];
+                    return agent_worker_cloud_execute_once_v1910($pdo,$user,25,$onClaim,$allowed,$role,$age);
+                };
+                $result=agent_worker_runner_dispatch_v2($uid,$runner,$attempt,$yielded);
+                if(($result['reason']??'')==='owner_busy'){
+                    // The caller still holds the host lock. No concurrent
+                    // owner pass unless an actual initiative lease is visible.
+                    $result=$attempt(null,true);
+                    if($role!==null)$counts['independent_overlap']=true;
+                }
+                if(($result['reason']??'')==='completed')$counts['cloud_completed']++;
+                elseif(empty($result['ok']))$counts['failed']++;
+                agent_worker_claim_stats_v11($counts,$role,$age);
+                if($role===null){
+                    $reason=$result['reason']??'';
+                    $skip=in_array($reason,['budget','capacity_or_lease','no_work','no_eligible_work','search_deferred','guard_unavailable'],true)?$reason:'other';
+                    $counts['independent_skips'][$skip]=($counts['independent_skips'][$skip]??0)+1;
+                    unset($byOwner[$uid]);
+                }
+                else{
+                    --$remaining;
+                    $byOwner[$uid][]=$role;
+                    $counts['independent_claims']=($counts['independent_claims']??0)+1;
+                }
+            }catch(Throwable $e){
+                $counts['failed']++;
+                agent_runtime_v125_trace('worker.independent.failed',['user_id'=>$uid,'error_class'=>get_class($e)]);
+                if($pdo->inTransaction())throw $e;
+                return;
+            }finally{
+                if($yielded)$counts['dispatch_yielded']=true;
+            }
+            if($yielded){$counts['independent_stop']='lock_yield';return;}
+        }
+    }
+    $counts['independent_stop']=$remaining?'exhausted':'limit';
+}
+
 function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLimit,?callable $releaseSweep=null,mixed $runnerLock=null): array
 {
     if($executor==='profile'){
@@ -267,6 +363,17 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
                 if($busy){
                     $counts['initiative_deferred']=true;
                     agent_worker_runner_observe_v1910('initiative_busy');
+                    // The planner lock does not own role leases. Keep due
+                    // reviews moving without a second planner or delivery.
+                    try{
+                        $service=vp3_initiative_sweep_v1($pdo,$ownerLimit,true);
+                        $counts['initiative_reviews']=$service;
+                        $counts['failed']+=$service['failed'];
+                    }catch(Throwable $e){
+                        if($pdo->inTransaction())throw $e;
+                        $counts['failed']++;
+                        agent_runtime_v125_trace('initiative.review_failed',['error_class'=>get_class($e)]);
+                    }
                 }else{
                     $counts['failed']++;
                     agent_worker_runner_observe_v1910('initiative_unavailable','unavailable');
@@ -325,6 +432,8 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         if($minute){
             request_performance_poll_transaction_v1($pdo,$runInitiative);
             if($pdo->inTransaction())throw new RuntimeException('Uncommitted Initiative run.');
+            require_once __DIR__.'/includes/specialist-events-v1.php';
+            vp3_specialist_minute_v8($pdo,$ownerLimit,$counts);
         }else $runInitiative();
         // Optional retention and publishing cannot hold the worker heartbeat.
         if(!$minute){
@@ -378,6 +487,8 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         }
     }
     if($minute)$ownerIds=array_slice($ownerIds,0,$ownerLimit);
+    $supplemental=[];
+    $dispatchStart=hrtime(true);
     foreach($ownerIds as $uid){
         try {
             $user=agent_cognitive_loop_v310_user($uid);
@@ -391,11 +502,16 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         if($executor==='all'||$executor==='cloud'){
             $yielded=false;
             try{
+                $servedRole=$age=null;
                 $result=agent_worker_runner_dispatch_v2($uid,$runnerLock,
-                    static function(?callable $authorized)use($schedulesReady,$pdo,$user):array{
+                    static function(?callable $authorized)use($schedulesReady,$pdo,$user,&$servedRole,&$age):array{
                         if($schedulesReady)cloud_mission_schedule_tick_v1($pdo,$user);
-                        return agent_worker_cloud_execute_once_v1910($pdo,$user,25,$authorized);
+                        return agent_worker_cloud_execute_once_v1910($pdo,$user,25,$authorized,null,$servedRole,$age);
                     },$yielded);
+                agent_worker_claim_stats_v11($counts,$servedRole,$age);
+                if($servedRole!==null||($result['reason']??'')==='owner_busy'){
+                    $supplemental[$uid]=$servedRole===null?[]:[$servedRole];
+                }
                 if($schedulesReady&&!$yielded&&!in_array($result['reason']??'',['owner_busy','guard_unavailable'],true))
                     cloud_mission_schedule_tick_v1($pdo,$user);
                 if(($result['reason']??'')==='completed')$counts['cloud_completed']++;
@@ -408,7 +524,12 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
             }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.cloud.failed',['user_id'=>$uid,'error_class'=>get_class($e)]);}
             if($yielded){
                 $counts['dispatch_yielded']=true;
-                if($minute)$counts['completion_alerts']='deferred';
+                if($minute){
+                    // A completed review can have committed an event before
+                    // another runner acquired the general dispatch lock.
+                    if($counts['cloud_completed']>0)vp3_specialist_minute_v8($pdo,$ownerLimit,$counts);
+                    $counts['completion_alerts']='deferred';
+                }
                 $counts['completed_at']=gmdate('c');
                 return $counts;
             }
@@ -422,8 +543,26 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
             }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.homeserver.failed',['user_id'=>$uid,'error_class'=>get_class($e)]);}
         }
     }
+    // Give every selected owner the first pass before spending spare time
+    // on independent work. The host admits at most two additional claims.
+    if($supplemental&&is_resource($runnerLock)){
+        $primaryEnd=hrtime(true);
+        [$dispatchUntil,$limit]=agent_worker_admission_v11($dispatchStart,$primaryEnd);
+        $counts['primary_ms']=intdiv($primaryEnd-$dispatchStart,1_000_000);
+        $counts['independent_limit']=$limit;
+        agent_worker_independent_rounds_v9($pdo,$runnerLock,$supplemental,$dispatchUntil,$counts,$limit);
+        if(!empty($counts['dispatch_yielded'])){
+            if($minute){
+                if($counts['cloud_completed']>0)vp3_specialist_minute_v8($pdo,$ownerLimit,$counts);
+                $counts['completion_alerts']='deferred';
+            }
+            $counts['completed_at']=gmdate('c');
+            return $counts;
+        }
+    }
     if($minute){
         // Publish completed, verified autonomous results in the same pass.
+        if($counts['cloud_completed']>0)vp3_specialist_minute_v8($pdo,$ownerLimit,$counts);
         if($counts['cloud_completed']>0&&$ready){
             try{$counts['published']=vp3_initiative_delivery_sweep_v1($pdo,$ownerLimit);}
             catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.delivery.failed',['error_class'=>get_class($e)]);}
@@ -572,6 +711,10 @@ $deliver=static function()use($pdo,$executor,&$scheduledCalls,&$pushCheck,$callO
 if($executor==='minute')$vp3MinuteStep('lock');
 $lock=agent_worker_runner_lock_v1910($executor);
 if(!$lock){
+    if($executor==='minute'&&!empty($interval['reservation'])){
+        try{vp3_worker_release_busy_v9($vp3RunnerDir,$interval);}
+        catch(Throwable){fwrite(STDERR,"Cannot restore the reserved worker interval.\n");}
+    }
     agent_worker_runner_observe_v1910('busy','busy');
     if($executor==='minute'){$deliver();$vp3MinuteStep('result');vp3_minute_observe_v1('busy',$started);}
     fwrite(STDOUT,json_encode(['ok'=>true,'reason'=>'runner_already_active','build'=>VP3_AGENT_WORKER_RUNNER_V1910]).PHP_EOL);exit(empty($scheduledCalls['errors'])?0:1);}
@@ -642,6 +785,25 @@ do{
             vp3_initiative_wake_drain_v1($pdo);
         }catch(Throwable $error){
             agent_runtime_v125_trace('initiative.wake_failed',['error_class'=>get_class($error)]);
+        }
+        // Recover one missed phone launch or expired vision lease independently
+        // of video export. The shared runner lock has already been released.
+        try{
+            require_once __DIR__.'/includes/phone-video-scenes-v1.php';
+            vp3_scene_live_work_v1($pdo);
+        }catch(Throwable $error){
+            agent_runtime_v125_trace('phone.scene.deferred',['error_class'=>get_class($error)]);
+        }
+        // Recovery on the existing scheduled command only. Chat, delivery and
+        // other scheduled work have finished and the runner lock is free.
+        if($executor==='minute'&&!defined('VP3_TIMER_PASS_V1')&&is_file(__DIR__.'/includes/agent-loop-runner-v1.php')){
+            try{
+                require_once __DIR__.'/includes/agent-loop-v1.php';
+                require_once __DIR__.'/includes/agent-loop-runner-v1.php';
+                vp3_agent_loop_run_v1($pdo,'cron',$vp3RunnerDir,$ownerLimit);
+            }catch(Throwable){
+                agent_runtime_v125_trace('agent.loop.recovery_unavailable',[]);
+            }
         }
     }
     if($loop){

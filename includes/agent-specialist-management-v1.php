@@ -130,15 +130,32 @@ function vp3_specialist_management_effective_v1(array $policy, string $key): arr
     return $state;
 }
 
+/** Limit the role decision to one roster projection. The reusable policy
+ * reader, stored settings, worker claims and responses never carry it. */
+function vp3_specialist_management_projection_policy_v1(PDO $pdo,array $user): array
+{
+    $policy=vp3_specialist_management_policy_v1($pdo,$user);
+    $policy['role_owner']=(int)$user['id'];
+    $policy['internal_admin']=vp3_specialist_management_internal_admin_v1($user);
+    return $policy;
+}
+
+function vp3_specialist_management_policy_admin_v1(array $user, ?array $policy): bool
+{
+    if (($policy['role_owner'] ?? null) !== (int)$user['id'] || !is_bool($policy['internal_admin'] ?? null))
+        return vp3_specialist_management_internal_admin_v1($user);
+    return $policy['internal_admin'];
+}
+
 function vp3_specialist_management_policy_product_v1(array $user, string $key, ?array $policy): bool
 {
     if ($policy === null) return vp3_specialist_management_product_v1($user,$key);
-    return vp3_specialist_management_internal_admin_v1($user) || vp3_specialist_management_effective_v1($policy,$key)['enabled'];
+    return vp3_specialist_management_policy_admin_v1($user, $policy) || vp3_specialist_management_effective_v1($policy,$key)['enabled'];
 }
 
 function vp3_specialist_management_native_reason_v1(array $user, array $definition, ?array &$products = null, ?array $policy = null): string
 {
-    if (!empty($definition['admin_only']) && !vp3_specialist_management_internal_admin_v1($user)) return 'permission_unavailable';
+    if (!empty($definition['admin_only']) && !vp3_specialist_management_policy_admin_v1($user, $policy)) return 'permission_unavailable';
     $products ??= [];
     foreach ($definition['required_capabilities'] as $key) {
         $products[$key] ??= vp3_specialist_management_policy_product_v1($user, $key, $policy);
@@ -163,7 +180,7 @@ function vp3_specialist_management_package_v1(PDO $pdo, array $user, ?array $pol
     $effective = vp3_specialist_management_effective_v1($policy, 'specialists.extra_slots');
     $configured = $row !== null || (int)($effective['grant_count'] ?? 0) > 0;
     $configured = $configured || $policy['historical_slots'];
-    $admin = vp3_specialist_management_internal_admin_v1($user);
+    $admin = vp3_specialist_management_policy_admin_v1($user, $policy);
     // Optional specialist slots are an explicit finite allowance for members.
     // Blank/null is not interpreted as a new unlimited product tier.
     $limit = $admin ? null : (!empty($effective['enabled']) && empty($effective['unlimited'])
@@ -195,7 +212,7 @@ function vp3_specialist_management_capability_revision_v1(PDO $pdo, array $user,
 function vp3_specialist_management_legacy_record_v1(PDO $pdo, array $user): array
 {
     $preferences = []; $access = []; $products = [];
-    $policy = vp3_specialist_management_policy_v1($pdo,$user);
+    $policy = vp3_specialist_management_projection_policy_v1($pdo,$user);
     foreach (vp3_specialist_catalog_v1() as $id=>$definition) {
         $enabled = !in_array($id,['annotation','video','production','advertising','education','hardware'],true) && vp3_specialist_management_native_reason_v1($user, $definition, $products, $policy) === '';
         $preferences[$id] = ['enabled'=>$enabled, 'display_name'=>'', 'activity_mode'=>in_array($id,['annotation','video','production','advertising','education','hardware'],true)?'on_request':'proactive', 'generation'=>0];
@@ -364,7 +381,7 @@ function vp3_specialist_management_project_v1(PDO $pdo, array $user, ?array $rol
 {
     $locking = $pdo->inTransaction();
     try {
-        $policy = vp3_specialist_management_policy_v1($pdo,$user);
+        $policy = vp3_specialist_management_projection_policy_v1($pdo,$user);
     } catch (PDOException $error) {
         if (!$locking || !vp3_specialist_snapshot_conflict_v1($pdo, $error)) throw $error;
         throw new Vp3SpecialistPolicyConflictV1('Specialist eligibility changed during this transaction.', 409, $error);

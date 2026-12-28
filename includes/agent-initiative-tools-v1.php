@@ -388,8 +388,14 @@ function vp3_initiative_tools_report_v1(PDO $pdo,array $user,array $job,array $e
     $office=isset($request['response_kind']);
     $protocol=$office?VP3_INITIATIVE_OFFICE_REPORT_PROTOCOL_V1:'vp3.initiative-draft.v1';
     $allowed=$office?vp3_initiative_office_report_fields_v1($request['response_kind']):['draft'];
-    if($office&&($job['office_format_retry']??false)===true){
-        $request['format_repair']='Return one valid JSON object for this mode. Include the required disposition for an entry review. An ignored entry needs no draft. Otherwise use a short, link-free draft and omit uncertain optional fields.';
+    if($office){
+        $request['report_contract']=['version'=>1,'allowed_keys'=>$allowed,'additional_keys'=>false,
+            'required'=>$entryReview?['office_disposition','draft unless disposition is ignore']:['draft']];
+        if(($job['office_format_retry']??false)===true){
+            $request['format_repair']=$entryReview
+                ?'Return one JSON object with office_disposition (review, note or ignore) and a short link-free draft unless ignored. Omit uncertain optional fields.'
+                :'Return exactly one JSON object with only one field named draft. Give a short, link-free report. Do not include a title, actions or instructions to change records.';
+        }
     }
     $prompt=json_encode($request,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     $answer=$model?$model($prompt,$protocol):vp3_initiative_model_v1($pdo,$user,$prompt,$protocol,vp3_agent_memory_scope_current_v410($user));
@@ -416,7 +422,18 @@ function vp3_initiative_tools_report_v1(PDO $pdo,array $user,array $job,array $e
         if(!$office)throw $error;
         require_once __DIR__.'/agent-initiative-errors-v1.php';
         $format=trim($answer)===''?'response_empty':($error instanceof JsonException?'invalid_json':$error->getMessage());
-        throw new Vp3InitiativeOfficeReportFormatV1($format,$error);
+        $field=null;
+        if($format==='unexpected_fields'){
+            // Export the category only. User data and unknown model keys stay private.
+            $extra=array_diff(array_keys(json_decode(trim($answer),true,16)?:[]),$allowed);
+            $field=match(reset($extra)){
+                'title','name','subject','summary'=>'heading',
+                'action','actions','operation','tool','reminder','reminders','due','due_at'=>'action',
+                'office_disposition','action_plan','owner_attention','next_step','followup_question','agent_task_title'=>'other_mode',
+                default=>'unknown',
+            };
+        }
+        throw new Vp3InitiativeOfficeReportFormatV1($format,$error,$request['response_kind'],$field);
     }
     $draft=trim($draft);
     if($officeReview!==null){
@@ -703,7 +720,8 @@ function vp3_initiative_tool_execute_v1(PDO $pdo,array $user,array $binding,arra
             }
             // Synthesis stays with the leased Initiative inference path, including its funding and budget.
             $transport=$model?['model'=>$model]:[];
-            $transport+=array_intersect_key($researchTransport??[],['search'=>true,'request'=>true]);
+            $transport['initiative_hold']=true;
+            $transport+=array_intersect_key($researchTransport??[],['search'=>true,'request'=>true,'search_fallback'=>true]);
             $research=$plan===null?[
                 'status'=>'no_matches','reason'=>'','answer'=>'The saved transcript suggestion remains available for private follow-up.',
                 'sources'=>[],'checked_at'=>gmdate('Y-m-d\TH:i:s\Z'),
@@ -713,7 +731,7 @@ function vp3_initiative_tool_execute_v1(PDO $pdo,array $user,array $binding,arra
                 throw new InvalidArgumentException('Public research could not be verified.');
             }
             if($research['status']==='failed'){
-                throw new Vp3InitiativePublicSearchUnavailableV1($research['search_failure']??'unverified_page');
+                throw new Vp3InitiativePublicSearchUnavailableV1($research['search_failure']??'unverified_page',$research['search_retry_after']??null);
             }
             $result=['draft'=>$research['answer'],'sources'=>$research['sources'],
                 'tool_receipt'=>vp3_tool_receipt_v1($tool,$plan===null?'prepare':'search',$research['status'],'',0,count($research['sources'])),

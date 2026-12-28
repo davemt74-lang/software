@@ -83,16 +83,30 @@ function vp3_phone_camera_expiry_times_v1(int $now): array
     return [$now,$cutoff,$cutoff];
 }
 
-/** Each connection exchanges one video-only, one-way WebRTC offer and answer. */
-function vp3_phone_camera_sdp_v1(mixed $sdp,string $direction): string
+/** One outbound video track and, only with the holder’s opt-in, one outbound microphone. */
+function vp3_phone_camera_sdp_v1(mixed $sdp,string $direction,bool $audio=false): string
 {
     if (!is_string($sdp) || strlen($sdp)>49152 || !str_starts_with($sdp,"v=0\n") && !str_starts_with($sdp,"v=0\r\n")
         || preg_match('/[^\x09\x0a\x0d\x20-\x7e]/',$sdp)) throw new RuntimeException('Invalid camera session description.',422);
     $lines=explode("\n",str_replace("\r\n","\n",$sdp));
-    $media=array_values(array_filter($lines,static fn($line)=>str_starts_with($line,'m=')));
-    $directions=array_values(array_filter($lines,static fn($line)=>in_array($line,['a=sendonly','a=recvonly','a=inactive','a=sendrecv'],true)));
-    if (count($media)!==1 || !str_starts_with($media[0],'m=video ') || $directions!==['a='.$direction]
-        || str_contains(implode("\n",$lines),"\r")) throw new RuntimeException('Only one-way camera video is supported.',422);
+    $expected=$audio?['video','audio']:['video'];
+    $invalid=static function():never{throw new RuntimeException('Invalid one-way camera media.',422);};
+    // Check direction per media section. A second direction on the video
+    // must never substitute for a missing direction on the microphone.
+    $index=-1;$seen=false;
+    foreach($lines as $line){
+        if(str_contains($line,"\r"))$invalid();
+        if(str_starts_with($line,'m=')){
+            if($index>=0&&!$seen)$invalid();
+            ++$index;
+            if(!isset($expected[$index])||!str_starts_with($line,'m='.$expected[$index].' '))$invalid();
+            $seen=false;
+        }elseif(in_array($line,['a=sendonly','a=recvonly','a=inactive','a=sendrecv'],true)){
+            if($index<0||$seen||$line!=='a='.$direction)$invalid();
+            $seen=true;
+        }
+    }
+    if(!$seen||$index!==count($expected)-1)$invalid();
     return $sdp;
 }
 

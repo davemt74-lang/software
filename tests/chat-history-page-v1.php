@@ -79,6 +79,17 @@ foreach([0,2] as $i){
 check(!str_contains(json_encode($first),'SECRET')&&$first['rows'][1]['message']==='Saved 201');
 check(vp3_chat_history_window_v1($pdo,35,[],1,0)['rows'][0]['message']==='Saved 200');
 check(vp3_chat_history_window_v1($pdo,35,['defer_findings'=>true,'before_message_id'=>203],1,0)['rows'][14]['message']==='Saved 202');
+// A page of specialist events still has one slot per saved id. The
+// secondary fetch must be the first possible place to verify the contents.
+for($id=200;$id<215;$id++)$update->execute([json_encode(['source'=>'specialist_event_v1',
+    'specialist_event_id'=>$id,'specialist_copy_v1'=>'PROTECTED']),$id]);
+$events=vp3_chat_history_window_v1($pdo,35,['defer_findings'=>true],1,0);
+check($events['page']===$first['page']&&array_column($events['rows'],'id')===range(200,214));
+foreach($events['rows'] as $slot)check($slot['specialist_pending']&&$slot['finding_pending']&&!$slot['brief_pending']
+    &&$slot['message']===''&&$slot['context_json']==='{}');
+check(!str_contains(json_encode($events),'PROTECTED'));
+check(vp3_chat_history_window_v1($pdo,35,['defer_findings'=>true,'source_message_id'=>325],1,0)['rows'][14]['message']==='Saved 325');
+check(vp3_chat_history_window_v1($pdo,35,['defer_findings'=>true,'after_message_id'=>199],1,0)['rows'][0]['message']==='Saved 200');
 foreach([[],[0],['202'],[true],range(1,16)] as $invalid){
     try{vp3_chat_history_findings_v1($pdo,['id'=>1],0,35,['message_ids'=>$invalid]);throw new LogicException('Invalid card selection');}
     catch(RuntimeException $e){check($e->getCode()===422);}
@@ -86,4 +97,4 @@ foreach([[],[0],['202'],[true],range(1,16)] as $invalid){
 $q->execute([901,35,'assistant','','{}','2026-11-30']);
 $pending=vp3_chat_history_window_v1($pdo,35,[],1,0);check($pending['page']['pending_message_ids']===[901]);
 check($pdo->query('SELECT COUNT(*) FROM agent_chat_read_receipts_v1')->fetchColumn()===199);
-echo "CHAT_HISTORY_PAGE_V1=PASS (325 saved messages across 22 bounded pages; canonical order, no gaps or duplicates, cursor validation and exact conversation filter)\n";
+echo "CHAT_HISTORY_PAGE_V1=PASS (325 saved messages across 22 bounded pages, 15 protected specialist slots, canonical order, cursor validation and exact conversation filter)\n";

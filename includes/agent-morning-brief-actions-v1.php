@@ -33,7 +33,7 @@ function vp3_morning_brief_actions_v1(PDO $pdo,array $user,int $agent,int $cid,a
                 $reminder=$task['reminder'];
                 if(($reminder['status']??null)==='active'){
                     $q=$pdo->prepare("SELECT id,wake_at FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND reminder_id=?
-                        AND status='pending' ORDER BY scheduled_at DESC,id DESC LIMIT 1");
+                        AND status='pending'".reminder_current_alert_sql_v1('agent_reminder_occurrences_v1')." ORDER BY scheduled_at DESC,id DESC LIMIT 1");
                     $q->execute([(int)$user['id'],(int)$reminder['id']]);
                     $pending=$q->fetch(PDO::FETCH_ASSOC);
                     if($pending&&strtotime($pending['wake_at'])<=time())$action['occurrence']=(int)$pending['id'];

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/agent-initiative-v1.php';
 require_once __DIR__.'/agent-initiative-actions-v1.php';
 require_once __DIR__.'/agent-initiative-engagement-feedback-v1.php';
+require_once __DIR__.'/agent-finding-replies-v2.php';
 
 final class Vp3CoordinationFollowthroughStaleV1 extends RuntimeException {}
 
@@ -308,8 +309,18 @@ function vp3_initiative_followthrough_origin_load_v1(PDO $pdo,array $user,array 
         $q->execute([(int)$run['id'],(int)$live['id']]);$action=$q->fetch(PDO::FETCH_ASSOC);
         $result=$action?json_decode((string)$action['result_json'],true,32,JSON_THROW_ON_ERROR):null;
         $receipt=$action?json_decode((string)$action['receipt_result'],true,32,JSON_THROW_ON_ERROR):null;
-        if(!is_array($result)||$result!==$receipt||($result['effect_state']??'')!=='private_draft_ready'
-            ||($result['initiative_delivery']??'')!=='delivered'||vp3_initiative_followthrough_id_v1($result['initiative_message_id']??null)!==$messageId
+        if(!is_array($result)||$result!==$receipt||($result['effect_state']??'')!=='private_draft_ready')
+            throw new RuntimeException('Proposal receipt changed.',409);
+        if(($result['initiative_delivery']??'')==='private'){
+            require_once __DIR__.'/agent-review-obligations-v8.php';
+            if(!vp3_review_summary_proof_v8($pdo,vp3_role_scope_v3($live,$goal['binding']),(int)$run['id'],$messageId,(string)$message['message'],$result))
+                throw new RuntimeException('Summary receipt changed.',409);
+            $result['initiative_draft']=$message['message'];
+            $result['initiative_tool_result']=['draft'=>$message['message']];
+            $result['initiative_delivery']='delivered';
+            $result['initiative_message_id']=$messageId;
+            unset($result['initiative_delivery_reason']);
+        }elseif(($result['initiative_delivery']??'')!=='delivered'||vp3_initiative_followthrough_id_v1($result['initiative_message_id']??null)!==$messageId
             ||($result['initiative_draft']??null)!==(string)$message['message'])throw new RuntimeException('Proposal receipt changed.',409);
         if(in_array($goal['tool']??null,['topic.research','artist.research'],true)){
             require_once __DIR__.'/agent-initiative-research-canvas-v1.php';
@@ -325,6 +336,30 @@ function vp3_initiative_followthrough_origin_load_v1(PDO $pdo,array $user,array 
     });
 }
 
+/**
+ * A pre-effect failure may carry bounded proof in addition to its phase and
+ * cause. Validate each extension only after matching action and receipt. A
+ * historical release need not be the release reading the failed assignment.
+ */
+function vp3_initiative_followthrough_diagnostic_v1(array $result):bool
+{
+    $phase=$result['failure_phase']??null;$cause=$result['failure_cause']??null;
+    if(!in_array($phase,['binding','sources','tool','validation','commit','delivery'],true)
+        ||!in_array($cause,['source_changed','storage_error','invalid_data','access_changed','conflict','unconfirmed'],true))return false;
+    $proof=['failure_phase'=>$phase,'failure_cause'=>$cause];
+    if(is_string($result['failure_build']??null)&&preg_match('/\A[a-f0-9]{12}\z/D',$result['failure_build']))
+        $proof['failure_build']=$result['failure_build'];
+    if($cause==='storage_error')$proof+=vp3_specialist_workflow_storage_v1($result['storage_diagnostic']??null,$phase,$cause);
+    if($cause==='source_changed'){
+        $proof+=Vp3InitiativeSourcesChangedV1::diagnostic($result['changed_source']??null,$result['change_kind']??null,
+            $result['change_checkpoint']??null);
+        if(is_string($result['source_revision']??null)&&preg_match('/\A[a-f0-9]{12}\z/D',$result['source_revision']))
+            $proof['source_revision']=$result['source_revision'];
+    }
+    ksort($proof);ksort($result);
+    return $proof===$result;
+}
+
 /** Ordinary interactions retain every current-source, child and result fence.
  * Historical follow-up origin verification alone cannot execute or deliver. */
 function vp3_initiative_followthrough_load_v1(PDO $pdo,array $user,array $principal,int $cid,int $messageId,bool $forUpdate=false): array
@@ -333,6 +368,9 @@ function vp3_initiative_followthrough_load_v1(PDO $pdo,array $user,array $princi
     return vp3_initiative_in_scope_v1($origin['user'],$origin['agent_id'],static function()use($pdo,$origin,$messageId,$forUpdate):array{
         ['user'=>$live,'principal'=>$principal,'agent_id'=>$agent,'conversation_id'=>$cid,'message'=>$message,'context'=>$context,
             'run'=>$run,'goal'=>$goal,'action'=>$action,'result'=>$result,'state'=>$state]=$origin;
+        // An original receipt proves history only. Opening actionable work requires the current grant.
+        require_once __DIR__.'/agent-review-access-v8.php';
+        vp3_review_open_access_v8($pdo,$live,$goal);
         $lock=$forUpdate&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite'?' FOR UPDATE':'';
         $child=null;$childResult=null;
         if(in_array($state['state'],['queued','completed'],true)||($state['continuation_run_id']??0)>0){
@@ -366,9 +404,7 @@ function vp3_initiative_followthrough_load_v1(PDO $pdo,array $user,array $princi
                     catch(Throwable $error){throw new RuntimeException('Private continuation failure proof changed.',409);}
                     if(!is_array($failedResult)||$failedResult!==$failedReceipt)throw new RuntimeException('Private continuation failure proof changed.',409);
                     // A failure before the tool returned work can still have canonical diagnostics.
-                    $diagnosticOnly=count($failedResult)===2
-                        &&in_array($failedResult['failure_phase']??null,['binding','sources','tool','validation','commit','delivery'],true)
-                        &&in_array($failedResult['failure_cause']??null,['source_changed','storage_error','invalid_data','access_changed','conflict','unconfirmed'],true);
+                    $diagnosticOnly=vp3_initiative_followthrough_diagnostic_v1($failedResult);
                     $withheld=($failedResult['effect_state']??'')==='tool_result_withheld'&&($failedResult['initiative_delivery']??'')==='withheld';
                     if(!$diagnosticOnly&&!$withheld)throw new RuntimeException('Private continuation failure proof changed.',409);
                 }
@@ -405,7 +441,16 @@ function vp3_initiative_followthrough_load_v1(PDO $pdo,array $user,array $princi
             require_once __DIR__.'/agent-initiative-action-sources-v1.php';
             $evidence=vp3_initiative_action_sources_current_v1($pdo,$loaded,$domainAction['goal']['plan'],
                 $domainAction['result']['domain_result'],$domainAction['result']['source_transition']);
-        }else $evidence=vp3_initiative_followthrough_sources_v1($pdo,$live,$principal,$goal,$result,isset($loaded['meeting_research']));
+        }else{
+            // Summary replies expose only the saved public text. Verify a read
+            // against its original matched action/receipt, never that projection.
+            $verify=$result;
+            if(in_array($goal['tool']??null,['tasks.read','calendar.read'],true)){
+                $original=json_decode($action['receipt_result'],true,32,JSON_THROW_ON_ERROR);
+                if(($original['initiative_delivery']??'')==='private')$verify=$original;
+            }
+            $evidence=vp3_initiative_followthrough_sources_v1($pdo,$live,$principal,$goal,$verify,isset($loaded['meeting_research']));
+        }
         $followupCopy=$loaded;$followupCopy['state']['action_run_id']=$state['followup_run_id']??0;
         $followupAction=vp3_initiative_action_load_v1($pdo,$followupCopy);
         if($followupAction!==null&&$followupAction['result']!==null){
@@ -1172,6 +1217,10 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
     $explicit=$initiativeReply!==null;$ref=null;$acknowledgment=null;
     $q=$pdo->prepare("SELECT * FROM chat_messages WHERE id=? AND conversation_id=? AND user_id=? AND role='user'");$q->execute([$userMessageId,$cid,(int)$user['id']]);$reply=$q->fetch(PDO::FETCH_ASSOC);
     if(!$reply||!hash_equals((string)$reply['message'],$query))throw new RuntimeException('Saved owner reply changed.',403);
+    if(!$explicit){
+        $finding=vp3_finding_reply_v2($pdo,$user,$principal,$cid,$userMessageId,$query,$authority);
+        if($finding!==null)return $finding;
+    }
     if($explicit){
         if(!is_array($initiativeReply)||array_diff(array_keys($initiativeReply),['message_id','reply_ref','revision'])||count($initiativeReply)!==3
             ||!is_int($initiativeReply['message_id']??null)||$initiativeReply['message_id']<1||$initiativeReply['message_id']>=$userMessageId
@@ -1193,6 +1242,7 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
     try{
         $loaded=vp3_initiative_followthrough_selected_v1($pdo,$user,$principal,$cid,$ref,$acknowledgment);
         $anchor=vp3_initiative_followthrough_anchor_store_v1($pdo,$loaded,$principal,$userMessageId,$query,$ref,$explicit,$authority);
+        ($GLOBALS['vp3_conversation_trace_v1']??null)?->goal($loaded['goal']??null);
     }catch(Vp3CoordinationFollowthroughStaleV1 $stale){
         return vp3_initiative_followthrough_coordination_stale_reply_v1($pdo,$user,$principal,$cid,$userMessageId,$query,$ref,$explicit,$authority);
     }

@@ -17,6 +17,10 @@ if (!access_schema_ready()) {
 }
 
 $user = current_user();
+if($user&&is_file(__DIR__.'/includes/ddd-windows-v10.php')){
+    require_once __DIR__.'/includes/ddd-windows-v10.php';
+    vp3_ddd_observe_v10((int)$user['id'],'visit');
+}
 $adminAgentSurface=(string)($_GET['admin_agent']??'')==='1';
 if($adminAgentSurface){
     require_permission('admin.access');

@@ -14,7 +14,7 @@ function fixture(overrides={}){
   const call_id='a'.repeat(32);
   const start=calls.find(c=>c.action==='participation_start')?.fields||{},decisions=calls.filter(c=>c.action==='participation_decide').length,responses=calls.filter(c=>c.action==='voice_prepare').length;
   const balance={max_decisions:start.max_decisions??4,max_responses:start.max_responses??2,decisions_used:decisions,responses_used:responses,hour_decisions_remaining:8-decisions,hour_responses_remaining:8-responses};
-  if(action==='participation_start')return {call_id,participation_token:'f'.repeat(64),mode:fields.mode,state:'listening',...balance,minimum_gap:8,control_revision:0,expires_epoch:deadline/1000};
+  if(action==='participation_start')return {call_id,agent_name:overrides.name,participation_token:'f'.repeat(64),mode:fields.mode,state:'listening',...balance,minimum_gap:8,control_revision:0,expires_epoch:deadline/1000};
   if(['participation_pause','participation_resume'].includes(action))return {call_id,state:action==='participation_pause'?'paused':'listening',...balance,control_revision:++revision,expires_epoch:deadline/1000,resume_seq:Math.max(0,...calls.flatMap(c=>c.fields.receipts?.map(r=>r.seq)||[]))};
   if(action==='participation_decide')return {call_id,based_on_seq:fields.receipts.at(-1).seq,state:'speak',text:'Which day works?',proof:'d'.repeat(64)};
   if(action==='voice_prepare')return {call_id,source_seq:fields.source_seq,script:'This is the VP3 AI assistant. '+fields.suggestion,state:'ready',sample_rate:16000,turn_token:'e'.repeat(64),expires_epoch:Math.floor(now/1000)+15,pcm:'fixture',samples:32000};
@@ -48,6 +48,20 @@ await test('default mode waits for an address and a quiet gap, then speaks witho
  assert.deepEqual(f.calls.map(x=>x.action),['participation_start','participation_decide','voice_prepare','voice_claim']);
  assert.equal(f.calls[2].fields.voice_consent_attested,false);assert.equal(f.calls[2].fields.participation_token,'f'.repeat(64));
  f.c.stop();
+});
+await test('configured name interrupts speech while closure is pending and removal does not replay the response',async()=>{
+ const gate=deferred(),f=fixture({name:'Longfellow',request:action=>action==='voice_finish'?gate.promise:undefined});
+ await f.c.start();f.c.observe(f.receipts(1,'Longfellow, which day works?'));await f.advance(900);
+ assert.equal(f.c.snapshot.phase,'speaking');f.c.activity();assert.equal(f.captures.at(-1),'interrupt');
+ f.c.observe(f.receipts(2,'Longfellow, stop.'));assert.equal(f.c.snapshot.phase,'closed');
+ gate.resolve({call_id:'a'.repeat(32),source_seq:1,state:'closed'});await f.flush();
+ assert.equal(f.c.snapshot.phase,'closed');assert.equal(f.revoked.length,1);assert.equal(f.plays.length,1);
+});
+await test('a lost interruption is disclosed and a configured name is literal',async()=>{
+ const f=fixture({name:'A.B'});
+ await f.c.start();f.c.observe(f.receipts(1,'AxB, stop.'));await f.advance(900);assert.equal(f.c.snapshot.phase,'listening');
+ f.c.observe(f.receipts(2,'A.B, what time?'));await f.advance(900);f.c.activity();f.c.missedCaption();await f.flush();
+ assert.match(f.c.snapshot.message,/repeat/);f.c.stop();
 });
 await test('human interruption stops local speech before its network finish and leaves the session listening',async()=>{
  const gate=deferred();const f=fixture({request:action=>action==='voice_finish'?gate.promise:undefined});

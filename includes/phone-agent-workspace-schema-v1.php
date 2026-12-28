@@ -125,6 +125,8 @@ function vp3_phone_agent_workspace_worker_install_v1(PDO $pdo): void
         PRIMARY KEY(owner_user_id,device_id),
         FOREIGN KEY(owner_user_id,device_id) REFERENCES vp3_phone_devices_v1(owner_user_id,id) ON DELETE CASCADE
     )".$tail);
+    if(!schema_metadata_column_exists($pdo,'vp3_phone_agent_ingestion_v1','scan_positions'))
+        $pdo->exec('ALTER TABLE vp3_phone_agent_ingestion_v1 ADD COLUMN scan_positions TEXT NULL');
 }
 
 function vp3_phone_agent_workspace_worker_ready_v1(PDO $pdo): bool

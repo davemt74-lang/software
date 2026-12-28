@@ -12,35 +12,42 @@ function vp3_brainstorm_review_page_v5(array $pool,array $positions,array $prior
 {
     require_once __DIR__.'/agent-role-continuity-v3.php';
     require_once __DIR__.'/agent-initiative-specialist-evidence-v1.php';
-    $rows=[];$next=[];$manifest=[];$sizes=[];$now=time();
+    $rows=[];$next=[];$manifest=[];$sizes=[];$now=time();$keys=[];
     foreach($pool as $ref=>$source){
         if(!is_string($ref)||$ref!==($source['ref']??null)||!is_string($source['revision']??null)
             ||!preg_match('/^[a-f0-9]{64}$/D',$source['revision']))
             throw new InvalidArgumentException('Invalid brief revision.');
         $id=vp3_initiative_source_specialist_v1($source)??'context';
         $rows[$ref]=['specialist'=>$id];
-        $manifest[]=[$id,$ref,$source['revision']];
+        $entry=[$id,$ref,$source['revision']];
+        $manifest[]=$entry;
+        $keys[$ref]=vp3_role_hash_v3($entry);
         $sizes[$id]=($sizes[$id]??0)+1;
     }
-    // Each group wraps independently. Only contiguous pages of the same ordered
-    // inputs count. Keep the cursor for fairness even when the proof has to restart.
+    // A page attests to individual revisions. Rebuild the current manifest from
+    // the authorized readers each turn and retain credit only for exact matches.
+    // The first page starts a fixed lifetime. Subsequent edits cannot renew it.
     $signature=vp3_role_hash_v3([$epoch,$manifest]);
     $continuing=$epoch!==''&&is_int($prior['at']??null)&&$prior['at']<=$now
-        &&$now-$prior['at']<=VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1+60&&is_array($prior['counts']??null)
-        &&($prior['seal']??null)===vp3_role_hash_v3([$signature,$positions,$prior['counts'],$prior['at']]);
-    $counts=[];
-    foreach($sizes as $id=>$size){
-        $n=$continuing?($prior['counts'][$id]??0):0;
-        $counts[$id]=is_int($n)&&$n>=0&&$n<=$size?$n:0;
-    }
+        &&$now-$prior['at']<VP3_INSPECTION_TTL_V7&&is_array($prior['counts']??null)
+        &&is_array($prior['seen']??null)&&array_is_list($prior['seen'])
+        &&($prior['seal']??null)===vp3_role_hash_v3([$epoch,$positions,$prior['counts'],$prior['seen'],$prior['at']]);
+    $started=$continuing?$prior['at']:$now;
+    $previous=$continuing?array_fill_keys($prior['seen'],true):[];
+    $counts=array_fill_keys(array_keys($sizes),0);
     $page=vp3_role_page_v3($rows,$positions,2);
-    foreach($page as $ref=>$row){
+    $seen=[];
+    foreach($rows as $ref=>$row){
         $id=$row['specialist'];
-        $next[$id]=hash('sha256',$ref);
-        $counts[$id]=min($sizes[$id],$counts[$id]+1);
+        if(isset($page[$ref]))$next[$id]=hash('sha256',$ref);
+        elseif(!isset($previous[$keys[$ref]]))continue;
+        // Removed rows disappear here. If later restored they require a new read.
+        $seen[]=$keys[$ref];
+        ++$counts[$id];
     }
     $limited=$counts!==$sizes;
-    $scan=$limited?['counts'=>$counts,'at'=>$now,'seal'=>vp3_role_hash_v3([$signature,$next,$counts,$now])]:null;
+    $scan=$limited?['counts'=>$counts,'at'=>$started,'seen'=>$seen,
+        'seal'=>vp3_role_hash_v3([$epoch,$next,$counts,$seen,$started])]:null;
     return ['items'=>array_intersect_key($pool,$page),'positions'=>$next,'limited'=>$limited,
         'scan'=>$scan,'signature'=>$signature];
 }
@@ -110,8 +117,9 @@ function vp3_specialist_discovery_v5(PDO $db,array $user,array $binding,string $
             $base=vp3_initiative_evidence_v1($db,$live,$now,false,[],$coverage,null,vp3_initiative_binding_agent_v1($binding),false);
             vp3_brainstorm_products_v5($db,$live,$binding,$now,$base,$coverage);
             $snapshot=vp3_brainstorm_snapshot_v1($db,$live,$binding,$base,$coverage);
+            $scanEpoch=empty($claim['epoch'])?'':vp3_role_hash_v3([vp3_role_scope_v3($live,$binding),$claim['epoch']]);
             $briefPage=vp3_brainstorm_review_page_v5(vp3_brainstorm_sources_v1($base,$binding,null),
-                $claim['brief_positions']??[],$claim['brief_scan']??[],$claim['epoch']??'');
+                $claim['brief_positions']??[],$claim['brief_scan']??[],$scanEpoch);
             $items=$briefPage['items'];
             $proofs=[$snapshot['revision'],$briefPage['signature']];
             $coverage=$snapshot['input_coverage'];
@@ -146,20 +154,21 @@ function vp3_specialist_discovery_v5(PDO $db,array $user,array $binding,string $
 /** The hold applies only to the exact revision and scope. A normal worker sweep cannot
  * silently reset an exhausted rebuild chain. Fresh evidence releases this revision.
  */
-function vp3_brainstorm_hold_v5(PDO $db,array $user,array $binding,string $revision,bool $save=false):bool
+function vp3_brainstorm_hold_v5(PDO $db,array $user,array $binding,string $revision,bool $save=false,string $lane='brainstorm'):bool
 {
+    if(!in_array($lane,['brainstorm','curiosity'],true))throw new InvalidArgumentException('Unknown source hold.');
     $scope=vp3_role_scope_v3($user,$binding);
     $key=vp3_role_hash_v3([$scope,$revision]);
-    return vp3_initiative_in_scope_v1($user,$scope[1],static function()use($db,$user,$save,$scope,$key){
-        $saved=agent_brain_v122_memory($user,'initiative_sweep','brainstorm-source-hold')['metadata']??[];
+    return vp3_initiative_in_scope_v1($user,$scope[1],static function()use($db,$user,$save,$scope,$key,$lane){
+        $saved=agent_brain_v122_memory($user,'initiative_sweep',$lane.'-source-hold')['metadata']??[];
         if(($saved['key']??null)===$key)return true;
         if(!$save)return false;
         if(!$db->inTransaction())throw new LogicException('A source hold needs the owner lock.');
         $value=['key'=>$key,'conversation_id'=>$scope[2],'policy'=>$scope[3],
             'reason'=>'brief_changed_repeatedly','since'=>time()];
-        if(!agent_brain_v122_upsert_system_memory($user,'initiative_sweep','brainstorm-source-hold',
-            'Brainstorm is waiting for a new brief after two replacements.',$value))
-            throw new RuntimeException('Could not save the Brainstorm hold.',503);
+        if(!agent_brain_v122_upsert_system_memory($user,'initiative_sweep',$lane.'-source-hold',
+            ucfirst($lane).' is waiting for a new brief after two replacements.',$value))
+            throw new RuntimeException('Could not save the source hold.',503);
         return true;
     });
 }

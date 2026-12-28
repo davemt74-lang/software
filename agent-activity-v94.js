@@ -30,7 +30,9 @@
   const linkedConversation=()=>Number(canonicalChat()?.conversationId?.()??cfg.conversationId??new URLSearchParams(location.search).get('conversation_id')??0);
   const contextKey=value=>JSON.stringify({...value,live_context:value.live_context
     ?window.VP3LiveContext?.semantic?.(value.live_context)||null:null});
-  const availabilityKey=value=>JSON.stringify({...value,live_context:null});
+  // Activity timestamps change on every keystroke. The actual observation
+  // still sends the newest timestamp, but it must not reset Retry-After.
+  const availabilityKey=value=>JSON.stringify({...value,live_context:null,owner_interaction_at_ms:null});
   function scheduleLive(){
     if(closed||!currentBinding())return;
     clearTimeout(liveTimer);
@@ -110,7 +112,7 @@
     // Coalesce noisy frame/typing changes while the account is busy.
     // Never defer a different conversation or a focus/privacy transition.
     if(performance.now()<busyUntil&&availabilityKey(context())===busyAvailability&&
-      ['timer','live_context_changed','busy_retry','interaction'].includes(reason))return;
+      reason!=='retry')return;
     clearTimeout(retryObservation);
     sending=true;const sentContext=context(),sentKey=contextKey(sentContext),sentAvailability=availabilityKey(sentContext);lastSentContext=sentKey;lastSentAvailability=sentAvailability;
     const controller=new AbortController();heartbeatController=controller;
@@ -122,9 +124,15 @@
         body:JSON.stringify({action:'heartbeat',csrf_token:pageCsrf,surface:cfg.surface||'chat',state,reason,context:{...sentContext,...observation()}})});
       const d=await r.json().catch(()=>null);
       if(controller.signal.aborted){publishCoreError('timeout',sentContext,sentKey);return;}
-      if(r.status===409&&d?.code==='activity_busy'){
+      if(r.status===409&&d?.code==='activity_changed'){
+        // A stale tab may never send a new observation under a different owner.
+        closed=true;clearTimeout(liveTimer);return;
+      }
+      if((r.status===409&&d?.code==='activity_busy')||r.status===503){
         busyCount=busyAvailability===sentAvailability?Math.min(busyCount+1,4):1;
-        const delay=Math.min(12000,2000*2**(busyCount-1));
+        const retrySeconds=Number(r.headers?.get?.('Retry-After'));
+        const minimum=Number.isFinite(retrySeconds)&&retrySeconds>0?Math.min(300,retrySeconds)*1000:0;
+        const delay=Math.max(minimum,Math.min(12000,2000*2**(busyCount-1)));
         busyUntil=performance.now()+delay;busyAvailability=sentAvailability;
         // Generate the observation again (including current sensory state).
         // After three retries the regular heartbeat is the recovery path.

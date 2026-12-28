@@ -39,6 +39,8 @@ ddl('CREATE TABLE agent_chat_archive(id INTEGER PRIMARY KEY,user_agent_id BIGINT
 $pdo->exec('CREATE INDEX idx_agent_archive_agent_created_v410 ON agent_chat_archive(user_agent_id)');
 $pdo->exec('CREATE INDEX idx_agent_memory_agent_type_v410 ON agent_memory_items(user_agent_id,memory_type)');
 $pdo->exec('CREATE INDEX idx_agent_memory_agent_occurrence_v410 ON agent_memory_items(user_agent_id,occurrence_count)');
+// Completing the real reminder retires its matching receipt in the same transaction.
+ddl('CREATE TABLE notifications(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER,type VARCHAR(50),title VARCHAR(190),body TEXT,target_url VARCHAR(500),source_type VARCHAR(80),source_id BIGINT,is_read INTEGER DEFAULT 0,created_at DATETIME)');
 vp3_task_lists_schema_v1($pdo);reminder_schema_v1($pdo);
 $pdo->exec("UPDATE phone_browser_calls_v1 SET state='completed',ended_epoch=created_epoch+20 WHERE state IN ('prepared','dialing','ringing','answered')");
 $pdo->exec("UPDATE phone_voice_calls_v130 SET state='completed' WHERE state IN ('conversation_active','streaming_active')");

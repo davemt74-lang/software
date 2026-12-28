@@ -200,10 +200,10 @@
 
   let conversationId = 0;
   let historyAuthority = 0, historyParticipant = 0;
-  window.addEventListener('vp3:participant-selection-changed',() => { historyAuthority++; });
+  window.addEventListener('vp3:participant-selection-changed',() => { historyAuthority++; cancelHistorySourceReads(); });
   window.addEventListener('vp3:participant-task-context',event => {
     const participant = Math.max(0, Number(event.detail?.participant_id) || 0);
-    if (participant !== historyParticipant) historyAuthority++;
+    if (participant !== historyParticipant) { historyAuthority++; cancelHistorySourceReads(); }
     historyParticipant = participant;
   });
   let lastLoadedMessageId = 0;
@@ -260,10 +260,13 @@
     if (gmailReviewActionLabel(text)) return;
     const value = recoveryDrafts();
     const target=replyTarget && replyTarget.conversation_id===Number(id) && initiativeIdentityMatchesV1() ? replyTarget : null;
+    const recovery=pendingSend?.conversationId===id&&pendingSend.message===String(text).trim()
+      ?pendingSend.submission:value[id]?.text===text?value[id].submission:null;
     const pendingFirstSend = id === 0 && ((pendingSend?.conversationId === 0 && pendingSend.message === text)
       || (value[0]?.pendingFirstSend === true && value[0].text === text));
     if (String(text || '').trim() || target) value[id] = {text:String(text || '').slice(0,32000), at:Date.now(),
       ...(pendingFirstSend ? {pendingFirstSend:true} : {}),
+      ...(recovery ? {submission:recovery} : {}),
       ...(target ? {initiative_reply:{message_id:target.message_id,reply_ref:target.reply_ref,revision:target.revision},
         initiative_binding:initiativePage.binding,initiative_stale:target.stale===true,
         initiative_retry:target.retry_message===String(text || '').trim()} : {})};
@@ -314,6 +317,7 @@
     let button=document.getElementById('chatStopButton');
     if(!button){button=document.createElement('button');button.id='chatStopButton';button.type='button';button.textContent='■';button.setAttribute('aria-label','Stop response');form.appendChild(button);button.addEventListener('click',()=>{
       const request=pendingSend;if(!request)return;
+      request.stopReason='user_stop';
       leaveChat({preserveInitiativeReply:true});
       if(request.parkedReply&&showParkedReplyAfterSend(request)){
         showChatTurnNotice('Response stopped. Your reply is saved with the original Agent update.');
@@ -363,7 +367,7 @@
     historyView++;
     conversationHistoryRead?.abort();
     conversationHistoryRead = null;
-    for(const read of historySourceReads)read.abort();historySourceReads.clear();
+    cancelHistorySourceReads();
     earlierHistoryRead?.abort();earlierHistoryRead=null;historyPaging=null;historyPager?.remove();historyPager=null;historyNewerPager?.remove();historyNewerPager=null;historyFocusUnread=false;
     conversationMessageSync?.controller.abort();
     cancelYoutubeLocalTurn();
@@ -464,6 +468,32 @@
   let historyListRequest = null;
   let conversationHistoryRead = null;
   const historySourceReads=new Set();
+  const backgroundHistoryQueue=[];
+  let backgroundHistoryActive=0;
+  function cancelHistorySourceReads(){
+    for(const read of historySourceReads)read.abort();
+    historySourceReads.clear();
+    for(const resume of backgroundHistoryQueue.splice(0))resume(false);
+  }
+  window.addEventListener('pagehide',cancelHistorySourceReads);
+  // Only automatic card checks and recent-page reads share these two slots.
+  // Opening Chat, manual paging and Send never wait for a background slot.
+  async function backgroundHistoryRead(payload,control,current,ms){
+    if(backgroundHistoryActive>=2){
+      if(!await new Promise(resolve=>backgroundHistoryQueue.push(resolve)))return null;
+    }else backgroundHistoryActive++;
+    let timeout;
+    try{
+      if(control.signal.aborted||!current())return null;
+      timeout=setTimeout(()=>control.abort(),ms);
+      return await readChat(payload,control.signal);
+    }finally{
+      clearTimeout(timeout);
+      const resume=backgroundHistoryQueue.shift();
+      if(resume)resume(true); // Transfer the slot before the next callback runs.
+      else backgroundHistoryActive--;
+    }
+  }
   let earlierHistoryRead=null,historyPaging=null,historyPager=null,historyNewerPager=null,historyFocusUnread=false;
   let canvasMessageStatus = null;
   let canvasActivityStatus = null;
@@ -1070,7 +1100,31 @@
     }
   );
 
-  async function api(payload, signal) {
+  // Keep one diagnostic turn from routing through rendering. Never send a
+  // trace ID, message, filename or participant selection to the collector.
+  function openTurnTrace(kind,existing){
+    try{
+      const sink=window.VP3ConversationTrace;
+      if(!sink||sink.enabled?.()===false)return null;
+      const id=existing??(kind==='voice'?window.VP3VoiceTurnTrace?.():null)??sink.begin(kind);
+      if(id==null)return null;
+      return {
+        id,stage:'prepare',
+        event(name,fields={}){try{sink.emit(name,fields,id);}catch(_){}},
+        headers(response){try{sink.headers?.(response,id);}catch(_){}},
+        server(data){try{if(data?.conversation_trace_v1)sink.server?.(data.conversation_trace_v1,id);}catch(_){}}
+      };
+    }catch(_){return null;}
+  }
+  function traceFailure(error,stage){
+    const status=Number(error?.status);
+    const reason=error?.name==='AbortError'?'timeout':status===429?'rate_limit':
+      [401,403,419].includes(status)?'access':status>=500?'server':
+      status>=400?'rejected':stage==='request'?'network':stage==='decode'?'invalid_response':stage;
+    return {stage,reason,...(status>=100&&status<=599?{status}:{})};
+  }
+
+  async function api(payload, signal, turn, trace) {
     const headers = {'Content-Type':'application/json'};
     if (cfg.workingAttentionBinding) headers['X-VP3-Working-Attention'] = cfg.workingAttentionBinding;
     const options = {
@@ -1081,8 +1135,17 @@
       signal,
       body: JSON.stringify({...payload, csrf_token: cfg.csrf})
     };
+    if(trace&&payload.action==='send'){
+      headers['X-VP3-Conversation-Trace']='1';
+      trace.stage='request';trace.event('request.start');
+    }
     const opening=payload.start_main_feed&&signal?window.VP3TakeOpeningFeed?.(cfg,options):null;
+    turn?.('request');
     const response=await (opening||fetch(cfg.endpoint,options));
+    turn?.('response');
+    if(trace){
+      trace.stage='decode';trace.headers(response);
+    }
     signal?.throwIfAborted();
     if(payload.action==='load'&&!payload.before_message_id&&!payload.after_message_id&&signal===conversationHistoryRead?.signal)window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'response',conversationId:Number(payload.conversation_id),status:response.status});
 
@@ -1107,6 +1170,8 @@
       data = await response.json().catch(() => ({ok:false, error:'Invalid server response.'}));
     }
     signal?.throwIfAborted();
+    turn?.('decoded');
+    trace?.server(data);
 
     if (!response.ok || !data.ok) {
       const error = new Error(data.error || 'Request failed.');
@@ -1244,7 +1309,27 @@
     const activeConversationId = contextReady && !initialRestorePending && !restoringConversation
       && conversationFeedActiveV1() ? conversationId : 0;
     const activityChatRevision=chatRevision;
+    const page=historyPaging, authority=historyAuthority;
+    if(activeConversationId>0&&page?.retryTailAt>0&&page.retryTailAt<=Date.now()&&!busy&&!earlierHistoryRead
+      &&!historyParticipant&&!document.hidden&&!window.VP3ParticipantContinuity?.selectedContext?.()){
+      page.retryTailAt=0;
+      void loadMainFeedTail(page,()=>activityChatRevision===chatRevision&&authority===historyAuthority
+        &&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.(),2);
+    }
     let activityRead=false;
+    // A delayed optional poll must not park every specialist's saved posts
+    // behind phone, reminder, playback or follow-through work.
+    const readSavedPosts=()=>{
+      if(!activityRead&&!window.VP3PageLeavingV1?.()&&navigator.onLine!==false
+        &&activeConversationId>0&&activeConversationId===conversationId&&activityChatRevision===chatRevision
+        &&initiativeIdentityMatchesV1()&&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.()
+        &&!busy&&!document.hidden&&conversationFeedActiveV1()
+        &&(!canvasFallback||canvasFallback.revision!==chatRevision||Date.now()-canvasFallback.at>=6000)){
+        canvasFallback={revision:chatRevision,at:Date.now()};
+        void syncConversationMessagesV101(activeConversationId)?.catch(()=>{});
+      }
+    };
+    const historyFallback=window.setTimeout(readSavedPosts,1600);
 
     try {
       const coordinationRefresh=[];
@@ -1339,18 +1424,10 @@
       );
 
     } catch (error) {
-      // A failure in the optional activity projection must not suppress the
-      // independent, scoped read of already saved Chat messages.
-      if(!activityRead&&(!controller.signal.aborted||error?.name==='TimeoutError')&&navigator.onLine!==false
-        &&activeConversationId>0&&activeConversationId===conversationId&&activityChatRevision===chatRevision
-        &&initiativeIdentityMatchesV1()&&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.()
-        &&!busy&&!document.hidden&&conversationFeedActiveV1()
-        &&(!canvasFallback||canvasFallback.revision!==chatRevision||Date.now()-canvasFallback.at>=6000)){
-        canvasFallback={revision:chatRevision,at:Date.now()};
-        void syncConversationMessagesV101(activeConversationId)?.catch(()=>{});
-      }
+      if(!controller.signal.aborted||error?.name==='TimeoutError')readSavedPosts();
     } finally {
       window.clearTimeout(timeout);
+      window.clearTimeout(historyFallback);
       activityRequest = null;
       if (activityWakePending) {
         activityWakePending = false;
@@ -1806,8 +1883,14 @@
       return {sources:raw,media:[],stem_media:[],actions:[],cards:[],system_app_action_card:null,playlist_title:''};
     }
 
+    // A retained specialist post is text only. Discard any cached action
+    // metadata even if it accompanied the refreshed historical projection.
+    if(raw.source==='specialist_event_v1'&&raw.specialist_history_v1===true){
+      raw={source:'specialist_event_v1',specialist_history_v1:true};
+    }
     return {
       source:typeof raw.source==='string' ? raw.source : '',
+      finding_question_v2:raw.source==='specialist_event_v1'&&raw.finding_question_v2===true,
       gmail_capture_card_v1:raw.gmail_capture_card_v1 || null,
       gmail_capture_ref_v1:raw.gmail_capture_ref_v1 || null,
       chat_sources_v1:raw.chat_sources_v1 || null,
@@ -1846,6 +1929,8 @@
       phone_v1:raw.phone_v1 && typeof raw.phone_v1==='object' ? raw.phone_v1 : null,
       priority_adjustment:raw.source==='specialist_event_v1' && raw.priority_adjustment===true,
       priority_opportunity:raw.source==='specialist_event_v1' && raw.priority_opportunity===true,
+      image_opportunity_v1:raw.source==='specialist_event_v1' && raw.priority_opportunity===true
+        && typeof raw.image_opportunity_v1==='string' && /^[a-f0-9]{64}$/.test(raw.image_opportunity_v1) ? raw.image_opportunity_v1 : null,
       profile_speech:raw.profile_speech && typeof raw.profile_speech==='object' ? raw.profile_speech : null,
       profile_attention:raw.profile_attention && typeof raw.profile_attention==='object' ? raw.profile_attention : null,
       initiative_work:raw.initiative_work && typeof raw.initiative_work==='object' ? raw.initiative_work : null,
@@ -2748,13 +2833,28 @@
     window.VP3PhoneOwnerReply?.mount(element,context.actions,sender);
   }
 
-  function addTyping() {
+  // Presentation only. PHP authorizes the request and returns the queue receipt.
+  function imageRequestHint(message, reference) {
+    const text=message.trim().replace(/^(?:(?:please|go ahead and)[\s,]+|(?:can|could|would|will) you\s+|I (?:want|need) you to\s+|let[’']?s\s+)*/i,'');
+    if (/\b(?:prompt only|not yet|tomorrow|do not|don[’']t|later|brainstorm|discuss)\b/i.test(text)) return '';
+    const direct=/^(?:generate|create|draw|make|render|design|produce)\b[^?!;\n]{0,120}\b(?:images?|pictures?|photos?|photographs?|renders?|illustrations?|posters?|logos?|graphics?|stickers?|thumbnails?|banners?|artworks?|portraits?|wallpapers?|(?:album|single|book|record|podcast|ep)[ -]covers?|(?:cover|album|concept|digital) art|t[ -]?shirt designs?)\b(?!\s+(?:prompts?|ideas?|generation|editors?|tools?|descriptions?)\b)/i.test(text);
+    if (reference && (direct || /^(?:use|using|based on|with|from|edit|modify|transform|restyle|remix|rework|change|turn|make|add|put|place|move|remove|erase|replace|blur|recolor|crop|resize|rotate|flip|mirror)\b/i.test(text))) {
+      const count=reference.assetIds?.length||1;
+      return count===1?'Checking the reference image':'Checking '+count+' reference images';
+    }
+    return direct?'Preparing your image request':'';
+  }
+
+  function addTyping(imageHint='',follow=true) {
     if (welcome) welcome.hidden = true;
-    const el = messageElement('assistant', 'Searching your data');
+    const el = messageElement('assistant', imageHint || 'Thinking…');
     el.classList.add('typing');
+    const status=el.querySelector('.message-text');
+    status.setAttribute('role','status');
+    if(imageHint)el.classList.add('image-request-pending');
     const listening=thread.querySelector(':scope > .chat-listening-continuation');
     if(listening)thread.insertBefore(el,listening);else thread.appendChild(el);
-    thread.scrollTop = thread.scrollHeight;
+    if(follow)thread.scrollTop = thread.scrollHeight;
     return el;
   }
 
@@ -3597,6 +3697,64 @@
     },0);
   }
 
+  // The first request approves the saved suggestion. Only its returned job
+  // may be advanced. The ordinary Chat draft and Reply stay independent.
+  function imageSuggestionButtonV1(actions,element,cid,messageId,binding){
+    const button=document.createElement('button');
+    button.type='button';button.className='chat-agent-action';button.textContent='Generate image';
+    const status=document.createElement('span');
+    status.setAttribute('role','status');status.hidden=true;
+    actions.prepend(button,status);
+    button.addEventListener('click',async event=>{
+      const start=binding();
+      const current=()=>thread.contains(element)&&element.contains(button)&&conversationId===cid
+        &&initiativeIdentityMatchesV1()&&start.current();
+      if(!event.isTrusted||button.disabled||!current())return;
+      const scope={...initiativePage,cid};
+      const trace=openTurnTrace('image');
+      trace?.event('image.submit',{route:'suggestion'});
+      button.disabled=true;button.textContent='Queuing image…';
+      status.hidden=true;
+      let job;
+      try{
+        if(!window.VP3ImageConceptAction)throw new Error('Image controls did not load. Reopen Chat to restore them.');
+        let state=await window.VP3ImageConceptAction(scope,start.action,{message_id:messageId,...start.fields});
+        if(!current())return;
+        job=state.generation_id;
+        let lastStage='';
+        const show=()=>{
+          if(lastStage!==state.status&&trace){
+            const stage=['completed','queued','generating','failed','cancelled','paused'].includes(state.status)?state.status:'unknown';
+            trace.event(({completed:'image.done',queued:'image.queued',failed:'image.failed',cancelled:'image.cancelled'})[stage]||'image.progress',{stage});
+            lastStage=stage;
+          }
+          button.textContent=({completed:'Image created',queued:'Image queued',generating:'Creating image…',
+            failed:'Image failed',cancelled:'Image cancelled',paused:'Image paused'})[state.status]||'Check Image History';
+          status.textContent=state.message||'';status.hidden=!status.textContent;
+        };
+        show();
+        for(let attempt=0;job&&attempt<40&&['queued','generating'].includes(state.status);attempt++){
+          if(attempt||state.status==='generating')await new Promise(resolve=>setTimeout(resolve,3000));
+          if(!current())return;
+          state=await window.VP3ImageConceptAction(scope,'advance_concept',{message_id:messageId,generation_id:job});
+          if(!current()||state.generation_id!==job)return;
+          show();
+        }
+        if(state.status==='completed')void syncConversationMessagesV101(cid)?.catch(()=>{});
+        else if(job&&['queued','generating'].includes(state.status)){
+          trace?.event('image.retry',{reason:'check_status'});
+          button.disabled=false;button.textContent='Check image status';
+        }
+      }catch(error){
+        if(!current())return;
+        trace?.event('image.failed',traceFailure(error,job?'worker':'queue'));
+        button.disabled=false;button.textContent=job?'Check image status':'Generate image';
+        status.textContent=error.message;status.hidden=false;
+      }
+    });
+    return {button,status};
+  }
+
   function renderInitiativePostV1(post) {
     if(post.youtubeCheckIn)scheduleYoutubeCheckIn();
     const labels={discussed:'Discussed',queued:'Private work queued',deferred:'Deferred',declined:'Declined',
@@ -3629,27 +3787,16 @@
     }
     if(post.imageConcept && post.state==='open' && !post.unavailable){
       if(!post.generateButton){
-        const generate=document.createElement('button');generate.type='button';generate.className='chat-agent-action';
-        generate.textContent='Generate image';post.generateButton=generate;post.actions.prepend(generate);
-        generate.addEventListener('click',async event=>{
+        const control=imageSuggestionButtonV1(post.actions,post.element,post.conversation_id,post.message_id,()=>{
           const revision=post.revision;
-          const current=()=>post.revision===revision&&post.state==='open'&&!post.unavailable&&thread.contains(post.element)
-            &&initiativeIdentityMatchesV1()&&post.conversation_id===conversationId;
-          if(!event.isTrusted||!current()||generate.disabled)return;
-          generate.disabled=true;generate.textContent='Queuing image…';
-          try{
-            const state=await window.VP3ImageConceptAction({...initiativePage,cid:post.conversation_id},'generate_concept',
-              {message_id:post.message_id,revision,reply_ref:post.reply_ref});
-            if(current()){
-              generate.textContent=({completed:'Image created',queued:'Image queued',generating:'Creating image…'})[state.status]||'Check Image History';
-              recoveryStatus(state.message);
-            }
-          }catch(error){
-            if(current()){generate.disabled=false;generate.textContent='Generate image';recoveryStatus(error.message);}
-          }
+          return {action:'generate_concept',fields:{revision,reply_ref:post.reply_ref},
+            current:()=>post.revision===revision&&post.state==='open'&&!post.unavailable};
         });
+        post.generateButton=control.button;post.generateStatus=control.status;
       }
-    }else if(post.generateButton){post.generateButton.remove();post.generateButton=null;}
+    }else if(post.generateButton){
+      post.generateButton.remove();post.generateStatus.remove();post.generateButton=null;
+    }
     if(post.quickActions){
       post.quickActions.remove();post.quickActions=null;
     }
@@ -3827,6 +3974,46 @@
   }
 
   function bindInitiativeWorkV1(element, context) {
+    if(element&&context.source==='specialist_event_v1'){
+      element.querySelector('[data-finding-reply]')?.remove();
+      if(context.finding_question_v2===true&&!context.specialist_history_v1){
+        const id=Number(element.dataset.chatMessageId),cid=conversationId;
+        if(!initiativeIdentityMatchesV1()||!Number.isSafeInteger(id)||id<1||!cid||historyParticipant)return;
+        const actions=document.createElement('div'),button=document.createElement('button');
+        actions.className='chat-agent-actions';actions.dataset.findingReply=String(id);
+        button.type='button';button.className='chat-agent-action';button.textContent='Reply';
+        button.addEventListener('click',()=>{
+          if(!element.isConnected||!thread.contains(element)||conversationId!==cid||!initiativeIdentityMatchesV1()
+            ||busy||restoringConversation||!contextReady||historyParticipant||window.VP3ParticipantContinuity?.selectedContext?.())return;
+          if(initiativeReplyTarget){
+            showChatTurnNotice('Finish or clear the selected reply before answering this question. Your draft is kept.');return;
+          }
+          const draft='Regarding question #'+id+' — '+input.value.replace(/^Regarding question #[1-9]\d* —\s*/u,'');
+          if(input.maxLength>0&&draft.length>input.maxLength){
+            showChatTurnNotice('Shorten your draft before replying to this question.');return;
+          }
+          input.value=draft;composerDraftOrigin={kind:'typed_draft',text:draft};
+          input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
+        });
+        actions.append(button);element.querySelector('.message-text').after(actions);
+        return;
+      }
+      const previous=element.querySelector('[data-image-opportunity]');
+      const revision=context.image_opportunity_v1;
+      // Keep a matching in-flight control intact. Detaching a replaced one
+      // also disqualifies its late async callbacks in imageSuggestionButtonV1.
+      if(previous&&previous._opportunityRevision===revision)return;
+      previous?.remove();
+      const id=Number(element.dataset.chatMessageId),cid=conversationId;
+      if(!revision||!Number.isSafeInteger(id)||id<1||!cid)return;
+      const actions=document.createElement('div');
+      actions._opportunityRevision=revision;
+      actions.className='chat-agent-actions';actions.dataset.imageOpportunity=String(id);
+      imageSuggestionButtonV1(actions,element,cid,id,()=>({action:'generate_opportunity',
+        fields:{opportunity_revision:context.image_opportunity_v1},current:()=>true}));
+      element.querySelector('.message-text').after(actions);
+      return;
+    }
     const {initiative_work:marker,source,coordination_report:coordination,coordination_question:coordinationQuestion}=context;
     if (!element || !marker
         || !Number.isSafeInteger(marker.run_id) || marker.run_id < 1
@@ -4233,11 +4420,19 @@
   function mountProfileHandoffPa3(delivery) {
     const marker=delivery?.turn;
     const id=Number(delivery?.chat_message_id || delivery?.message_id);
-    if(!contextReady || restoringConversation || Number(delivery?.chat_conversation_id)!==conversationId ||
+    if(!contextReady || restoringConversation || thread.dataset.view!=='chat' || conversationId<1 ||
+      Number(delivery?.chat_conversation_id)!==conversationId ||
       Number(marker?.chat_agent_id)!==Number(cfg.agentId||0) || marker?.contract!=='vp3.profile-handoff.v1' ||
+      !['turn_id','revision','conversation_id'].every(key=>Number.isSafeInteger(marker[key])&&marker[key]>0)||
       !Number.isSafeInteger(id)||id<1)return null;
     const existing=thread.querySelector('[data-chat-message-id="'+id+'"]');
-    if(existing)return existing;
+    if(existing){
+      // History can arrive before the live card. Reuse only its exact visitor
+      // turn within this private Chat, never another row with the same ID.
+      if(existing.dataset.chatMessageRole!=='assistant'||Number(existing.dataset.chatConversationId)!==conversationId||
+        Number(existing.dataset.profileHandoffTurn)!==marker.turn_id||Number(existing.dataset.profileHandoffConversation)!==marker.conversation_id)return null;
+      return existing;
+    }
     const previousScroll=thread.scrollTop, nearBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<100;
     const element=addMessage('assistant','A Profile visitor sent you a message.');
     bindStoredMessagePa3(element,id,marker);
@@ -5495,19 +5690,24 @@
 
   // Slots reserve the original ordering without a message id, so an unverified
   // card cannot receive a read receipt, a voice announcement or a reply button.
-  function historyFindingSlot(id,brief) {
+  function historyFindingSlot(id,label) {
     const slot=document.createElement('div');
     slot.className='message';
     slot.dataset.historyFinding=String(id);
     slot.setAttribute('role','status');
     slot.append(document.createElement('span'),document.createElement('small'));
-    slot.lastChild.textContent=brief?'Checking Morning Brief…':'Checking Top of Mind…';
+    slot.lastChild.textContent='Checking '+label+'…';
     thread.insertBefore(slot,thread.querySelector(':scope > .chat-listening-continuation'));
     return slot;
   }
 
-  function checkHistoryFindings(slots,cid,historyIsCurrent,briefs=false) {
-    const label=briefs?'Morning Brief':'Top of Mind';
+  const historyCardTypes={
+    brief:{label:'Morning Brief',noun:'brief',request:{briefs:true}},
+    specialist:{label:'specialist updates',noun:'specialist update',request:{specialist_events:true}},
+    finding:{label:'Top of Mind',noun:'finding',request:{}}
+  };
+  function checkHistoryFindings(slots,cid,historyIsCurrent,{label,noun,request}) {
+    const unavailable='This saved '+noun+' is no longer available.';
     // Sending in this thread changes chatRevision but leaves its history live.
     const view=historyView;
     const current=()=>view===historyView && cid===conversationId && historyIsCurrent()
@@ -5521,12 +5721,11 @@
       for(const slot of pending)show(slot,'Checking '+label+'…');
       const controller=new AbortController();
       historySourceReads.add(controller);
-      const timeout=setTimeout(()=>controller.abort(),25000);
       try{
-        const data=await readChat({action:'history_findings',conversation_id:cid,...(briefs?{briefs:true}:{}),
+        const data=await backgroundHistoryRead({action:'history_findings',conversation_id:cid,...request,
           message_ids:pending.map(slot=>Number(slot.dataset.historyFinding)),
-          agent_context:{user_agent_id:initiativePage.agent}},controller.signal);
-        if(!current())return;
+          agent_context:{user_agent_id:initiativePage.agent}},controller,current,25000);
+        if(!data||!current())return;
         if(data.conversation_id!==cid||data.agent_id!==initiativePage.agent||!Array.isArray(data.messages)){
           throw new Error('Saved card scope changed.');
         }
@@ -5538,11 +5737,11 @@
           const id=Number(slot.dataset.historyFinding),row=byId.get(id);
           if(thread.querySelector('[data-chat-message-id="'+id+'"]')){slot.remove();continue;}
           if(row?.role!=='assistant'||typeof row.message!=='string'||!row.message.trim()){
-            show(slot,'This saved '+(briefs?'brief':'finding')+' is no longer available.');continue;
+            show(slot,unavailable);continue;
           }
           const element=renderSavedHistoryMessage(row);
           if(element)slot.replaceWith(element);
-          else show(slot,'This saved '+(briefs?'brief':'finding')+' is no longer available.');
+          else show(slot,unavailable);
         }
         if(atEnd&&keepEnd)thread.scrollTop=thread.scrollHeight;
         window.dispatchEvent(new Event('vp3:chat-history-updated'));
@@ -5557,7 +5756,7 @@
           remaining[0].lastChild.append(retry);
         }
       }finally{
-        clearTimeout(timeout);historySourceReads.delete(controller);
+        historySourceReads.delete(controller);
       }
     }
     // Give the rest of the Feed a paint before starting this one bounded read.
@@ -5610,7 +5809,10 @@
     historyPager.addEventListener('click',()=>void loadEarlierHistory());thread.prepend(historyPager);
   }
   function renderNewerHistoryPager() {
-    const next=[...thread.querySelectorAll('.message[data-chat-message-id]')].find(node=>Number(node.dataset.chatMessageId)>Number(historyPaging?.after_message_id||0))||thread.querySelector('.message:not([data-chat-message-id])')||thread.querySelector(':scope > .chat-listening-continuation');
+    const next=[...thread.querySelectorAll('.message[data-chat-message-id],.message[data-history-finding]')]
+      .find(node=>Number(node.dataset.chatMessageId||node.dataset.historyFinding)>Number(historyPaging?.after_message_id||0))
+      ||thread.querySelector('.message:not([data-chat-message-id]):not([data-history-finding])')
+      ||thread.querySelector(':scope > .chat-listening-continuation');
     historyNewerPager?.remove();historyNewerPager=null;
     if(!historyPaging?.has_newer)return;
     historyNewerPager=document.createElement('button');historyNewerPager.type='button';historyNewerPager.className='chat-history-earlier';
@@ -5621,20 +5823,29 @@
   // An unread landing point can be many pages behind the newest saved posts.
   // Paint it first, then fetch one bounded recent page through the original high-water
   // mark. Keep LOAD MORE at the gap. The live cursor may already have advanced.
-  async function loadMainFeedTail(page,stillCurrent) {
+  async function loadMainFeedTail(page,stillCurrent,attempt=0) {
     const cid=conversationId,through=page.latest_message_id,cursor=page.after_message_id;
-    if(historyPaging!==page||!stillCurrent()||!contextReady||earlierHistoryRead||!page.has_newer
+    if(historyPaging!==page||page.tailReading||page.tailLoaded||!stillCurrent()||!contextReady||earlierHistoryRead||!page.has_newer
       ||!Number.isSafeInteger(through)||through>=Number.MAX_SAFE_INTEGER
       ||!Number.isSafeInteger(cursor)||cursor<1||through<=cursor||!initiativeIdentityMatchesV1())return;
     const control=new AbortController();
     historySourceReads.add(control);
-    const timeout=setTimeout(()=>control.abort(),9000);
     const current=()=>!control.signal.aborted&&stillCurrent()&&contextReady&&cid===conversationId
       &&initiativeIdentityMatchesV1()&&historyPaging===page&&!earlierHistoryRead;
+    page.tailReading=true;
+    const retry=()=>{
+      if(historyPaging!==page||!stillCurrent()||!contextReady||!initiativeIdentityMatchesV1())return;
+      if(attempt<2){
+        setTimeout(()=>{
+          if(historyPaging===page&&stillCurrent()&&!window.VP3PageLeavingV1?.())
+            void loadMainFeedTail(page,stillCurrent,attempt+1);
+        },attempt===0?1000:4000);
+      }else page.retryTailAt=Date.now()+30000;
+    };
     try{
-      const data=await readChat({action:'load',conversation_id:cid,before_message_id:through+1,
-        through_message_id:through},control.signal);
-      if(!current()||Number(data.conversation?.id)!==cid)return;
+      const data=await backgroundHistoryRead({action:'load',conversation_id:cid,before_message_id:through+1,
+        through_message_id:through},control,current,9000);
+      if(!data||!current()||Number(data.conversation?.id)!==cid)return;
       const latest=historyPage(data),rows=data.messages;
       if(!latest||!Array.isArray(rows)||!rows.length||rows.length>15||
           latest.latest_message_id!==through||latest.after_message_id!==through||
@@ -5650,12 +5861,19 @@
         if(element)insertHistoryMessage(element,row.id);
       }
       const end=latest.before_message_id-1;
-      historyPaging={...page,has_newer:end>cursor,gapUntil:end,tailLoaded:true};
+      historyPaging={...page,has_newer:end>cursor,gapUntil:end,tailLoaded:true,tailReading:false,retryTailAt:0};
       renderHistoryPager();
       thread.scrollTop=top;
       markChatCanvasSync(cid,chatRevision,'complete');
-    }catch{/* A failed or withdrawn read leaves the original, authorized pager intact. */}
-    finally{clearTimeout(timeout);historySourceReads.delete(control);}
+    }catch(error){
+      // The live cursor is already past this page. Retrying a normal poll
+      // cannot fill these missing posts. Keep the original high-water mark.
+      if(!historySourceReads.has(control)||historyPaging!==page||!stillCurrent()||cid!==conversationId
+          ||!contextReady||earlierHistoryRead||!initiativeIdentityMatchesV1())return;
+      markChatCanvasSync(cid,chatRevision,'failed',control.signal.aborted?'timeout':error?.status?'server':'network');
+      if(!error?.status||[408,429].includes(error.status)||error.status>=500)retry();
+      else page.retryTailAt=0;
+    }finally{page.tailReading=false;historySourceReads.delete(control);}
   }
   async function loadNewerHistory() {
     if(earlierHistoryRead||!historyPaging?.has_newer||!contextReady)return;
@@ -5754,9 +5972,7 @@
     const load = messageId => readChat({
       action:'load',
       ...(compactHistory ? {compact_history:true} : {}),
-      ...(!messageId && initiativeIdentityMatchesV1() ? {defer_briefs:true} : {}),
-      ...(!messageId && Number(id)===Number(cfg.mainFeedConversationId) && initiativeIdentityMatchesV1()
-        ? {defer_findings:true} : {}),
+      ...(!messageId && initiativeIdentityMatchesV1() ? {defer_briefs:true,defer_findings:true} : {}),
       ...(initialRestore && !messageId && !compactHistory && Number(id)===Number(cfg.mainFeedConversationId)
         ? {start_main_feed:true} : {}),
       conversation_id:Number(id),
@@ -5794,14 +6010,17 @@
     );
 
     historyPaging=historyPage(data);historyFocusUnread=!sourceMessageId;
-    const findingSlots=[],briefSlots=[];
+    // Keep the specialist board proof in its own bounded read. It must not
+    // delay a saved brief, a coordination reply or the rest of the thread.
+    const cardBatches=new Map();
     for(let index=0;index<data.messages.length;index++){
       if(revision!==chatRevision||!historyIsCurrent())return false;
       controller.signal.throwIfAborted();
       const row=data.messages[index];
       if(row.finding_pending===true&&row.role==='assistant'&&Number.isSafeInteger(row.id)&&row.id>0){
-        const brief=row.brief_pending===true;
-        (brief?briefSlots:findingSlots).push(historyFindingSlot(row.id,brief));
+        const type=historyCardTypes[row.brief_pending===true?'brief':row.specialist_pending===true?'specialist':'finding'];
+        if(!cardBatches.has(type))cardBatches.set(type,[]);
+        cardBatches.get(type).push(historyFindingSlot(row.id,type.label));
       }else renderSavedHistoryMessage(row);
       if((index+1)%8===0&&index+1<data.messages.length){
         window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'rendering',conversationId:Number(id),loaded:index+1,total:data.messages.length,durationMs:Math.round(performance.now()-loadStarted)});
@@ -5826,8 +6045,7 @@
     });
 
     closeNav();
-    if(briefSlots.length)checkHistoryFindings(briefSlots,conversationId,historyIsCurrent,true);
-    if(findingSlots.length)checkHistoryFindings(findingSlots,conversationId,historyIsCurrent);
+    for(const [type,slots] of cardBatches)checkHistoryFindings(slots,conversationId,historyIsCurrent,type);
     const resumePage=historyPaging;
     if(!sourceMessageId&&!draftSourceMessageId&&resumePage?.has_newer&&Number(cfg.mainFeedConversationId)===conversationId){
       requestAnimationFrame(()=>requestAnimationFrame(()=>{
@@ -5976,6 +6194,14 @@
         }
         bindFoodMonsterResultIcon(stored,context.connected_site_provider_v1);
         if(message.role==='assistant'){
+          // Reconcile exact rows returned by an existing history read only.
+          // Never enqueue another poll, append a duplicate or replay speech.
+          if(context.source==='specialist_event_v1'&&gmailScopeCurrent()
+             &&Number(stored.dataset.chatConversationId)===targetId&&stored.dataset.chatMessageRole==='assistant'){
+            const body=stored.querySelector('.message-text');
+            if(body&&typeof message.message==='string'&&body.textContent!==message.message)body.textContent=message.message;
+            bindInitiativeWorkV1(stored,context);
+          }
           bindAdvertisingBrief(stored,context.advertising_summary);
           bindMorningBrief(stored,context.brief_actions,message.message);
           bindOperatorBrief(stored,context.operator_brief);
@@ -6051,6 +6277,11 @@
       if(message.role==='assistant')bindMeetingActionV1(renderedMessage,context.meeting_action);
       if(message.role==='assistant')bindProductLaunchV1(renderedMessage,context.product_launch);
       const messageId=Number(message.id);
+      if(!stored&&Number.isSafeInteger(messageId)&&messageId<=afterId&&gmailRefresh.includes(messageId)){
+        // Restoring an older post must not reorder the conversation, replay
+        // speech or mark intervening posts as read.
+        insertHistoryMessage(renderedMessage,messageId);
+      }
       if(!stored&&message.role==='assistant'&&Number.isSafeInteger(messageId)&&messageId>afterId){
         queueProactiveVoice(messageId,context,renderedMessage,revision);
         const draft = context.actions?.find(action => action.type === 'email_review' && action.sent !== true
@@ -6059,7 +6290,8 @@
       }
       lastLoadedMessageId=Math.max(lastLoadedMessageId,Number(message.id||0));
     });
-    markChatCanvasSync(targetId,revision,'complete');
+    // A successful incremental poll does not confirm the initial tail.
+    if(!historyPaging?.has_newer||historyPaging.tailLoaded)markChatCanvasSync(targetId,revision,'complete');
     if(data.messages.length){
       if (atEnd) thread.scrollTop = thread.scrollHeight;
       window.dispatchEvent(new Event('vp3:chat-history-updated'));
@@ -6252,8 +6484,9 @@
     busy = false;send.disabled = false;input.disabled = false;
   }
 
-  async function sendMessage(message, inputMode = 'text', openGmailDraft = false) {
+  async function sendMessage(message, inputMode = 'text', openGmailDraft = false, routeTrace = null) {
     if (busy || emailInstructionTurn || !contextReady || initialRestorePending || restoringConversation || !message.trim()) return;
+    const submittedAt=window.performance?.now?.();
     let gmailCaptureRequest=null;
     try{gmailCaptureRequest=gmailCaptureRequestV1(message);}catch(error){showChatTurnNotice(error.message);return;}
     let sourceRequest=null;
@@ -6266,11 +6499,20 @@
     const voiceSubmission=inputMode==='voice'||window.STONEFELLOW_CHAT_CONTINUITY?.pendingVoiceSubmit?.()===true;
     let imageReference=null;
     try{imageReference=window.VP3ImageComposer?.requestContext?.(conversationId)||null;}
-    catch(error){recoveryStatus(error.message);return;}
-    if(initiativePosts.size&&!initiativeIdentityMatchesV1()){
+    catch(error){
+      openTurnTrace(voiceSubmission?'voice':'image',routeTrace)?.event('image.failed',traceFailure(error,'reference'));
+      recoveryStatus(error.message);return;
+    }
+    const findingReply=message.trim().startsWith('Regarding question #');
+    if(findingReply&&(!/^Regarding question #[1-9]\d* —\s*\S/u.test(message.trim())||initiativeReplyTarget
+        ||imageReference||sourceRequest||gmailCaptureRequest||historyParticipant||window.VP3ParticipantContinuity?.selectedContext?.()
+        ||window.VP3ProjectKnowledgeR6?.value?.()?.attachments?.length)){
+      showChatTurnNotice('Enter an answer after the question number in private Chat and clear any other replies or attachments. Your draft is kept.');return;
+    }
+    if((findingReply||initiativePosts.size)&&!initiativeIdentityMatchesV1()){
       clearInitiativeReplyV1(true);recoveryStatus('The account or session changed. Refresh Chat before replying to an Agent update.');return;
     }
-    if(!sourceRequest&&!gmailCaptureRequest&&!imageReference&&!historyParticipant&&!initiativeReplyTarget
+    if(!findingReply&&!sourceRequest&&!gmailCaptureRequest&&!imageReference&&!historyParticipant&&!initiativeReplyTarget
         &&!window.VP3ParticipantContinuity?.selectedContext?.()&&!window.VP3ProjectKnowledgeR6?.value?.()?.attachments?.length
         &&typeof window.VP3PhoneFollowupDraftV1==='function'){
       const draft=window.VP3PhoneFollowupDraftV1(message);
@@ -6291,7 +6533,7 @@
     }
     const emailComposer = window.VP3EmailComposerV1;
     const emailScope = {owner_key:String(cfg.userId),agent_id:Number(cfg.agentId || 0),conversation_id:Number(conversationId || 0)};
-    const emailInstruction = !sourceRequest && !gmailCaptureRequest && !imageReference && !historyParticipant
+    const emailInstruction = !findingReply && !sourceRequest && !gmailCaptureRequest && !imageReference && !historyParticipant
       && !window.VP3ParticipantContinuity?.selectedContext?.()
       && typeof emailComposer?.handleChatInstruction === 'function'
       ? emailComposer.matchInstruction?.(message,emailScope) : null;
@@ -6369,7 +6611,7 @@
       const opened=await window.VP3PhoneWorkspaceV1.openOwnerSetup();
       if(opened){input.value='';autoSize();keepDraft('',conversationId);return;}
     }
-    const musicAction = !sourceRequest && !gmailCaptureRequest && !imageReference && !initiativeReplyTarget && !historyParticipant
+    const musicAction = !findingReply && !sourceRequest && !gmailCaptureRequest && !imageReference && !initiativeReplyTarget && !historyParticipant
       && !window.VP3ParticipantContinuity?.selectedContext?.() ? window.VP3_MUSIC_CHAT_V1?.command(message) : null;
     if (musicAction) {
       if (inputMode === 'voice') stopVoiceRecognition();
@@ -6380,7 +6622,7 @@
       }
       return;
     }
-    const youtubeAction = window.VP3_CHAT_YOUTUBE_V1?.command(message);
+    const youtubeAction = !findingReply && window.VP3_CHAT_YOUTUBE_V1?.command(message);
     if (!sourceRequest && !gmailCaptureRequest && youtubeAction && !initiativeReplyTarget && !window.VP3ParticipantContinuity?.selectedContext()) {
       if (inputMode === 'voice') stopVoiceRecognition();
       const answer = await runYoutubeLocalTurn(message, youtubeAction);
@@ -6402,6 +6644,7 @@
     const gmailOfferId = !initiativeReply && newestStored?.dataset.gmailConversationOffer === 'true'
       && Number(newestStored.dataset.chatConversationId) === conversationId ? Number(newestStored.dataset.chatMessageId) : 0;
     if (navigator.onLine === false) {
+      openTurnTrace(voiceSubmission?'voice':'text',routeTrace)?.event('request.failed',{stage:'prepare',reason:'offline'});
       if(voiceReplyId) window.VP3VoiceDiagnostics?.record('reply','failed','reply_send_failed',voiceReplyId);
       if(voiceReplyId&&parkCurrentProactiveReplyV1()){
         window.dispatchEvent(new CustomEvent('stonefellow:chat-context-changing',{detail:{preserveTranscriptSource:true}}));
@@ -6415,8 +6658,14 @@
     recoveryStatus();
     showChatTurnNotice();
 
-    const workingContextRef=sourceRequest?null:window.VP3_COGNITIVE_PRESENTATION?.followUpReference?.(conversationId);
-    document.dispatchEvent(new CustomEvent('stonefellow:chat-turn',{detail:{state:'pending',conversationId:Number(conversationId||0)}}));
+    const imageHint=sourceRequest||gmailCaptureRequest||initiativeReply?'':imageRequestHint(message,imageReference);
+    const trace=openTurnTrace(voiceSubmission?'voice':imageHint?'image':'text',routeTrace);
+    const references=imageReference?(imageReference.assetIds?.length||1):0;
+    trace?.event('chat.submit',{route:imageHint?'image':initiativeReply?'reply':'chat',references});
+    if(imageHint)trace?.event('image.submit',{references});
+    const workingContextRef=sourceRequest?null:window.VP3_COGNITIVE_PRESENTATION?.followUpReference?.(conversationId,
+      {explicitOnly:Boolean(imageReference||imageHint)});
+    const followSend=thread.scrollHeight-thread.scrollTop-thread.clientHeight<96;
 
     setChatCanvasView(
       'chat',
@@ -6432,8 +6681,19 @@
       &&initiativeVisualRetry.message===message.trim()&&initiativeVisualRetry.association===visualAssociation?initiativeVisualRetry:
       {conversationId,message:message.trim(),association:visualAssociation,elements:[]};
     initiativeVisualRetry=null;
+    const turn=window.VP3ChatConnectionDiagnosticsV1?.startTurn?.(submittedAt,voiceSubmission);
     const request={controller:new AbortController(),revision:++chatRevision,conversationId,message:message.trim(),initiativeReply,visualTurn,
-      composerDraftRevision,historyAuthority,voiceSubmission,gmailCaptureRequest,sourceRequest};
+      composerDraftRevision,historyAuthority,voiceSubmission,gmailCaptureRequest,sourceRequest,turn};
+    // Bind transport recovery to this draft, Chat and exact photo selection.
+    // Success clears the draft, so an intentional repeat gets a fresh key.
+    if(!voiceSubmission&&!sourceRequest&&!gmailCaptureRequest&&!initiativeReply){
+      const binding=JSON.stringify([imageReference?.assetIds??imageReference?.assetId??null,
+        imageReference?.referenceRevisions??null,imageReference?.canvasTarget??null]);
+      const draft=recoveryDrafts()[conversationId];
+      const previous=draft?.text?.trim()===request.message?draft.submission:null;
+      request.submission=previous?.binding===binding&&/^[A-Za-z0-9:_.-]{8,160}$/.test(previous.key)
+        ?previous:{binding,key:globalThis.crypto?.randomUUID?.()||('chat:'+Date.now().toString(36)+Math.random().toString(36).slice(2))};
+    }
     // A voice failure or reload must never restore a submitted utterance to
     // the active composer. Persist it at the exact post until delivery is confirmed.
     request.parkedReply=voiceReplyId?rememberParkedInitiativeReplyV1(conversationId,initiativeReply,request.message,true)
@@ -6445,8 +6705,12 @@
     // server's newly created Chat must not replace the original retry scope.
     rememberConversation();
     pendingSend=request;
+    const emitTurn=state=>document.dispatchEvent(new CustomEvent('stonefellow:chat-turn',{detail:{
+      state,turn:request.revision,voice:request.voiceSubmission,conversationId:Number(request.conversationId||0)
+    }}));
+    emitTurn('pending');
     lastParticipantQuestion=gmailAction?null:{message:request.message,conversation_id:request.conversationId,at:Date.now(),submitted:true};
-    request.timer=setTimeout(() => request.controller.abort(),120000);showStop();
+    request.timer=setTimeout(() => {request.stopReason='timeout';request.controller.abort();},120000);showStop();
     if(request.parkedReply){
       keepDraft('',request.conversationId,null);
       renderParkedInitiativeRepliesV1();
@@ -6457,12 +6721,13 @@
       setVoiceStatus('Thinking…', 'thinking');
     }
 
-    const userMessage=addMessage('user', gmailAction || message.trim());
+    const userMessage=addMessage('user',gmailAction||message.trim(),[],[],'',[],[],[],null,null,null,null,followSend);
     visualTurn.elements.push(userMessage);
     input.value = '';
     autoSize();
 
-    const typing = addTyping(); request.typing=typing;
+    const typing = addTyping(imageHint,followSend); request.typing=typing;
+    trace?.event('chat.pending');
     let gmailDraft = null;
 
     try {
@@ -6478,8 +6743,9 @@
         music_performance_request_id:window.VP3_MUSIC_PERFORMANCE_V1?.requestId(message,conversationId),
         conversation_id:conversationId,
         message:message.trim(),
-        input_mode:inputMode === 'voice' ? 'voice' : 'text'
+        input_mode:voiceSubmission ? 'voice' : 'text'
       };
+      if(request.submission)payload.idempotency_key=request.submission.key;
       const modelChoice=window.VP3ChatModelV1?.selection();
       if(modelChoice)payload.chat_model_v1=modelChoice;
       if(gmailCaptureRequest)payload.gmail_capture_v1=gmailCaptureRequest;
@@ -6526,10 +6792,14 @@
       const data = await new Promise((resolve, reject) => {
         const abort = () => reject(new DOMException('Chat request stopped or timed out.', 'AbortError'));
         request.controller.signal.addEventListener('abort', abort, {once:true});
-        api(payload, request.controller.signal).then(resolve, reject)
+        api(payload, request.controller.signal,turn,trace).then(resolve, reject)
           .finally(() => request.controller.signal.removeEventListener('abort', abort));
       });
       if(pendingSend!==request||request.revision!==chatRevision||request.controller.signal.aborted)return;
+      if(trace){
+        trace.stage='validate';
+        trace.event('request.done',{replayed:data.replayed===true});
+      }
       if (data.phone_tracking_context && !phoneReplyCurrentV1(data)) { request.typing?.remove(); return; }
       const imageConflict=activeImageConflictV1(data);
       if(imageConflict&&(!initiativeIdentityMatchesV1()||request.historyAuthority!==historyAuthority||historyParticipant
@@ -6588,6 +6858,7 @@
       if(voiceReplyId)window.VP3VoiceDiagnostics?.record('reply',detachedImageReply?'closed':returnedFollowthrough?'received':'failed',
         detachedImageReply?'reply_cancelled':returnedFollowthrough?'reply_received':'reply_send_failed',voiceReplyId);
       if(initiativeReply)clearInitiativeReplyV1();
+      request.submission=null;
       if(!imageConflict||request.voiceSubmission||request.parkedReply)keepDraft('',request.conversationId);
       if(request.parkedReply)removeParkedInitiativeReplyV1(request.parkedReply);
       if(!sourceRequest){window.VP3ProjectKnowledgeR6?.consume(data.project_knowledge_r6);window.VP3KnowledgeRevisionsR11?.consume();}
@@ -6625,8 +6896,10 @@
         if(gmailCaptureDraft?.requestId===gmailCaptureRequest.request_id)clearGmailCaptureDraftV1();
       }
       if(sourceRequest){(existingUser||userMessage)._vp3ChatSources=data.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(existingUser||userMessage,data.chat_sources_v1);}
+      const followReply=thread.scrollHeight-thread.scrollTop-thread.clientHeight<96;
       typing.remove();
 
+      if(trace)trace.stage='render';
       const existingReply=storedRow(storedAssistantId,'assistant');
       const reply = existingReply || addMessage(
         'assistant',
@@ -6640,9 +6913,41 @@
         data.system_app_action_card || null,
         data.knowledge_actions_r9 || null,
         data.canvas_media || null,
-        data.music_chat_v1 || data.music_history_v1 || data.music_preferences_v1 || data.music_session_v1 || data.music_performance_v1 ? null : data.youtube_results || null
+        data.music_chat_v1 || data.music_history_v1 || data.music_preferences_v1 || data.music_session_v1 || data.music_performance_v1 ? null : data.youtube_results || null,
+        followReply
       );
       if(!existingReply)bindStoredMessagePa3(reply,data.assistant_message_id);
+      if(trace){
+        trace.event('reply.visible',{replayed:existingReply!=null||data.replayed===true,saved:storedAssistantId>0});
+        trace.stage='reply';
+        trace.event('reply.done',{saved:storedAssistantId>0});
+        // The insertion above is synchronous. A second frame gives the browser
+        // a paint opportunity, without claiming a background tab was visible.
+        if(!document.hidden&&typeof requestAnimationFrame==='function'){
+          requestAnimationFrame(()=>requestAnimationFrame(()=>{
+            if(document.hidden||!reply.isConnected||!thread.contains(reply))return;
+            const rect=reply.getBoundingClientRect(),box=thread.getBoundingClientRect();
+            if(rect.height>0&&rect.bottom>Math.max(0,box.top)&&rect.top<Math.min(innerHeight,box.bottom))
+              trace.event('reply.frame');
+          }));
+        }
+        if(receipt?.capability==='images.generate'&&receipt.operation==='queue'){
+          if(receipt.status==='completed'&&Array.isArray(imageJobs)&&imageJobs.length===1){
+            const host=reply.querySelector('.vp3-canvas-media');
+            if(host)host._vp3ConversationTrace=trace.id;
+            trace.event('image.queued',{references,replayed:data.replayed===true});
+          }else if(['blocked','failed'].includes(receipt.status)){
+            trace.event('image.failed',{stage:'queue',reason:imageConflict?'conflict':receipt.status});
+          }
+        }
+      }
+      // Only the fresh send may wake the worker immediately. History and
+      // idempotent replays always read the current state first.
+      if(!existingReply&&data.replayed!==true&&data.canvas_media?.generation_ids?.length===1){
+        const mediaHost=reply.querySelector('.vp3-canvas-media');
+        if(mediaHost)mediaHost._vp3LiveReceipt=data.tool_receipt;
+      }
+      turn?.('reply');
       if(gmailCaptureRequest)bindGmailCaptureMessageV1(reply,{gmail_capture_ref_v1:data.gmail_capture_ref_v1});
       if(data.chat_sources_v1){reply._vp3ChatSources=data.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(reply,data.chat_sources_v1);}
       bindResearchCanvasV1(reply,data.research_canvas_v1,data.media_research_v1);
@@ -6701,12 +7006,19 @@
         await speakAgentResponse(data.answer);
       }
     } catch (error) {
+      if(trace&&trace.stage!=='reply'){
+        const cancelled=request.stopReason==='user_stop'||pendingSend!==request||request.revision!==chatRevision||error?.status===499;
+        if(cancelled)trace.event('request.cancelled',{stage:trace.stage,reason:request.stopReason||'interrupted'});
+        else trace.event('request.failed',traceFailure(error,trace.stage));
+        trace.stage='closed';
+      }
       if(pendingSend!==request||request.revision!==chatRevision)return;
       if(voiceReplyId) {
         const code = Number(error.status)===409 ? 'reply_post_changed' :
           Number(error.status)===403 ? 'reply_owner_unverified' : 'reply_send_failed';
         window.VP3VoiceDiagnostics?.record('reply','failed',code,voiceReplyId);
       }
+      if(error.status>=400&&error.status<500)request.submission=null;
       const parked=showParkedReplyAfterSend(request,[403,409].includes(Number(error.status)));
       if(!parked){
         if(!input.value&&!gmailAction){input.value=message;autoSize();}
@@ -6763,11 +7075,17 @@
       window.dispatchEvent(new CustomEvent('stonefellow:chat-diagnostic',{detail:{state:'failed',
         code:followthroughReason?error.followthroughReason:String(error.status || error.name || 'transport')}}));
     } finally {
+      if(trace&&!['reply','closed'].includes(trace.stage)){
+        trace.event('request.cancelled',{stage:trace.stage,reason:'context_changed'});
+      }
+      turn?.(request.controller.signal.aborted?'cancelled':'failed');
       clearTimeout(request.timer);
-      if(pendingSend!==request)return;
+      if(pendingSend!==request){emitTurn('cancelled');return;}
       pendingSend=null;showStop();
       busy = false;
       send.disabled = false; input.disabled=false;
+      emitTurn('ready');
+      trace?.event('input.ready');
       if (gmailDraft?.isConnected) gmailDraft.click();
       else input.focus();
       if (inputMode === 'voice' && voiceMode && !voiceSpeaking) {
@@ -7011,7 +7329,9 @@
     // Marketing keeps the normal Chat composer available. Return to the conversation
     // before sending so Longfellow's response is visible instead of landing in a hidden feed.
     if(thread.dataset.view==='marketing')setChatCanvasView('chat');
-    sendMessage(input.value);
+    const routeTrace=form._vp3RouteTrace;
+    if(routeTrace!=null)delete form._vp3RouteTrace;
+    sendMessage(input.value,'text',false,routeTrace);
   });
 
   input.addEventListener('keydown', event => {
@@ -7696,6 +8016,7 @@
     isVoice:() => Boolean(voiceMode),
     hasInitiativeReply:() => Boolean(initiativeReplyTarget),
     hasGmailCaptureDraft:() => Boolean(gmailCaptureDraft),
+    isDirectImageRequest:message=>Boolean(imageRequestHint(message,null)),
     parkFailedProactiveReply:parkCurrentProactiveReplyV1,
     showTurnNotice:showChatTurnNotice,
     phoneReplyCurrent:data => phoneReplyCurrentV1(data),
@@ -7715,6 +8036,22 @@
     isReady:() => contextReady && restoringConversation === 0,
     historyLanding:()=>({conversation_id:conversationId,focus_unread:historyFocusUnread}),
     isBusy:() => busy || emailInstructionTurn !== null || initialRestorePending || restoringConversation > 0,
+    retireInterruptedVoiceTurn:() => {
+      const request=pendingSend;
+      if(!request?.voiceSubmission||request.parkedReply||request.revision!==chatRevision||
+        request.gmailCaptureRequest||request.sourceRequest)return false;
+      clearTimeout(request.timer);
+      request.turn?.('cancelled');
+      request.typing?.remove();
+      pendingSend=null;
+      chatRevision++;
+      busy=false;
+      send.disabled=false;
+      input.disabled=false;
+      showStop();
+      if(request.conversationId===conversationId)keepDraft(input.value,conversationId);
+      return true;
+    },
     chatCanvasStatus,
     proactiveVoiceStatus,
     composerDraftOrigin:() => composerDraftOrigin?.text===input.value ? composerDraftOrigin.kind : null,
@@ -7768,6 +8105,16 @@
       if (target !== Number(conversationId || 0)) await loadConversation(target);
       else await syncConversationMessagesV101(target);
       return true;
+    },
+    // A saved source receipt can point behind the incremental cursor. Fetch
+    // that exact ID through the existing private projection, preserving gaps.
+    recoverSavedPost:async (id,messageId)=>{
+      if(!Number.isSafeInteger(id)||id!==conversationId||!Number.isSafeInteger(messageId)||messageId<1
+        ||!initiativeIdentityMatchesV1()||historyParticipant||window.VP3ParticipantContinuity?.selectedContext?.())return false;
+      const request=syncConversationMessagesV101(id,undefined,[],messageId<=lastLoadedMessageId?[messageId]:[]);
+      if(!request)return false;
+      await request;
+      return id===conversationId&&!!thread.querySelector('[data-chat-conversation-id="'+id+'"][data-chat-message-id="'+messageId+'"]');
     },
     refreshGmailUpdate:(id,messageId)=>refreshGmailUpdatesV1(id,[messageId]),
     refreshGmailUpdates:refreshGmailUpdatesV1,

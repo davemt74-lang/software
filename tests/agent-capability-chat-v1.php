@@ -22,6 +22,15 @@ $r=discover('Can you remind me to stretch in two minutes?',modelplan('continue')
 check(!$r['handled'],'concrete action request continues to its existing authorized executor');
 $r=discover('What is on my calendar?',modelplan('continue'));check(!$r['handled'],'actual calendar retrieval is not replaced by capability information');
 $r=discover('Hello',modelplan('continue'));check(!$r['handled'],'ordinary conversation continues unchanged');
+foreach(['How is your day going?', 'What is photosynthesis?', 'What does gravity mean?', 'Define energy', 'How have you been?'] as $question){
+    $r=discover($question,fn()=>throw new RuntimeException('Simple conversation should avoid planner: '.$question));
+    check(!$r['handled'],'Plain conversation reaches ordinary reply without planning: '.$question);
+}
+foreach(['What is next?', 'What is on my calendar?', 'What is playing?', 'What are notifications?',
+    'Create an image of a bus','What are my appointments?', 'What is new?', 'How is your day going? Also send an email.'] as $question)
+    check(!vp3_plain_conversation_v1($question,[],[]),'Retain discovery or context for '.$question);
+foreach(['screen_observation','transcript_session_id','working_context_ref','image_reference','image_reference_asset_ids','participant_id'] as $key)
+    check(!vp3_plain_conversation_v1('What is photosynthesis?',[],[$key=>1]),'Retain selected '.$key);
 $r=discover('What can you do here?',modelplan('inspect'));check(substr_count($r['answer'],'(')===count(vp3_capability_snapshot_v1($pdo,['id'=>1,'is_active'=>1],['kind'=>'system'])['capabilities']),'general inventory covers each assessed capability');
 $r=discover('Can you access my restaurant menu?',modelplan('unassessed'));check(str_contains($r['answer'],'outside the capabilities checked')&&!str_contains($r['answer'],'no access'),'unassessed integration is not falsely denied');
 $r=discover('Can you access Knowledge?',modelplan('inspect',['knowledge.search']),[],'off');check(str_contains($r['answer'],'Knowledge is off'),'conversation opt-out is explained without expanding scope');

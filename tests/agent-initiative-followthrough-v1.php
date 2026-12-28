@@ -100,7 +100,29 @@ followthrough_check(!$stopped['ok']&&$calls===0,'implicit later after acknowledg
 $root=followthrough_seed_v1('A failed private step can be explicitly retried');
 $queued=followthrough_decide_v1($root,'advance')['initiative_followthrough'];
 $failed=vp3_initiative_execute_v1(db(),$one,scope_claim($one,$queued['continuation_run_id']),static function():string{throw new RuntimeException('model_unavailable');});
-$failedRoot=vp3_initiative_followthrough_load_v1(db(),$one,scope_principal($one,17),170,(int)$root['message']['id']);
+// A packaged deployment adds its release ID. Reproduce both stored shapes
+// even when the test checkout lacks its own release manifest.
+$failedId=(int)$queued['continuation_run_id'];
+$oldProof=db()->query("SELECT result_json FROM agent_workflow_actions WHERE run_id=$failedId AND status='failed'")->fetchColumn();
+$legacyProof=json_decode($oldProof,true,32,JSON_THROW_ON_ERROR);
+unset($legacyProof['failure_build']);
+$releaseProof=['failure_build'=>'123456789abc']+$legacyProof;
+followthrough_check(vp3_initiative_followthrough_diagnostic_v1($legacyProof)
+    &&vp3_initiative_followthrough_diagnostic_v1($releaseProof)
+    &&!vp3_initiative_followthrough_diagnostic_v1(['failure_build'=>'not-a-release']+$legacyProof)
+    &&!vp3_initiative_followthrough_diagnostic_v1($releaseProof+['initiative_draft'=>'unverified']),
+    'only closed release diagnostics can extend the legacy private failure proof');
+$setProof=static function(string $action,string $receipt)use($failedId):void{
+    db()->prepare("UPDATE agent_workflow_actions SET result_json=? WHERE run_id=? AND status='failed'")->execute([$action,$failedId]);
+    db()->prepare("UPDATE agent_workflow_receipts SET result_json=? WHERE run_id=? AND status='failed'")->execute([$receipt,$failedId]);
+};
+$readFailed=static fn()=>vp3_initiative_followthrough_load_v1(db(),$one,scope_principal($one,17),170,(int)$root['message']['id']);
+$releaseJson=json_encode($releaseProof,JSON_THROW_ON_ERROR);
+$setProof($releaseJson,json_encode($legacyProof,JSON_THROW_ON_ERROR));
+followthrough_reject($readFailed,409,'action and receipt must agree on the recorded release');
+$setProof($releaseJson,$releaseJson);
+$failedRoot=$readFailed();
+$setProof($oldProof,$oldProof);
 followthrough_check(!$failed['ok']&&$failedRoot['state']['state']==='stale'
     &&$failedRoot['continuation']['status']==='failed'&&$failedRoot['state']['revision']===$queued['revision']+1,
     'an actual terminal private-job failure withdraws the pending-work claim rather than leaving the proposal queued forever');

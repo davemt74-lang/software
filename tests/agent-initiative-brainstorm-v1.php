@@ -102,6 +102,22 @@ $bad=$result;$bad['output']['opportunities'][0]['rationale']=null;
 brainstorm_check(vp3_initiative_brainstorm_tool_result_v1($bad)===null,'private storage rejects a missing owner-facing explanation');
 brainstorm_check(agent_workflow_public_json_v1400(json_encode(['initiative_tool_result'=>$result],JSON_THROW_ON_ERROR))===[], 'ordinary workflow projection excludes private opportunity explanations');
 brainstorm_check(agent_workflow_public_json_v1400(json_encode(['initiative_tool_result'=>$result],JSON_THROW_ON_ERROR),true)['initiative_tool_result']===$result,'the canonical private result projection retains the typed assessment');
+$intent=static fn(string $text)=>vp3_idea_intent_v8($text)['key'];
+brainstorm_check($intent('Move Monday to Tuesday')!==$intent('Move Tuesday to Monday')
+    &&$intent('Lend the stand')!==$intent('Borrow the stand')
+    &&$intent('Create a cover for launch')===$intent('Design launch cover artwork')
+    &&$intent('Review the launch deadline')===$intent('Check launch scheduling risk')
+    &&$intent('Borrow a stand')!==$intent('Rent a stand'),'preserve direction, target and distinct options while merging known paraphrases');
+$pair=[array_replace($opportunities[0],['objective'=>'Review launch schedule risk']),
+    array_replace($opportunities[0],['objective'=>'Design launch cover artwork'])];
+$admitted=vp3_initiative_brainstorm_identity_v1('work.prepare_private','task:1',$revisions,$pair[0]['objective']);
+$twoIdeas=vp3_initiative_brainstorm_result_v1($pair,$evidence,[$admitted=>'queued',$id=>'existing']);
+brainstorm_check(array_column($twoIdeas['output']['opportunities'],'status')===['queued','considered'],
+    'an ambiguous legacy admission cannot claim the other alternative');
+$clock=time();$deadline=['priority'=>'normal','due_at'=>gmdate('c',$clock+3000)];
+brainstorm_check(vp3_idea_priority_v8($pair[0],$deadline,$clock)==='high'
+    &&vp3_idea_priority_v8($pair[1],$deadline,$clock)==='low'
+    &&vp3_idea_priority_v8($pair[0],['due_at'=>'tomorrow'],$clock)==='normal','only verified timing can elevate the deadline choice');
 $before=new DateTimeImmutable('2026-11-10T12:04:59+00:00');$after=new DateTimeImmutable('2026-11-10T12:05:00+00:00');
 brainstorm_check(vp3_initiative_brainstorm_slot_v1($after)===vp3_initiative_brainstorm_slot_v1($before)+1,'stable-data reassessment identity advances once per five-minute slot');
 brainstorm_check(vp3_initiative_brainstorm_slot_v1($before)===vp3_initiative_brainstorm_slot_v1($before->setTimezone(new DateTimeZone('America/New_York'))),'reassessment slots use absolute time across browser timezones');

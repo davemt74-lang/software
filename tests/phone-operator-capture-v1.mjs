@@ -49,6 +49,13 @@ for(const rate of [16000,44100,48000,96000]){
   assert.equal(messages.length,0,'Short isolated transients do not interrupt');
   monitor(.2,.1,0);assert.ok(messages.length>0&&messages.every(m=>m.activity===true),'Caller activity emits only local interruption metadata');
   messages.length=0;monitor(.2,0,-.1);assert.ok(messages.length>0&&messages.every(m=>m.activity===true),'Owner activity independently interrupts');
+  for(const [r,l] of [[.2,0],[0,-.2]]){
+    messages.length=0;observer.port.onmessage({data:'watch'});monitor(.15,r,l);
+    assert.ok(messages.some(m=>m.activity===true));observer.port.onmessage({data:'interrupt'});
+    monitor(3.86,0,0);const chunks=messages.filter(m=>m.remote);
+    assert.equal(chunks.length,1,'Only the interrupted caption frame is resumed');
+    assert.ok(Math.abs(new DataView(r?chunks[0].remote:chunks[0].local).getInt16(0,true))>6000,'first syllable is retained');
+  }
   messages.length=0;observer.port.onmessage({data:'observe_off'});observer.port.onmessage({data:'start'});monitor(4,.2,-.2);
   assert.equal(messages.length,1);assert.equal(messages[0].remote.byteLength,128000);assert.equal(messages[0].local.byteLength,128000);
   observer.port.onmessage({data:'stop'});messages.length=0;monitor(4,.2,.2);assert.equal(messages.length,0,'Stop also disables interruption observation');

@@ -383,6 +383,7 @@ function chatHooks(){
  const f=chatHooks();f.ctx.conversationId=42;const delivery={chat_conversation_id:42,chat_message_id:701,turn:{...ownerCard(),chat_agent_id:7}};
  const first=f.ctx.mount(delivery),second=f.ctx.mount(delivery);
  check(first===second&&first.dataset.chatMessageId==='701'&&first.dataset.chatConversationId==='42'&&first.dataset.profileHandoffTurn==='101','real Chat mount deduplicates persisted message identity and exposes the exact marker');
+ check(f.ctx.mount({...delivery,turn:{...delivery.turn,turn_id:102}})===null&&f.ctx.mount({...delivery,turn:{...delivery.turn,conversation_id:1102}})===null,'one saved message cannot be reused for a different visitor or public turn');
  check(f.ctx.mount({...delivery,chat_conversation_id:55})===null&&f.ctx.mount({...delivery,turn:{...delivery.turn,chat_agent_id:8}})===null,'real Chat mount rejects foreign current conversation or selected Agent binding');
 }
 console.log(`PROFILE_VISITOR_DOORBELL_PA3=PASS (${checks} runtime assertions)`);

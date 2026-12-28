@@ -7,6 +7,18 @@ else unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']);reset_cu
 if(isset($_SERVER['HTTP_X_FIXTURE_NOW']))$GLOBALS['pa3Now']=(int)$_SERVER['HTTP_X_FIXTURE_NOW'];
 $GLOBALS['psReady']=($_SERVER['HTTP_X_FIXTURE_READY']??'1')==='1';$GLOBALS['psFingerprint']=hash('sha256','speech-config');$GLOBALS['psVoices']=ps_voices();$GLOBALS['psProviderCalls']=[];
 $GLOBALS['psProviderMode']=match($_SERVER['HTTP_X_FIXTURE_PROVIDER_MODE']??''){'unknown'=>'outcome_unverified','rejected'=>'rejected',default=>'ready'};
+if(($_SERVER['HTTP_X_FIXTURE_DELIVERY_MODE']??'')==='stall_lookup')db()->afterSql=static function(string $sql):void{
+    if(!str_starts_with($sql,'SELECT * FROM profile_speech_items_pa4a WHERE id='))return;
+    db()->afterSql=null;
+    ps_http_log('lookup');
+    sleep(16);
+};
+if(($_SERVER['HTTP_X_FIXTURE_DELIVERY_MODE']??'')==='logout_bound')db()->afterSql=static function(string $sql):void{
+    if(!str_starts_with($sql,'UPDATE profile_speech_items_pa4a SET delivery_id='))return;
+    db()->afterSql=null;
+    ps_http_log('delivery_bound');
+    ps_http_session_change();
+};
 if(($_SERVER['HTTP_X_FIXTURE_DELIVERY_MODE']??'')==='late_social_off')db()->afterSql=static function(string $sql):void{
     // Production must first capture MySQL's connection-local lastInsertId().
     // Change policy after the exact binding exists, before the final locked gate.

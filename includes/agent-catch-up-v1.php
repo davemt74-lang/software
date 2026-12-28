@@ -89,7 +89,7 @@ function vp3_catch_up_reminders_v1(PDO $pdo,array $user,array $principal,DateTim
     $holds=$rows?vp3_task_review_holds_v1($pdo,(int)$user['id'],(int)($principal['agent_id']??0),$now):[];
     foreach($rows as $row){
         $id=(int)$row['id'];
-        if($holds&&isset($holds[vp3_task_review_key_v1('reminder',$id,$row['title'],(string)($row['list_at']??''),$row['recurrence'])]))continue;
+        if($holds&&isset($holds[vp3_task_review_key_v1('reminder',$id,$row['title'],(string)($row['list_scheduled_at']??''),$row['recurrence'])]))continue;
         if(!vp3_participant_resource_v1($pdo,$user,$principal,'reminder',$id))continue;
         if(!reminder_initiative_agent_visible_v1($pdo,$row,$principal))continue;
         if(!empty($row['followup_action_id'])||!empty($row['research_origin_json'])){if(!function_exists('reminder_initiative_agent_visible_v1'))throw new RuntimeException('Follow-up scope verification is unavailable.',503);if(!reminder_initiative_agent_visible_v1($pdo,$row,$principal))continue;}
@@ -103,13 +103,14 @@ function vp3_catch_up_reminders_v1(PDO $pdo,array $user,array $principal,DateTim
             $path.='&conversation_id='.$conversation;
         }
         $items[]=vp3_catch_up_item_v1('reminder:'.$id,(string)$row['title'],
-            'This reminder was due '.$local->format('D, M j \a\t g:i A T').'.',
+            'This reminder was due '.reminder_date_label_v1($row['list_scheduled_at'],$row['timezone']).'.'
+                .($row['list_at']===$row['list_scheduled_at']?'':' Snoozed until '.$local->format('M j, Y g:i A T').'.'),
             'Reminders',$path,90,$at)
             // Delivery advances next_at/revision while the same pending occurrence
             // remains visible. Bind to its meaningful schedule and state, not tick telemetry.
-            +['_source_revision'=>hash('sha256',json_encode(array_intersect_key($row,array_flip([
+            +['_scheduled_at'=>$row['list_scheduled_at'],'_source_revision'=>hash('sha256',json_encode(array_intersect_key($row,array_flip([
                 'id','owner_user_id','title','timezone','start_local','recurrence','delivery','status',
-                'conversation_id','list_at','list_timezone',
+                'conversation_id','list_at','list_scheduled_at','list_timezone',
             ])),JSON_THROW_ON_ERROR))];
     }
     return [count($rows)>=100?'limited':'ready',$items];
@@ -120,10 +121,19 @@ function vp3_catch_up_tasks_v1(PDO $pdo,array $user,array $principal,DateTimeImm
     if(!personal_capability_has_v242('agent_brain.access',$user))return ['forbidden',[]];
     if(!vp3_agent_memory_scope_schema_ready_v410($pdo))return ['unavailable',[]];
     vp3_task_list_authorize_v1($pdo,$user,$principal,0);
-    [$where,$params]=vp3_agent_memory_scope_sql_v410((int)$principal['agent_id']);
-    $priorityOrder=table_exists('agent_task_controls_v1')?"COALESCE((SELECT tc.priority_rating FROM agent_task_controls_v1 tc WHERE tc.owner_user_id=agent_memory_items.user_id AND tc.agent_scope_id=".(int)$principal['agent_id']." AND tc.kind='task' AND tc.record_id=agent_memory_items.id),5) DESC,":'';
-    $q=$pdo->prepare("SELECT id,subject,metadata_json,last_seen_at FROM agent_memory_items WHERE user_id=? AND {$where} AND is_active=1 AND memory_type IN ('task','commitment') ORDER BY $priorityOrder last_seen_at DESC,id DESC LIMIT 100");
-    $q->execute([(int)$user['id'],...$params]);
+    // The attention action repeats this read under the owner lock. Read the
+    // control row once with its task instead of issuing up to 100 extra reads.
+    $agent=(int)$principal['agent_id'];
+    [$where,$params]=vp3_agent_memory_scope_sql_v410($agent,'m');
+    $hasControls=table_exists('agent_task_controls_v1');
+    $fields=$hasControls?',tc.priority_rating,tc.archived_at,tc.revision':'';
+    $join=$hasControls?"LEFT JOIN agent_task_controls_v1 tc ON tc.owner_user_id=m.user_id AND tc.agent_scope_id=?
+        AND tc.kind='task' AND tc.record_id=m.id":'';
+    $priorityOrder=$hasControls?'COALESCE(tc.priority_rating,5) DESC,':'';
+    $q=$pdo->prepare("SELECT m.id,m.subject,m.metadata_json,m.last_seen_at $fields FROM agent_memory_items m $join
+        WHERE m.user_id=? AND {$where} AND m.is_active=1 AND m.memory_type IN ('task','commitment')
+        ORDER BY $priorityOrder m.last_seen_at DESC,m.id DESC LIMIT 100");
+    $q->execute([...($hasControls?[$agent]:[]),(int)$user['id'],...$params]);
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);$items=[];
     $timezone=new DateTimeZone(reminder_zone_v1(user_calendar_default_timezone_v1300($pdo,$user)));
     $end=$now->setTimezone($timezone)->setTime(23,59,59)->getTimestamp();
@@ -131,7 +141,10 @@ function vp3_catch_up_tasks_v1(PDO $pdo,array $user,array $principal,DateTimeImm
     foreach($rows as $row){
         $meta=json_decode((string)$row['metadata_json'],true);
         if(!is_array($meta)||!in_array($meta['task_status']??'open',['open','in_progress'],true))continue;
-        $controls=vp3_task_controls_state_v1($pdo,(int)$user['id'],(int)$principal['agent_id'],'task',(int)$row['id']);if($controls['archived_at']!==null)continue;
+        if(isset($row['archived_at']))continue;
+        $controls=['priority_rating'=>(int)($row['priority_rating']??5),'archived_at'=>null,'revision'=>(int)($row['revision']??0)];
+        // Keep the existing source revision stable for cards already in Chat.
+        unset($row['priority_rating'],$row['archived_at'],$row['revision']);
         if($holds&&isset($holds[vp3_task_review_key_v1('task',(int)$row['id'],$row['subject'],
             (string)($meta['due_at']??$meta['due_date']??''),$meta['task_status']??'open',$controls['priority_rating'])]))continue;
         $urgent=$controls['priority_rating']===10;
@@ -154,7 +167,7 @@ function vp3_catch_up_tasks_v1(PDO $pdo,array $user,array $principal,DateTimeImm
         $items[]=vp3_catch_up_item_v1('task:'.(int)$row['id'],(string)$row['subject'],
             $urgent?'You marked this task urgent (10/10).':($meeting?'An approved meeting follow-up is due ':'This open task is due ').$local->format($dayOnly?'D, M j':'D, M j \a\t g:i A T').'.',
             $meeting?'Meeting follow-up':'Agent Brain tasks',$path,$urgent?95:70,$at)
-            +['_source_revision'=>hash('sha256',json_encode([array_diff_key($row,['last_seen_at'=>true]),$controls],JSON_THROW_ON_ERROR))];
+            +['_timed_task'=>is_string($due)&&!$dayOnly,'_source_revision'=>hash('sha256',json_encode([array_diff_key($row,['last_seen_at'=>true]),$controls],JSON_THROW_ON_ERROR))];
     }
     return [count($rows)>=100?'limited':'ready',$items];
 }
@@ -238,7 +251,8 @@ function vp3_catch_up_rewards_v1(PDO $pdo,array $user,DateTimeImmutable $now): a
 }
 
 /** Collect authorized current records before each surface applies its presentation budget. */
-function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int $agentId=0,bool $includeWorkingSources=true,?DateTimeImmutable $now=null,bool $includeActiveMissions=false,int $conversationId=0,?array &$sourcePriorities=null): array
+function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int $agentId=0,bool $includeWorkingSources=true,?DateTimeImmutable $now=null,bool $includeActiveMissions=false,int $conversationId=0,?array &$sourcePriorities=null,?array &$reminderDates=null,
+    ?array $missionRefs=null,?array &$missionProofs=null,?array &$sourceDeadlines=null): array
 {
     if(!in_array($scope,['all','office','commerce'],true)||$agentId<0||$conversationId<0||$conversationId>9007199254740991)throw new InvalidArgumentException('Invalid catch-up scope.');
     if((int)($user['id']??0)<1||!has_permission('chat.access',$user)||!has_permission('account.access',$user)
@@ -257,7 +271,9 @@ function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int
         'tasks'=>fn()=>vp3_catch_up_tasks_v1($pdo,$user,$principal,$now),
     ];
     if($includeWorkingSources){
-        $office['missions']=fn()=>vp3_catch_up_missions_v1($pdo,$user,$principal,$now,$includeActiveMissions);
+        $office['missions']=static function()use($pdo,$user,$principal,$now,$includeActiveMissions,$missionRefs,&$missionProofs):array{
+            return vp3_catch_up_missions_v1($pdo,$user,$principal,$now,$includeActiveMissions,$missionRefs,$missionProofs);
+        };
         $office['profile_calls']=fn()=>vp3_catch_up_profile_calls_v1($pdo,$user,$principal,$now);
         $office['meeting_prep']=fn()=>vp3_catch_up_meeting_prep_v1($pdo,$user,$principal,$now);
     }
@@ -279,7 +295,10 @@ function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int
                 foreach($found as $item)$preparedStarts[$item['_calendar_event_id']][$item['time']]=true;
             }
         }
-        catch(Throwable $e){$coverage[$key]=$e->getCode()===403?'forbidden':'unavailable';}
+        catch(Throwable $e){
+            if($key==='missions')$missionProofs=[];
+            $coverage[$key]=$e->getCode()===403?'forbidden':'unavailable';
+        }
     }
     usort($items,static fn(array $a,array $b):int=>($b['priority']<=>$a['priority'])?:($a['time']<=>$b['time'])?:strcmp($a['id'],$b['id']));
     $selected=[];$sourceKinds=[];$sourceRevisions=[];
@@ -287,6 +306,10 @@ function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int
         if(isset($selected[$item['id']])||(str_starts_with($item['id'],'calendar:')
             &&isset($preparedStarts[$item['_calendar_event_id']][$item['time']])))continue;
         $sourceKinds[$item['id']]=$item['_source_kind'];
+        if(isset($item['_scheduled_at'])&&is_array($reminderDates))$reminderDates[$item['id']]=$item['_scheduled_at'];
+        if(is_array($sourceDeadlines)&&(!empty($item['_timed_task'])||in_array($item['_source_kind'],['meeting_prep','calendar'],true)))
+            $sourceDeadlines[$item['id']]=(int)$item['time'];
+        unset($item['_scheduled_at'],$item['_timed_task']);
         $revision=$item;
         unset($revision['priority'],$revision['_source_kind']);
         if(($revision['status']??'')==='active')unset($revision['time'],$revision['source_updated_at']);

@@ -7,6 +7,20 @@ require_once __DIR__.'/cognitive-feed-v530.php';
 
 const VP3_ACTIVITY_ADVISORY_DAYS_V1=7;
 
+function vp3_activity_optional_reader_v1(array &$readerIssues):Closure
+{
+    // These are independent display projections. Failed readers must not
+    // invalidate the other tabs. Scope failures still stop the whole read.
+    return static function(string $name,callable $fn,array $fallback=[])use(&$readerIssues):array{
+        try{return $fn()??$fallback;}
+        catch(Throwable $error){
+            if(in_array($error->getCode(),[401,403,404,409,419,422],true))throw $error;
+            $readerIssues[$name]=$error instanceof PDOException?'storage_error':'reader_error';
+            return $fallback;
+        }
+    };
+}
+
 function vp3_activity_situation_recent_v1(string $at,DateTimeImmutable $now): bool
 {
     if($at==='')return false;
@@ -78,11 +92,40 @@ function vp3_activity_situation_signal_v1(string $kind,string $sourceId,array $a
         'can_prepare'=>$canPrepare,'evidence_ref'=>$evidenceRef];
 }
 
+/** Page candidates by immutable row id (or date and id) until a 33rd
+ * authorized item is found. Never count an inaccessible row as an item.
+ * A scan cap is explicitly distinct from a verified additional item. */
+function vp3_activity_candidates_v1(PDO $pdo,string $query,array $args,string $id,string $date,string &$reason):Generator
+{
+    $cursor=null;
+    $order=$date!==''?"$date DESC,":'';
+    for($page=0;$page<8;++$page){
+        $where='';$params=$args;
+        if($cursor){
+            if($date!==''){
+                $where=" AND ($date<? OR ($date=? AND $id<?))";
+                array_push($params,$cursor['sort_date'],$cursor['sort_date'],$cursor['id']);
+            }else{
+                $where=" AND $id<?";
+                $params[]=$cursor['id'];
+            }
+        }
+        $q=$pdo->prepare($query.$where." ORDER BY {$order}{$id} DESC LIMIT 33");
+        $q->execute($params);
+        $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        foreach($rows as $row)yield $row;
+        if(count($rows)<33)return;
+        $cursor=end($rows);
+    }
+    $reason='scan_limit';
+}
+
 function vp3_activity_situation_notifications_v1(PDO $pdo,array $user,array $principal,DateTimeImmutable $now,array $taskIds=[]): array
 {
     if(!table_exists('notifications'))return ['unavailable',[]];
     $where=function_exists('notification_system_sql_predicate')?notification_system_sql_predicate('n'):'1=1';
     $where="({$where} OR n.source_type IN ('brain_memory','agent_memory_item','agent_memory','agent_task'))";
+    $reason='';
     if($taskIds){
         $q=$pdo->prepare("SELECT n.* FROM notifications n WHERE n.user_id=? AND {$where}
             AND n.source_type IN ('brain_memory','agent_memory_item','agent_memory','agent_task') AND n.source_id=?
@@ -90,8 +133,8 @@ function vp3_activity_situation_notifications_v1(PDO $pdo,array $user,array $pri
         $rows=[];
         foreach($taskIds as $taskId){$q->execute([(int)$user['id'],$taskId]);$rows=[...$rows,...$q->fetchAll(PDO::FETCH_ASSOC)];}
     }else{
-        $q=$pdo->prepare('SELECT n.* FROM notifications n WHERE n.user_id=? AND '.$where.' ORDER BY n.created_at DESC,n.id DESC LIMIT 32');
-        $q->execute([(int)$user['id']]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        $rows=vp3_activity_candidates_v1($pdo,'SELECT n.*,n.created_at AS sort_date FROM notifications n WHERE n.user_id=? AND '.$where,
+            [(int)$user['id']],'n.id','n.created_at',$reason);
     }
     $signals=[];$incomplete=false;
     foreach($rows as $row){
@@ -137,26 +180,28 @@ function vp3_activity_situation_notifications_v1(PDO $pdo,array $user,array $pri
         // read fences for tasks, profiles, conversation links and all actions.
         $readFence=$anchor['object_ref']['type']==='feed_activity'&&!$memorySource
             ?(bool)$attention:(bool)($row['is_read']??false);
+        if(!$taskIds&&count($signals)===32){$reason='more_items';break;}
         $signals[]=vp3_activity_situation_signal_v1('notifications',(string)$id,$anchor,(string)($row['title']??'Account update'),
             $attention?'An update needs your review.':'An account update is available.',$attention?'needs_attention':'current',
             (string)$row['created_at'],[$id,$row['type']??'',$source,$sourceId,$readFence,$row['title']??'',$row['created_at'],$sourceRevision]);
     }
-    return [$incomplete||(!$taskIds&&count($rows)>=32)?'limited':'ready',$signals];
+    if($incomplete)$reason='source_unverified';
+    return [$reason!==''?'limited':'ready',$signals,$reason];
 }
 
 function vp3_activity_situation_brain_v1(PDO $pdo,array $user,array $principal,DateTimeImmutable $now,array $taskIds=[]): array
 {
     if(!table_exists('agent_memory_items'))return ['unavailable',[]];
-    $ids=$taskIds;
+    $reason='';$ids=$taskIds;
     if(!$taskIds){
         [$scope,$args]=vp3_agent_memory_scope_sql_v410((int)$principal['agent_id'],'m');
-        $q=$pdo->prepare("SELECT m.id FROM agent_memory_items m WHERE m.user_id=? AND {$scope} AND m.is_active=1
+        $ids=vp3_activity_candidates_v1($pdo,"SELECT m.id,m.last_seen_at AS sort_date FROM agent_memory_items m WHERE m.user_id=? AND {$scope} AND m.is_active=1
             AND m.memory_type IN ('task','commitment','conversation_summary','agent_eyes','screen_observation','preference','goal')
-            ORDER BY m.last_seen_at DESC,m.id DESC LIMIT 32");
-        $q->execute([(int)$user['id'],...$args]);$ids=$q->fetchAll(PDO::FETCH_COLUMN);
+            ",[(int)$user['id'],...$args],'m.id','m.last_seen_at',$reason);
     }
     $signals=[];
     foreach($ids as $id){
+        if(!$taskIds)$id=$id['id'];
         $row=vp3_activity_situation_memory_v1($pdo,$user,$principal,(int)$id);if(!$row)continue;
         $metadata=json_decode((string)$row['metadata_json'],true);if(!is_array($metadata))$metadata=[];
         $anchor=vp3_activity_situation_memory_anchor_v1($pdo,$user,$principal,$row,$metadata);if(!$anchor)continue;
@@ -165,11 +210,12 @@ function vp3_activity_situation_brain_v1(PDO $pdo,array $user,array $principal,D
         $open=$task&&in_array($status,['open','in_progress'],true);
         if(!$open&&!vp3_activity_situation_recent_v1((string)$row['last_seen_at'],$now))continue;
         $state=$task&&in_array($status,['completed','done'],true)?'resolved':($open?($status==='in_progress'?'working':'needs_attention'):'current');
+        if(!$taskIds&&count($signals)===32){$reason='more_items';break;}
         $signals[]=vp3_activity_situation_signal_v1('brain',(string)$id,$anchor,(string)$row['subject'],
             $task?($open?'An existing task remains open.':'The saved task has a recorded outcome.'):'Saved context is available.',
             $state,(string)$row['last_seen_at'],[$row['id'],$row['memory_type'],$row['subject'],$metadata,$row['source_archive_id']],$open,$task?'task:'.$id:'');
     }
-    return [!$taskIds&&count($ids)>=32?'limited':'ready',$signals];
+    return [$reason!==''?'limited':'ready',$signals,$reason];
 }
 
 function vp3_activity_situation_history_v1(PDO $pdo,array $user,array $principal,DateTimeImmutable $now,array $taskIds=[]): array
@@ -185,11 +231,13 @@ function vp3_activity_situation_history_v1(PDO $pdo,array $user,array $principal
         if(!$archives)return ['ready',[]];
     }
     $archiveScope=$archives?' AND a.id IN ('.implode(',',array_fill(0,count($archives),'?')).')':'';
-    $q=$pdo->prepare("SELECT a.id,a.conversation_id,a.source_message_id,a.role,a.created_at,m.context_json
+    $reason='';$eligible=0;
+    $rows=vp3_activity_candidates_v1($pdo,"SELECT a.id,a.conversation_id,a.source_message_id,a.role,a.created_at,m.context_json
         FROM agent_chat_archive a JOIN chat_conversations c ON c.id=a.conversation_id AND c.user_id=a.user_id
         JOIN chat_messages m ON m.id=a.source_message_id AND m.conversation_id=a.conversation_id
-        WHERE a.user_id=? AND {$scope}{$archiveScope} ORDER BY a.id DESC LIMIT 32");
-    $q->execute([...($agent>0?[(int)$user['id'],$agent]:[(int)$user['id']]),...$archives]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$signals=[];
+        WHERE a.user_id=? AND {$scope}{$archiveScope}",
+        [...($agent>0?[(int)$user['id'],$agent]:[(int)$user['id']]),...$archives],'a.id','',$reason);
+    $signals=[];
     foreach($rows as $row){
         if(!vp3_activity_situation_recent_v1((string)$row['created_at'],$now))continue;
         $context=json_decode((string)($row['context_json']??''),true);
@@ -197,6 +245,7 @@ function vp3_activity_situation_history_v1(PDO $pdo,array $user,array $principal
         if(is_array($context)&&(!empty($context['skip_brain_archive'])||in_array($source,['agent_initiative','agent_proactive','agent_brain_cognitive'],true)
             ||str_starts_with($source,'cognitive_')))continue;
         $context=vp3_activity_situation_conversation_v1($pdo,$user,$agent,(int)$row['conversation_id']);if(!$context)continue;
+        if(++$eligible>32){$reason='more_items';break;}
         $anchors=[];
         if(table_exists('agent_memory_items')){
             [$memoryScope,$memoryArgs]=vp3_agent_memory_scope_sql_v410($agent,'m');
@@ -216,15 +265,21 @@ function vp3_activity_situation_history_v1(PDO $pdo,array $user,array $principal
             'The exact source conversation turn is available.','current',(string)$row['created_at'],
             [$row['id'],$row['conversation_id'],$row['source_message_id'],$row['role'],$row['created_at'],$row['context_json']]);
     }
-    return [!$taskIds&&count($rows)>=32?'limited':'ready',$signals];
+    return [$reason!==''?'limited':'ready',$signals,$reason];
 }
 
 function vp3_activity_situation_eyes_v1(PDO $pdo,array $user,array $principal,string $namespace,DateTimeImmutable $now): array
 {
     if(!table_exists('agent_event_inbox'))return ['unavailable',[]];
-    $q=$pdo->prepare("SELECT id,event_type,payload_json,occurred_at,received_at FROM agent_event_inbox
-        WHERE owner_user_id=? AND source='agent_eyes' AND verification_status IN ('trusted','verified') ORDER BY id DESC LIMIT 32");
-    $q->execute([(int)$user['id']]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$signals=[];
+    $reason='';
+    $ns="JSON_EXTRACT(payload_json,'$.agent_namespace')";
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$ns="JSON_UNQUOTE($ns)";
+    $scope=(int)$principal['agent_id']>0?'=?':"IN (?, '')";
+    $rows=vp3_activity_candidates_v1($pdo,"SELECT id,event_type,payload_json,occurred_at,received_at FROM agent_event_inbox
+        WHERE owner_user_id=? AND source='agent_eyes' AND verification_status IN ('trusted','verified')
+        AND (CASE WHEN JSON_VALID(payload_json) THEN COALESCE($ns,'') ELSE NULL END) $scope",
+        [(int)$user['id'],$namespace],'id','',$reason);
+    $signals=[];
     foreach($rows as $row){
         $occurred=(string)($row['occurred_at']?:$row['received_at']);
         if(!vp3_activity_situation_recent_v1($occurred,$now))continue;
@@ -237,6 +292,7 @@ function vp3_activity_situation_eyes_v1(PDO $pdo,array $user,array $principal,st
             $context=vp3_activity_situation_conversation_v1($pdo,$user,(int)$principal['agent_id'],(int)$payload['conversation_id']);
             if(!$context)continue;
         }
+        if(count($signals)===32){$reason='more_items';break;}
         $session=(string)($payload['session_id']??'');
         if(!preg_match('/^[a-f0-9-]{36}$/Di',$session))$session='event:'.(int)$row['id'];
         $anchor=['key'=>'eyes-session:'.$session,'title'=>'Agent Eyes session','url'=>$context['url']??'',
@@ -245,7 +301,7 @@ function vp3_activity_situation_eyes_v1(PDO $pdo,array $user,array $principal,st
             'Browser-reported context is available. Participant attribution is provisional.','current',
             $occurred,[$row['id'],$row['event_type'],$session,$reportedNamespace,$payload['conversation_id']??null]);
     }
-    return [count($rows)>=32?'limited':'ready',$signals];
+    return [$reason!==''?'limited':'ready',$signals,$reason];
 }
 
 function vp3_activity_situations_v1(PDO $pdo,array $user,string $namespace,?DateTimeImmutable $now=null,array $taskIds=[],?array &$channels=null): array
@@ -265,10 +321,19 @@ function vp3_activity_situations_v1(PDO $pdo,array $user,string $namespace,?Date
         'history'=>fn()=>vp3_activity_situation_history_v1($pdo,$live,$principal,$now,$taskIds),
         'eyes'=>fn()=>$taskIds?['ready',[]]:vp3_activity_situation_eyes_v1($pdo,$live,$principal,$namespace,$now),
     ];
-    $coverage=[];$groups=[];
+    $coverage=[];$groups=[];$readStatus=[];
     foreach($readers as $kind=>$read){
-        if($kind!=='notifications'&&!$brain){$coverage[$kind]='forbidden';continue;}
-        try{[$coverage[$kind],$signals]=$read();}catch(Throwable $e){$coverage[$kind]=$e->getCode()===403?'forbidden':'unavailable';continue;}
+        $start=hrtime(true);$signals=[];$reason='';
+        if($kind!=='notifications'&&!$brain){$coverage[$kind]='forbidden';$reason='access_restricted';}
+        else try{
+            [$coverage[$kind],$signals,$reason]=$read()+[2=>''];
+            if($coverage[$kind]==='unavailable')$reason='source_missing';
+        }catch(Throwable $e){
+            $coverage[$kind]=$e->getCode()===403?'forbidden':'unavailable';
+            $reason=$e->getCode()===403?'access_restricted':($e instanceof PDOException?'storage_error':'reader_error');
+        }
+        $readStatus[$kind]=['state'=>$coverage[$kind],'reason'=>$reason,'rows'=>count($signals),
+            'ms'=>(int)round((hrtime(true)-$start)/1e6)];
         foreach($signals as $signal)$groups[$signal['anchor']['key']][]=$signal;
     }
     $items=[];
@@ -310,7 +375,7 @@ function vp3_activity_situations_v1(PDO $pdo,array $user,string $namespace,?Date
     $stateOrder=['needs_attention'=>0,'working'=>1,'current'=>2,'resolved'=>3];
     usort($items,static fn(array $a,array $b):int=>($stateOrder[$a['state']]<=>$stateOrder[$b['state']])?:strcmp($b['updated_at'],$a['updated_at'])?:strcmp($a['id'],$b['id']));
     return ['build'=>'vp3-activity-situations-v1','complete'=>!array_intersect($coverage,['unavailable','limited']),
-        'agent_namespace'=>$namespace,'as_of'=>$now->format(DATE_ATOM),'coverage'=>$coverage,'items'=>array_slice($items,0,$taskIds?16:12)];
+        'agent_namespace'=>$namespace,'as_of'=>$now->format(DATE_ATOM),'coverage'=>$coverage,'read_status'=>$readStatus,'items'=>array_slice($items,0,$taskIds?16:12)];
 }
 
 /** Add supporting context only to work already admitted by canonical source readers. */

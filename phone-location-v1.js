@@ -327,7 +327,11 @@
   const shortcuts=window.VP3CompanionShortcuts?.({request,lists:sharedTaskLists,
     openLists:()=>chat?.openLists(),openTrip:()=>chat?.openLocation()});
   el('open-shared-lists')?.addEventListener('click',()=>void chat?.openLists());
-  el('camera-editor')?.addEventListener('click',()=>{camera?.close?.();void chat?.openEditor?.();});
+  el('camera-editor')?.addEventListener('click',()=>{
+    el('app-settings')?.close();
+    camera?.close?.();
+    void chat?.openEditor?.();
+  });
   const shell=window.VP3PhoneShellV1?.({chat,request,openApp:ref=>agentWorkspace?.openNotification(ref),openCamera:()=>camera?.open(),refreshInbox:()=>agentWorkspace?.refreshFeed()});
   agentWorkspace = window.VP3PhoneAgentWorkspaceV1?.({shell:chat,health,onAccessChange:()=>shell?.refreshApps?.(),
     readReplies:id=>request('chat_status',{device_id:id}),seenReplies});
@@ -346,6 +350,9 @@
   })),onUnavailable:()=>shell?.openNotifications?.()??chat?.openConnection(),onResolved:async notification=>{
     if(dead||pending||notification.device_id!==device?.id)return;
     const target=notification.target;
+    // The phone only gets a fixed, sign-in-protected destination. The PWA
+    // pairing is never an owner session and never supplies a redirect URL.
+    if(target.tab==='main_feed'){location.assign(new URL('./chat.php',location.href).href);return;}
     if(target.tab==='owner'){await openOwnerResponse(notification);return;}
     if(target.tab==='reminder'){const targetUrl=new URL('task-reminder-open-v2.php',location.href);targetUrl.searchParams.set('event',target.reminder_ref);location.assign(targetUrl.href);return;}
     if(target.tab==='info'){

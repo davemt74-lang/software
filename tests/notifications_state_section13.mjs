@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const ui=fs.readFileSync(new URL('../chat-notifications-drawer-v240.js',import.meta.url),'utf8');
 const native=ui.slice(ui.indexOf('  let state = null;'),ui.indexOf('  let drawer = null;'));
-const issued=[];const context=vm.createContext({request:(action,payload)=>new Promise((resolve,reject)=>issued.push({action,payload,resolve,reject}))});
+const issued=[];const context=vm.createContext({window:{},AbortController,setTimeout,clearTimeout,request:(action,payload)=>new Promise((resolve,reject)=>issued.push({action,payload,resolve,reject}))});
 vm.runInContext(native+'\nglobalThis.api={requestState,get state(){return state},get pending(){return pendingStateWrites}};',context);const {api}=context;
 let older=api.requestState('state'),newer=api.requestState('state');issued[1].resolve({value:'new'});assert.equal(await newer,true);issued[0].resolve({value:'old'});assert.equal(await older,false);assert.equal(api.state.value,'new');
 older=api.requestState('state');newer=api.requestState('state');issued[3].resolve({value:'fresh'});await newer;issued[2].reject(new Error('stale failed GET'));assert.equal(await older,false);assert.equal(api.state.value,'fresh');

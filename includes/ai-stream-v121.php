@@ -67,6 +67,7 @@ function ai_v121_stream_provider(
 
         if($delta!==''){
             $answer.=$delta;
+            ($GLOBALS['vp3_conversation_trace_v1']??null)?->firstToken();
             $onDelta($delta);
         }
     };
@@ -231,8 +232,11 @@ function ai_v121_stream_chat_response(
             if($provider==='anthropic'&&$credential===null)$credential=ai_provider_api_key($provider);
             $startedAtMicros=(int)(microtime(true)*1000000);
             try{
+                ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('provider',['provider'=>$provider,'model'=>$model]);
                 $row=ai_v121_stream_provider($provider,$model,$payload,$onDelta,$complexity==='deep'?95:70,$credential);
+                ($GLOBALS['vp3_conversation_trace_v1']??null)?->providerEnd($row);
             }catch(Throwable $error){
+                ($GLOBALS['vp3_conversation_trace_v1']??null)?->providerEnd(null);
                 if(!$meter?->active)throw $error;
                 try{$meter->finish($ticket,[],'unknown');}
                 catch(Throwable $failure){return ai_v100_service_budget_failure($failure);}

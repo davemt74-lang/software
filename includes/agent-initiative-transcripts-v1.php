@@ -23,7 +23,7 @@ function vp3_initiative_transcript_capabilities_id_v1(string $ref): int
 }
 
 /** Rotate through saved analyses without storing a cursor or excluding older current findings. */
-function vp3_initiative_transcript_saved_scan_v1(PDO $pdo,array $scope,DateTimeImmutable $now,bool $draftOnly): array
+function vp3_initiative_transcript_saved_scan_v1(PDO $pdo,array $scope,DateTimeImmutable $now,bool $draftOnly,?int $reviewOffset=null): array
 {
     [$where,$args]=vp3_transcript_scope_v1($scope['user'],$scope['principal']);
     $status=$draftOnly?" AND s.status='draft'":'';
@@ -34,13 +34,14 @@ function vp3_initiative_transcript_saved_scan_v1(PDO $pdo,array $scope,DateTimeI
     $count->execute($args);
     $pages=max(1,(int)ceil((int)$count->fetchColumn()/4));
     $slot=max(0,intdiv($now->getTimestamp(),300));
-    $offset=($slot%$pages)*4;
+    $offset=$reviewOffset===null?($slot%$pages)*4:max(0,$reviewOffset);
     $page=$pdo->prepare('SELECT s.id '.$source.' ORDER BY s.id DESC LIMIT 4 OFFSET '.$offset);
     $page->execute($args);
     $ids=array_map('intval',$page->fetchAll(PDO::FETCH_COLUMN));
     $focus=vp3_transcript_focus_id_v1($pdo,(int)$scope['user']['id'],$scope['agent_id'],$scope['conversation_id'],$now);
     if($focus>0)$ids=array_values(array_unique([$focus,...$ids]));
-    return ['ids'=>$ids,'focus'=>$focus,'turn'=>intdiv($slot,$pages),'limited'=>$pages>1];
+    return ['ids'=>$ids,'focus'=>$focus,'turn'=>intdiv($slot,$pages),'limited'=>$pages>1]
+        +($reviewOffset===null?[]:['next'=>$offset+4<$pages*4?$offset+4:0]);
 }
 
 /** JSON-byte bounds also cover multibyte text when the common receipt uses escaped JSON. */

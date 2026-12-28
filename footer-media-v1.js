@@ -194,7 +194,7 @@
       if(stream!==view)return;view.opened=true;
       if(initial?.camera?.device_name)card.title(initial.camera.device_name+' · Live stream');
       view.timer=setTimeout(()=>view.receiver?.finish('unavailable','No live video arrived. Retry the preview.'),45000);
-      view.receiver=window.VP3PhoneCameraPreview.receive({video,sessionId:scope.session_id,deviceId:scope.device_id,request:view.request,initial,display,
+      view.receiver=window.VP3PhoneCameraPreview.receive({video,soundBefore:close,sessionId:scope.session_id,deviceId:scope.device_id,request:view.request,initial,display,
         onEnd:()=>{if(stream===view){hint('stream',null);void view.request('close',{},undefined,true).catch(()=>{});}}});
       // Existing recording consent and controls remain explicit; reconnect never starts recording.
       if(initial?.camera)void script(cfg.camera_recording,()=>!!window.VP3PhoneRecordingOwner).then(()=>{

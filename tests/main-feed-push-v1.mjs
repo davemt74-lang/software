@@ -91,6 +91,11 @@ assert.equal(attempts.at(-1).action,'not_displayed');
 assert.equal(attempts.at(-1).event,'7'.repeat(32));
 assert.equal(views.length,3);
 reject=false;
+const openToken='R'.repeat(43);
+await deliver({event:'9'.repeat(32),message:0,phone,open:openToken});
+await tap(views.at(-1));
+assert.deepEqual(attempts.at(-1),{action:'opened',event:'9'.repeat(32),proof:openToken});
+assert.equal(opened.pop(),base+'phone-tracking.php?notice='+phone);
 const testToken='T'.repeat(43),testEvent='8'.repeat(32);
 await deliver({event:testEvent,message:0,tap:testToken});
 assert.equal(attempts.at(-1).action,'displayed');
@@ -101,6 +106,24 @@ assert.ok(!opened.pop().includes(testToken));
 offline=false;restart();
 await emit('message',{data:{action:'flush_receipts',installation:payload.installation}});
 assert.equal(attempts.at(-1).action,'test_opened');
-assert.equal(views.length,4);
+assert.equal(views.length,5);
 assert.ok(![...records.keys()].some(key=>String(key).includes(testToken)));
 console.log('PASS Main Feed cold start, receipt-only retry, redaction, native taps, revocation and display rejection');
+
+// A burst of pushes must never use its neighbors as a reason to retry a
+// confirmation still in flight. A real reconnect can retry immediately.
+records.clear();attempts.length=views.length=0;offline=true;restart();
+const burst=Array.from({length:8},(_,i)=>({event:(100+i).toString(16).padStart(32,'0'),message:300+i}));
+await Promise.all(burst.map(deliver));
+assert.equal(views.length,8);
+assert.equal(attempts.length,8,'one initial receipt per event during a burst');
+await Promise.all(burst.map(deliver));
+assert.equal(views.length,8);
+offline=false;
+const wake=()=>emit('message',{data:{action:'flush_receipts',installation:payload.installation}});
+await Promise.all([wake(),wake()]);
+assert.equal(attempts.length,16);
+assert.equal(new Set(attempts.slice(8).map(r=>r.event)).size,8);
+restart();await Promise.all(burst.map(deliver));await wake();
+assert.equal(attempts.length,16);assert.equal(views.length,8);
+console.log('PASS eight receipts, one reconnect, no repeat on redelivery or restart');

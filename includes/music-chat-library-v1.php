@@ -478,6 +478,8 @@ function vp3_music_chat_result_bind_v1(PDO $pdo,array $user,int $agent,int $cid,
         }
         $pdo->prepare('UPDATE music_chat_results_v1 SET assistant_message_id=? WHERE result_id=? AND assistant_message_id IS NULL')->execute([$messageId,$id]);
         $row['assistant_message_id']=$messageId;
+        require_once __DIR__.'/owner-alert-events-v3.php';
+        vp3_owner_alert_event_v3($pdo,(int)$scope['owner_user_id'],'agent_post',(string)$messageId);
         if($meta['create_playlist']&&$items){
             $title=$meta['title']?:($meta['query']?:'My music playlist');
             vp3_music_chat_playlist_create_locked_v1($pdo,$scope,$row,$title,'chat:'.$row['result_id']);

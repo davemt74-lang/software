@@ -235,11 +235,19 @@ function vp3_phone_push_delivery_source_v1(array $source,int $now):array
 {
     vp3_phone_push_delivery_need_v1(!array_diff(array_keys($source),['type','id','revision','expires_epoch','wake_revision','grant_id'])
         &&(!array_key_exists('wake_revision',$source)||in_array($source['type']??null,['agent_item','agent_request'],true)&&is_int($source['wake_revision'])&&$source['wake_revision']>0&&$source['wake_revision']<=9007199254740990)
-        &&(!array_key_exists('grant_id',$source)||in_array($source['type']??null,['agent_item','draft_bundle','owner_notice','task_reminder','shared_list'],true)&&is_string($source['grant_id'])&&preg_match('/^[a-f0-9]{32}$/D',$source['grant_id'])===1)
-        &&in_array($source['type']??null,['test','approval','owner_notice','private_chat','agent_request','agent_item','draft_bundle','location_visit','owner_location','owner_arrival','owner_trip','owner_trip_dest','owner_trip_here','owner_trip_delay','owner_trip_eta','media_review','mix_review','capture_task','task_reminder','shared_list'],true)
+        &&(!array_key_exists('grant_id',$source)||in_array($source['type']??null,['test','owner_feed','agent_item','draft_bundle','owner_notice','task_reminder','shared_list'],true)&&is_string($source['grant_id'])&&preg_match('/^[a-f0-9]{32}$/D',$source['grant_id'])===1)
+        &&in_array($source['type']??null,['test','owner_feed','approval','owner_notice','private_chat','agent_request','agent_item','draft_bundle','location_visit','owner_location','owner_arrival','owner_trip','owner_trip_dest','owner_trip_here','owner_trip_delay','owner_trip_eta','media_review','mix_review','capture_task','task_reminder','shared_list'],true)
         &&is_string($source['id']??null)&&preg_match('/^[A-Za-z0-9._:-]{1,96}$/D',$source['id'])===1
         &&is_int($source['revision']??null)&&$source['revision']>0&&$source['revision']<=9007199254740990
         &&is_int($source['expires_epoch']??null)&&$source['expires_epoch']>$now&&$source['expires_epoch']<=$now+86400);
+    // Reject malformed owner references before lookup, deduplication or queue
+    // admission. Only ordinary Phone app tests may omit the slideout approval.
+    if($source['type']==='owner_feed'){
+        vp3_phone_push_delivery_need_v1(isset($source['grant_id'])&&$source['revision']===1
+            &&preg_match('/^[a-z][a-z0-9_]{0,49}:[A-Za-z0-9._:-]{1,64}$/D',$source['id'])===1);
+    }elseif($source['type']==='test'&&isset($source['grant_id'])){
+        vp3_phone_push_delivery_need_v1($source['revision']===1&&preg_match('/^[a-f0-9]{32}$/D',$source['id'])===1);
+    }
     return ['type'=>$source['type'],'id'=>$source['id'],'revision'=>$source['revision'],'expires_epoch'=>$source['expires_epoch']]
         +(isset($source['wake_revision'])?['wake_revision'=>$source['wake_revision']]:[])
         +(isset($source['grant_id'])?['grant_id'=>$source['grant_id']]:[]);
@@ -253,14 +261,16 @@ function vp3_phone_push_delivery_event_source_v1(array $e):array
 /** Acquires the established account→device→subscription→configuration lock order.
  * A caller must already own a transaction. Returning a reason fails closed.
  */
-function vp3_phone_push_delivery_context_v1(PDO $pdo,int $owner,string $device,int $now,?string $testKey=null):array
+/** Admission can queue an owner test while other account work runs. Claim,
+ * preparation and dispatch always revalidate live account and key revisions. */
+function vp3_phone_push_delivery_context_v1(PDO $pdo,int $owner,string $device,int $now,?string $testKey=null,bool $queueOwnerTest=false):array
 {
     if(!vp3_phone_transaction_active_v1($pdo))throw new LogicException('Notification authority requires a transaction.');
-    $account=vp3_phone_authorized_owner_v1($pdo,$owner,true);
+    $account=vp3_phone_authorized_owner_v1($pdo,$owner,!$queueOwnerTest);
     $q=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND id=?'.vp3_phone_lock_v1($pdo),[$owner,$device]);
     $d=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
     $s=$d?vp3_phone_push_row_v1($pdo,$d,true):null;
-    $push=vp3_phone_push_config_v1($pdo,true);$c=vp3_phone_push_delivery_config_v1($pdo,true);
+    $push=vp3_phone_push_config_v1($pdo,!$queueOwnerTest);$c=vp3_phone_push_delivery_config_v1($pdo,!$queueOwnerTest);
     $key=vp3_phone_push_master_v1($testKey);
     $reason=$account===null?'account_unavailable':(!$d||$d['device_status']!=='approved'||(int)$d['expires_at']<=$now?'device_unavailable':
         (!$s||$s['state']!=='registered'||!is_string($s['credential_hash'])||!hash_equals($d['token_hash'],$s['credential_hash'])
@@ -297,7 +307,8 @@ function vp3_phone_push_delivery_enqueue_v1(PDO $pdo,array $d,array $source,int 
     vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_ready_v1($pdo),503);
     $source=vp3_phone_push_delivery_source_v1($source,$now);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$d,$source,$now,$sourceCurrent,$testKey):array{
-        $ctx=vp3_phone_push_delivery_context_v1($pdo,(int)$d['owner_user_id'],$d['id'],$now,$testKey);
+        $queueOwnerTest=$source['type']==='test'&&isset($source['grant_id']);
+        $ctx=vp3_phone_push_delivery_context_v1($pdo,(int)$d['owner_user_id'],$d['id'],$now,$testKey,$queueOwnerTest);
         vp3_phone_push_delivery_need_v1($ctx['reason']==='',503);
         vp3_phone_push_delivery_need_v1(isset($d['token_hash'])&&hash_equals($ctx['device']['token_hash'],$d['token_hash']),403);
         $identity=[$source['type'],$source['id'],$source['revision']];
@@ -342,9 +353,33 @@ function vp3_phone_push_delivery_enqueue_v1(PDO $pdo,array $d,array $source,int 
 function vp3_phone_push_delivery_cancel_where_v1(PDO $pdo,string $where,array $params,int $now,string $reason):void
 {
     $code=in_array($reason,['permission_changed','configuration_changed','subscription_changed','source_unavailable','delivery_disabled'],true)?$reason:'permission_changed';
-    vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET lease_token=CASE WHEN state='sending' THEN lease_token ELSE NULL END,
-        lease_expires_epoch=CASE WHEN state='sending' THEN lease_expires_epoch ELSE 0 END,state='cancelled',last_code=?,updated_epoch=?
-        WHERE ($where) AND state IN ('queued','retry','claimed','sending')",[$code,$now,...$params]);
+    // A device lookup may have opened an older snapshot. After locking the
+    // account/device or configuration, take a current read in primary key
+    // order. Never replay the caller's subscription or preference changes.
+    $active="($where) AND state IN ('queued','retry','claimed','sending')";
+    $after='';
+    do{
+        for($attempt=1;;$attempt++){
+            try{
+                $q=vp3_phone_sql_v1($pdo,"SELECT event_ref FROM vp3_phone_push_outbox_v1
+                    WHERE $active AND event_ref>? ORDER BY event_ref LIMIT 64".vp3_phone_lock_v1($pdo),[...$params,$after]);
+                $refs=$q->fetchAll(PDO::FETCH_COLUMN);
+                $q->closeCursor();
+                if(!$refs)return;
+                $keys=implode(',',array_fill(0,count($refs),'?'));
+                vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET
+                    lease_token=CASE WHEN state='sending' THEN lease_token ELSE NULL END,
+                    lease_expires_epoch=CASE WHEN state='sending' THEN lease_expires_epoch ELSE 0 END,
+                    state='cancelled',last_code=?,updated_epoch=?
+                    WHERE event_ref IN ($keys) AND $active",[$code,$now,...$refs,...$params]);
+                break;
+            }catch(PDOException $e){
+                if($attempt>=3||!$pdo->inTransaction()||$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'
+                    ||(int)($e->errorInfo[1]??0)!==1020)throw $e;
+            }
+        }
+        $after=end($refs);
+    }while(count($refs)===64);
 }
 
 function vp3_phone_push_delivery_cancel_device_v1(PDO $pdo,array $d,int $now,string $reason='permission_changed'):void
@@ -381,6 +416,29 @@ function vp3_phone_push_delivery_observe_source_v1(PDO $pdo,array $event):void
 /** A candidate read does not take the outbox lock before the owner lock.
  * Parallel workers compete under current locks; a loser gets no claim.
  */
+function vp3_phone_source_preflight_v8(PDO $db,array $event,array $device,int $now,callable $current):?array
+{
+    try{
+        if($current($db,$device,vp3_phone_push_delivery_event_source_v1($event),$now)===true)return null;
+    }catch(RuntimeException $error){
+        // A missing source is final. An unreadable source is never permission to send.
+        // The source read is before dispatch and must not consume a transport attempt.
+        if($error instanceof PDOException||in_array($error->getCode(),[429,500,502,503,504],true)){
+            if(!$db->inTransaction()&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')throw $error;
+            $pass=match($event['last_code']){'source_retry_1'=>2,'source_retry_2','source_retry_3'=>3,default=>1};
+            $at=$now+([1=>30,2=>120,3=>300][$pass]);
+            if($at>=(int)$event['expires_epoch'])return vp3_phone_push_delivery_terminal_v1($db,$event,'expired','source_timeout',$now);
+            $code='source_retry_'.$pass;
+            vp3_phone_sql_v1($db,"UPDATE vp3_phone_push_outbox_v1 SET state='retry',available_epoch=?,updated_epoch=?,
+                last_code=?,lease_token=NULL,lease_expires_epoch=0 WHERE event_ref=? AND state IN ('queued','retry','claimed')",
+                [$at,$now,$code,$event['event_ref']]);
+            return vp3_phone_push_delivery_public_v1(array_replace($event,['state'=>'retry','available_epoch'=>$at,'last_code'=>$code]));
+        }
+        if(!in_array($error->getCode(),[401,403,404,409,410],true))throw $error;
+    }
+    return vp3_phone_push_delivery_terminal_v1($db,$event,'cancelled','source_unavailable',$now);
+}
+
 function vp3_phone_push_delivery_claim_v1(PDO $pdo,int $now,callable $sourceCurrent,?string $testKey=null,?string $onlyEvent=null):?array
 {
     vp3_phone_push_delivery_need_v1(!vp3_phone_transaction_active_v1($pdo),409);
@@ -405,8 +463,8 @@ function vp3_phone_push_delivery_claim_v1(PDO $pdo,int $now,callable $sourceCurr
             return vp3_phone_push_delivery_terminal_v1($pdo,$e,'uncertain','client_observed',$now);
         if((int)$e['attempts']>=VP3_PHONE_PUSH_DELIVERY_MAX_ATTEMPTS_V1)return vp3_phone_push_delivery_terminal_v1($pdo,$e,'failed','attempt_limit',$now);
         if((int)$e['available_epoch']>$now)return ['state'=>'skipped'];
-        if($sourceCurrent($pdo,$ctx['device'],vp3_phone_push_delivery_event_source_v1($e),$now)!==true)
-            return vp3_phone_push_delivery_terminal_v1($pdo,$e,'cancelled','source_unavailable',$now);
+        $hold=vp3_phone_source_preflight_v8($pdo,$e,$ctx['device'],$now,$sourceCurrent);
+        if($hold!==null)return $hold;
         $lease=bin2hex(random_bytes(16));$until=$now+VP3_PHONE_PUSH_DELIVERY_LEASE_V1;
         vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET state='claimed',lease_token=?,lease_expires_epoch=?,updated_epoch=? WHERE event_ref=?",[$lease,$until,$now,$e['event_ref']]);
         return array_replace($e,['state'=>'claimed','lease_token'=>$lease,'lease_expires_epoch'=>$until,'updated_epoch'=>$now]);
@@ -425,9 +483,7 @@ function vp3_phone_push_delivery_prepare_v1(PDO $pdo,array $claim,int $now,calla
         if(!vp3_phone_push_delivery_bound_v1($e,$ctx)){vp3_phone_push_delivery_terminal_v1($pdo,$e,'cancelled','permission_changed',$now);return [];}
         if((int)$e['expires_epoch']<=$now){vp3_phone_push_delivery_terminal_v1($pdo,$e,'expired','event_expired',$now);return [];}
         if((int)$e['client_observed_epoch']>0||(int)$e['opened_epoch']>0){vp3_phone_push_delivery_terminal_v1($pdo,$e,'uncertain','client_observed',$now);return [];}
-        if($sourceCurrent($pdo,$ctx['device'],vp3_phone_push_delivery_event_source_v1($e),$now)!==true){
-            vp3_phone_push_delivery_terminal_v1($pdo,$e,'cancelled','source_unavailable',$now);return [];
-        }
+        if(vp3_phone_source_preflight_v8($pdo,$e,$ctx['device'],$now,$sourceCurrent)!==null)return [];
         try{
             $saved=json_decode(ai_decrypt_secret_with_key($ctx['subscription']['subscription_cipher'],$ctx['key']),true,16,JSON_THROW_ON_ERROR);
             vp3_phone_push_delivery_need_v1(is_array($saved)&&(int)($saved['owner_user_id']??0)===(int)$e['owner_user_id']
@@ -475,7 +531,7 @@ function vp3_phone_push_delivery_finish_v1(PDO $pdo,array $claim,mixed $result,i
 {
     vp3_phone_push_delivery_need_v1(!vp3_phone_transaction_active_v1($pdo),409);
     $r=vp3_phone_push_delivery_result_v1($result);
-    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$claim,$r,$now,$testKey):array{
+    $record=static function()use($pdo,$claim,$r,$now,$testKey):array{
         $ctx=vp3_phone_push_delivery_context_v1($pdo,(int)$claim['owner_user_id'],$claim['device_id'],$now,$testKey);
         $e=vp3_phone_push_delivery_event_v1($pdo,$claim['event_ref'],true);
         if(!$e)return [];
@@ -503,7 +559,17 @@ function vp3_phone_push_delivery_finish_v1(PDO $pdo,array $claim,mixed $result,i
             [$state,$available,$code,$r['state'],$r['http_status'],$accepted,$now,$e['event_ref']]);
         vp3_phone_push_delivery_observe_source_v1($pdo,array_replace($e,['state'=>$state,'last_code'=>$code,'provider_accepted_epoch'=>$accepted]));
         return vp3_phone_push_delivery_public_v1(array_replace($e,['state'=>$state,'available_epoch'=>$available,'last_code'=>$code,'provider_accepted_epoch'=>$accepted]));
-    })?:null;
+    };
+    // Retry only local writes. Re-lock the current grant and check the exact
+    // sending lease with the same provider response on every attempt.
+    for($attempt=1;;$attempt++){
+        try{return vp3_phone_transaction_v1($pdo,$record)?:null;}
+        catch(PDOException $e){
+            if($attempt>=3||vp3_phone_transaction_active_v1($pdo)||$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'
+                ||!in_array((int)($e->errorInfo[1]??0),[1020,1205,1213],true))throw $e;
+            usleep(10000*$attempt);
+        }
+    }
 }
 
 /** The CLI MUST preflight transport readiness before calling. No vendor is loaded
@@ -631,6 +697,12 @@ function vp3_phone_push_delivery_resolve_v1(PDO $pdo,array $d,string $eventRef,i
 function vp3_phone_push_delivery_prune_v1(PDO $pdo,int $now,int $limit=100):int
 {
     vp3_phone_push_delivery_need_v1($limit>=1&&$limit<=500);
+    if(schema_metadata_table_exists($pdo,'vp3_alert_targets_v4')){
+        $old=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_alert_targets_v4 WHERE created_epoch<? ORDER BY created_epoch LIMIT '.$limit,
+            [$now-86400])->fetchAll(PDO::FETCH_ASSOC);
+        foreach($old as $r)vp3_phone_sql_v1($pdo,'DELETE FROM vp3_alert_targets_v4 WHERE owner_user_id=? AND channel=? AND destination=? AND grant_ref=? AND kind=? AND source_ref=?',
+            [$r['owner_user_id'],$r['channel'],$r['destination'],$r['grant_ref'],$r['kind'],$r['source_ref']]);
+    }
     if(schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')){
         $old=vp3_phone_sql_v1($pdo,'SELECT event_ref FROM vp3_main_receipts_v2 WHERE attempt_epoch<? ORDER BY attempt_epoch LIMIT '.$limit,
             [$now-86400])->fetchAll(PDO::FETCH_COLUMN);

@@ -447,6 +447,28 @@ jobs:
           php tests/chat-auto-greet-settings-v1.php
           node tests/agent-voice-menu-browser.mjs
           node tests/agent-presence-browser.mjs
+  # Keep the Chat worker and mission checks independent of the lengthy media UI run.
+  workspace-initiative-browser:
+    concurrency:
+      group: vp3-cloud-test-18
+      queue: max
+    needs: workspace-scope
+    if: github.event_name != 'pull_request' || needs.workspace-scope.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          extensions: mbstring, pdo_sqlite, dom, curl
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          npm install --no-save --ignore-scripts playwright@1.62.1
+          bash tools/install-ci-chromium.sh
       - name: Connected Initiative in normal Agent Chat
         run: |
           php tests/agent-initiative-roles-v1.php

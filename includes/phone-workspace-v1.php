@@ -497,6 +497,14 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
         if($incoming||$newVoicemail)$context['phone_v1']['operator_signal']=['version'=>1,'specialist'=>'operator','priority'=>'high','kind'=>$incoming?'incoming':'voicemail','announced_epoch'=>0];
         // Only an explicitly saved preference is evidence of the setting at arrival.
         if($incoming){
+            // A profile attribution lookup must never interrupt the carrier response.
+            try{
+                require_once __DIR__.'/profile-main-feed-alert-v1.php';
+                if(vp3_profile_incoming_line_v1($pdo,$owner,$call))$context['phone_v1']['profile_incoming']=true;
+            }catch(PDOException $error){
+                if(!$pdo->inTransaction())throw $error;
+                error_log('VP3 Profile call origin unavailable ('.(int)$error->getCode().').');
+            }
             try{
                 $pref=$pdo->prepare('SELECT agent_voice_enabled FROM team_user_presence WHERE user_id=?');
                 $pref->execute([$owner]);$saved=$pref->fetchColumn();
@@ -517,8 +525,11 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
             $feedId=$feed['conversation_id'];
             $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES (?,NULL,'assistant',?,?,?)")
                 ->execute([$feedId,$kind==='voicemail'?'Voicemail update.':'Call update.',json_encode($link,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
+            require_once __DIR__.'/owner-alert-events-v3.php';
+            vp3_owner_alert_event_v3($pdo,$owner,'agent_post',(string)$pdo->lastInsertId());
             $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([gmdate('Y-m-d H:i:s'),$feedId,$owner]);
         }
+        if(!empty($context['phone_v1']['profile_incoming']))vp3_profile_main_feed_alert_v1($pdo,$owner,$aid,$cid,$mid);
         vp3_cloud_alert_wake_v1($pdo);
         return ['message_id'=>$mid,'conversation_id'=>$cid,'chat_agent_id'=>$aid];
     });

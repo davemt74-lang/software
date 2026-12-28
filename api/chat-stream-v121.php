@@ -18,7 +18,16 @@ require_once dirname(__DIR__).'/includes/user-calendar-agent-v1300.php';
 require_once dirname(__DIR__).'/includes/agent-work-control-v173.php';
 require_once dirname(__DIR__).'/includes/agent-chat-runtime-v2160.php';
 header('Content-Type: application/x-ndjson; charset=UTF-8');header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');header('X-Accel-Buffering: no');@ini_set('zlib.output_compression','0');@ini_set('output_buffering','0');@set_time_limit(180);ignore_user_abort(true);
-function chat_v121_emit(array $event): void{if(connection_aborted())return;if(($event['type']??'')==='delta'&&isset($GLOBALS['vp3_working_context_stream_buffer_v1'])){$GLOBALS['vp3_working_context_stream_buffer_v1'][]=$event;return;}if(function_exists('agent_runtime_v125_trace_id')&&!isset($event['trace_id']))$event['trace_id']=agent_runtime_v125_trace_id();echo json_encode($event,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)."\n";if(function_exists('ob_flush'))@ob_flush();flush();}
+function chat_v121_emit(array $event,?Throwable $error=null): void{
+    if(connection_aborted())return;
+    if(isset($GLOBALS['vp3_conversation_trace_v1'])){
+        if(($event['type']??'')==='done'&&is_array($event['data']??null)){
+            $event['data']=$GLOBALS['vp3_conversation_trace_v1']->response($event['data']);
+        }elseif(($event['type']??'')==='error'){
+            $event=$GLOBALS['vp3_conversation_trace_v1']->response($event,$error);
+        }
+    }
+    if(($event['type']??'')==='delta'&&isset($GLOBALS['vp3_working_context_stream_buffer_v1'])){$GLOBALS['vp3_working_context_stream_buffer_v1'][]=$event;return;}if(function_exists('agent_runtime_v125_trace_id')&&!isset($event['trace_id']))$event['trace_id']=agent_runtime_v125_trace_id();echo json_encode($event,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)."\n";if(function_exists('ob_flush'))@ob_flush();flush();}
 function chat_v121_scope_sql(?array $agent,string $alias='c'): array{return vp3_agent_chat_scope_sql_v380($agent,$alias);}
 function chat_v121_owned(PDO $pdo,int $conversationId,int $userId,?array $agent): bool{return vp3_agent_chat_conversation_v380($pdo,$conversationId,$userId,$agent)!==null;}
 function chat_v121_agent(PDO $pdo,array $user,array $input,int $conversationId): ?array{$input['conversation_id']=$conversationId;return vp3_agent_chat_stream_scope_v380($pdo,$user,$input)['agent'];}
@@ -41,7 +50,12 @@ if(isset($_SERVER['HTTP_X_VP3_WORKING_ATTENTION'])&&!hash_equals(vp3_catch_up_pa
     http_response_code(403);chat_v121_emit(['type'=>'error','code'=>'account_changed','error'=>'Your Chat session changed. Refresh the page and try again.']);exit;
 }
 $pdo=db();if(!$pdo||!table_exists('chat_conversations')||!table_exists('chat_messages')||!user_agent_system_schema_ready_v236($pdo))throw new RuntimeException('Chat storage is not ready.');$brainAllowed=personal_capability_has_v242('agent_brain.access',$user);
-$input=json_decode((string)file_get_contents('php://input'),true);if(!is_array($input))$input=$_POST;$csrf=(string)($input['csrf_token']??'');if($csrf===''||!hash_equals(csrf_token(),$csrf)){http_response_code(401);throw new RuntimeException('Session expired. Refresh the page and try again.');}$query=trim((string)($input['message']??''));if($query==='')throw new RuntimeException('Enter a message.');if(mb_strlen($query)>6000)throw new RuntimeException('That message is too long.');$userId=(int)$user['id'];$conversationId=max(0,(int)($input['conversation_id']??0));$activeAgent=chat_v121_agent($pdo,$user,$input,$conversationId);$principal=vp3_agent_chat_principal_v380($user,$activeAgent,$pdo);$agentScopeId=vp3_agent_chat_agent_id_v380($activeAgent);
+$input=json_decode((string)file_get_contents('php://input'),true);if(!is_array($input))$input=$_POST;$csrf=(string)($input['csrf_token']??'');if($csrf===''||!hash_equals(csrf_token(),$csrf)){http_response_code(401);throw new RuntimeException('Session expired. Refresh the page and try again.');}
+if(($_SERVER['HTTP_X_VP3_CONVERSATION_TRACE']??null)==='1'){
+    require_once dirname(__DIR__).'/includes/conversation-trace-v1.php';
+    Vp3ConversationTraceV1::start();
+}
+$query=trim((string)($input['message']??''));if($query==='')throw new RuntimeException('Enter a message.');if(mb_strlen($query)>6000)throw new RuntimeException('That message is too long.');$userId=(int)$user['id'];$conversationId=max(0,(int)($input['conversation_id']??0));$activeAgent=chat_v121_agent($pdo,$user,$input,$conversationId);$principal=vp3_agent_chat_principal_v380($user,$activeAgent,$pdo);$agentScopeId=vp3_agent_chat_agent_id_v380($activeAgent);
 $musicPreferencesRequestedConversationId=$conversationId;
 $musicSessionRequestedConversationId=$conversationId;
 $musicPerformanceRequestedConversationId=$conversationId;
@@ -73,7 +87,7 @@ if(vp3_agent_chat_auto_voice_image_v2160($input)||vp3_phone_chat_route_v1($pdo,$
     if (empty($done['phone_tracking_context'])) chat_v121_emit(['type'=>'delta','delta'=>$done['answer']]);
     chat_v121_emit(['type'=>'done','data'=>$done]);exit;
 }
-$newImageTurn=$imageReferenceId>0||vp3_agent_chat_reply_image_plan_v1($query)!==null||vp3_agent_chat_image_needs_scene_v1($query);
+$newImageTurn=$imageReferenceId>0||vp3_agent_chat_image_direct_v1($query);
 $initiativeRequest=null;
 $connectedSitePlan=$initiativeReply===null&&$participantActor===null&&empty($input['ephemeral_protocol'])
     ?vp3_connected_sites_chat_request_v1($pdo,$user,$principal,$query,$conversationId):null;
@@ -168,6 +182,10 @@ if($idempotencyKey!==''){
         }else{
         if(($claim['state']??'')!=='completed'||!is_array($claim['result']??null))throw new RuntimeException('That voice turn is already processing.',503);
         $replay=$claim['result'];$failedBinding=$replay['initiative_reply_failure']??null;
+        if(($replay['tool_receipt']['capability']??null)==='images.generate'&&$initiativeReply===null&&$participantActor===null){
+            vp3_agent_chat_image_replay_check_v2160($pdo,$user,$principal,$input,$replay);
+            if($conversationId<1)$conversationId=(int)$replay['conversation_id'];
+        }
         if($imageReferenceId>0||isset($replay['image_reference_request_v1'])){
             $expectedReference=vp3_chat_image_reference_request_v1($pdo,$user,$principal,$input,['conversation_id'=>$conversationId]);
             if(($replay['image_reference_request_v1']??null)!==$expectedReference){
@@ -429,7 +447,7 @@ if($participantActor!==null){
     chat_v121_emit(['type'=>'start','conversation_id'=>$conversationId,'user_message_id'=>$done['user_message_id'],'assistant_message_id'=>$done['assistant_message_id'],'agent_id'=>$agentScopeId]);
     chat_v121_emit(['type'=>'delta','delta'=>$done['answer']]);chat_v121_emit(['type'=>'done','data'=>$done]);exit;
 }
-if($imageReferenceId>0||array_key_exists('initiative_reply',$input)||$initiativeRequest!==null||$youtubeRequest||$mediaRequest||$casualRequest||$publicResearchRequest||$initiativeStatusRead||$emailRequest||$meetingPrepRequest||$meetingActionRequest){
+if($newImageTurn||array_key_exists('initiative_reply',$input)||$initiativeRequest!==null||$youtubeRequest||$mediaRequest||$casualRequest||$publicResearchRequest||$initiativeStatusRead||$emailRequest||$meetingPrepRequest||$meetingActionRequest){
     // Use the same owner-scoped executor for these voice and typed turns.
     $input['conversation_id']=$conversationId;
     $done=vp3_agent_chat_send_v2160($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,allowConnectedSites:true);
@@ -526,7 +544,8 @@ unset($rawAgentContext['chat_github_watches_v1'],$rawAgentContext['chat_github_w
 unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference_asset_ids'],$rawAgentContext['image_reference_revisions'],$rawAgentContext['image_reference'],$rawAgentContext['canvas_image_target']);
 unset($rawAgentContext['music_performance_context_v1'],$rawAgentContext['music_performance_v1'],$rawAgentContext['music_performance_review_v1']);
 $historyStmt=$pdo->prepare('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 12');
-$historyStmt->execute([$conversationId]);$history=array_reverse($historyStmt->fetchAll());$historyStmt->closeCursor();
+($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('history');
+$historyStmt->execute([$conversationId]);$history=vp3_chat_owner_history_v1(array_reverse($historyStmt->fetchAll()));$historyStmt->closeCursor();
 $history=vp3_admin_report_history_v1($pdo,$user,$agentScopeId,$conversationId,$history,true);
 $history=vp3_coordination_chat_history_v1($pdo,$user,$agentScopeId,$conversationId,$history);
 $history=vp3_music_performance_model_history_v1($history);
@@ -534,6 +553,7 @@ $history=vp3_agent_chat_transcript_model_history_v2160($pdo,$user,$principal,$co
 $history=vp3_meeting_chat_model_history_v1($pdo,$user,$principal,$conversationId,$history);
 $history=vp3_chat_sources_history_v1($pdo,$user,$agentScopeId,$conversationId,$history,true);
 $history=vp3_chat_github_watches_history_v1($pdo,$user,$agentScopeId,$conversationId,$history,true);
+($GLOBALS['vp3_conversation_trace_v1']??null)?->end('history');
 $stmt=$pdo->prepare('INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json) VALUES (?,?,?,?,?)');
 $stmt->execute([$conversationId,$userId,'user',$query,null]);
 $userMessageId=(int)$pdo->lastInsertId();
@@ -609,7 +629,9 @@ if(empty($toolResult['handled'])&&array_key_exists('chat_model_v1',$input)){
     require_once dirname(__DIR__).'/includes/agent-chat-model-v1.php';
     $serviceContext+=vp3_chat_choice_v1($pdo,$user,$agentScopeId,$input['chat_model_v1'],$participantActor);
 }
+($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('route');
 $runtimePlan=!empty($toolResult['handled'])?vp3_agent_runtime_tool_plan_v420($userId,$agentScopeId,'chat'):vp3_agent_runtime_plan_v420($pdo,$user,$agentScopeId,'chat',$serviceContext);
+($GLOBALS['vp3_conversation_trace_v1']??null)?->end('route','ok',['route'=>$runtimePlan['route']??null]);
 $stmt=$pdo->prepare("INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json) VALUES (?,NULL,'assistant','','{}')");$stmt->execute([$conversationId]);$assistantMessageId=(int)$pdo->lastInsertId();if(session_status()===PHP_SESSION_ACTIVE)session_write_close();while(ob_get_level()>0)@ob_end_flush();chat_v121_emit(['type'=>'start','conversation_id'=>$conversationId,'user_message_id'=>$userMessageId,'assistant_message_id'=>$assistantMessageId,'agent_id'=>$agentScopeId,'agent_name'=>(string)$principal['display_name'],'runtime'=>vp3_agent_runtime_public_plan_v420($runtimePlan)]);
 $everyday=$brainAllowed&&$participantActor===null&&empty($input['ephemeral_protocol'])&&!isset($input['working_context_ref'])
     ?vp3_everyday_turn_v1($pdo,$user,$principal,$agentScopeId,$conversationId,$userMessageId,$query,$toolResult):null;
@@ -632,7 +654,8 @@ if(!empty($toolResult['handled'])){
         $capabilityRoute=['version'=>'v4.20','capability'=>'tools','planned_source'=>'vp3_tool','actual_source'=>'vp3_tool','supported'=>true,'ready'=>true,'fallback_used'=>false,'reason'=>'vp3_tool_handled'];
     }
 }else{
-    if(!empty($runtimePlan['try_homeserver'])&&!empty($runtimePlan['home']['supported'])){$homeAttempted=true;$homeResult=homeserver_agent_v025_chat($user,$query,$conversationId,$history,$principal,$activeAgent,$agentContext,!empty($runtimePlan['homeserver_cloud_allowed']),knowledge_retrieval_v162_normalize_scope($input['knowledge_scope']??null)['mode']==='all',[],$serviceContext['chat_local_v1']??null);}
+    if(!empty($runtimePlan['try_homeserver'])&&!empty($runtimePlan['home']['supported'])){$homeAttempted=true;($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('provider',['provider'=>'homeserver']);$homeResult=homeserver_agent_v025_chat($user,$query,$conversationId,$history,$principal,$activeAgent,$agentContext,!empty($runtimePlan['homeserver_cloud_allowed']),knowledge_retrieval_v162_normalize_scope($input['knowledge_scope']??null)['mode']==='all',[],$serviceContext['chat_local_v1']??null);}
+    if($homeAttempted)($GLOBALS['vp3_conversation_trace_v1']??null)?->providerEnd(['ok'=>!empty($homeResult)]);
     if($homeAttempted&&!$homeResult)homeserver_agent_v018_require_safe_fallback(homeserver_agent_v018_last_attempt());
     if($homeResult){
         $answer=(string)$homeResult['answer'];$emitText($answer,true);$execution=vp3_agent_runtime_homeserver_execution_v420($homeResult);$execution['brain_delegation']=homeserver_agent_v025_public_state($homeResult);$execution=vp3_agent_runtime_finalize_v420($runtimePlan,$execution,'homeserver');
@@ -643,13 +666,18 @@ if(!empty($toolResult['handled'])){
         if($homeAttempted&&function_exists('homeserver_compute_v232_failure'))homeserver_compute_v232_failure($userId);
         throw new RuntimeException(vp3_agent_runtime_block_message_v420($runtimePlan));
     }else{
-        $baseContext=agent_runtime_v125_span('chat.context',static fn():array=>chat_v121_context($query,$user,$principal,$agentContext,$conversationId),['conversation_id'=>$conversationId,'user_id'=>$userId,'agent_id'=>$agentScopeId]);$knowledgeBundle=knowledge_retrieval_v162_for_chat($pdo,$user,$principal,$query,$input['knowledge_scope']??null,$baseContext,$conversationId,$everyday['workflow']??null);$context=$knowledgeBundle['context'];$knowledgeContext=['scope'=>$knowledgeBundle['scope'],'citations'=>$knowledgeBundle['citations'],'provenance'=>$knowledgeBundle['provenance'],'homeserver_local_knowledge'=>$knowledgeBundle['homeserver_local_knowledge']];
+        $baseContext=agent_runtime_v125_span('chat.context',static fn():array=>chat_v121_context($query,$user,$principal,$agentContext,$conversationId),['conversation_id'=>$conversationId,'user_id'=>$userId,'agent_id'=>$agentScopeId]);
+        ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('knowledge');
+        $knowledgeBundle=knowledge_retrieval_v162_for_chat($pdo,$user,$principal,$query,$input['knowledge_scope']??null,$baseContext,$conversationId,$everyday['workflow']??null);$context=$knowledgeBundle['context'];$knowledgeContext=['scope'=>$knowledgeBundle['scope'],'citations'=>$knowledgeBundle['citations'],'provenance'=>$knowledgeBundle['provenance'],'homeserver_local_knowledge'=>$knowledgeBundle['homeserver_local_knowledge']];
+        ($GLOBALS['vp3_conversation_trace_v1']??null)?->end('knowledge');
+        ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('answer');
         $streamResult=agent_runtime_v125_span('chat.ai_stream',static function()use($query,$history,$context,$user,$serviceContext,$emitText,$everyday):array{
             // The closure owns this copy. Persist the original sources outside the stream.
             $context=vp3_everyday_context_v1($context,$everyday);
             return ai_v121_stream_chat_response($query,$history,$context,$user,$emitText,$serviceContext);
         },['conversation_id'=>$conversationId,'user_id'=>$userId,'agent_id'=>$agentScopeId]);
         $answer=trim((string)($streamResult['answer']??''));
+        ($GLOBALS['vp3_conversation_trace_v1']??null)?->end('answer',$answer===''||!empty($streamResult['partial'])?'fallback':'ok');
         $streamPartial=!empty($streamResult['partial'])||connection_aborted();
         if($answer===''&&!connection_aborted()){
             $answer=chat_local_answer($query,$context,$streamResult);
@@ -685,7 +713,9 @@ $messageContext=['canvas_media'=>$toolResult['canvas_media']??null,'navigation_c
 [$storedAnswer,$messageContext]=vp3_music_performance_chat_storage_v1($toolResult,$storedAnswer,$messageContext);
 $messageContext['chat_user_message_id']=$userMessageId;
 if($everyday&&!$streamPartial&&!$homeResult&&empty($messageContext['skip_brain_archive']))$messageContext['everyday_learning_v1']=$everyday;
+($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('persist');
 $contextJson=json_encode($messageContext,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);$stmt=$pdo->prepare('UPDATE chat_messages SET message=?,context_json=? WHERE id=? AND conversation_id=?');$stmt->execute([$storedAnswer,is_string($contextJson)?$contextJson:'{}',$assistantMessageId,$conversationId]);if($brainAllowed&&empty($toolResult['transcript_context'])&&!isset($toolResult['connected_site_context_v1'])&&($toolResult['tool_receipt']['capability']??null)!=='music.performance.read')agent_brain_archive_and_parse($user,$conversationId,$assistantMessageId,'assistant',$answer,'voice');$pdo->prepare('UPDATE chat_conversations SET updated_at=NOW() WHERE id=? AND user_id=?')->execute([$conversationId,$userId]);
+($GLOBALS['vp3_conversation_trace_v1']??null)?->end('persist');
 $done=['ok'=>true,'canvas_media'=>$messageContext['canvas_media'],'sticky_notes'=>$messageContext['sticky_notes'],'system_app_plan'=>$systemAppPlan,'system_app_action_card'=>$systemAppCard,'tool_receipt'=>$messageContext['tool_receipt'],'conversation_id'=>$conversationId,'user_message_id'=>$userMessageId,'assistant_message_id'=>$assistantMessageId,'answer'=>$answer,'sources'=>$publicSources,'knowledge'=>$knowledgeContext,'media'=>$media,'stem_media'=>$messageContext['stem_media'],'actions'=>$messageContext['actions'],'profile_webmcp_plan'=>$messageContext['profile_webmcp_plan'],'profile_webmcp_return'=>$messageContext['profile_webmcp_return'],'playlist_title'=>$playlistTitle,'input_mode'=>'voice','stream_partial'=>$streamPartial,'trace_id'=>agent_runtime_v125_trace_id(),'agent_name'=>(string)$principal['display_name'],'agent_id'=>$agentScopeId,'execution'=>$execution];if($workingSelection!==null)$done['working_context_ref']=$workingSelection['working_context']['reference'];
 $done+=array_intersect_key($messageContext,['connected_site_provider_v1'=>true]);
 if(($toolResult['connected_site_context_v1']['provider']??null)==='stoneward'){
@@ -744,5 +774,5 @@ if($assistantMessageId>0&&$pdo instanceof PDO){try{$pdo->prepare("DELETE FROM ch
         $reason=$status===503?vp3_agent_chat_followthrough_failure_reason_v2160($e):null;
         if($reason!==null)$payload['followthrough_reason']=$reason;
     }
-    chat_v121_emit(['type'=>'error','error'=>$publicError]+$payload);
+    chat_v121_emit(['type'=>'error','error'=>$publicError]+$payload,$e);
 }

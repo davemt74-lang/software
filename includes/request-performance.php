@@ -37,10 +37,47 @@ function request_performance_interactive_agent_request(): bool
         return in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','POST'], true);
     }
     return match ($_SERVER['REQUEST_METHOD'] ?? '') {
-        'POST' => in_array($script, [STONEFELLOW_ROOT.'/api/chat-email-v1.php', STONEFELLOW_ROOT.'/api/chat-image-studio-v1.php'], true),
+        'POST' => in_array($script, [STONEFELLOW_ROOT.'/api/chat.php', STONEFELLOW_ROOT.'/api/chat-v236.php', STONEFELLOW_ROOT.'/api/chat-email-v1.php', STONEFELLOW_ROOT.'/api/chat-image-studio-v1.php'], true),
         'GET' => in_array($script, [STONEFELLOW_ROOT.'/chat.php', STONEFELLOW_ROOT.'/api/agent-chat-read-v1.php', STONEFELLOW_ROOT.'/api/agent-top-of-mind-v1.php', STONEFELLOW_ROOT.'/api/agent-activity-hub-v1.php'], true),
         default => false,
     };
+}
+
+final class Vp3ChatSessionExceptionV8 extends RuntimeException {}
+
+/**
+ * Some tools issue a one-use grant after routing. Commit the last mutation,
+ * let other requests proceed during inference, and reacquire the live session
+ * before interpreting the result. Never write a stale copy back after logout.
+ */
+function request_performance_chat_route_v8(PDO $pdo,callable $infer):array
+{
+    if($pdo->inTransaction())throw new Vp3ChatSessionExceptionV8('Chat routing cannot run inside a transaction.',503);
+    $resume=session_status()===PHP_SESSION_ACTIVE;
+    $identity=static fn()=>[$_SESSION['user_id']??null,$_SESSION['auth_password_fingerprint']??null,$_SESSION['csrf_token']??null];
+    if($resume){
+        $before=$identity();
+        $id=session_id();
+        if(headers_sent()||!session_write_close())throw new Vp3ChatSessionExceptionV8('Chat session unavailable.',503);
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
+    }
+    $start=hrtime(true);
+    try{return $infer();}
+    finally{
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('provider.routing',$start);
+        if($resume){
+            $_SESSION=[];
+            $recheck=hrtime(true);
+            $opened=session_start(['use_cookies'=>false,'use_trans_sid'=>false,'use_strict_mode'=>true,'cache_limiter'=>'']);
+            if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('session.routing',$recheck);
+            if(!$opened||session_id()!==$id||$identity()!==$before){
+                if($opened)session_abort();
+                $_SESSION=[];
+                if(function_exists('reset_current_user_cache'))reset_current_user_cache();
+                throw new Vp3ChatSessionExceptionV8('Chat session changed. Refresh before trying again.',$opened?403:503);
+            }
+        }
+    }
 }
 
 /** Saved Phone tabs must not wait on unrelated request-driven queues. */
@@ -137,9 +174,14 @@ function request_performance_snapshot_v1(): bool
         // CSRF, page ownership and grants. Never include arm, cancel or settings.
         'api/phone-test-mode-v1.php'=>['tab'],
         'api/agent-reminders-v1.php'=>['claim','ack'],
-        'api/main-feed-push-v1.php','api/agent-development-chat-v1.php','api/gmail-inbox-initial-v1.php'=>['status'],
+        'api/main-feed-push-v1.php'=>['status','test','enable','disable','restore','preview',
+            'phone_enable','phone_disable','phone_test',
+            'displayed','not_displayed','test_opened','opened','confirm_installation'],
+        'api/agent-development-chat-v1.php','api/gmail-inbox-initial-v1.php'=>['status'],
         'api/coding-canvas-v1.php'=>['list','resume'],
-        'api/agent-task-controls-v1.php'=>['replacement_pending'],
+        // These requests consume identity and CSRF only. The current task,
+        // occurrence and idempotency receipt are verified under the SQL lock.
+        'api/agent-task-controls-v1.php'=>['replacement_pending','attention_execute'],
         'api/chat-email-v1.php'=>['specialist_status'],
         default=>[],
     };
@@ -173,6 +215,7 @@ function request_performance_account_snapshot_v1(): bool
         header('Content-Type: application/json; charset=UTF-8');
         header('Cache-Control: private, no-store');
         if($status===503)header('Retry-After: 3');
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue($status===503?'account_unavailable':'session_changed');
         echo json_encode(['ok'=>false,'error'=>$status===503?'Account check temporarily unavailable.':'Session changed.']);
         exit;
     };
@@ -238,7 +281,7 @@ function request_performance_poll_transaction_v1(PDO $pdo,callable $work):mixed
  * long assessment on an interactive poll. Older servers use the enclosing
  * one-second limit. Leave an existing caller's transaction policy alone.
  */
-function request_performance_poll_owner_v1(PDO $pdo,int $owner,bool $canYield):bool
+function request_performance_poll_owner_v1(PDO $pdo,int $owner,bool $canYield,bool $heartbeat=false):bool
 {
     $driver=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
     $clause=$driver==='sqlite'?'':' FOR UPDATE';
@@ -252,8 +295,21 @@ function request_performance_poll_owner_v1(PDO $pdo,int $owner,bool $canYield):b
     $trace=class_exists('Vp3CloudProcessV1',false);
     if($trace)Vp3CloudProcessV1::stage('owner_lock');
     try{
-        $lock->execute([$owner]);
-        return (int)$lock->fetchColumn()===$owner&&$owner>0;
+        // A short worker commit can collide with the heartbeat's first
+        // NOWAIT read. Retry this read only, before any observation write.
+        // Never replay a transaction, a deadlock or a real lock timeout.
+        $retry=$heartbeat&&str_ends_with($clause,' NOWAIT')&&$pdo->inTransaction();
+        $began=hrtime(true);
+        for($attempt=0;;$attempt++){
+            try{
+                $lock->execute([$owner]);
+                return (int)$lock->fetchColumn()===$owner&&$owner>0;
+            }catch(PDOException $error){
+                if(!$retry||$attempt>=2||!in_array((int)($error->errorInfo[1]??0),[1205,3572],true)
+                    ||!$pdo->inTransaction()||hrtime(true)-$began>25000000)throw $error;
+                usleep($attempt===0?8000:16000);
+            }
+        }
     }finally{if($trace)Vp3CloudProcessV1::stage('owner_locked');}
 }
 

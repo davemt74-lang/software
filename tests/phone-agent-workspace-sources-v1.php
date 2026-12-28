@@ -317,6 +317,33 @@ try{
     pas_reject(401,fn()=>vp3_phone_agent_workspace_owner_v1($pdo,$owner),'a holder notification does not provide the private owner login');
     vp3_phone_agent_workspace_sweep_v1($pdo,$clock+21,1);
     pas_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_push_outbox_v1')->fetchColumn()===1,'repeated sweeps cannot duplicate a semantic item notification');
+    if(($argv[1]??'')==='owner-events'){
+        require_once dirname(__DIR__).'/includes/owner-alert-events-v3.php';
+        $pdo->prepare('UPDATE vp3_phone_agent_enrollments_v1 SET notifications_since_epoch=? WHERE owner_user_id=1 AND device_id=?')
+            ->execute([time()-5,$deviceId]);
+        $insert=$pdo->prepare("INSERT INTO chat_messages(conversation_id,role,message,context_json,created_at) VALUES(?,'assistant',?,?,?)");
+        $results=$pdo->prepare("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 o JOIN vp3_phone_agent_items_v1 i ON i.item_ref=o.source_id
+            WHERE i.source_kind='agent_result' AND i.source_id=?");
+        foreach([[12,'agent_curiosity_activity',1],[13,'agent_curiosity_activity',0],[11,'ordinary_chat',0]] as [$chatId,$origin,$wanted]){
+            $pdo->beginTransaction();
+            $insert->execute([$chatId,'Private activity',json_encode(['source'=>$origin]),gmdate('Y-m-d H:i:s')]);
+            $id=(string)$pdo->lastInsertId();
+            vp3_owner_alert_hints_v3($pdo,1,'agent_post',$id);
+            vp3_owner_alert_hints_v3($pdo);
+            $results->execute([$id]);
+            pas_check((int)$results->fetchColumn()===0,'no phone notification before transaction commit');
+            $pdo->commit();
+            vp3_owner_alert_hints_v3($pdo);
+            $results->execute([$id]);
+            pas_check((int)$results->fetchColumn()===$wanted,'only an authorized specialist post queues immediately for the selected agent');
+            vp3_owner_alert_hints_v3($pdo,1,'agent_post',$id);
+            vp3_owner_alert_hints_v3($pdo);
+            vp3_phone_agent_workspace_sweep_v1($pdo,time(),3);
+            $results->execute([$id]);
+            pas_check((int)$results->fetchColumn()===$wanted,'phone retry and scheduled sweep cannot duplicate a committed specialist post');
+        }
+        return;
+    }
     if(($argv[1]??'')==='alert-routing'){
         require __DIR__.'/fixtures/phone-alert-routing-v1.php';
         return;
@@ -414,6 +441,19 @@ try{
         'device_id'=>$deviceId,'subscription_revision'=>1,'confirmed'=>true,'key_id'=>hash('sha256',$pushConfig['public_key']),
         'subscription'=>$mainSub],$clock+31)),'owner subscription cannot be reused by a paired phone');
 
+    if(($argv[1]??'')==='main-test-contention'){
+        require __DIR__.'/fixtures/main-feed-control-contention-v1.php';
+        return;
+    }
+    if(in_array($argv[1]??'',['original-open','original-closed','owner-pwa-open','owner-pwa-closed'],true)){
+        require __DIR__.'/fixtures/main-feed-original-inbox-v1.php';
+        return;
+    }
+    if(in_array($argv[1]??'',['alerts-open','alerts-closed'],true)){
+        require __DIR__.'/fixtures/notification-recovery-v4.php';
+        return;
+    }
+
     $arrival = ['message_id'=>'phone_arrival','from'=>'delivery@example.test','subject'=>'Delivery confirmed',
         'category'=>'new','important'=>false,'reply'=>false];
     agent_commerce_atomic_pa2($pdo,static function() use ($pdo,$policy,$mailbox,$arrival,$clock):void {
@@ -435,17 +475,47 @@ try{
     $arrivals=$pdo->query("SELECT o.* FROM vp3_phone_push_outbox_v1 o JOIN vp3_phone_agent_items_v1 i
         ON i.item_ref=o.source_id WHERE i.source_kind='gmail_arrival'")->fetchAll();
     pas_check(count($arrivals)===1,'repeat phone sweeps enqueue one existing push event for routine Gmail');
+    require_once dirname(__DIR__).'/includes/agent-owner-decisions-v6.php';
+    $scope8=[1,7,11,str_repeat('a',32)];
+    $attempts8=static fn()=>vp3_owner_companion_v8($pdo,$scope8,$clock+33);
+    $channel8=static fn()=>vp3_owner_channels_v6($pdo,$scope8,[$postId],[],$attempts8())[$postId]??[];
+    $stream=$attempts8();
+    pas_check(in_array('gmail_arrival',array_column($stream['events'],'kind'),true)
+        &&($channel8()['phone_push']??null)===['queued']&&$channel8()['main_push']===[]&&$channel8()['main_reason']==='no_matching_attempt'
+        &&!str_contains(json_encode($stream),$deviceId)&&!str_contains(json_encode($stream),'Delivery confirmed'),
+        'Gmail has a grant-bound phone attempt without inventing a browser receipt or leaking content');
+    $pdo->beginTransaction();
+    try{
+        $pdo->prepare("UPDATE vp3_phone_push_outbox_v1 SET state='failed' WHERE event_ref=?")->execute([$arrivals[0]['event_ref']]);
+        pas_check($channel8()['phone_push']===['failed'],'Phone failure remains separate from browser status');
+        $pdo->prepare("UPDATE vp3_phone_agent_items_v1 SET revision=revision+1 WHERE item_ref=?")->execute([$arrivals[0]['source_id']]);
+        pas_check(!$channel8()['phone_push'],'A previous item revision cannot supply a current receipt');
+    }finally{$pdo->rollBack();}
+    $pdo->beginTransaction();
+    try{
+        $pdo->prepare("UPDATE vp3_phone_agent_enrollments_v1 SET notifications_enabled=0 WHERE device_id=?")->execute([$deviceId]);
+        pas_check(!$channel8()['phone_push']&&$attempts8()['reason']==='notifications_off','Notifications Off removes the recipient and explains the empty result');
+    }finally{$pdo->rollBack();}
     $post=vp3_phone_sql_v1($pdo,'SELECT * FROM chat_messages WHERE id=?',[$postId])->fetch();
     $feed=vp3_saved_main_feed_v1($pdo,1);
     pas_check(vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$clock+33)==='New email in Gmail.',
         'Main Feed identifies routine Gmail without exposing its subject or sender');
-    pas_check(vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$clock+33,true)==='New email in Gmail.',
-        'enabling Chat previews does not expose email contents on the lock screen');
+    $mailDetail=vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$clock+33,true);
+    pas_check(str_contains($mailDetail,'delivery@example.test')&&str_contains($mailDetail,'Delivery confirmed'),
+        'opted-in previews use the sender and subject from the current mailbox card');
     if(PHP_VERSION_ID>=80200){
         $wires=[];
         $exchange=static function(array $wire)use(&$wires):array{
             $wires[]=$wire;return vp3_phone_push_transport_result_v1('accepted','provider_accepted',201,0,true);
         };
+        $device8=vp3_phone_row_v1($pdo,1,$deviceId);
+        $source8=vp3_phone_push_delivery_event_source_v1($arrivals[0]);
+        $rename8=$pdo->prepare('UPDATE user_agents SET display_name=? WHERE owner_user_id=1 AND id=7');
+        $rename8->execute(['Before claim']);
+        $browser8=$pdo->query('SELECT * FROM vp3_main_push_v1 WHERE owner_user_id=1 AND agent_id=7')->fetch(PDO::FETCH_ASSOC);
+        pas_check(vp3_main_push_identity_v1($pdo,$browser8)[2]==='Before claim'
+            &&vp3_phone_push_inbox_sender_v1($pdo,$device8,'Wrong default')==='Before claim',
+            'Both channels resolve the current selected name before claim');
         unset($_SESSION);
         pas_check(vp3_main_push_tick_v1($pdo,$clock+33,$exchange)==='accepted'
             &&vp3_main_push_tick_v1($pdo,$clock+34,$exchange)==='idle'&&count($wires)===1&&$wires[0]['endpoint']===$mainSub['endpoint'],
@@ -456,6 +526,44 @@ try{
         pas_check(($result['states']['accepted']??0)===1&&count($wires)===2&&$wires[1]['endpoint']===$subscription['endpoint'],
             'the same import makes one independent encrypted paired Phone request');
         $_SESSION=$session;
+        $rename8->execute(['After acceptance']);
+        $view8=agent_commerce_atomic_pa2($pdo,static fn()=>vp3_phone_push_activity_preview_v1(
+            $pdo,$device8,['event_ref'=>$arrivals[0]['event_ref']],$clock+35,$token,true));
+        $detail8=agent_commerce_atomic_pa2($pdo,static fn()=>vp3_phone_push_activity_preview_v1(
+            $pdo,$device8,['event_ref'=>$arrivals[0]['event_ref']],$clock+35,$token));
+        pas_check(($detail8['activity_preview']['body']??null)===$mailDetail,
+            'The current Inbox holder sees the same verified details as an opted-in owner browser');
+        $tap8=static fn()=>vp3_phone_push_source_target_v1($pdo,$device8,$source8,$clock+35,true);
+        pas_check(($view8['activity_preview']['title']??null)==='After acceptance'
+            &&!str_contains(json_encode($view8),'Delivery confirmed')&&($tap8()['item_ref']??null)===$arrivals[0]['source_id']
+            &&vp3_main_push_tick_v1($pdo,$clock+35,$exchange)==='idle'&&count($wires)===2,
+            'After acceptance a late preview reloads the selected name and a tap opens the original revision without replay');
+        $rename8->execute(['Main personal Agent']);
+        pas_check(in_array($postId,vp3_owner_browser_posts_v8($pdo,$scope8),true)&&$channel8()['main_push']===['accepted']
+            &&$channel8()['phone_push']===['accepted'],'Separate recipient receipts bind to one Gmail post');
+        $pdo->beginTransaction();
+        try{
+            $pdo->prepare("UPDATE vp3_main_receipts_v2 SET outcome='failed',accepted_epoch=0 WHERE message_id=?")->execute([$postId]);
+            pas_check($channel8()['main_push']===['failed']&&$channel8()['phone_push']===['accepted'],
+                'Phone success does not conceal a browser failure on the same post');
+            $pdo->prepare("UPDATE vp3_main_receipts_v2 SET outcome='accepted',accepted_epoch=? WHERE message_id=?")->execute([$clock+33,$postId]);
+            $pdo->prepare("UPDATE vp3_phone_push_outbox_v1 SET preview_result='display_failed' WHERE event_ref=?")
+                ->execute([$arrivals[0]['event_ref']]);
+            $event8=array_values(array_filter($attempts8()['events'],static fn($e)=>$e['message']===$postId))[0];
+            pas_check($channel8()['phone_push']===['not_displayed']&&$event8['accepted']&&!$event8['observed']
+                &&!$event8['opened']&&$event8['display']==='display_failed',
+                'Provider acceptance preserves a later display failure without inventing an observation');
+            $pdo->prepare("UPDATE vp3_phone_push_outbox_v1 SET state='failed',provider_accepted_epoch=0 WHERE event_ref=?")
+                ->execute([$arrivals[0]['event_ref']]);
+            pas_check($channel8()['main_push']===['accepted']&&$channel8()['phone_push']===['failed'],
+                'Browser success does not conceal a phone failure on the same post');
+            $pdo->prepare("UPDATE vp3_phone_agent_enrollments_v1 SET enabled=0 WHERE owner_user_id=1 AND device_id=?")->execute([$deviceId]);
+            pas_check($tap8()===null&&!$channel8()['phone_push']&&$channel8()['main_push']===['accepted'],
+                'A revoked grant blocks a late tap without losing the separate Main Feed receipt');
+            $pdo->exec("UPDATE chat_conversations SET user_agent_id=8 WHERE id=11");
+            pas_check(!$channel8(),'Moving the conversation to a different agent invalidates the old result');
+        }finally{$pdo->rollBack();}
+
     }
     $ref=$arrivals[0]['source_id'];
     $phoneScope=vp3_phone_agent_workspace_scope_v1($pdo,$owner,$token,$deviceId,false,$clock+33);
@@ -465,6 +573,7 @@ try{
         && str_contains($caption[1],'delivery@example.test') && $caption[0]==='New email in Gmail'
         && count(vp3_phone_agent_item_caption_v1($pdo,$phoneScope,$ref,'action'))===1,
         'arrival preview names the exact sender and subject while action-only mode hides them');
+    if(PHP_VERSION_ID>=80200)require __DIR__.'/fixtures/mail-alerts-v8.php';
 
     // Explicit main-app Canvas delivery creates a separately approved no-login device grant.
     require_once dirname(__DIR__).'/includes/coding-canvas-phone-v1.php';

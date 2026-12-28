@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-initiative-v1.php';
+require_once __DIR__.'/agent-work-protocol-v1.php';
+require_once __DIR__.'/agent-initiative-fairness-v1.php';
 require_once __DIR__.'/agent-worker-cloud-v1910.php';
 require_once __DIR__.'/agent-worker-health-v1.php';
 
@@ -26,9 +28,40 @@ function vp3_initiative_runtime_context_v1(PDO $pdo,array $user,int $agentId,int
     return ['user'=>$live,'policy'=>vp3_initiative_policy_v1($live,$agentId)];
 }
 
+/** Always compare the full decoded policy as well before using any returned row. */
+function vp3_initiative_queue_scope_sql_v1(PDO $pdo):string
+{
+    $value=static function(string $path)use($pdo):string{
+        $sql="JSON_EXTRACT(CASE WHEN JSON_VALID(r.goal) THEN r.goal ELSE '{}' END,'$path')";
+        return $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?$sql:"JSON_UNQUOTE($sql)";
+    };
+    return "r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
+        AND r.source_kind='agent_initiative' AND r.execution_target='cloud'
+        AND r.capability_key IN ('initiative.plan','initiative.prepare')
+        AND CAST(".$value('$.binding.conversation_id')." AS CHAR)=? AND ".$value('$.binding.revision')."=?";
+}
+
+/** Use the same hard budget filter on private dispatch as on ordinary Cloud
+ * dispatch. Avoid rebuilding the portfolio for unlinked specialist jobs. */
+function vp3_initiative_dispatch_budget_v1(PDO $pdo,array $user,array $rows):array
+{
+    if(!$rows||!function_exists('vp3_cognitive_budget_filter_claim_candidates_v2560')
+        ||!table_exists('agent_goal_objectives')||!table_exists('agent_goals'))return $rows;
+    $ids=array_column($rows,'id');
+    $marks=implode(',',array_fill(0,count($ids),'?'));
+    $q=$pdo->prepare("SELECT 1 FROM agent_goal_objectives x
+        JOIN agent_goals g ON g.id=x.goal_id AND g.owner_user_id=x.owner_user_id
+        WHERE x.owner_user_id=? AND x.objective_run_id IN ($marks) AND g.execution_mode='autonomous' LIMIT 1");
+    $q->execute([(int)$user['id'],...$ids]);
+    if(!$q->fetchColumn())return $rows;
+    $allowed=vp3_cognitive_budget_filter_claim_candidates_v2560($pdo,$user,'cloud',$rows);
+    $keys=array_fill_keys(array_column($allowed,'id'),true);
+    return array_values(array_filter($rows,static fn(array $row):bool=>isset($keys[$row['id']])));
+}
+
 /** Server-only selector: never release another Agent, policy or job family. */
 function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $policy,bool $pending=false,bool $executingOnly=false,
-    bool $savedOnly=false,bool $coordinationOnly=false,bool $claimableOnly=false,?string $opportunityLane=null,bool $failuresOnly=false,int $exactRun=0): array
+    bool $savedOnly=false,bool $coordinationOnly=false,bool $claimableOnly=false,?string $opportunityLane=null,bool $failuresOnly=false,int $exactRun=0,bool $completedOnly=false): array
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $value=static function(string $path)use($sqlite):string{
@@ -38,10 +71,11 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
     $states=$executingOnly?" AND r.status='executing'":($pending?" AND r.status IN ('approved','executing')":"");
     if($claimableOnly){
         require_once __DIR__.'/agent-coordination-schedule-v1.php';
-        $due=vp3_initiative_job_due_sql_v1($pdo);
+        $due=vp3_initiative_job_due_sql_v1($pdo,dispatch:true);
         // Keep executing leases in view so the pump can recover expired work
         // and continue distinguishing jobs another tick is already running.
-        $states.=" AND ($due OR (r.status='executing' AND r.lease_expires_at IS NOT NULL))";
+        $states.=" AND ((r.status='approved' AND COALESCE(r.lease_owner,'')='' AND $due)
+            OR (r.status='executing' AND r.lease_expires_at IS NOT NULL))";
     }
     if($coordinationOnly||$savedOnly)$states.=" AND (r.source_key LIKE 'coordination:%' OR r.source_key LIKE 'youtube-offer:%' OR r.source_key LIKE 'connected-sites-scan:%')";
     if($savedOnly)$states.=" AND (CAST(".$value('$.coordination_saved')." AS CHAR) IN ('true','1') OR r.source_key LIKE 'youtube-offer:%' OR r.source_key LIKE 'connected-sites-scan:%')";
@@ -49,20 +83,28 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
     $order=$pending?'ASC':'DESC';
     $lane=$value('$.opportunity_lane');
     if($opportunityLane!==null)$states.=" AND $lane=?";
+    // A board of finished work cannot be crowded out by active assignments.
+    if($completedOnly)$states.=" AND r.status='completed'";
     // Filter an approved handoff before LIMIT. A busy Chat may have more than
     // 25 due rows. All owner, binding, due and lease predicates still apply.
     if($exactRun>0)$states.=' AND r.id=?';
     $oldest=vp3_initiative_db_wall_epoch_sql_v1($pdo,'r.created_at');
-    $agedCutoff=time()-120;
-    $longWaitCutoff=time()-3600;
+    $agedCutoff=time()-VP3_AGENT_PICKUP_SECONDS_V1;
     $briefCutoff=time()-60;
+    // Active leases can explain an idle pass, but must never crowd due work
+    // out of the first page. Follow-ups get the first turn for two minutes,
+    // then interleave overdue reviews and preparations in creation order.
+    $fair=$pending&&$claimableOnly&&!$coordinationOnly&&!$savedOnly&&$exactRun<1
+        ?vp3_initiative_fair_order_v1($pdo,$uid,"r.status='approved' AND ($oldest+0)<=$agedCutoff"):'';
+    $deadline=$pending&&$claimableOnly&&$exactRun<1&&agent_job_control_ready_v1900($pdo)
+        ?vp3_deadline_priority_sql_v9($pdo):'0';
     $priority=$pending?"CASE
+        WHEN r.status='executing' AND r.lease_expires_at>=UTC_TIMESTAMP() THEN 11
+        WHEN ($deadline)>10 THEN -($deadline)
+        WHEN ($oldest+0)<=$agedCutoff THEN -1
         WHEN ".$value('$.followthrough')." IS NOT NULL THEN 0
-        WHEN $lane='brainstorm' THEN CASE WHEN ($oldest+0)<=$agedCutoff THEN 1
-            WHEN ($oldest+0)<=$briefCutoff THEN 7 ELSE 9 END
-        WHEN $lane='curiosity_analysis' AND ($oldest+0)<=$longWaitCutoff THEN 1
-        WHEN $lane='curiosity_analysis' THEN CASE WHEN ($oldest+0)<=$agedCutoff THEN 8 ELSE 10 END
-        WHEN ($oldest+0)<=$agedCutoff THEN 1
+        WHEN $lane='brainstorm' THEN CASE WHEN ($oldest+0)<=$briefCutoff THEN 7 ELSE 9 END
+        WHEN $lane='curiosity_analysis' THEN 10
         WHEN r.source_key LIKE 'coordination:%' AND ".$value('$.coordination_route.specialist')."='casual' THEN 9
         WHEN r.source_key LIKE 'connected-sites-scan:%' THEN 9
         WHEN r.source_key LIKE 'coordination:%' AND ".$value('$.coordination_route.specialist')."='media' THEN 4
@@ -72,14 +114,12 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
         WHEN $lane IN ('app_suggestions','research','missions') THEN 3
         WHEN r.source_key LIKE 'coordination:%' THEN 6
         WHEN r.source_key LIKE 'office-entry:%' OR r.source_key LIKE 'office-agent-task:%' THEN 8
-        ELSE 7 END, ":'';
+        ELSE 7 END, {$fair}CASE WHEN ($oldest+0)<=$agedCutoff THEN r.created_at END, ":'';
     $recentFailure=$failuresOnly?'COALESCE(r.completed_at,r.updated_at) DESC,':'';
     // Queue timestamps use the database wall clock. Leases and retries are already UTC.
     $checkpoint=vp3_initiative_db_wall_epoch_sql_v1($pdo,'COALESCE(r.updated_at,r.created_at)');
-    $sql="SELECT r.*,$checkpoint AS checkpoint_epoch,$oldest AS created_epoch FROM agent_workflow_runs r WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
-        AND r.source_kind='agent_initiative' AND r.execution_target='cloud'
-        AND r.capability_key IN ('initiative.plan','initiative.prepare')
-        AND CAST(".$value('$.binding.conversation_id')." AS CHAR)=? AND ".$value('$.binding.revision')."=?
+    $scope=vp3_initiative_queue_scope_sql_v1($pdo);
+    $sql="SELECT r.*,$checkpoint AS checkpoint_epoch,$oldest AS created_epoch FROM agent_workflow_runs r WHERE $scope
         $states ORDER BY {$recentFailure}{$priority}r.id $order LIMIT 25";
     $stmt=$pdo->prepare($sql);
     $params=[$uid,(string)$agentId,(string)($policy['conversation_id']??0),(string)($policy['revision']??'')];
@@ -124,7 +164,7 @@ function vp3_initiative_runtime_job_phase_v1(array $run): string
 
 /** Retain the exact action and its current attempt, independent of newer preparations. */
 function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agentId,array $policy,bool $completedOnly,bool $hasPausedAt,
-    ?string $opportunityLane=null): array
+    ?string $opportunityLane=null,int $exactRun=0): array
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $value=static function(string $key)use($sqlite):string{
@@ -140,6 +180,7 @@ function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agen
     $paused=$hasPausedAt?'r.paused_at':'NULL';
     $filter=$completedOnly?" AND r.status='completed' AND a.status='completed'
         AND a.completed_at IS NOT NULL AND a.completed_at<=UTC_TIMESTAMP()":'';
+    if($exactRun>0)$filter.=' AND r.id=?';
     $order=$completedOnly?'a.completed_at DESC,r.id DESC':
         "COALESCE(CASE r.status
             WHEN 'completed' THEN a.completed_at WHEN 'failed' THEN a.completed_at
@@ -162,6 +203,7 @@ function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agen
         AND CAST($cid AS CHAR)=? AND $revision=? AND $laneFilter $filter ORDER BY $order LIMIT 25");
     $params=[$owner,(string)$agentId,(string)$policy['conversation_id'],$policy['revision']];
     if($opportunityLane!==null)$params[]=$opportunityLane;
+    if($exactRun>0)$params[]=$exactRun;
     $query->execute($params);
     return array_values(array_filter($query->fetchAll(PDO::FETCH_ASSOC),static function(array $row)use($policy):bool{
         $goal=json_decode((string)$row['goal'],true);
@@ -210,6 +252,7 @@ function vp3_initiative_runtime_assessment_v1(array $row): ?array
     return ['outcome'=>$outcome,'queued'=>$jobs,'at'=>$at,'run_id'=>(int)$row['id']]
         +($discarded!==false?['opportunities_discarded'=>$discarded]:[])
         +($activityOmitted!==false?['activity_sources_omitted'=>$activityOmitted]:[])
+        +(in_array($result['ob1_save_retries']??null,[1,2,'1','2'],true)?['ob1_save_retries'=>(int)$result['ob1_save_retries']]:[])
         +Vp3Ob1PlanChangesV1::diagnostics($result)
         +($inputs?['inputs'=>$inputs]:[]);
 }
@@ -418,10 +461,13 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
     };
     $sourceDiagnostic=$storedError==='source_unavailable'
         ?Vp3InitiativeSourceProofUnavailableV1::diagnostic($receipt['source_family']??null,$receipt['source_coverage']??null):[];
-    if($storedError==='assessment_sources_changed'&&$receiptMatches){
+    if($receiptMatches&&($storedError==='assessment_sources_changed'||($storedError==='initiative_unconfirmed'
+        &&($receipt['failure_cause']??null)==='source_changed'))){
         $sourceDiagnostic=Vp3InitiativeSourcesChangedV1::diagnostic($receipt['changed_source']??null,
             $receipt['change_kind']??null,$receipt['change_checkpoint']??null);
-        $sourceDiagnostic+=Vp3Ob1PlanChangesV1::diagnostics($receipt);
+        if($storedError==='assessment_sources_changed')$sourceDiagnostic+=Vp3Ob1PlanChangesV1::diagnostics($receipt);
+        if(is_string($receipt['source_revision']??null)&&preg_match('/^[a-f0-9]{12}$/D',$receipt['source_revision']))
+            $sourceDiagnostic['source_revision']=$receipt['source_revision'];
     }
     if($modelCode==='provider_authentication'&&$receiptMatches){
         $meter+=vp3_initiative_credential_proof_v2($receipt);
@@ -434,7 +480,15 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
         'assessment_unverified'=>'The assessment failed validation. See the assessment rejection code when available.',
         'source_unavailable'=>'The current source records could not be verified.',
         'lease_expired'=>'The execution lease expired before the action completed.',
-        'public_search_unavailable'=>'The public search provider could not be reached.',
+        'public_search_unavailable'=>match($receipt['search_failure']??null){
+            'provider_refused'=>'The provider declined automated search. No new public evidence was verified.',
+            'rate_limit'=>'The public search provider is limiting requests.',
+            'timeout'=>'The public search request timed out.',
+            'missing_extension'=>'The server lacks a required public search dependency.',
+            'unverified_page'=>'The provider response could not be verified as search results.',
+            'http_error'=>'The public search provider returned an unsuccessful response.',
+            default=>'The public search provider could not be reached.',
+        },
         'cloud_authorization_denied'=>'The Cloud worker could not verify authorization for this action.',
         default=>null,
     };
@@ -444,6 +498,10 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
             $tool==='connected-sites.scan'?$receipt['failure_cause']:'unconfirmed',
         default=>'unconfirmed',
     };
+    // Unmatched actions, stale receipts and unrelated failure types give no storage evidence.
+    $storage=$receiptMatches&&$phase!==null&&$storedError==='initiative_unconfirmed'
+        ?vp3_specialist_workflow_storage_v1($receipt['storage_diagnostic']??null,$receipt['failure_phase']??null,$reasonCode):[];
+    if(isset($storage['storage_diagnostic']))$reasonCode=$storage['storage_diagnostic']['code'];
     $reason??=match($reasonCode){
         'access_changed'=>'The action could not verify access or an execution prerequisite.',
         'source_changed'=>'The source records changed before the result could be verified.',
@@ -459,6 +517,15 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
             ?'The tool returned a result, but Initiative could not verify or deliver it.'
             :'The saved failure record does not contain a specific cause.',
     };
+    $extra=[];
+    if($receiptMatches&&is_string($receipt['failure_build']??null)&&preg_match('/^[a-f0-9]{12}$/D',$receipt['failure_build']))
+        $extra['failure_build']=$receipt['failure_build'];
+    if($receiptMatches&&$officeFormat!==null&&is_string($receipt['report_schema']??null)
+        &&preg_match('/^(office_review|office_agent_task|office_entry_review)\.v1$/D',$receipt['report_schema'],$schema))
+        $extra+=Vp3InitiativeOfficeReportFormatV1::fields($schema[1],$officeFormat==='unexpected_fields'?($receipt['report_field']??null):null);
+    if($storedError==='public_search_unavailable'&&$receiptMatches
+        &&($until=filter_var($receipt['search_retry_after']??null,FILTER_VALIDATE_INT))>0&&$until<=time()+900)
+        $extra['search_retry_after']=gmdate(DATE_ATOM,$until);
     $completedAt=agent_job_utc_timestamp_v1900($action['completed_at']??null);
     $at=$status==='failed'&&$completedAt>0?$completedAt:($receiptMatches?(int)$action['receipt_epoch']:0);
     $retry=$status==='failed'?0:agent_job_utc_timestamp_v1900($run['next_attempt_at']??null);
@@ -477,7 +544,7 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
         +($storedError==='assessment_unverified'&&$receiptMatches
             &&in_array($receipt['assessment_error']??null,Vp3InitiativePlanValidationV1::CODES,true)
             ?['assessment_error'=>$receipt['assessment_error']]:[])
-        +($modelStatus!==false?['model_http_status'=>$modelStatus]:[])+$meter+$sourceDiagnostic;
+        +($modelStatus!==false?['model_http_status'=>$modelStatus]:[])+$meter+$sourceDiagnostic+$storage+$extra;
 }
 
 /**
@@ -498,7 +565,7 @@ function vp3_initiative_verified_work_v2(PDO $pdo,int $owner,array $recent): arr
         AND a.sequence_no=1 AND a.error_class='' AND a.completed_at<=UTC_TIMESTAMP()
         ORDER BY a.completed_at DESC,a.run_id DESC LIMIT 25");
     $query->execute([$owner,...array_keys($ids)]);
-    $out=[];
+    $out=[];$parents=[];
     foreach($query as $row){
         $run=$ids[(int)$row['run_id']];
         $result=json_decode((string)$row['result_json'],true);
@@ -507,10 +574,39 @@ function vp3_initiative_verified_work_v2(PDO $pdo,int $owner,array $recent): arr
         $specialist=vp3_initiative_runtime_job_specialist_v1($run);
         $proof=vp3_initiative_credential_proof_v2($result);
         if(!$proof&&$specialist===null)continue;
-        $step=json_decode((string)$run['goal'],true)['tool']??null;
+        $goal=json_decode((string)$run['goal'],true);
+        $step=$goal['tool']??null;
+        $parent=$goal['replaces_run_id']??null;
+        if(is_int($parent)&&$parent>0&&$parent<(int)$row['run_id']&&filter_var($result['replaces_run_id']??null,FILTER_VALIDATE_INT)===$parent
+            &&is_array($goal['binding']??null)&&is_string($goal['primary']??null)
+            &&in_array($step,['brainstorm.explore','curiosity.analyze'],true))
+            $parents[$parent]=[count($out),$goal];
         $out[]=['run_id'=>(int)$row['run_id'],'specialist'=>$specialist,'at'=>gmdate(DATE_ATOM,$at),
             'kind'=>$run['capability_key']==='initiative.plan'?'assessment':'preparation']+$proof
             +(is_string($step)&&preg_match('/\A[a-z_]+(?:\.[a-z_]+){1,3}\z/D',$step)?['step'=>$step]:[]);
+    }
+    // A successful result alone proves nothing about other jobs. Require a
+    // same-scope predecessor and a matched failed receipt for the exact source.
+    if($parents){
+        $marks=implode(',',array_fill(0,count($parents),'?'));
+        $prior=$pdo->prepare("SELECT r.id,r.goal,p.result_json FROM agent_workflow_runs r
+            JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id AND a.sequence_no=1
+                AND a.status='failed' AND a.error_class='initiative_unconfirmed'
+            JOIN agent_workflow_receipts p ON p.owner_user_id=a.owner_user_id AND p.run_id=a.run_id AND p.action_id=a.id
+                AND p.status='failed' AND p.executor='cloud' AND p.attempt_no=a.attempt_count
+                AND p.error_class='initiative_unconfirmed' AND HEX(p.result_json)=HEX(a.result_json)
+            WHERE r.owner_user_id=? AND r.id IN ($marks) AND r.status='failed' AND r.source_kind='agent_initiative'
+                AND r.capability_key='initiative.prepare' AND r.execution_target='cloud'");
+        $prior->execute([$owner,...array_keys($parents)]);
+        foreach($prior as $row){
+            [$index,$goal]=$parents[(int)$row['id']];
+            $old=json_decode((string)$row['goal'],true);
+            $failure=json_decode((string)$row['result_json'],true);
+            if(($failure['failure_cause']??null)!=='source_changed'||($old['binding']??null)!==$goal['binding']
+                ||($old['primary']??null)!==$goal['primary']||($old['tool']??null)!==$goal['tool']
+                ||empty($old['sources'])||empty($goal['sources'])||$old['sources']===$goal['sources'])continue;
+            $out[$index]['replaces_run_id']=(int)$row['id'];
+        }
     }
     return $out;
 }
@@ -567,7 +663,13 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
             $review=agent_brain_v122_memory($live,'initiative_sweep','last-review')['metadata']??[];
             if(($review['conversation_id']??null)===$cid&&($review['revision']??null)===$policy['revision']){
                 $checked=strtotime((string)($review['checked_at']??''))?:0;
-                if($checked>0&&$checked<=time())$health['last_checked_at']=gmdate(DATE_ATOM,$checked);
+                if($checked>0&&$checked<=time()){
+                    $health['last_checked_at']=gmdate(DATE_ATOM,$checked);
+                    if($includeProgress){
+                        $health['routine_check_at']=gmdate(DATE_ATOM,$checked+300);
+                        $health['change_check_at']=gmdate(DATE_ATOM,$checked+30);
+                    }
+                }
             }
             $health['state']=$health['last_checked_at']!==''?'checked':'waiting';
             $health['reason']=match($runner['state']){
@@ -604,12 +706,19 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
                     $health['execution_timeline']=vp3_response_timeline_v1($pdo,(int)$live['id'],$agentId,$cid,
                         array_merge($executing,$recent),time());
                 }catch(Throwable){$health['execution_timeline']=null;}
+                try{
+                    $health['queue_review']=vp3_response_queue_v1($pdo,$live,$agentId,$policy,time());
+                    foreach($health['queue_review']['rows']??[] as $queued){
+                        if($queued['reason']==='due'){$health['pickup_run_id']=$queued['run_id'];break;}
+                    }
+                }
+                catch(Throwable){$health['queue_review']=null;}
             }
             foreach(array_replace(array_column($recent,null,'id'),array_column($executing,null,'id')) as $run){
                 // A queue hint can advance the next authorized Chat check once.
                 // Never use it as a claim. The worker rechecks lease, next action,
                 // provider, current policy and permissions when it actually runs.
-                if(!isset($health['pickup_run_id'])&&$run['status']==='approved'&&empty($run['pause_requested_at'])
+                if(!isset($health['queue_review'])&&!isset($health['pickup_run_id'])&&$run['status']==='approved'&&empty($run['pause_requested_at'])
                     &&empty($run['current_action_id'])&&empty($run['lease_owner'])
                     &&(empty($run['next_attempt_at'])||agent_job_utc_timestamp_v1900($run['next_attempt_at'])<=time())){
                     $health['pickup_run_id']=(int)$run['id'];
@@ -824,6 +933,10 @@ function vp3_initiative_pump_once_v1(PDO $pdo,array $user,int $agentId,int $cid,
             throw new RuntimeException('Initiative settings changed. Refresh Chat.',409);
         }
         $live=vp3_initiative_access_v1($pdo,$live,$policy);
+        // Recover a bounded set even when the normal dispatch page is full
+        // or the model route is down. This never starts a provider call.
+        foreach(vp3_initiative_stale_ids_v1($pdo,(int)$live['id'],$agentId,$policy) as $staleId)
+            agent_job_recover_expired_v1900($pdo,$live,1,$staleId);
         // A committed Chat update can be acknowledged before any unrelated
         // provider readiness or specialist discovery runs on this request.
         if($allowDelivery&&vp3_initiative_deliver_pending_v1($pdo,$live,$agentId)){
@@ -849,7 +962,8 @@ function vp3_initiative_pump_once_v1(PDO $pdo,array $user,int $agentId,int $cid,
         if((int)$active->fetchColumn()>=4)return ['ok'=>true,'reason'=>'at_capacity','health'=>$health]+$coordination;
         $reason='no_work';
         $claimNext=static function(bool $coordinationOnly)use($pdo,$live,$agentId,$cid,$policy,$model,$workerId,&$executionReady,$allowDelivery,&$reason):?array{
-            foreach(vp3_initiative_runtime_runs_v1($pdo,(int)$live['id'],$agentId,$policy,true,false,!$executionReady,$coordinationOnly,true) as $run){
+            $rows=vp3_initiative_runtime_runs_v1($pdo,(int)$live['id'],$agentId,$policy,true,false,!$executionReady,$coordinationOnly,true);
+            foreach(vp3_initiative_dispatch_budget_v1($pdo,$live,$rows) as $run){
                 if($run['status']==='executing'){
                     if(agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)>=time()){$reason='already_running';continue;}
                     agent_job_recover_expired_v1900($pdo,$live,1,(int)$run['id']);
@@ -857,6 +971,8 @@ function vp3_initiative_pump_once_v1(PDO $pdo,array $user,int $agentId,int $cid,
                 $live=vp3_initiative_access_v1($pdo,$live,$policy);
                 $claim=agent_job_claim_run_v1900($pdo,$live,(int)$run['id'],'cloud',$workerId,180);
                 if(!$claim)continue;
+                if(!$coordinationOnly&&$executionReady&&(int)$run['created_epoch']<=time()-VP3_AGENT_PICKUP_SECONDS_V1)
+                    vp3_initiative_fair_claim_v1((int)$live['id'],(string)$run['capability_key'],vp3_initiative_fair_role_v1($run));
                 $result=vp3_initiative_execute_v1($pdo,$live,$claim,$model,allowDelivery:$allowDelivery);
                 return ['ok'=>!empty($result['ok']),'reason'=>(string)($result['reason']??'failed'),
                     'step'=>$run['capability_key']==='initiative.plan'?'assessment':'preparation','run_id'=>(int)$run['id'],

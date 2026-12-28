@@ -127,14 +127,14 @@
   background:white; overflow:auto; overscroll-behavior:contain; box-shadow:0 12px 60px #08333633;
 }
 #phone-app-settings::backdrop {background:#04192377; backdrop-filter:blur(4px)}
-#phone-app-settings header,#phone-settings-options label {display:flex; align-items:center; justify-content:space-between; gap:.65rem}
+#phone-app-settings header,:is(#phone-settings-options,#phone-camera-options) label {display:flex; align-items:center; justify-content:space-between; gap:.65rem}
 #phone-app-settings header {margin-bottom:.75rem}
 #phone-app-settings h2 {font-size:1.22rem; margin:0; letter-spacing:-.03em}
 #phone-app-settings header button {width:auto; padding:.4rem .8rem; min-height:44px}
-#phone-settings-options label {border-top:1px solid var(--phone-line); font-weight:550; min-height:58px; font-size:.98rem}
-#phone-settings-options input {width:24px; min-height:24px; height:24px; margin:0; accent-color:var(--phone-accent)}
+:is(#phone-settings-options,#phone-camera-options) label {border-top:1px solid var(--phone-line); font-weight:550; min-height:58px; font-size:.98rem}
+:is(#phone-settings-options,#phone-camera-options) input {width:24px; min-height:24px; height:24px; margin:0; accent-color:var(--phone-accent)}
 #phone-settings-options select {font:inherit; color:inherit; background:#eff6f3; border:none; padding:.5rem; border-radius:10px; min-height:44px}
-#phone-settings-options button {margin-top:8px; background:#eaf4f0; color:#0b5950; text-align:left}
+:is(#phone-settings-options,#phone-camera-options) button {margin-top:8px; background:#eaf4f0; color:#0b5950; text-align:left}
 #phone-settings-status {font-size:.88rem; margin:.8rem 0 0}
 #phone-settings-status:empty {display:none}
 
@@ -145,11 +145,9 @@
 .phone-pref-agent .phone-agent-item {padding:.55rem}
 .phone-pref-location #phone-owner-map {height:77dvh; max-height:900px}
 .phone-pref-editor .phone-editor-card :is(#phone-media-image,#phone-media-video) {max-height:max(380px,66dvh)}
-.phone-camera-app:not(:modal) #phone-camera-settings {display:none}
-.phone-camera-app:modal #phone-camera-settings {padding:8px; min-width:44px}
-.phone-camera-app:modal .camera-toolbar {order:1; flex:none; position:sticky; bottom:0; z-index:1}
-dialog.phone-camera-app:modal {overflow-y:auto}
-.phone-camera-app:modal .camera-stage {min-height:140px}
+#phone-app-settings:not([data-app="camera"]) #phone-camera-options {display:none}
+#phone-camera-options label {cursor:pointer}
+#phone-camera-options input {flex:none}
 .phone-pref-camera .camera-stage:has(video:not([hidden]))::before {
   content:""; position:absolute; inset:0; z-index:1; pointer-events:none;
   background:linear-gradient(90deg,transparent calc(100% - 1px),#ffffff75 0) 0 0/33.3333% 100%,

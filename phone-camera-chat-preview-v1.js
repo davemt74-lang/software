@@ -95,7 +95,7 @@
       view.firstFrameTimer = setTimeout(() => {
         view.receiver?.finish('unavailable','No live video arrived from this phone. Hide and reopen to retry.');
       },45000);
-      view.receiver = preview.receive({video,sessionId:scope.session_id,deviceId:scope.device_id,request:view.request,initial,
+      view.receiver = preview.receive({video,soundBefore:panel.querySelector('.phone-chat-live-recording'),sessionId:scope.session_id,deviceId:scope.device_id,request:view.request,initial,
         display:(state,text) => display(view,state,text),onEnd:() => release(view)});
     }).catch(error => {
       if (current !== view || view.released) return;

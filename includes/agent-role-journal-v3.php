@@ -21,8 +21,20 @@ function vp3_role_install_v3(PDO $db):void
     schema_metadata_ensure_index($db,'vp3_role_journal_v3','role_expiry_v3',['expiry_epoch','id']);
     schema_metadata_ensure_index($db,'vp3_role_journal_v3','role_inbox_v7',
         ['owner_id','agent_id','chat_id','policy_revision','kind','ob1_epoch','role_id','id']);
+    schema_metadata_ensure_index($db,'vp3_role_journal_v3','role_objective_v8',
+        ['owner_id','agent_id','chat_id','policy_revision','kind','evidence']);
+    schema_metadata_ensure_index($db,'vp3_role_journal_v3','role_delivery_v8',['kind','status','run_id']);
     require_once __DIR__.'/agent-owner-decisions-v6.php';
     vp3_owner_install_v6($db);
+}
+
+/** Upgrade preflight only. Existing readers can still run during a rolling update. */
+function vp3_role_delivery_schema_ready_v8(PDO $db):bool
+{
+    return schema_metadata_column_exists($db,'vp3_main_receipts_v2','source_ref')
+        &&schema_metadata_index_exists($db,'vp3_main_receipts_v2','main_receipt_source')
+        &&schema_metadata_index_exists($db,'vp3_role_journal_v3','role_objective_v8')
+        &&schema_metadata_index_exists($db,'vp3_role_journal_v3','role_delivery_v8');
 }
 
 function vp3_role_ready_v3(PDO $db):bool
@@ -127,11 +139,11 @@ const VP3_INSPECTION_BATCH_V7=12; // Per role. Covers a five-minute review at th
 // One normal worker tick for batching. An unrelated recent plan cannot hide a waiting handoff.
 const VP3_INSPECTION_WAIT_V7=30;
 
-function vp3_role_due_v7(PDO $db,array $scope,int $now):bool
+function vp3_role_due_v7(PDO $db,array $scope,int $now,bool $includeFresh=false):bool
 {
     $q=$db->prepare('SELECT 1 FROM vp3_role_journal_v3 WHERE '.VP3_ROLE_WHERE_V3.' AND '
         .VP3_INSPECTION_OPEN_V7.' AND observed_epoch<=? LIMIT 1');
-    $q->execute([...$scope,$now,$now-VP3_INSPECTION_WAIT_V7]);
+    $q->execute([...$scope,$now,$includeFresh?$now:$now-VP3_INSPECTION_WAIT_V7]);
     return (bool)$q->fetchColumn();
 }
 
@@ -191,10 +203,14 @@ function vp3_role_ack_inspections_v7(PDO $db,array $scope,array $epochs,array $b
     if($q->rowCount()!==$expected)throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
 }
 
+// The review interval is a scheduling goal. Page evidence can be rechecked
+// across slower worker turns, up to the lifetime of an inspection receipt.
+const VP3_INSPECTION_TTL_V7=86400;
+
 function vp3_role_inspection_v3(PDO $db,array $scope,string $role,array $claim,array $result,int $due,int $now):void
 {
     $key=vp3_role_record_v3($db,$scope,$role,'inspection',hash('sha256',$claim['token']),$claim['epoch'],
-        $result['evidence'],$result['coverage'],$result['found'],$due,$now,$now+86400);
+        $result['evidence'],$result['coverage'],$result['found'],$due,$now,$now+VP3_INSPECTION_TTL_V7);
     vp3_role_replace_v3($db,$scope,$role,'inspection',$key);
     vp3_role_accept_v3($db,$scope,[$key],'mind',$now);
 }

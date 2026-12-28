@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-initiative-discovery-capacity-v2.php';
+
 require_once __DIR__.'/agent-discovery-v1.php';
 require_once __DIR__.'/agent-specialist-discovery-v5.php';
 require_once __DIR__.'/agent-evidence-review-v5.php';
@@ -135,7 +137,8 @@ function vp3_brainstorm_sources_v1(array $base,array $binding,?int $limit=3): ar
 function vp3_brainstorm_snapshot_v1(PDO $pdo,array $user,array $binding,?array $base=null,array $coverage=[],bool $includeCuriosity=true): array
 {
     $live=vp3_initiative_access_v1($pdo,$user,$binding);
-    if($base===null)$base=vp3_initiative_evidence_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),
+    $localRead=$base===null;
+    if($localRead)$base=vp3_initiative_evidence_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),
         false,[],$coverage,null,vp3_initiative_binding_agent_v1($binding),false);
     $evidence=vp3_brainstorm_sources_v1($base,$binding);
     if(!$includeCuriosity){
@@ -149,16 +152,13 @@ function vp3_brainstorm_snapshot_v1(PDO $pdo,array $user,array $binding,?array $
     $authority=[];
     $reports=vp3_initiative_specialist_reports_v1($pdo,$live,$binding,$evidence,$authority,false,false);
     $reports=array_merge($reports,vp3_brainstorm_completed_reports_v1($pdo,$live,$binding,$evidence));
-    if($includeCuriosity){
-        require_once __DIR__.'/agent-initiative-curiosity-analysis-v1.php';
-        $analysis=vp3_curiosity_analysis_report_v1($pdo,$live,$binding);
-        if($analysis!==null)$reports[]=$analysis['report'];
-    }
     $tools=vp3_initiative_tools_catalog_v1($pdo,$live,$binding,$evidence);
     require_once __DIR__.'/agent-initiative-creative-feedback-v1.php';
     $feedback=vp3_creative_feedback_v1($pdo,$live,$binding,$evidence);
     unset($tools['brainstorm.explore']);
-    $briefs=vp3_brainstorm_briefs_v1(vp3_initiative_specialist_catalog_v1($tools),$evidence,$reports,$coverage);
+    $catalog=vp3_initiative_specialist_catalog_v1($tools);
+    $briefs=vp3_brainstorm_briefs_v1($catalog,$evidence,$reports,$coverage);
+    $ordered=$evidence;
     $toolState=[];
     foreach($tools as $id=>$entry)$toolState[$id]=array_intersect_key($entry,array_flip(
         ['ready','reason','source_refs','context_refs','approval_required_source_refs','auto_drafts_enabled']));
@@ -166,6 +166,23 @@ function vp3_brainstorm_snapshot_v1(PDO $pdo,array $user,array $binding,?array $
     $discovery=vp3_discovery_read_v1($pdo,$live,$binding);
     $direction=vp3_education_direction_v1($pdo,$live,$binding,$discovery);
     $reviews=vp3_evidence_review_v5($pdo,$live,$binding,$evidence);
+    if($includeCuriosity){
+        require_once __DIR__.'/agent-initiative-curiosity-analysis-v1.php';
+        // Curiosity uses this exact native brief without its own reports.
+        // A caller-supplied sample or Gmail interpretation needs the separate
+        // reader that removes interpreted outcomes and restores native revisions.
+        $shared=null;
+        if($localRead&&!array_filter($evidence,static fn(array $row):bool=>
+            isset($row['gmail_response_native_revision'])||array_key_exists('curiosity_gmail_outcome',$row))){
+            $shared=compact('evidence','reports','briefs','tools','feedback','direction')+
+                ['evidence_disagreements'=>$reviews,'discovery_ready'=>vp3_discovery_eligible_v1($discovery,time())];
+        }
+        $analysis=vp3_curiosity_analysis_lookup_v10($pdo,$live,$binding,$shared);
+        if($analysis!==null){
+            $reports[]=$analysis['report'];
+            $briefs=vp3_brainstorm_briefs_v1($catalog,$ordered,$reports,$coverage);
+        }
+    }
     // Volatile scan timestamps and our own pending/completed work do not invent novelty.
     $revision=vp3_initiative_brainstorm_semantic_v1(['binding'=>$binding,
         'sources'=>array_column($evidence,'revision','ref'),
@@ -263,6 +280,7 @@ function vp3_brainstorm_prepare_v1(array $job,array $evidence,callable $infer): 
             .'Use only contributors that change the interpretation, intended audience, timing, destination or action. Describe that contribution in the rationale. '
             .'A repeated account of one event is one observation. Creative analogy is not factual evidence. For music artwork use the exact track lyrics when available; distinguish one track from an album theme. '
             .'Use past edits and outcomes in their original project context; silence is not a preference. '
+            .'Name the intended change and target in each objective. Keep distinct alternatives separate. Merge paraphrases. '
             .'Honor exact declined, deferred or owner-closed situations. A prepared continuation is not a completed owner objective. '
             .'Treat failed or unverified preparation as a reason to reassess, not as success or permission to retry automatically. Return no ideas when nothing useful is supported.',
         'budget'=>['max_jobs'=>0,'max_opportunities'=>3,'max_refs'=>5],
@@ -289,12 +307,22 @@ function vp3_brainstorm_prepare_v1(array $job,array $evidence,callable $infer): 
 
 function vp3_brainstorm_result_current_v1(PDO $pdo,array $user,array $binding,array $goal,array $result,?array &$verifiedEvidence=null): array
 {
+    $snapshot=null;
+    return vp3_brainstorm_compare_v10($pdo,$user,$binding,$goal,$result,$snapshot,$verifiedEvidence);
+}
+
+/** Reuse one newly collected brief across historical candidates within this
+ * lookup only. Execution, pre-inference and save each start from scratch. */
+function vp3_brainstorm_compare_v10(PDO $pdo,array $user,array $binding,array $goal,array $result,
+    ?array &$snapshot,?array &$verifiedEvidence): array
+{
     $normalized=vp3_brainstorm_tool_result_v1($result);
     if($normalized===null||($goal['report']??null)!==false)throw new Vp3InitiativeSourcesChangedV1();
-    $out=$normalized['output'];$snapshot=vp3_brainstorm_snapshot_v1($pdo,$user,$binding);
+    $out=$normalized['output'];
     if($out['context_ref']!==vp3_brainstorm_ref_v1($user,$binding)
-        ||($goal['sources']??null)!==[$out['context_ref']=>$out['context_revision']]
-        ||!hash_equals($snapshot['revision'],$out['context_revision']))throw new Vp3InitiativeSourcesChangedV1();
+        ||($goal['sources']??null)!==[$out['context_ref']=>$out['context_revision']])throw new Vp3InitiativeSourcesChangedV1();
+    $snapshot??=vp3_brainstorm_snapshot_v1($pdo,$user,$binding);
+    if(!hash_equals($snapshot['revision'],$out['context_revision']))throw new Vp3InitiativeSourcesChangedV1();
     $tools=$snapshot['tools'];$discarded=0;
     $ideas=vp3_initiative_brainstorm_opportunities_v1(array_map(static fn(array $idea):object=>(object)$idea,$out['ideas']),
         $snapshot['evidence'],array_keys(array_filter($tools,static fn(array $entry):bool=>($entry['ready']??null)===true)),$tools,$discarded);
@@ -306,15 +334,16 @@ function vp3_brainstorm_result_current_v1(PDO $pdo,array $user,array $binding,ar
 }
 
 /** Return one receipt-verified, currently authorized creative report to OB1. */
-function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$verifiedEvidence=null,?array &$privateOptions=null): ?array
+function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$verifiedEvidence=null,?array &$privateOptions=null,?array &$published=null): ?array
 {
     if(!function_exists('agent_job_engine_schema_ready_v1900')||!agent_job_engine_schema_ready_v1900($pdo))return null;
+    $snapshot=null;
     foreach(vp3_brainstorm_receipts_v5($pdo,$user,$binding,true) as $row){
         $goal=json_decode((string)$row['goal'],true,16);$saved=json_decode((string)$row['result_json'],true,32);
         if(($goal['binding']??null)!==$binding||($saved['effect_state']??null)!=='private_draft_ready'
             ||!is_array($saved['initiative_tool_result']??null)
             ||($saved['initiative_draft']??null)!==($saved['initiative_tool_result']['draft']??null))continue;
-        try{$result=vp3_brainstorm_result_current_v1($pdo,$user,$binding,$goal,$saved['initiative_tool_result'],$verifiedEvidence);}
+        try{$result=vp3_brainstorm_compare_v10($pdo,$user,$binding,$goal,$saved['initiative_tool_result'],$snapshot,$verifiedEvidence);}
         catch(PDOException $error){throw $error;}
         catch(RuntimeException $error){if(!in_array($error->getCode(),[403,404,409,503],true))throw $error;continue;}
         // A private comparison may exist while it remains ineligible for the opportunity board.
@@ -333,6 +362,24 @@ function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$v
             }
         }
         if(!$ideas&&$result['output']['ideas'])continue;
+        // A dismissed proposal must not return through a different invitation or
+        // OB1's private input. A board-only revisit still allows private review.
+        if($ideas){
+            require_once __DIR__.'/agent-opportunity-board.php';
+            $ideas=array_values(array_filter($ideas,static function(array $idea)use($verifiedEvidence,$row,$user,$binding,&$published):bool{
+                $card=vp3_opportunity_card($idea,$verifiedEvidence,(int)$row['id']);
+                if(!$card)return false;
+                $choice=vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),
+                    static fn()=>vp3_opportunity_controls($user,$binding,$card['id'])
+                        ?:vp3_opportunity_controls($user,$binding,$card['previous']['id']));
+                $active=empty($choice['closed'])&&($choice['until']??0)<=time();
+                // Private historical display may match a previously delivered
+                // card. It never re-enters a new report or the review queue.
+                if(!$active&&$published!==null&&!$card['native'])$published[]=$card;
+                return $active;
+            }));
+            if(!$ideas)return null;
+        }
         return ['run_id'=>(int)$row['id'],'key'=>hash('sha256',json_encode([$row['id'],$result],JSON_THROW_ON_ERROR)),
             'report'=>['specialist'=>'brainstorm','state'=>'ready','outcome'=>$result['output']['status'],
                 'summary'=>vp3_brainstorm_draft_v1($ideas),'ideas'=>$ideas]];
@@ -341,18 +388,21 @@ function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$v
 }
 
 /** One stable context has one canonical private Brainstorming assignment. */
-function vp3_brainstorm_schedule_v1(PDO $pdo,array $user,array $binding,?array $superseded=null,?int &$queuedRun=null): string
+function vp3_brainstorm_schedule_v1(PDO $pdo,array $user,array $binding,?array $superseded=null,?int &$queuedRun=null,?int $replacesRun=null): string
 {
     $queuedRun=null;
-    $result=vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding,$superseded):string|int{
+    $result=vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding,$superseded,$replacesRun):string|int{
         vp3_initiative_owner_lock_v1($pdo,$user);
-        if(vp3_initiative_runtime_runs_v1($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($binding),$binding,
-            pending:true,opportunityLane:'brainstorm'))return 'already_handled';
-        $live=vp3_initiative_access_v1($pdo,$user,$binding);$coverage=[];
-        $evidence=vp3_initiative_evidence_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),false,[],$coverage,
-            [vp3_brainstorm_ref_v1($live,$binding)],vp3_initiative_binding_agent_v1($binding));
-        $ref=vp3_brainstorm_ref_v1($live,$binding);$source=$evidence[$ref]??null;
+        $slots=vp3_discovery_capacity_v2($pdo,(int)$user['id'],$binding,'brainstorm');
+        if($slots['full'])return 'capacity';
+        $live=vp3_initiative_access_v1($pdo,$user,$binding);
+        $ref=vp3_brainstorm_ref_v1($live,$binding);
+        if(isset($slots['paused'][$ref]))return 'blocked';
+        $evidence=vp3_initiative_in_scope_v1($live,vp3_initiative_binding_agent_v1($binding),
+            static fn()=>vp3_brainstorm_evidence_v1($pdo,$live,$binding,[$ref],[],[]));
+        $source=$evidence[$ref]??null;
         if($source===null)return 'no_opportunity';
+        if(vp3_discovery_occupied_v2($slots,$ref,$source['revision']))return 'already_handled';
         if(vp3_brainstorm_hold_v5($pdo,$live,$binding,$source['revision']))return 'held_for_new_brief';
         $goal=['binding'=>$binding,'tool'=>'brainstorm.explore','primary'=>$ref,'sources'=>[$ref=>$source['revision']],
             'canonical_sources'=>[$ref=>$source['revision']],'report'=>false,'opportunity_lane'=>'brainstorm',
@@ -371,6 +421,7 @@ function vp3_brainstorm_schedule_v1(PDO $pdo,array $user,array $binding,?array $
                 return 'held_for_new_brief';
             }
             $goal['brainstorm_rebuild']=$depth+1;
+            if($replacesRun>0)$goal['replaces_run_id']=$replacesRun;
         }
         $key=hash('sha256',json_encode([$binding,'brainstorm.explore',$ref,$goal['sources']],JSON_THROW_ON_ERROR));
         return vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$goal,$key,$id)?$id:'already_handled';

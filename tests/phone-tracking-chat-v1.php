@@ -23,7 +23,10 @@ function phone_chat_reject(callable $work,int $code,string $label): void {
     throw new RuntimeException('Expected rejection: '.$label);
 }
 
-$pdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+$phoneChatDatabase=tempnam(sys_get_temp_dir(),'vp3-phone-chat-');
+if($phoneChatDatabase===false)throw new RuntimeException('Could not create the test database.');
+register_shutdown_function(static fn()=>unlink($phoneChatDatabase));
+$pdo=new PDO('sqlite:'.$phoneChatDatabase,null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $GLOBALS['phoneTestDb']=$pdo;
 $pdo->exec("PRAGMA foreign_keys=ON");
 $pdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,display_name TEXT,is_active INTEGER)");
@@ -418,7 +421,50 @@ phone_chat_test($camera && $camera['state']==='requested' && str_contains($camer
     && $cameraAsk['assistant_message_id']===$cameraReplay['assistant_message_id'] && empty($cameraReplay['phone_updates'])
     && $cameraDevice($cameraTwin)===null && $holder($cameraPhone)['location_state']==='off',
     'a retried camera choice requests one exact phone with GPS off and links to the same private editor session');
-phone_chat_test(str_contains($send('Phone camera status',['conversation_id'=>2])['answer'],'no active')
+// Polling can acquire a writer lock between the owner's access checks and
+// the first Chat insert unless the send reserves it before reading the account.
+$poller=new PDO('sqlite:'.$phoneChatDatabase,null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$poller->exec('PRAGMA busy_timeout=0');
+$blocked=false;
+$duringSend=static function()use($pdo,$poller,&$blocked):void{
+    if($blocked||!vp3_phone_transaction_active_v1($pdo))return;
+    try{$poller->exec('BEGIN IMMEDIATE');}
+    catch(PDOException $error){
+        if((int)($error->errorInfo[1]??0)!==5)throw $error;
+        $blocked=true;
+        return;
+    }
+    $poller->exec('ROLLBACK');
+    throw new RuntimeException('Companion polling acquired the writer during a private Chat send.');
+};
+$probe=['message'=>'Phone camera status','conversation_id'=>2,'agent_context'=>['user_agent_id'=>7],'idempotency_key'=>'owner-camera-probe-1'];
+$status=vp3_agent_chat_send_v2160($pdo,$user,$agent,$principal,$probe,false,$duringSend,true);
+$poller->exec('BEGIN IMMEDIATE');
+$poller->exec('ROLLBACK');
+$replayed=vp3_agent_chat_send_v2160($pdo,$user,$agent,$principal,$probe,false,null,true);
+phone_chat_test($blocked && !vp3_phone_transaction_active_v1($pdo)
+    && $status['user_message_id']===$replayed['user_message_id'] && $status['assistant_message_id']===$replayed['assistant_message_id']
+    && empty($replayed['phone_updates']),'the owner send excludes a competing writer, releases it at commit and replays both original IDs');
+$counts=static fn()=>[$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn(),
+    $pdo->query('SELECT COUNT(*) FROM vp3_phone_chat_turns_v1')->fetchColumn()];
+$before=$counts();
+$revoke=static function()use($before,$counts):void{
+    if($counts()!==$before)throw new RuntimeException('Owner access revoked before commit.',403);
+};
+$deniedProbe=['idempotency_key'=>'owner-camera-probe-2']+$probe;
+phone_chat_reject(fn()=>vp3_agent_chat_send_v2160($pdo,$user,$agent,$principal,$deniedProbe,false,$revoke,true),
+    403,'authority is checked again before committing the phone response');
+phone_chat_test($counts()===$before && !vp3_phone_transaction_active_v1($pdo),'revocation rolls back both messages and the private phone receipt');
+$poller->exec('BEGIN IMMEDIATE');
+$poller->exec('ROLLBACK');
+$pdo->beginTransaction();
+try{
+    vp3_agent_chat_send_v2160($pdo,$user,$agent,$principal,$deniedProbe,false,null,true);
+    throw new RuntimeException('A nested phone command cannot return an uncommitted response.');
+}catch(LogicException $error){
+    phone_chat_test($pdo->inTransaction() && $counts()===$before,'an outer transaction stays caller-owned and unchanged');
+}finally{$pdo->rollBack();}
+phone_chat_test(str_contains($status['answer'],'no active')
     && str_contains($send('Stop camera sharing',['conversation_id'=>2])['answer'],'no active') && $cameraDevice($cameraPhone)['state']==='requested',
     'another private conversation cannot see or stop the requested camera');
 phone_chat_reject(fn()=>$send($cameraPrompt,[],false),403,'public runtime cannot request a camera');

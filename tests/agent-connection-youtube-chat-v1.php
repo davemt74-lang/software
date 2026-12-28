@@ -161,7 +161,19 @@ youtube_chat_check(!str_contains($result['answer'], 'Provider fixture title') &&
     'Provider metadata never enters the response text or model instruction stream');
 youtube_chat_check(agent_connection_youtube_usage_v1($pdo)['searches_today'] === 1, 'An actual provider response counts once in skill usage');
 
+require_once $root.'/includes/main-feed-push-worker-v1.php';
+require __DIR__.'/fixtures/owner-alert-install-v3.php';
+install_alert_target_v3($pdo,1);
+$pdo->exec('ALTER TABLE chat_messages ADD COLUMN user_id INTEGER NULL');
 agent_connection_youtube_results_save_v1($pdo, 1, 11, 301, $payload);
+$alertRow=['owner_user_id'=>1,'agent_id'=>0,'conversation_id'=>11,'allow_preview'=>1];
+$resolveAlert=static function(string $kind,bool $preview=true)use($pdo,$alertRow):?array{
+    $q=$pdo->prepare('SELECT * FROM vp3_main_pending_v2 WHERE kind=?');$q->execute([$kind]);
+    $pending=$q->fetch(PDO::FETCH_ASSOC);
+    return $pending?vp3_main_native_v2($pdo,['allow_preview'=>$preview]+$alertRow,$pending,time()):null;
+};
+youtube_chat_check(($resolveAlert('agent_post')['message']??0)===301&&str_contains($resolveAlert('agent_post')['body'],'café dough')
+    &&!str_contains($resolveAlert('agent_post',false)['body'],'café dough'),'YouTube search alerts use an exact saved result and protect the query without previews');
 agent_connection_youtube_results_save_v1($pdo, 1, 21, 303, $payload);
 agent_connection_youtube_results_save_v1($pdo, 1, 11, 302, $payload);
 youtube_chat_check(agent_connection_youtube_results_read_v1($pdo, 1, 0, 11, [301,302,303]) === [301=>$payload]
@@ -189,6 +201,9 @@ youtube_chat_check(vp3_youtube_history_record_v1($pdo, 1, 301, 'abcdefghijk', $p
     && vp3_youtube_history_record_v1($pdo, 1, 301, 'abcdefghijk', $playId, $captureKey)
     && count(vp3_youtube_history_recent_v1($pdo, 1)) === 1
     && !vp3_youtube_history_recent_v1($pdo, 2), 'Retried receipts are idempotent and private');
+youtube_chat_check((int)$pdo->query("SELECT COUNT(*) FROM vp3_main_pending_v2 WHERE kind='youtube_play'")->fetchColumn()===1
+    &&str_contains($resolveAlert('youtube_play')['body']??'','Provider fixture title'),
+    'one YouTube play produces one detailed alert despite a repeated player receipt');
 $pdo->exec('DROP TABLE vp3_youtube_watch_v1');
 youtube_chat_check(!vp3_youtube_watch_ready_v1($pdo) && vp3_youtube_playback_ready_v1($pdo)
     && vp3_youtube_history_recent_v1($pdo, 1)[0]['watch_seconds'] === 0,

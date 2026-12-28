@@ -1,0 +1,200 @@
+name: Phase 7 short rehearsal
+on:
+  push:
+    branches: [vp3-specialist-remediation]
+    paths:
+      - '.github/workflows/specialist-*.yml'
+      - 'tests/phase7/**'
+      - 'tests/*.php'
+      - 'tests/*.mjs'
+      - 'tests/ddd-tests-http-v10.py'
+      - 'chat-ddd-tests-v10.css'
+      - 'tests/*.cjs'
+      - 'tests/fixtures/**'
+      - 'includes/*.php'
+      - 'api/*.php'
+      - '*.js'
+      - '*.php'
+      - 'tests/autonomous-trial-v7.py'
+permissions:
+  contents: read
+jobs:
+  teams:
+    runs-on: ubuntu-latest
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - name: Verify isolation and the day guard
+        run: python3 -B tests/phase7/test_guards.py
+      - name: Run the two populations with open and closed Chat
+        run: python3 -B tests/phase7/paired-v8.py "$RUNNER_TEMP/paired"
+      - name: Retain expectations and observations without databases or message bodies
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/paired/*.json
+          if-no-files-found: error
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: disposable
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - name: Replay the 75 audit entries and retain every first outcome
+        run: python3 -B tests/phase7/baseline-v8.py "$RUNNER_TEMP/baseline" --disposable-mariadb-port "${{ job.services.mariadb.ports[3306] }}"
+      - name: Retain all recorded outcomes including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/baseline/*.json
+          if-no-files-found: error
+  diagnostics:
+    runs-on: ubuntu-latest
+    # The native closed-browser run and the complete DDD UI suite run in series.
+    # Allow both to finish without relaxing any of their own latency checks.
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the pinned browser outside the checkout
+        run: |
+          cd ..
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          bash "$GITHUB_WORKSPACE/tools/install-ci-chromium.sh"
+      - name: Verify engagement windows, time boundaries and worker evidence
+        run: |
+          php -d allow_url_fopen=0 tests/agent-ddd-metrics-v10.php
+          php -d allow_url_fopen=0 tests/ddd-windows-v10.php
+          python3 -B tests/ddd-tests-http-v10.py
+          node tests/ddd-tests-v10.mjs
+          node tests/chat-ddd-live-browser-v1.mjs --engagement-tests
+      - name: Verify 29 roles before exit, with Chromium closed and after reopening
+        run: node tests/chat-ddd-live-browser-v1.mjs --native-loop
+      - name: Check the live DDD panel independently on the Cloud workflow runtime
+        run: node tests/chat-ddd-live-browser-v1.mjs
+  phone-camera:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Set up the paired camera and recording fixtures
+        run: |
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          cd ..
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          bash "$GITHUB_WORKSPACE/tools/install-ci-chromium.sh"
+      - name: Check live video and the separate Agent Eyes post with Chat open and closed
+        run: |
+          php tests/phone-camera-v1.php
+          php tests/phone-camera-recording-v1.php
+          php tests/phone-tracking-chat-v1.php
+          node tests/phone-camera-e2e.mjs --receipts
+          node tests/phone-chat-video-browser-v1.mjs
+          node tests/phone-camera-e2e.mjs
+      - name: Check saved image suggestions and high-priority opportunities in private Chat
+        run: |
+          php tests/agent-image-visual-findings-v1.php
+          php tests/agent-image-opportunity-v1.php
+          node tests/chat-image-studio-api.mjs
+          node tests/initiative-followthrough-browser.mjs
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom, curl, sodium
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the pinned browser outside the checkout
+        run: |
+          cd ..
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          bash "$GITHUB_WORKSPACE/tools/install-ci-chromium.sh"
+      - name: Verify the original quiet worker, fault cases and browser timings
+        run: python3 -B tests/autonomous-trial-v7.py rehearse ../short
+      - name: Audit closure, observer, measurements and dashboard
+        if: always()
+        run: |
+          if [ -s ../short/rehearsal.json ]; then
+            python3 -B - <<'PY'
+          import json, pathlib, re
+          folder = pathlib.Path('../short')
+          report = json.loads((folder / 'rehearsal.json').read_text())
+          for case in report['scenarios']:
+              if not case['rc'] or not re.fullmatch(r'case-[0-9]+\.log', case['file']):
+                  continue
+              print('Failed case', case['case'], case['rc'])
+              lines = (folder / case['file']).read_text(errors='replace').splitlines()
+              for line in lines[-24:]:
+                  print('  |', line[:240])
+          PY
+            python3 -B tests/phase7/verify-kit.py ../short ../audit.json
+          else
+            tail -50 ../short/*.err || true
+            exit 1
+          fi
+      - name: Collect the short audit summaries outside the checkout
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/summary"
+          for report in ../short/rehearsal.json ../audit.json; do
+            if [ -s "$report" ]; then cp "$report" "$RUNNER_TEMP/summary/"; fi
+          done
+      - name: Retain the rehearsal report and audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/summary/*.json
+          if-no-files-found: error

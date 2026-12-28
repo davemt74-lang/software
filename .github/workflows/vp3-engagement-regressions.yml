@@ -1,0 +1,46 @@
+name: VP3 specialist queue and Chat decisions
+on:
+  push:
+    branches: [vp3-specialist-remediation]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sqlite3, intl, curl
+          coverage: none
+      - name: Verify Mission isolation and scoped source checks
+        run: php tests/ob1-missions-regression-v1.php
+      - name: Check OB1 coalescing, overdue selection and fair turns
+        run: php tests/ob1-scheduling-regression-v1.php
+      - name: Exercise rollbacks, receipt verification and expired leases
+        run: php tests/ob1-recovery-regression-v1.php
+      - name: Check proactive delivery and decision evidence with Chat open
+        run: php tests/ob1-engagement-regression-v1.php --chat-open
+      - name: Check proactive delivery and decision evidence without a heartbeat
+        run: php tests/ob1-engagement-regression-v1.php
+      - name: Verify discovery, paused Missions, Office and the Chat writer inventory
+        run: |
+          php tests/ob1-discovery-v2.php
+          php tests/specialist-chat-writers-v8.php
+      - name: Verify 28 specialist roles and OB1 under both presence states
+        run: |
+          for mode in open closed; do
+            php tests/ob1-planner-v2.php --"$mode"
+            php tests/ob1-pairs-v2.php --"$mode"
+            php tests/specialist-decisions-v8.php --"$mode" --channels
+          done
+      - name: Verify scope, question replies, suppression and follow-through
+        run: |
+          for file in tests/ob1-engagement-v2.php tests/ob1-replies-v2.php; do
+            php "$file" --chat-open
+            php "$file"
+          done

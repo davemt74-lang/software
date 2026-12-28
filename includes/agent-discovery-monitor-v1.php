@@ -197,6 +197,8 @@ function vp3_monitor_pending_v1(PDO $pdo,array $user,array $policy): bool
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at)
             VALUES (?,NULL,'assistant',?,?,CURRENT_TIMESTAMP)")->execute([$cid,$text,$context]);
         $b['monitor']['sent']=['at'=>$now,'token'=>$m['token'],'post'=>(int)$pdo->lastInsertId()];
+        require_once __DIR__.'/owner-alert-events-v3.php';
+        vp3_owner_alert_event_v3($pdo,(int)$uid,'agent_post',(string)$b['monitor']['sent']['post']);
         $pdo->prepare('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?')->execute([$cid,$uid]);
         vp3_personal_setting_store_v1($pdo,$uid,$aid,$kind,'response_learning',$row['revision'],$b);
         return true;

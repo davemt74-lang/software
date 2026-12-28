@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/user-calendar-v1300.php';
+require_once __DIR__.'/includes/user-calendar-reminders-v1.php';
 require_permission('account.access');
 $pdo=db();$user=current_user();if(!$pdo||!$user)redirect(url('/login.php'));
 if(!user_calendar_schema_ready_v1300($pdo))redirect(url('/upgrade.php'));
@@ -17,7 +18,8 @@ $month=DateTimeImmutable::createFromFormat('!Y-m',$monthInput,$tz)?:new DateTime
 $month=$month->setDate((int)$month->format('Y'),(int)$month->format('m'),1);
 $gridStart=$month->modify('-'.(int)$month->format('w').' days');$gridEnd=$gridStart->modify('+42 days');
 $fromUtc=$gridStart->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');$toUtc=$gridEnd->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-$events=user_calendar_events_v1300($pdo,$user,$fromUtc,$toUtc);$byDay=[];
+$events=vp3_calendar_agenda_v1(user_calendar_events_v1300($pdo,$user,$fromUtc,$toUtc),
+    vp3_calendar_reminder_entries_v1($pdo,$user,$fromUtc,$toUtc));$byDay=[];
 foreach($events as $event){
     $local=(new DateTimeImmutable((string)$event['start_at_utc'],new DateTimeZone('UTC')))->setTimezone($tz);
     $byDay[$local->format('Y-m-d')][]=$event;
@@ -26,18 +28,22 @@ $today=(new DateTimeImmutable('today',$tz))->format('Y-m-d');
 $prev=$month->modify('-1 month')->format('Y-m');$next=$month->modify('+1 month')->format('Y-m');
 $agendaFrom=(new DateTimeImmutable('now',$tz))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
 $agendaTo=(new DateTimeImmutable('+60 days',$tz))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-$agenda=array_slice(user_calendar_events_v1300($pdo,$user,$agendaFrom,$agendaTo),0,24);
+$agenda=array_slice(vp3_calendar_agenda_v1(user_calendar_events_v1300($pdo,$user,$agendaFrom,$agendaTo),
+    vp3_calendar_reminder_entries_v1($pdo,$user,$agendaFrom,$agendaTo)),0,24);
 $saved=trim((string)($_GET['saved']??''));
 function calendar_v1300_source(array $event): string{return (string)$event['kind']==='booking'?'booking':((string)$event['source']==='agent'?'agent':((string)$event['source']==='automation'?'automation':'personal'));}
 function calendar_v1300_meeting(array $event): ?array{
+    if($event['kind']==='reminder')return null;
     static $cache=[];$key=(string)$event['kind'].':'.(int)$event['id'];if(array_key_exists($key,$cache))return $cache[$key];$pdo=db();
     if(!$pdo||!function_exists('video_meeting_schema_ready_v1800')||!video_meeting_schema_ready_v1800($pdo))return $cache[$key]=null;
     return $cache[$key]=(string)$event['kind']==='booking'?video_meeting_for_booking_v1800($pdo,(int)$event['id']):video_meeting_for_calendar_event_v1800($pdo,(int)$event['id']);
 }
-function calendar_v1300_source_label(array $event): string{if(calendar_v1300_meeting($event))return 'Video meeting';return match(calendar_v1300_source($event)){'booking'=>'Booking','agent'=>'Agent','automation'=>'Automated',default=>'Personal'};}
+function calendar_v1300_source_label(array $event): string{if($event['kind']==='reminder')return 'Reminder';if(calendar_v1300_meeting($event))return 'Video meeting';return match(calendar_v1300_source($event)){'booking'=>'Booking','agent'=>'Agent','automation'=>'Automated',default=>'Personal'};}
 function calendar_v1300_time(array $event,DateTimeZone $tz): string{if(!empty($event['all_day']))return 'All day';$start=(new DateTimeImmutable((string)$event['start_at_utc'],new DateTimeZone('UTC')))->setTimezone($tz);return $start->format('g:i A');}
-function calendar_v1300_agenda_time(array $event,DateTimeZone $tz): string{$start=(new DateTimeImmutable((string)$event['start_at_utc'],new DateTimeZone('UTC')))->setTimezone($tz);$end=(new DateTimeImmutable((string)$event['end_at_utc'],new DateTimeZone('UTC')))->setTimezone($tz);return !empty($event['all_day'])?$start->format('D, M j').' · All day':$start->format('D, M j · g:i A').'–'.$end->format('g:i A');}
-function calendar_v1300_event_url(array $event): string{$meeting=calendar_v1300_meeting($event);if($meeting)return url('/meeting.php?meeting='.(string)$meeting['public_id']);return (string)$event['kind']==='booking'?url('/scheduling.php?schedule='.(int)($event['schedule_id']??0).'&tab=bookings'):url('/calendar-event.php?id='.(int)$event['id']);}
+function calendar_v1300_agenda_time(array $event,DateTimeZone $tz): string{$start=(new DateTimeImmutable((string)$event['start_at_utc'],new DateTimeZone('UTC')))->setTimezone($tz);if($event['kind']==='reminder')return $start->format('D, M j · g:i A');$end=(new DateTimeImmutable((string)$event['end_at_utc'],new DateTimeZone('UTC')))->setTimezone($tz);return !empty($event['all_day'])?$start->format('D, M j').' · All day':$start->format('D, M j · g:i A').'–'.$end->format('g:i A');}
+function calendar_v1300_event_url(array $event): string{
+    if($event['kind']==='reminder')return url('/chat.php'.($event['conversation_id']?'?conversation_id='.$event['conversation_id'].'&agent='.($event['agent_id']?:'system'):''));
+    $meeting=calendar_v1300_meeting($event);if($meeting)return url('/meeting.php?meeting='.(string)$meeting['public_id']);return (string)$event['kind']==='booking'?url('/scheduling.php?schedule='.(int)($event['schedule_id']??0).'&tab=bookings'):url('/calendar-event.php?id='.(int)$event['id']);}
 ?>
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f7f5"><title><?= e(system_agent_name()) ?> | Calendar</title><link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>"><link rel="stylesheet" href="<?= e(url('/calendar-v1300.css?v=1323')) ?>"><script>window.VP3_CALENDAR_TIMEZONE_V1=<?= json_encode(['owner_id'=>(int)$user['id'],'timezone'=>$timezone,'explicit'=>$calendarTimezoneExplicit],JSON_THROW_ON_ERROR|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;</script><script src="<?= e(url('/calendar-timezone-v1.js?v='.substr(hash_file('sha256',__DIR__.'/calendar-timezone-v1.js'),0,12))) ?>" defer></script></head>
 <body class="calendar-page"><div class="chat-app">

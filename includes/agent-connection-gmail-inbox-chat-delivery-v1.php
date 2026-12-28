@@ -341,6 +341,7 @@ function agent_connection_gmail_inbox_priority_history_v1(PDO $pdo,array $scope,
 function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $agentId,int $conversationId,?array &$delivered=null,?array &$postedIds=null): int
 {
     if (!agent_connection_gmail_inbox_chat_target_v1($pdo,$scope,$agentId,$conversationId,true)) return 0;
+    require_once __DIR__.'/agent-work-protocol-v1.php';
     $posted = 0;
     $now = agent_commerce_time_pa2();
     $insert = $pdo->prepare("INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json,created_at)
@@ -375,15 +376,21 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
         foreach ($priorityRows as $index=>$item) {
             if (isset($covered[$item['provider_id']])) continue;
             $ref = agent_connection_gmail_inbox_priority_chat_ref_v1($scope,$row['batch_id'],$item['item_ref'],$agentId,$conversationId);
-            $context = ['source'=>'agent_connection_gmail_inbox_update','phone_arrival_v1'=>true,'skip_brain_archive'=>true,
+            $context = ['source'=>'agent_connection_gmail_inbox_update','phone_arrival_v1'=>empty($report['history_only_v8']),'skip_brain_archive'=>true,
                 'tool_receipt'=>vp3_tool_receipt_v1('email.read','review_status','read_complete'),
                 'gmail_inbox_priority_v1'=>['run_id'=>$row['batch_id'],'item_index'=>$index,
                     'item_ref'=>$item['item_ref'],'report_ref'=>$ref]];
+            $context+=vp3_gmail_scan_card_v8($scope,$row,$report,$agentId,$conversationId,$index,!$priorityPosts);
             $insert->execute([$conversationId,'A high-priority Gmail message needs your attention.',json_encode($context,JSON_THROW_ON_ERROR),$now]);
             $messageId = (int)$pdo->lastInsertId();
             if ($messageId<1) throw new RuntimeException('Priority Gmail Chat post could not be verified.',503);
+            vp3_agent_protocol_post_v1($pdo,(int)$scope['owner'],$agentId,$conversationId,$messageId,$context);
             $priorityPosts[$index] = $messageId;
             if ($postedIds!==null) $postedIds[]=$messageId;
+            if(!empty($context['phone_arrival_v1'])&&($context['gmail_scan_v8']['notify']??true)){
+                require_once __DIR__.'/owner-alert-events-v3.php';
+                vp3_owner_alert_event_v3($pdo,(int)$scope['owner'],'agent_post',(string)$messageId);
+            }
             $trackPhone($report['items'][$index]);
             if ($bound !== null && isset($alerts[$item['provider_id']]) && agent_email_matters_ready_v1($pdo)) {
                 require_once __DIR__.'/agent-email-triage-v1.php';
@@ -426,18 +433,24 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
             }
             continue;
         }
-        $context = ['source'=>'agent_connection_gmail_inbox_update','phone_arrival_v1'=>true,'skip_brain_archive'=>true,
+        $context = ['source'=>'agent_connection_gmail_inbox_update','phone_arrival_v1'=>empty($report['history_only_v8']),'skip_brain_archive'=>true,
             'tool_receipt'=>vp3_tool_receipt_v1('email.read','review_status','read_complete'),
             'gmail_inbox_update_v1'=>array_intersect_key($binding,array_flip(['run_id','report_ref']))];
         $suppressed = array_column(array_intersect_key($alerts,$covered),'item_ref');
         if ($priorityPosts) $suppressed = array_merge($suppressed,array_map(static fn(int $index):string=>$priorityRows[$index]['item_ref'],array_keys($priorityPosts)));
         if ($suppressed) $context['gmail_inbox_update_v1']['suppressed_item_refs'] = array_values(array_unique($suppressed));
         if ($digest) $context['gmail_inbox_update_v1']['routine_digest'] = true;
+        $context+=vp3_gmail_scan_card_v8($scope,$row,$report,$agentId,$conversationId,-1,!$priorityPosts);
         $intro = $digest ? 'I imported the latest emails.' : 'Your Gmail inbox update is ready.';
         $insert->execute([$conversationId,$intro,json_encode($context,JSON_THROW_ON_ERROR),$now]);
         $message = (int)$pdo->lastInsertId();
         if ($message < 1) throw new RuntimeException('Gmail update post could not be verified.',503);
+        vp3_agent_protocol_post_v1($pdo,(int)$scope['owner'],$agentId,$conversationId,$message,$context);
         if ($postedIds!==null) $postedIds[]=$message;
+        if(!empty($context['phone_arrival_v1'])&&($context['gmail_scan_v8']['notify']??true)){
+            require_once __DIR__.'/owner-alert-events-v3.php';
+            vp3_owner_alert_event_v3($pdo,(int)$scope['owner'],'agent_post',(string)$message);
+        }
         $attach->execute([$agentId,$conversationId,$message,$row['id'],$scope['owner']]);
         if ($attach->rowCount() !== 1) throw new RuntimeException('Gmail update changed.',409);
         foreach ($report['items'] as $index=>$item) {

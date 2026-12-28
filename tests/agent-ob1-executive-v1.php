@@ -22,6 +22,12 @@ $enqueue=static function(string $key)use($pdo,$owner,$binding,$ref):int{
     $rows=canvas_pipeline_runs('initiative.plan');return (int)end($rows)['id'];
 };
 $plan=$enqueue('first');
+require_once dirname(__DIR__).'/includes/agent-initiative-response-v1.php';
+$dispatch=static fn()=>array_column(vp3_response_queue_v1($pdo,$owner,7,$binding,time())['rows'],null,'run_id');
+canvas_pipeline_check(($dispatch()[$plan]['reason']??null)==='due'
+    &&vp3_ob1_unassigned_handoffs_v1($pdo,$owner,$binding,['due'=>['tasks'],'specialists'=>[
+        'tasks'=>['assignment'=>'queued','assessment_run_id'=>$plan]]],time())===['tasks'],
+    'a queued ordinary plan is due but cannot hold an unrelated specialist batch');
 canvas_pipeline_check(vp3_ob1_assessment_pending_v1($pdo,$owner,$binding),
     'An automatic general assessment is visible on the existing canonical queue');
 $beforePlans=count(canvas_pipeline_runs('initiative.plan'));
@@ -37,11 +43,14 @@ $assign=static function()use(&$modelCalls,$ref):string{
 };
 $beforeChildren=count(canvas_pipeline_runs('initiative.prepare'));
 $planClaim=canvas_pipeline_claim($plan);
+canvas_pipeline_check(($dispatch()[$plan]['reason']??null)==='active','a verified assessment lease is visible in the DDD queue');
 canvas_pipeline_check(vp3_ob1_assessment_pending_v1($pdo,$owner,$binding,true),
     'An exact active general assessment blocks additional automatic scheduling');
 canvas_pipeline_check(vp3_initiative_execute_v1($pdo,$owner,$planClaim,$assign,null,false)['ok'],
     'The canonical supervisor commits a real assignment cycle');
 $children=canvas_pipeline_runs('initiative.prepare');$child=end($children);$childId=(int)$child['id'];
+canvas_pipeline_check(vp3_response_assignment_v1($pdo,1,7,$binding,$plan)===$childId,
+    'receipt and child binding permit the exact due OB1 assignment');
 canvas_pipeline_check(count($children)===$beforeChildren+1&&json_decode($child['goal'],true)['ob1_assessment_run_id']===$plan,
     'A new preparation keeps the exact server-owned supervising assessment');
 $cycle=vp3_ob1_executive_cycle_v1($pdo,$owner,$binding);

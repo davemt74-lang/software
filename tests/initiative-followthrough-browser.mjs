@@ -41,6 +41,12 @@ async function fixture(agent=7,{mobile=false,voice=false,coordination=false,exam
     ...(cid===42?[{id:12,role:'assistant',message:'Foreign owner metadata must not have a Reply action.',context_json:JSON.stringify({initiative_work:{owner_user_id:2,agent_id:agent,conversation_id:42,run_id:102,
       review_actions:[],followthrough:{reply_ref:'d'.repeat(64),revision:1,state:'open'}}})},{id:13,role:'assistant',message:'An ordinary response.'},
       {id:14,role:'assistant',message:'An ordinary response cannot manufacture an Initiative reply.',context_json:JSON.stringify({source:'ordinary',initiative_work:{owner_user_id:1,agent_id:agent,conversation_id:42,run_id:104,review_actions:[],followthrough:{reply_ref:'e'.repeat(64),revision:1,state:'open'}}})}]:[]),
+    ...(image&&cid===42?[
+      {id:15,role:'assistant',message:'High priority · Image Generator\nPrepare one original illustrative concept representing the Songbird and Spacebrains stem files that need relinking.',
+        context_json:JSON.stringify({source:'specialist_event_v1',priority_opportunity:true,image_opportunity_v1:reference(15)})},
+      {id:16,role:'assistant',message:'High priority · Image Generator',context_json:JSON.stringify({source:'specialist_event_v1',priority_opportunity:true})},
+      {id:17,role:'assistant',message:'Ordinary post',context_json:JSON.stringify({source:'ordinary',priority_opportunity:true,image_opportunity_v1:reference(15)})}
+    ]:[]),
     ...saved.get(cid)
   ];
   if (example) saved.get(42).push({id:15,role:'assistant',message:'Try an editable example.',
@@ -85,7 +91,7 @@ async function fixture(agent=7,{mobile=false,voice=false,coordination=false,exam
       return route.fulfill({json:data});
     }
     const list=messages(cid);
-    if(body.action==='messages_after')return route.fulfill({json:{ok:true,messages:list.filter(item=>item.id>body.after_id||body.pending_message_ids?.includes(item.id))}});
+    if(body.action==='messages_after')return route.fulfill({json:{ok:true,conversation_id:cid,messages:list.filter(item=>item.id>body.after_id||body.pending_message_ids?.includes(item.id))}});
     if(body.action==='activity'){
       const json={ok:true,conversation_id:cid,latest_message_id:list.at(-1)?.id||0,latest_id:0,updates:[],unread_count:0,
       initiative_updates:(body.initiative_message_ids||[]).map(id=>{const p=posts.get(id);return !p||p.conversation_id!==cid||unavailable.has(id)?{message_id:id,available:false,coordination_source_unavailable:coordination&&id===10}
@@ -123,6 +129,73 @@ try{
     assert.equal(await page.locator('[data-chat-message-id="11"]').getByRole('button',{name:'Generate image'}).count(),0);
     console.log('PASS one-click image approval preserves the draft and Reply on the exact concept');
   }finally{await image.context.close();}
+  const opportunity=await fixture(7,{mobile:true,image:true});
+  try{
+    const page=await opportunity.open();
+    const post=page.locator('[data-chat-message-id="15"]');
+    const generate=post.getByRole('button',{name:'Generate image',exact:true});
+    await generate.waitFor();
+    for(const id of [16,17])assert.equal(await page.locator('[data-chat-message-id="'+id+'"] [data-image-opportunity]').count(),0);
+    const requests=[],job='adc6071c-c2da-41b3-98da-cdca15c0ac10';
+    await page.route('**/api/chat-image-studio-v1.php',async route=>{
+      const body=route.request().postDataJSON();requests.push(body);
+      if(requests.length===1)return route.fulfill({status:503,json:{ok:false,error:'Check the OpenAI connection in Admin → AI.'}});
+      const queued=body.action==='generate_opportunity';
+      return route.fulfill({json:{ok:true,state:{generation_id:job,status:queued?'queued':'completed',message:queued?'Image queued.':'Image saved.'}}});
+    });
+    await page.locator('#chatInput').fill('Keep the draft on my phone');
+    await generate.click();
+    await post.getByText('Check the OpenAI connection in Admin → AI.').waitFor();
+    await generate.click();
+    await post.getByRole('button',{name:'Image created'}).waitFor();
+    assert.deepEqual(requests.map(q=>[q.action,q.message_id,q.conversation_id]),[
+      ['generate_opportunity',15,42],['generate_opportunity',15,42],['advance_concept',15,42]]);
+    assert.equal(requests[0].opportunity_revision,reference(15));
+    assert.equal(requests[2].generation_id,job);
+    assert.equal(requests.some(q=>Object.hasOwn(q,'prompt')),false);
+    assert.equal(await page.locator('#chatInput').inputValue(),'Keep the draft on my phone');
+    assert.equal(opportunity.sends.length,0);
+    console.log('PASS verified mobile opportunity image, inline failure, exact retry and independent worker claim without consuming the draft');
+  }finally{await opportunity.context.close();}
+  const retained=await fixture(7,{image:true});
+  try{
+    const page=await retained.open();
+    const post=page.locator('[data-chat-message-id="15"]');
+    await page.locator('#chatInput').fill('Unsent question');
+    await post.evaluate(row=>{window.originalRow=row;window.originalAction=row.querySelector('[data-image-opportunity]');});
+    let revision=reference(15),archived=false;
+    const reads=[];
+    await page.route('**/api/chat-v236.php',route=>{
+      const body=route.request().postDataJSON();
+      if(body.action!=='messages_after')return route.fallback();
+      reads.push(body.pending_message_ids);
+      const messages=body.pending_message_ids.includes(15)?[{
+        id:15,role:'assistant',message:archived?'The original specialist post.':'Current opportunity.',
+        context_json:JSON.stringify({source:'specialist_event_v1',specialist_history_v1:archived,
+          // Simulate a cached action accompanying a retained text projection.
+          priority_opportunity:true,image_opportunity_v1:revision})
+      }]:[];
+      return route.fulfill({json:{ok:true,conversation_id:42,messages}});
+    });
+    const refresh=()=>page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.recoverSavedPost(42,15));
+    await refresh();
+    assert.equal(await page.evaluate(()=>originalAction.isConnected),true);
+    revision=reference(10);
+    await refresh();
+    assert.equal(await page.evaluate(()=>originalAction.isConnected),false);
+    assert.equal(await post.locator('[data-image-opportunity]').count(),1);
+    archived=true;
+    await refresh();
+    assert.equal(await post.locator('[data-image-opportunity]').count(),0);
+    assert.equal(await post.locator('.message-text').textContent(),'The original specialist post.');
+    assert.equal(await post.evaluate(row=>row===originalRow),true);
+    assert.equal(await page.evaluate(()=>speechCalls),0);
+    assert.equal(await page.locator('#chatInput').inputValue(),'Unsent question');
+    await page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.syncConversation(42));
+    assert.deepEqual(reads,[[15],[15],[15],[]]);
+    assert.deepEqual(retained.errors,[]);
+    console.log('PASS existing specialist post refresh preserves text, retires stale actions in place, no speech or extra reads');
+  }finally{await retained.context.close();}
   for(const mobile of [false,true]){
     const quick=await fixture(7,{voice:true,coordination:true,mobile,quick:true});
     try{

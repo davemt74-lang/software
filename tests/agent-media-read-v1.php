@@ -21,18 +21,23 @@ $tvSnapshot=static fn(PDO $db):array=>[
     $db->query('SELECT * FROM tv_watching_records_v1 ORDER BY owner_user_id,record_key')->fetchAll(PDO::FETCH_ASSOC),
     $db->query('SELECT * FROM tv_watching_state_v1 ORDER BY owner_user_id')->fetchAll(PDO::FETCH_ASSOC),
 ];
-$pdo->beginTransaction();
+// The real Chat router releases the session around planning and refuses
+// an active transaction. Clean up only the extra row in this in-memory DB.
+$originalTv=$tvSnapshot($pdo);
 try{
     $historical=tv_row_v1($pdo,1,'session:fixture')['data'];
     tv_put_v1($pdo,1,'session:date-control','session',[...$historical,'title'=>'Fixture historical date control',
-        'first_seen'=>'2000-01-01T12:00:00Z','last_seen'=>'2000-01-01T12:01:00Z']);
+        'first_seen'=>'2000-01-01T12:00:00Z','last_seen'=>'2000-01-01T12:01:00Z'],0);
     $dateBefore=$tvSnapshot($pdo);$dateRemoteCalls=count($media_calls);
     $r=readMedia('tv.history.read',['query'=>'Fixture historical date control']);
     check($r['tool_receipt']['status']==='read_complete'&&$r['tool_receipt']['count']===1,'the dated TV control is a real readable owner record');
     $r=readMedia('tv.history.read',['period'=>'yesterday','query'=>'Fixture historical date control']);
     check($r['tool_receipt']['status']==='no_matches'&&str_contains($r['answer'],'America/Phoenix'),'TV date filtering uses the saved account timezone');
     check($dateBefore===$tvSnapshot($pdo)&&count($media_calls)===$dateRemoteCalls,'date-filtered Chat reads leave records/settings unchanged and call no remote service');
-}finally{$pdo->rollBack();}
+}finally{
+    $pdo->exec("DELETE FROM tv_watching_records_v1 WHERE owner_user_id=1 AND record_key='session:date-control'");
+}
+check($tvSnapshot($pdo)===$originalTv,'The date control leaves the original fixture intact');
 
 // The real saved timezone, filter and SQL overlap reader at fixed instants.
 // The crossing case reproduces the original 07:00:10 UTC failure condition.

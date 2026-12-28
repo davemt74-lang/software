@@ -2,6 +2,20 @@
   'use strict';
   if (window.VP3TaskChatActionsV1) return;
   const bindings = new WeakMap();
+  // A saved reminder and a live card can represent the same occurrence.
+  // Remove stale controls in either direction, keeping the historical message.
+  window.addEventListener('vp3:task-record-changed', ({detail}) => {
+    if (!detail?.choice || detail.choice === 'still_active') return;
+    const id = detail.kind === 'reminder' ? detail.id : detail.closed_reminder_id;
+    const series = detail.choice === 'stop_repeating' || detail.choice === 'complete_task';
+    if (!id || (!series && !detail.occurrence_id)) return;
+    for (const box of document.querySelectorAll('.vp3-task-chat-actions[data-reminder-id]')) {
+      if (box.dataset.reminderId !== String(id)) continue;
+      if (!series && box.dataset.occurrenceId !== String(detail.occurrence_id)) continue;
+      box.dataset.retired = 'true';
+      box.querySelectorAll('button,select,details,.vp3-task-days,.vp3-task-followup').forEach(control => control.remove());
+    }
+  });
   function shopAgainPanel(host, hooks) {
     let version = 0;
     const current = ticket => ticket === version && host.isConnected && hooks.current();
@@ -205,6 +219,10 @@
     const box = document.createElement('div'); box.className = 'vp3-task-chat-actions';
     const status = document.createElement('span'); status.setAttribute('role','status'); box.append(status);
     (element.querySelector('.message-body') || element).append(box);
+    if (context.reminder?.occurrence_id) {
+      box.dataset.reminderId = String(context.reminder.id);
+      box.dataset.occurrenceId = String(context.reminder.occurrence_id);
+    }
     let busy = false, pending = null, model = null;
     const state = {dispose() { box.remove(); }}; bindings.set(element,state);
     const notice = text => { if (hooks.current()) status.textContent = text; };
@@ -410,7 +428,7 @@
     void (async () => {
       try {
         model = await window.VP3TaskWorkspaceV1.request(hooks.scope,{action:'post_read',message_id:hooks.messageId});
-        if (!hooks.current()) { box.remove(); return; }
+        if (!hooks.current() || box.dataset.retired) { box.remove(); return; }
         if (model.mode === 'list_confirmation') box.prepend(make('Create list',() => execute('confirm_list')),make('Cancel',() => execute('cancel_list')));
         else if (model.mode === 'reminder') {
           const repeats = !['none','once'].includes(model.record.reminder.recurrence);

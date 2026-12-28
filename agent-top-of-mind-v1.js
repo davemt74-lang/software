@@ -11,7 +11,7 @@
   const initialBinding=String(window.STONEFELLOW_CHAT?.workingAttentionBinding||window.STONEFELLOW_NOTIFICATION_DRAWER?.workingAttentionBinding||window.VP3_ORB_CONFIG?.workingAttentionBinding||'');
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
   const labels={working:'Working',queued:'Queued',interrupted:'Interrupted — worker lease expired',failed:'Failed',superseded:'Sources changed. Waiting for the next review.',cancelled:'Cancelled',paused:'Paused',unknown:'Status unknown',unverified:'Completion not verified',withheld:'Withheld — source or conversation changed',waiting_owner:'Waiting for your review',ready_to_report:'Prepared — waiting to report',completed:'Completed private preparation',assessed:'Assessment complete'};
-  const specialistNames={production:'Production Specialist',advertising:'Advertising Specialist','app-suggestions':'App Suggestions',annotation:'Annotation',gmail:'Gmail',planning:'Planning & Scheduling',tasks:'Tasks & Lists',
+  const specialistNames={education:'Education',production:'Production Specialist',advertising:'Advertising Specialist','app-suggestions':'App Suggestions',annotation:'Annotation',gmail:'Gmail',planning:'Planning & Scheduling',tasks:'Tasks & Lists',
     media:'Media & Entertainment',curiosity:'Curiosity',transcripts:'Transcriptions',canvas:'Canvas Apps',casual:'Casual check-ins',research:'Research',ob1:'OB1',brainstorm:'Brainstorming','image-generator':'Image Generator',
     coding:'Coding Agent',development:'Agent Development',github:'GitHub',eyes:'Agent Eyes',mission:'Missions','connected-sites':'Connected Sites',
     marketing:'Marketing',hardware:'Hardware Specialist',commerce:'Commerce',profile:'Profile',location:'Location Specialist',operator:'Operator Specialist',video:'Video Specialist'};
@@ -107,10 +107,128 @@
   const workPhases={preparing:'Preparing',thinking:'Thinking',researching:'Researching',brainstorming:'Brainstorming',
     analyzing:'Analyzing',drawing:'Drawing',generating:'Generating',coding:'Coding',reviewing:'Reviewing',
     coordinating:'Coordinating',presenting:'Presenting'};
-  function specialistHeading(name,state,value,phase){
+  // Use the action reported by the worker where possible. The role only
+  // supplies a more specific label while we have a current inspection.
+  const inspectionActions={
+    tasks:'Checking deadlines',planning:'Reviewing the calendar',research:'Researching',brainstorm:'Exploring ideas',
+    education:'Reviewing learning goals',curiosity:'Checking open questions',profile:'Reviewing visitor activity',
+    media:'Reviewing media',gmail:'Checking Gmail',github:'Checking repository changes',coding:'Reviewing code tasks',
+    'app-suggestions':'Looking for repeat tasks',transcripts:'Reviewing recordings',video:'Reviewing video submissions',
+    'image-generator':'Reviewing image requests',annotation:'Checking annotations',canvas:'Reviewing apps',
+    mission:'Checking mission progress','connected-sites':'Checking connected sites',advertising:'Checking campaigns',
+    marketing:'Reviewing opportunities',hardware:'Checking device projects',commerce:'Reviewing orders',
+    eyes:'Checking shared context',location:'Checking location alerts',operator:'Checking phone activity',
+    development:'Reviewing development work',production:'Checking production tasks',ob1:'Coordinating'
+  };
+  function actionLabel(row,state,phase){
+    const cycle=row?.work_cycle, facts=cycle?.diagnostics, recent=row?.recent_tasks;
+    if(activeSpecialist(state)){
+      if(phase==='preparing'&&row?.id==='ob1')return 'Coordinating';
+      if((phase==='reviewing'||phase==='presenting')&&row?.id!=='ob1'&&cycle?.awaiting_ob1)return 'Contributing to OB1';
+      if(phase==='generating'&&row?.id==='image-generator')return 'Creating an image';
+      return Object.hasOwn(workPhases,phase)?workPhases[phase]:specialistLabels[state];
+    }
+    if(!row||!['idle','unknown','scheduled','checked','completed','assessed'].includes(state))return specialistLabels[state];
+    if(Array.isArray(recent)){
+      const active=recent.find(t=>t?.state==='working'&&Number.isSafeInteger(t.lease_expires_epoch)&&t.lease_expires_epoch>t.observed_epoch);
+      if(active)return actionLabel(row,'working',active.phase);
+    }
+    if(cycle?.workload?.running>0)return 'Working on '+cycle.workload.running+(cycle.workload.running===1?' task':' tasks');
+    if(cycle?.checking)return inspectionActions[row.id]||'Checking sources';
+    if(!['idle','unknown'].includes(state))return specialistLabels[state];
+    if(cycle?.enabled===false)return cycle.outcome==='on_request'?'On request':'Paused';
+    if(cycle?.workload?.expired>0)return 'Task interrupted';
+    if(cycle?.workload?.waiting>0)return 'Work queued';
+    if(cycle?.workload?.paused>0)return 'Task paused';
+    if(cycle?.pending||recent?.some?.(t=>t?.state==='queued'))return 'Work pending';
+    if(cycle?.awaiting_ob1)return 'Awaiting OB1';
+    if(facts?.phase==='inspection_interrupted')return 'Inspection interrupted';
+    if(facts?.phase==='due')return 'Review due';
+    if(cycle?.coverage==='unconfigured')return 'Source inactive';
+    if(cycle?.coverage==='unavailable'||cycle?.coverage==='invalid')return 'Check failed';
+    if(facts?.phase==='retry_scheduled')return 'Retry scheduled';
+    if(facts?.phase==='first_review')return 'First check scheduled';
+    if(facts?.checked_epoch&&facts.phase==='scheduled')return 'Next check scheduled';
+    if(cycle?.enabled&&cycle.outcome==='worker_not_observed')return 'Waiting for first check';
+    if(!cycle&&row.id==='ob1'&&row.task_history){
+      if(row.task_history_unavailable)return 'Review unavailable';
+      const last=recent?.[0]?.state;
+      return ({assessed:'Assessment complete',completed:'Review complete',interrupted:'Review interrupted',
+        failed:'Review failed',waiting_owner:'Waiting for your review',paused:'Paused'})[last]||'Awaiting assessment';
+    }
+    if(!cycle&&row.historyRequest)return row.historyRequest==='loading'?'Checking status…':'Status unavailable';
+    return specialistLabels[state];
+  }
+  const faultText={
+    storage_schema:'The database is missing a table or column. Check the database upgrade.',
+    storage_collation:'The database could not compare text with different collations.',
+    storage_contention:'Another transaction held the required database record.',
+    storage_duplicate:'The database rejected a duplicate record.',storage_error:'The database read or write failed.',
+    storage_unavailable:'The source store is unavailable.',provider_unavailable:'The connected service is unavailable.',
+    connection_required:'Reconnect this source in Connections.',access_changed:'Access changed. Check specialist permissions.',
+    permission_denied:'This source is not permitted.',state_changed:'The source changed before the result was saved.',
+    verification_unavailable:'The source could not be verified.',code_error:'The reader stopped on a code error.',
+    invalid_internal_type:'A source returned the wrong type of data.',invalid_data:'The reader rejected invalid data.',
+    source_unavailable:'The source reader is unavailable.',unconfirmed:'The recorded failure has no more detail.'
+  };
+  function specialistFault(fault){
+    if(!fault||!Object.hasOwn(faultText,fault.code))return '';
+    const stage={history:'Recent tasks',queue:'Work queue',inspection:'Inspection',eligibility:'Access check',
+      coordination:'Coordination',planning:'Planning',commit:'Save',onboarding:'Introduction',reminders:'Reminders'};
+    return [stage[fault.stage]||'Work check',faultText[fault.code],fault.code,
+      /^[0-9A-Z]{5}$/.test(fault.sqlstate)?fault.sqlstate:'',Number.isSafeInteger(fault.database_code)?fault.database_code:'',
+      /^[a-f0-9]{12}$/.test(fault.reference)?'Ref '+fault.reference:''].filter(Boolean).join(' · ');
+  }
+  function taskEvidence(task){
+    const errors={
+      quota_exhausted:'The token budget was exhausted.',model_unavailable:'The model returned no verified result.',
+      route_unavailable:'No configured AI route was available.',assessment_sources_changed:'Source records changed during assessment.',
+      assessment_unverified:'OB1 could not verify the proposed plan.',lease_expired:'The worker did not finish before its claim expired.',
+      public_search_unavailable:'Search was unavailable.',cloud_authorization_denied:'The worker could not verify access.',
+      receipt_unverified:'The action and completion receipt do not match or a receipt is missing.',
+      provider_authentication:'The provider rejected authentication.',source_changed:'The source changed during this attempt.',
+      context_limit:'The request exceeded the context limit.',timeout:'The request timed out.',rate_limited:'The service rate limit was reached.'
+    };
+    const code=task.failure_code;
+    const cause=Object.hasOwn(errors,code)?errors[code]:Object.hasOwn(faultText,code)?faultText[code]:'';
+    const retry=Number.isSafeInteger(task.retry_epoch)&&task.retry_epoch>0&&task.retry_epoch<8640000000000;
+    return [Number.isSafeInteger(task.action_id)?'Action #'+task.action_id:'',
+      Number.isSafeInteger(task.attempt)&&task.attempt>0?'Attempt '+task.attempt:'',
+      cause,cause?code:'',retry?'Retry '+new Date(task.retry_epoch*1000).toLocaleString():
+      (cause&&task.state==='failed'?'No retry recorded.':'')].filter(Boolean).join(' · ');
+  }
+  function specialistDiagnostics(row){
+    const d=row.work_cycle?.diagnostics;
+    const lines=[row.task_history?.failure,row.onboarding?.failure,row.work_cycle?.failure,d?.reader_fault,d?.queue_fault,d?.coordination_fault].map(specialistFault).filter(Boolean);
+    const work=row.work_cycle?.workload||d?.workload;
+    if(work)lines.push([['running','running'],['waiting','queued'],['expired','interrupted'],['paused','paused']]
+      .filter(([key])=>Number.isSafeInteger(work[key])&&work[key]>0).map(([key,label])=>work[key]+' '+label).join(' · '));
+    if(d?.reflection?.label)lines.push(d.reflection.label);
+    if(d){
+      if(d.attempt_epoch)lines.push('Last attempt '+new Date(d.attempt_epoch*1000).toLocaleString()+' · '+d.findings+' findings');
+      if(d.worker_wait_seconds)lines.push('Waiting for the worker for '+elapsedLabel(d.worker_wait_seconds)+'.');
+      if(d.assessment_run_id)lines.push('OB1 review #'+d.assessment_run_id+' · '+d.assignment);
+      if(d.phase==='inspection_interrupted')lines.push('The worker stopped before it saved this check. The check can run again.');
+      if(d.detail?.pages)lines.push(d.detail.pages==='confirming'?
+        'First pass complete. Rechecking the pages for changes.':'More records remain to check.');
+      for(const [field,label] of [['native','Source reader'],['catalog','Catalog'],['inputs','Inputs'],['watch','Monitor'],['briefs','Findings']]){
+        const detail=d.detail?.[field];
+        if(typeof detail==='string'&&/^[a-z_]{1,32}$/.test(detail))lines.push(label+' · '+detail.replaceAll('_',' '));
+      }
+      for(const check of (Array.isArray(d.recent)?d.recent:[]).slice(0,5)){
+        if(!Number.isSafeInteger(check.at)||check.at<=0||check.at>=8640000000000)continue;
+        lines.push([new Date(check.at*1000).toLocaleString(),check.coverage,check.ms+' ms',check.found+' found',
+          specialistFault(check.failure)].filter(Boolean).join(' · '));
+      }
+      if(row.work_cycle.coverage==='unconfigured')lines.push('Check the source connection and access settings.');
+    }
+    if(row.onboarding?.label)lines.push('Introduction · '+row.onboarding.label);
+    return lines.filter(Boolean).map(line=>'<small class="vp3-specialist-evidence">'+esc(line)+'</small>').join('');
+  }
+  function specialistHeading(name,state,value,phase,row=null){
     if(!Object.hasOwn(specialistLabels,state))return '';
     return `<div class="agent-top-of-mind-specialist-heading" data-specialist-state="${state}">
-      <div><strong>${esc(name)}</strong><span>${activeSpecialist(state)&&Object.hasOwn(workPhases,phase)?workPhases[phase]:specialistLabels[state]}</span></div>
+      <div><strong>${esc(name)}</strong><span>${esc(actionLabel(row,state,phase))}</span></div>
       ${progressMeter(name+' progress',state,value)}</div>`;
   }
   let taskClockTimer=0;
@@ -136,7 +254,7 @@
     if(!cycle||!Number.isSafeInteger(cycle.observed_epoch))return '';
     if(!cycle.enabled)return `<p class="vp3-specialist-cycle">${cycle.outcome==='on_request'?'On request · automatic work reviews are off.':'Automatic work reviews are paused.'}</p>`;
     const resting=['idle','checked','completed','assessed','scheduled'].includes(row.state);
-    const idle=resting&&validEpoch(cycle.idle_since_epoch,cycle.observed_epoch)
+    const idle=resting&&!cycle.diagnostics&&!cycle.checking&&validEpoch(cycle.idle_since_epoch,cycle.observed_epoch)
       ?'Idle for '+taskTime(cycle.idle_since_epoch,cycle.observed_epoch,'elapsed')+'. ':'';
     if(cycle.coverage==='invalid')return '<p class="vp3-specialist-cycle">Review record unavailable for this specialist.</p>';
     const coverage={ready:'Source inspection complete. ',limited:'Source inspection partial. ',unconfigured:'Source inactive. ',
@@ -162,9 +280,23 @@
           data-specialist-rendered="${performance.now()}">${cycle.next_review_epoch>cycle.observed_epoch?'Next work check in '+elapsedLabel(cycle.next_review_epoch-cycle.observed_epoch)+'.':'Work check due · waiting for the server worker.'}</span>`:'';
     return `<p class="vp3-specialist-cycle">${idle}${checked}${status}${handoff}${retry}${outcomes[cycle.outcome]||''}${next}</p>`;
   }
+  // Only a verified time survives a failed refresh. Never keep old task data here.
+  const historyTimes=new Map();
   function specialistTasksMarkup(row){
     if(!Object.hasOwn(specialistNames,row?.id))return '';
-    const loaded=Array.isArray(row.recent_tasks);
+    const history=row.task_history;
+    const scope=/^[a-f0-9]{24}$/.test(history?.scope)?history.scope:null;
+    if(scope&&Number.isSafeInteger(history.verified)&&history.verified>0){
+      if(historyTimes.size>120)historyTimes.clear();
+      historyTimes.set(scope,history.verified);
+    }
+    const previous=scope&&historyTimes.get(scope);
+    const updated=previous?' Last verified '+new Date(previous*1000).toLocaleString()+'.':'';
+    const problem=history?.state==='partial'||row.task_history_unavailable;
+    const trace=problem&&/^[a-f0-9]{12}$/.test(history?.trace)?' Reference '+history.trace+'.':'';
+    const partial=problem?'<p>'+esc((row.task_history_unavailable?'Task history could not be read. Refresh to try again.':
+      'Partial history. Some assignments or engagement times could not be verified.')+updated+trace)+'</p>':'';
+    const loaded=!row.task_history_unavailable&&Array.isArray(row.recent_tasks);
     const taskLabels={...labels,completed:'Complete',assessed:'Review complete',step_completed:'Analysis step complete'};
     const tasks=Array.isArray(row.recent_tasks)?row.recent_tasks.slice(0,5).filter(task=>
       typeof task?.id==='string'&&/^(workflow|execution):[1-9][0-9]*$/.test(task.id)&&typeof task.title==='string'
@@ -183,13 +315,13 @@
         stoneward:'Stoneward listening review',app_proposal:'App proposal before a separate Coding assignment'};
       const reason=Object.hasOwn(explanations,task.assignment_reason)?'<small>'+explanations[task.assignment_reason]+'</small>':'';
       return `<li data-specialist-task="${task.id}"><strong>${esc(task.title)}</strong><span>${esc(state)}</span>
-        ${reason}<small>${engagement}</small>${href?`<a href="${esc(href)}">View task in Chat</a>`:''}</li>`;
+        ${reason}${taskEvidence(task)?'<small>'+esc(task.id+' · '+taskEvidence(task))+'</small>':''}<small>${engagement}</small>${href?`<a href="${esc(href)}">View task in Chat</a>`:''}</li>`;
     }).join('');
     return `<details class="vp3-specialist-recent-tasks" data-specialist-tasks="${esc(row.id)}">
       <summary data-specialist-task-summary="${esc(row.id)}">Recent tasks${loaded?' ('+tasks.length+'/5)':''}</summary>
-      ${row.task_history_unavailable?'<p>Task history could not be read. Refresh to try again.</p>':
-        !loaded?'<p>No verified task history loaded. Refresh to try again.</p>':
-        rows?`<ol>${rows}</ol>`:'<p>No recorded tasks in this Chat yet.</p>'}</details>`;
+      ${specialistDiagnostics(row)}${partial}${row.task_history_unavailable?'':
+        !loaded?'<p>'+esc(({unsaved:'Save this Chat to see task history.',failed:'Task history could not be loaded.',missing:'No activity is available for this specialist in this Chat.',loading:'Reading saved tasks…'})[row.historyRequest]||'Open Recent tasks to check this Chat.')+'</p>':
+        rows?`<ol>${rows}</ol>`:problem?'':'<p>No recorded tasks in this Chat yet.</p>'}</details>`;
   }
   function startTaskClocks(){
     window.clearTimeout(taskClockTimer);taskClockTimer=0;
@@ -294,7 +426,7 @@
       ? `${Object.hasOwn(profileCoverage,row.source_coverage)?`<small>${profileCoverage[row.source_coverage]}</small>`:''}
         ${current.hasChat?'<button type="button" data-top-of-mind-profile-report>Open Profile report</button>':''}`:'';
     return `<section class="agent-top-of-mind-context agent-top-of-mind-specialist" aria-label="${esc(name)}" data-top-of-mind-specialist="${row.id}">
-      ${specialistHeading(name,row.state,row.progress,row.work_phase)}
+      ${specialistHeading(name,row.state,row.progress,row.work_phase,row)}
       ${typeof row.detail==='string'&&row.detail?`<p>${esc(row.detail)}</p>`:''}
       ${specialistCycleMarkup(row)}${specialistTasksMarkup(row)}
       ${findingReport(current,row)}${profile}${result}${entries?`<ul aria-label="${esc(name)} work">${entries}</ul>`:''}${renderOpenEngagements(current,row)}${contents}</section>`;
@@ -582,7 +714,7 @@
     const workState=row?.state || monitorState;
     return `<section class="agent-top-of-mind-context agent-top-of-mind-specialist" aria-label="Gmail inbox monitoring"
       data-top-of-mind-specialist="gmail" data-work-state="${workState}">
-      ${specialistHeading(specialistNames.gmail,workState,row?.progress)}
+      ${specialistHeading(specialistNames.gmail,workState,row?.progress,row?.work_phase,row)}
       <details data-gmail-monitor-details${openDetails.monitor?' open':''}><summary>Inbox monitoring details</summary>
       <p>${detail}</p>${times}${coverage?`<small>${coverage}</small>`:''}
       ${monitor.pending===true?'<small>An inbox update is waiting to post to Chat.</small>':''}
@@ -865,10 +997,18 @@
     const button=(action,label)=>'<button type="button" data-owner-choice="'+action+'"'+
       (stale||!current.csrf||ownerSaving?' disabled':'')+'>'+label+'</button>';
     const items=view.items.filter(item=>/^[a-f0-9]{64}$/.test(item.id)&&Number.isSafeInteger(item.version));
-    const device=(label,list)=>label+' · '+(list?.length?list.map((v,i)=>'#'+(i+1)+' '+terms(v)).join(', '):'no receipt');
+    const device=(label,list,reason)=>label+' · '+(list?.length?list.map((v,i)=>'#'+(i+1)+' '+terms(v)).join(', '):terms(reason||'no receipt'));
+    const bell=c=>terms(c.bell==='unconfirmed'?c.bell_reason||c.bell:c.bell);
+    const receipt=view.companion;
+    const attempts=receipt?'<details data-owner-fold="receipts"><summary>Connected phone · '+terms(receipt.reason)+'</summary>'+
+      (Number.isSafeInteger(receipt.oldest_unsent)?'<small>Oldest pending alert · '+elapsedLabel(receipt.oldest_unsent)+'</small>':'')+
+      (receipt.limited?'<small>Showing the latest attempts. Older attempts may be outside this view.</small>':'')+
+      (receipt.events||[]).slice(0,12).map(e=>'<small>'+terms(e.kind)+' · '+terms(e.state)+' · revision '+Number(e.revision)+
+        ' · '+Number(e.attempts)+' attempt(s) · display '+terms(e.display)+' · '+esc(new Date(e.queued*1000).toLocaleString())+'</small>').join('')+'</details>':'';
     const phones=(view.phone||[]).map(entry=>'<details data-owner-fold="phone-'+Number(entry.message)+'">'+
-      '<summary>Paired phone · Message '+Number(entry.message)+'</summary><small>'+
-      device('Main Feed push',entry.channels.main_push)+'</small><small>'+device('Paired phone',entry.channels.phone_push)+
+      '<summary>Notifications · Message '+Number(entry.message)+'</summary><small>'+
+      device('Main Feed push',entry.channels.main_push,entry.channels.main_reason)+'</small><small>'+
+      device('Paired phone',entry.channels.phone_push,entry.channels.phone_reason)+' · Bell · '+bell(entry.channels)+
       '</small>'+sourceLink(current,{message_id:entry.message,conversation_id:snapshot.conversation_id,chat_url:entry.chat_url},'Open exact post')+'</details>').join('');
     const cards=items.map(item=>{
       const role=item.role==='ob1'?'OB1':specialistNames[item.role]||'Specialist';
@@ -876,15 +1016,18 @@
           chat_url:item.chat_url},item.kind==='work'?'Review work in Chat':'Open exact post'):'';
       const channels=item.channels;
       const work=item.execution?'<small>Preparation · '+terms(item.execution)+' · '+(item.verified?'Result verified':'Result unconfirmed')+'</small>':'';
-      const proof=channels?'<small>Chat · '+terms(channels.chat)+' · Voice · '+terms(channels.voice)+'</small><small>'+
-        device('Main Feed push',channels.main_push)+'</small><small>'+device('Paired phone',channels.phone_push)+'</small>':'';
+      const proof=channels?'<small>Chat · '+terms(channels.chat)+' · Bell · '+bell(channels)+' · Voice · '+terms(channels.voice)+(channels.voice_reason?' ('+terms(channels.voice_reason)+')':'')+'</small><small>'+
+        device('Main Feed push',channels.main_push,channels.main_reason)+'</small><small>'+
+        device('Paired phone',channels.phone_push,channels.phone_reason)+'</small>':'';
       const until=item.until>0&&item.until>view.observed?' until '+esc(new Date(item.until*1000).toLocaleString()):'';
       return '<details data-owner-fold="'+item.id+'" data-version="'+item.version+'"><summary><b>'+esc(role)+'</b> · '+
         terms(item.priority)+' · '+terms(item.route)+'<span>'+esc(item.summary)+'</span></summary>'+
         '<small>'+esc(new Date(item.at*1000).toLocaleString())+' · Decision '+item.id.slice(0,12)+' · Original priority '+terms(item.original)+'</small>'+
-        '<small>Response · '+terms(item.response)+until+' · Feedback · '+terms(item.outcome)+'</small>'+work+proof+link+
+        '<small>Progress · '+terms(item.stage)+'</small><small>Response · '+terms(item.response)+until+' · Feedback · '+terms(item.outcome)+'</small>'+work+proof+link+
         (item.route==='prior_decline'?'<small>Held because you declined a matching idea or marked it unhelpful. Reset choices to reconsider.</small>':'')+
         '<small>Review through '+esc(new Date(item.expires*1000).toLocaleString())+'</small>'+
+        (item.correctable?'<small>Flag the current source to hold suggestions that rely on this same version. Reset choices on the flagged item to undo.</small>':'')+
+        '<div>'+button('seen','Mark seen')+button('performed','I did this')+(item.correctable?button('correct','Flag incorrect source'):'')+'</div>'+
         '<div>'+button('accept','Accept idea')+button('snooze','Later')+button('decline','Decline')+button('dismiss','Dismiss')+'</div>'+
         '<div>Priority '+button('priority_high','High')+button('priority_medium','Medium')+button('priority_low','Low')+'</div>'+
         '<div>'+button('useful','Useful')+button('unhelpful','Not useful')+button('restore','Reset choices')+button('forget','Forget feedback')+'</div></details>';
@@ -892,7 +1035,7 @@
     return '<details class="vp3-owner-review" data-owner-fold="review"><summary>OB1 review · '+items.length+
       (hours.active?' · Quiet hours':'')+'</summary><p>Choices affect suggestions only. Accepting an idea never starts work. Later holds it for up to one hour. Reset restores the defaults. Forget clears the feedback history for this item.</p>'+
       '<small>Accepted push means the provider accepted it. Observed and opened are separate device receipts.</small>'+
-      (view.state==='partial'?'<p>Some evidence is unavailable.</p>':'')+
+      attempts+(view.state==='partial'?'<p>Some evidence is unavailable.</p>':'')+
       '<p role="status" data-owner-status>'+esc(ownerStatusScope===key(current)?ownerStatus:'')+'</p>'+
       '<details data-owner-fold="hours"><summary>Quiet hours · '+(muted?esc(hours.start+' – '+hours.end+' '+timezone):'Off')+'</summary>'+
       '<div data-owner-hours data-version="'+hours.version+'"><label>From <input type="time" value="'+esc(hours.start||'22:00')+'"></label>'+
@@ -993,11 +1136,20 @@
     if(snapshot&&current.hasChat&&snapshot.conversation_id!==current.cid)snapshot=null;
     const observed=snapshot?.observed_at?new Date(snapshot.observed_at):null;
     const checked=observed&&!Number.isNaN(observed.getTime())?observed.toLocaleTimeString():'';
+    const issues={...snapshot?.report_issues,...snapshot?.specialist_issues};
+    const partial=Object.keys(issues).length>0;
     const staleSnapshot=!!error||observed&&Date.now()-observed.getTime()>10000;
     const runtime=String(document.body?.dataset.stonefellowAgentState||'');
     const localWorking=current.hasChat&&current.cid>0&&['thinking','processing','speaking'].includes(runtime);
-    let markup='<header><div><strong>Top of Mind</strong><small>Current work and verified results</small></div><span class="agent-top-of-mind-live">'+(staleSnapshot?'Last verified':snapshot?'Live':'Connecting')+'</span></header>';
+    let markup='<header><div><strong>Top of Mind</strong><small>Current work and verified results</small></div><span class="agent-top-of-mind-live">'+(snapshot?(staleSnapshot?'Last verified':partial?'Partial':'Live'):(error?'Unavailable':'Connecting'))+'</span></header>';
     if(localWorking)markup+='<div class="agent-top-of-mind-foreground"><strong>This Chat</strong><span>'+esc(runtime==='speaking'?'The main Agent is speaking.':'The main Agent is preparing a response.')+'</span></div>';
+    if(partial&&!error){
+      const reasons={storage_contention:'database busy',storage_schema:'database upgrade required',storage_collation:'database text mismatch',
+        storage_error:'storage unavailable',invalid_data:'invalid data',verification_unavailable:'verification unavailable',code_error:'reader error'};
+      const failed=Object.entries(issues).map(([name,code])=>esc(name.replaceAll('_',' '))+' ('+
+        (Object.hasOwn(reasons,code)?reasons[code]:'read failed')+')');
+      markup+='<p class="agent-top-of-mind-error" role="status">Could not verify '+failed.join(', ')+'. <button type="button" data-top-of-mind-retry>Retry</button></p>';
+    }
     if(error)markup+='<p class="agent-top-of-mind-error" role="status">'+esc(error)+(checked?' Last verified at '+esc(checked)+'.':'')+(closed?'':' <button type="button" data-top-of-mind-retry>Retry</button>')+'</p>';
     if(current.hasChat&&current.cid<1)markup+='<p>Work can attach after your first message saves this Chat.</p>';
     if(!snapshot&&!error)markup+='<p role="status">Checking actual work status…</p>';
@@ -1180,13 +1332,18 @@
       performanceGeneration=startedPerformance;
       stage='display error';snapshot=next;error='';failures=0;
       render();
-      finishRead?.(next.state==='unavailable'?'unavailable':'loaded',http,next.items.length);
+      const issues={...next.report_issues,...next.specialist_issues};
+      finishRead?.(next.state==='unavailable'?'unavailable':Object.keys(issues).length?'partial':'loaded',http,next.items.length,{issues});
     }catch(failure){
       if(mine!==generation||!visible()||sentKey!==key(scope()))return;
       finishRead?.(request.signal.aborted?'timed out':[401,403,419].includes(http)?'access denied':stage,http);
-      error='The latest work status is unavailable.';
+      const detail=request.signal.aborted?'The request timed out after 30 seconds.':
+        http>=400?'The server returned HTTP '+http+'.':
+        stage==='network error'?'The connection failed.':
+        stage==='display error'?'This browser could not display the response.':'The server returned an unreadable response.';
+      error='The latest work status is unavailable. '+detail;
       failures++;
-      if([401,403,419].includes(failure?.status)){clearTriage();snapshot=null;error='Your Agent session or access changed. Reload to see current work.';closed=true;}
+      if([401,403,409,419].includes(failure?.status)||[401,403,409,419].includes(http)){clearTriage();snapshot=null;error='Your Agent session or access changed. Reload to see current work.';closed=true;}
       render();
     }finally{
       finishRead?.('cancelled',http);window.clearTimeout(timeout);if(controller===request)controller=null;
@@ -1539,7 +1696,7 @@
   });
   new MutationObserver(()=>{if(visible())render();}).observe(document.body,{attributes:true,attributeFilter:['data-stonefellow-agent-state']});
   window.addEventListener('vp3:discovery-updated',()=>{if(visible()){stop();void refresh();}});
-  window.VP3TopOfMindFeedV1=Object.freeze({mount,renderVideoSubmissions,specialistHeading,specialistCycleMarkup,specialistTasksMarkup,startTaskClocks,emailReport,emailHandoffs,openEmailReportItem,openExactGmailMessage,youtubePlaylistEntries,youtubePlaylistEmptyText,handoffLabel,transcriptReportRows,specialistNames:Object.freeze(specialistNames),
+  window.VP3TopOfMindFeedV1=Object.freeze({mount,renderVideoSubmissions,specialistFault,taskEvidence,actionLabel,specialistHeading,specialistCycleMarkup,specialistTasksMarkup,startTaskClocks,emailReport,emailHandoffs,openEmailReportItem,openExactGmailMessage,youtubePlaylistEntries,youtubePlaylistEmptyText,handoffLabel,transcriptReportRows,specialistNames:Object.freeze(specialistNames),
     specialistLabels:Object.freeze(specialistLabels),coordinationLabels:Object.freeze(coordinationLabels)});
   const existing=document.querySelector('#chatNotificationDrawer [data-agent-top-of-mind]');
   if(existing)mount(existing,document.body.classList.contains('chat-notification-drawer-open'));

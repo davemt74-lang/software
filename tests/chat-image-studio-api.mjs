@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {createHmac} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
@@ -21,6 +21,8 @@ await fs.writeFile(path.join(root,'ready.txt'),'ready');
 await fs.copyFile(path.join(source,endpoint.slice(1)),path.join(root,endpoint.slice(1)));
 await fs.writeFile(path.join(root,'includes/chat-image-studio-v1.php'),
   `<?php require_once ${quote(path.join(source,'includes/chat-image-studio-v1.php'))};`);
+await fs.writeFile(path.join(root,'includes/agent-image-concept-actions.php'),
+  `<?php require_once ${quote(path.join(source,'includes/agent-image-concept-actions.php'))};`);
 await fs.writeFile(path.join(root,'includes/bootstrap.php'),`<?php
 define('STONEFELLOW_ROOT',${quote(root)});
 $GLOBALS['imageFixtureFile']=${quote(path.join(root,'fixture.sqlite'))};
@@ -105,6 +107,52 @@ try {
   check(again.data.state.source_revision,read.data.state.source_revision);
   check(again.data.state.brainstorm,null);
   check(again.data.state.generations.length,1);
+  // Load an earlier, real scheduler receipt into a fresh HTTP process.
+  const php=process.env.VP3_PHP_BINARY || process.env.PHP_BINARY || 'php';
+  const run=(code,...args)=>execFileSync(php,['-r',code,...args],{cwd:source,encoding:'utf8',
+    env:{...process.env,VP3_TEST_MYSQL_DSN:'',VP3_IMAGE_TEST_DSN:''}});
+  for(const kind of ['concept','opportunity']){
+    const dbFile=path.join(root,kind+'.sqlite');
+    const seed=JSON.parse(run(`
+      ob_start();
+      define('VP3_IMAGE_SUGGESTION_EXPORT',true);
+      require ${quote(path.join(source,'tests',kind==='concept'?'agent-image-visual-findings-v1.php':'agent-image-opportunity-v1.php'))};
+      ob_end_clean();
+      (new PDO($dsn))->exec('VACUUM INTO '.$pdo->quote($argv[1]));
+      echo json_encode(${kind==='concept'?'$approval':'$ref'});
+    `,dbFile));
+    const setup=`
+      define('STONEFELLOW_ROOT',${quote(root)});
+      $GLOBALS['imageFixtureFile']=${quote(dbFile)};
+      require ${quote(path.join(source,'tests/fixtures/image-suggestion-http.php'))};
+    `;
+    await fs.writeFile(path.join(root,'includes/bootstrap.php'),'<?php '+setup);
+    const body={...valid,action:'generate_'+kind,message_id:seed.message,...(kind==='concept'?
+      {revision:seed.revision,reply_ref:seed.reply_ref}:{opportunity_revision:seed.opportunity})};
+    check((await call({body:{...body,prompt:'unapproved replacement'}})).response.status,422);
+    check((await call({body,headers:{'X-Fixture-Participant':'1'}})).response.status,403);
+    check((await call({body,headers:{'X-Fixture-Local':'1'}})).data.reason,'cloud_unavailable');
+    check((await call({body,headers:{'X-Fixture-No-Key':'1'}})).data.reason,'image_provider');
+    const stale=await call({body:{...body,[kind==='concept'?'reply_ref':'opportunity_revision']:'0'.repeat(64)}});
+    check(stale.response.status,409);
+    const queued=await call({body});
+    assert.equal(queued.response.status,200,JSON.stringify(queued.data));
+    check(queued.data.state.status,'queued');
+    const id=queued.data.state.generation_id;
+    check((await call({body})).data.state.generation_id,id);
+    const advance={...valid,action:'advance_concept',message_id:seed.message,generation_id:id};
+    check((await call({body:{...advance,message_id:seed.message+1}})).response.status,404);
+    const worker=run(setup+`
+      require_once 'includes/agent-image-concept-actions.php';
+      $row=vp3_image_concept_advance_v1($pdo,current_user(),7,11,(int)$argv[1],$argv[2],
+        static fn($url,$body)=>image_fixture_response_v1($body['size']));
+      echo $row['status'];
+    `,String(seed.message),id);
+    check(worker,'completed');
+    check((await call({body:advance})).data.state.status,'completed');
+    check((await call({body})).data.state.generation_id,id);
+    check(run(setup+`echo $pdo->query("SELECT COUNT(*) FROM chat_messages WHERE json_extract(context_json,'$.image_concept_message_id')=".(int)$argv[1])->fetchColumn();`,String(seed.message)),'1');
+  }
   console.log(`IMAGE_STUDIO_API=PASS (${assertions} assertions through the actual authenticated endpoint)`);
 } finally {
   server.kill('SIGTERM');

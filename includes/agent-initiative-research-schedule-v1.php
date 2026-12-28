@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-initiative-discovery-capacity-v2.php';
+
 require_once __DIR__.'/agent-initiative-followthrough-v1.php';
 require_once __DIR__.'/agent-initiative-tools-v1.php';
 require_once __DIR__.'/agent-initiative-artist-v1.php';
@@ -18,7 +20,7 @@ function vp3_initiative_research_candidates_v1(PDO $pdo,array $scope,array $bind
         ['task_research','transcript_research','topic_interest','artist_interest'],true));
 }
 
-/** Read any active assignment first, otherwise the last admitted family for rotation. */
+/** Always rotate from the last admitted family, independently of retries. */
 function vp3_initiative_research_last_assignment_v1(PDO $pdo,int $owner,array $binding): ?array
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
@@ -29,17 +31,17 @@ function vp3_initiative_research_last_assignment_v1(PDO $pdo,int $owner,array $b
     $lane=$json('$.opportunity_lane');$cid=$json('$.binding.conversation_id');$revision=$json('$.binding.revision');
     $agent=vp3_initiative_binding_agent_v1($binding);
     $agentScope=$agent===0?'(agent_id IS NULL OR agent_id=?)':'agent_id=?';
-    $query=$pdo->prepare("SELECT goal,CASE WHEN status IN ('approved','queued','executing') THEN 1 ELSE 0 END AS slot_held
+    $query=$pdo->prepare("SELECT goal,status
         FROM agent_workflow_runs WHERE owner_user_id=? AND $agentScope
         AND source_kind='agent_initiative' AND capability_key='initiative.prepare'
         AND execution_target='cloud' AND $lane='research' AND CAST($cid AS CHAR)=? AND $revision=?
-        ORDER BY slot_held DESC,id DESC LIMIT 1");
+        ORDER BY id DESC LIMIT 1");
     $query->execute([$owner,$agent,(string)$binding['conversation_id'],$binding['revision']]);
     $row=$query->fetch(PDO::FETCH_ASSOC);
     if(!$row)return null;
     $goal=json_decode((string)$row['goal'],true);
     if(($goal['binding']??null)!==$binding)return null;
-    return ['active'=>(int)$row['slot_held']===1,
+    return ['active'=>in_array($row['status'],['approved','queued','executing'],true),
         'kind'=>$goal['research_source_kind']??null];
 }
 
@@ -53,7 +55,7 @@ function vp3_initiative_schedule_research_v1(PDO $pdo,array $user,array $binding
         return vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),static function()use($pdo,$user,$binding,$now):string{
             $scope=vp3_initiative_tools_scope_v1($pdo,$user,$binding);
             $owner=(int)$scope['user']['id'];
-            if(!empty(vp3_initiative_research_last_assignment_v1($pdo,$owner,$binding)['active']))return 'already_handled';
+            if(vp3_discovery_capacity_v2($pdo,$owner,$binding,'research')['full'])return 'capacity';
             $coverage=[];
             // Meeting-origin transcripts may need live policy proof. Prime it before SQL locks.
             $taskPage=[];
@@ -63,8 +65,9 @@ function vp3_initiative_schedule_research_v1(PDO $pdo,array $user,array $binding
             return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding,$now,$owner,$evidence,$taskPage,$incomplete):string{
                 vp3_initiative_owner_lock_v1($pdo,$user);
                 $scope=vp3_initiative_tools_scope_v1($pdo,$user,$binding);
+                $slots=vp3_discovery_capacity_v2($pdo,$owner,$binding,'research');
+                if($slots['full'])return 'capacity';
                 $last=vp3_initiative_research_last_assignment_v1($pdo,$owner,$binding);
-                if(!empty($last['active']))return 'already_handled';
                 $families=['task_research','transcript_research','topic_interest','artist_interest'];
                 $previous=array_search($last['kind']??null,$families,true);
                 if($previous!==false){
@@ -77,6 +80,7 @@ function vp3_initiative_schedule_research_v1(PDO $pdo,array $user,array $binding
                 foreach($families as $kind){
                     foreach($candidates as $ref=>$candidate){
                         if($candidate['kind']!==$kind)continue;
+                        if(vp3_discovery_occupied_v2($slots,$ref)){$handled=true;continue;}
                         $current=vp3_initiative_research_candidates_v1($pdo,$scope,$binding,$now,[$ref],$coverage)[$ref]??null;
                         if(($current['revision']??null)!==$candidate['revision'])continue;
                         $tool=$kind==='artist_interest'?'artist.research':'topic.research';

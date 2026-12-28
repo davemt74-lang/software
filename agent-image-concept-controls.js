@@ -10,7 +10,8 @@
     const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',
       headers:{'Content-Type':'application/json','X-VP3-Working-Attention':scope.binding},
       body:JSON.stringify({...extra,action,owner_key:String(scope.owner),agent_id:scope.agent,conversation_id:scope.cid,csrf_token:config.csrf})});
-    const data=await response.json();
+    const data=await response.json().catch(()=>null);
+    if(!data)throw new Error('Image Studio did not confirm the request. Check Image History for its status.');
     if(!response.ok||data?.ok!==true||!data.state)throw new Error(data?.error||'Refresh image status and try again.');
     return data.state;
   };
@@ -28,7 +29,8 @@
         if(!current())return;
         if(typeof state.enabled!=='boolean')throw new Error('Reopen image settings to refresh.');
         toggle.checked=state.enabled;toggle.disabled=false;
-        feedback.textContent=state.enabled?'Auto-create is on.':'Auto-create is off.';
+        feedback.textContent=!state.enabled?'Auto-create is off.':
+          state.blocked?'Auto-create is on but paused. '+state.blocked:'Auto-create is on.';
       }catch(error){
         if(!current())return;
         feedback.textContent=error.message;

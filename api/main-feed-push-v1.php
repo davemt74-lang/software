@@ -16,7 +16,10 @@ try{
     $input=vp3_phone_http_json_v1();
     $pdo=db();
     vp3_phone_push_need_v1($pdo instanceof PDO,503);
-    if(in_array($input['action']??null,['displayed','not_displayed','test_opened'],true)){
+    if(($input['action']??null)==='confirm_installation'){
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        vp3_phone_http_send_v1(['confirmed'=>vp3_main_push_confirm_v4($pdo,$input,time())]);
+    }elseif(in_array($input['action']??null,['displayed','not_displayed','test_opened','opened'],true)){
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         vp3_main_push_observed_v1($pdo,$input,time());
         vp3_phone_http_send_v1([]);
@@ -25,11 +28,18 @@ try{
         vp3_phone_push_need_v1($user!==null&&vp3_participant_scope_v1()===null
             &&is_int($input['owner']??null)&&$input['owner']===(int)$user['id'],403);
         vp3_phone_push_need_v1(is_string($input['csrf']??null)&&hash_equals(csrf_token(),$input['csrf']),419);
+        // Keep the authenticated session snapshot for the owner fingerprint check.
+        // Release the PHP lock before waiting on the delivery database or the worker.
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         unset($input['csrf'],$input['owner']);
-        vp3_phone_http_send_v1(vp3_main_push_control_v1($pdo,$user,$input,time()));
+        vp3_phone_http_send_v1(vp3_main_push_control_v1($pdo,$user,$input,time(),($_SERVER['HTTP_X_VP3_MAIN_CORE']??'')!=='1'));
     }
 }catch(Throwable $error){
     if($error->getMessage()==='main_feed_required'){
         http_response_code(409);echo '{"ok":false,"code":"main_feed_required"}';
+    }elseif(request_performance_poll_busy_v1($error)){
+        http_response_code(409);
+        $reason=vp3_notification_issue_v1($error);
+        echo json_encode(['ok'=>false,'code'=>'alert_busy','reason'=>$reason]);
     }else vp3_phone_http_error_v1($error);
 }

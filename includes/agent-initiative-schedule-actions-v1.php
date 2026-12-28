@@ -23,7 +23,8 @@ function vp3_initiative_schedule_action_catalog_v1(PDO $pdo,array $user,array $p
     $text=static fn(int $max):array=>['type'=>'string','minLength'=>1,'maxLength'=>$max];
     $schema=static fn(array $properties,array $required):array=>['type'=>'object','additionalProperties'=>false,'properties'=>$properties,'required'=>$required];
     $schedule=$schema(['title'=>$text(240),'timezone'=>$text(80),'start_local'=>$text(19),
-        'recurrence'=>['type'=>'string','enum'=>['none','daily','weekdays','weekly']],
+        'recurrence'=>['type'=>'string','enum'=>['none','daily','weekdays','weekly','monthly']],
+        'month_days'=>['type'=>'array','minItems'=>1,'maxItems'=>31,'items'=>['type'=>'integer','minimum'=>1,'maximum'=>31]],
         'delivery'=>['type'=>'string','enum'=>['chat','notification','both']]],['title','timezone','start_local']);
     $event=$schema(['title'=>$text(190),'description'=>['type'=>'string','maxLength'=>10000],'location'=>['type'=>'string','maxLength'=>500],
         'timezone'=>$text(80),'date'=>$text(10),'start_time'=>$text(5),'end_time'=>$text(5),'end_date'=>$text(10),

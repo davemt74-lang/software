@@ -123,18 +123,23 @@ try {
     assert.ok(await panel.getByText('Chat 14',{exact:false}).count()>0);
   });
   await check('image settings read and save auto-create in the active private Chat',async()=>{
-    let enabled=false;
+    let enabled=false,blocked='';
     await page.route('**/api/chat-image-studio-v1.php',async route=>{
       const body=route.request().postDataJSON();
       if(!['auto_state','auto_set'].includes(body.action))return route.fallback();
       assert.equal(body.conversation_id,11);assert.equal(body.owner_key,'1');assert.equal(body.agent_id,7);
       if(body.action==='auto_set')enabled=body.enabled;
-      return route.fulfill({json:{ok:true,state:{enabled}}});
+      return route.fulfill({json:{ok:true,state:{enabled,blocked}}});
     });
     await panel.getByText('Image settings',{exact:true}).click();
     await panel.getByText('Auto-create is off.',{exact:true}).waitFor();
     await panel.getByLabel('Auto-create suggested images').check();
     await panel.getByText('Auto-create is on.',{exact:true}).waitFor();
+    blocked='Check the Agent model setting.';
+    await panel.getByLabel('Auto-create suggested images').uncheck();
+    await panel.getByText('Auto-create is off.',{exact:true}).waitFor();
+    await panel.getByLabel('Auto-create suggested images').check();
+    await panel.getByText('Auto-create is on but paused. Check the Agent model setting.',{exact:true}).waitFor();
     assert.equal(enabled,true);await panel.getByText('Image settings',{exact:true}).click();
   });
   await check('keyboard arrows select the accessible history tabs',async () => {

@@ -62,6 +62,9 @@ function vp3_owner_roles_v6(PDO $db,array $user,array $policy,array $access,int 
             $next=(int)($row['retry_epoch']?:$row['next_review_epoch']);
             $state=match(true){
                 ($row['lease_until']??0)>$now=>'reviewing',
+                // The scheduled continuation of a healthy scan is progress.
+                $row['coverage']==='limited'&&empty($row['reader_fault'])
+                    &&in_array($row['coverage_detail']['pages']??null,['scanning','confirming'],true)=>'limited',
                 $row['failures']>0||$row['retry_epoch']>0=>'retrying',
                 $row['coverage']==='unavailable'=>'unavailable',
                 $row['coverage']==='limited'=>'limited',
@@ -78,19 +81,31 @@ function vp3_owner_roles_v6(PDO $db,array $user,array $policy,array $access,int 
         $roles[$id]=['state'=>$state,'checked'=>$last,'attempt'=>$attempt,'next'=>$next,
             'reviewed_by_ob1'=>(int)($entry['last_ob1_epoch']??0)];
     }
+    $issues=[];
+    foreach(vp3_history_view_v8($db,$user,$scope[1],$scope[2],$policy,$access,[],$now,$issues) as $role=>$history){
+        // DDD can correlate attempts with the worker and Chat without titles, source text or URLs.
+        $fields=array_flip(['id','state','phase','action_id','attempt','failure_code','retry_epoch',
+            'created_epoch','updated_epoch','last_engagement_epoch','assignment_reason']);
+        $history['rows']=array_map(static fn($task)=>array_intersect_key($task,$fields),$history['rows']);
+        $roles[$role]['history']=$history;
+    }
     return $roles;
 }
 
 /** Join to the exact revision. A superseded, unacknowledged or withdrawn
  * result is not a live opportunity. A read must never start a new inspection. */
-function vp3_owner_rows_v6(PDO $db,array $scope,int $now,?string $key=null):array
+function vp3_owner_rows_v6(PDO $db,array $scope,int $now,?string $key=null,int $limit=64):array
 {
+    $limit=max(1,min(513,$limit));
     $where='d.owner_id=? AND d.agent_id=? AND d.chat_id=? AND d.policy_revision=?';
     $params=$scope;
     if($key!==null){$where.=' AND d.decision_id=?';$params[]=$key;}
     $params[]=$now;
     $schedule=schema_metadata_table_exists($db,'vp3_ob1_decisions_v4');
     $columns=$schedule?'b.disposition,b.callback_state':'NULL AS disposition,NULL AS callback_state';
+    $attention=vp3_attention_ready_v8($db);
+    $columns.=$attention?',a.disposition AS attention,a.basis AS attention_reason,a.due_epoch AS reconsider_at,a.deadline_epoch AS deadline,a.reviewed_epoch AS attention_reviewed'
+        :',NULL AS attention,NULL AS attention_reason,0 AS reconsider_at,0 AS deadline,0 AS attention_reviewed';
     $q=$db->prepare("SELECT d.*,j.entry_key AS verified_entry,$columns
         FROM vp3_owner_decisions_v6 d
         LEFT JOIN vp3_role_journal_v3 j ON d.kind='report' AND j.entry_key=d.report_id
@@ -100,10 +115,11 @@ function vp3_owner_rows_v6(PDO $db,array $scope,int $now,?string $key=null):arra
         ".($schedule?"LEFT JOIN vp3_ob1_decisions_v4 b ON d.kind='ob1_adjustment' AND b.decision_key=d.report_id
             AND b.owner_id=d.owner_id AND b.agent_id=d.agent_id AND b.chat_id=d.chat_id
             AND b.policy_revision=d.policy_revision AND b.authority=d.authority":"")."
+        ".($attention?"LEFT JOIN vp3_report_attention_v8 a ON a.decision_id=d.decision_id":"")."
         WHERE $where AND d.expiry_epoch>?
             AND (d.kind<>'report' OR j.entry_key IS NOT NULL)
             AND (d.kind<>'ob1_adjustment' ".($schedule?"OR b.disposition IN ('pending','held','posted')":"").")
-        ORDER BY d.changed_epoch DESC,d.decision_id DESC LIMIT 64");
+        ORDER BY d.changed_epoch DESC,d.decision_id DESC LIMIT $limit");
     $q->execute($params);
     return $q->fetchAll(PDO::FETCH_ASSOC);
 }
@@ -140,6 +156,8 @@ function vp3_owner_snapshot_v6(PDO $db,array $user,array $policy,bool $debug=fal
         try{if(vp3_owner_visible_v6($user,$row,$access,$epochs))$rows[]=$row;}
         catch(RuntimeException){$result['state']='partial';}
     }
+    $progress=vp3_owner_progress_v8($db,$rows);
+    $corrected=vp3_owner_corrections_v8($db,$scope,$user,array_column($rows,'decision_id'),$now,$access);
     $work=[];
     $runs=array_map('intval',array_column(array_filter($rows,static fn($r)=>$r['kind']==='work'),'run_id'));
     if($runs&&schema_metadata_table_exists($db,'agent_workflow_runs')){
@@ -153,28 +171,40 @@ function vp3_owner_snapshot_v6(PDO $db,array $user,array $policy,bool $debug=fal
         };
     }
     $paired=[];
-    try{
-        $paired=vp3_owner_paired_v6($db,$scope,$now);
-        $channels=vp3_owner_channels_v6($db,$scope,[...array_column($rows,'message_id'),...$paired],$paired);
+    try{$paired=vp3_owner_paired_v6($db,$scope,$now);}
+    catch(PDOException){$result['state']='partial';}
+    try{$companion=vp3_owner_companion_v8($db,$scope,$now);}
+    catch(PDOException){
+        $result['state']='partial';
+        $companion=['reason'=>'unavailable','events'=>[],'oldest_unsent'=>null];
     }
+    $result['companion']=$companion;
+    $result['companion']['events']=array_slice($companion['events'],0,12);
+    try{$browserPosts=vp3_owner_browser_posts_v8($db,$scope);}
+    catch(PDOException){$result['state']='partial';$browserPosts=[];}
+    $phonePosts=array_slice(array_unique(array_filter([...$paired,...$browserPosts,...array_column($companion['events'],'message')])),0,24);
+    try{$channels=vp3_owner_channels_v6($db,$scope,[...array_column($rows,'message_id'),...$phonePosts],$paired,$companion);}
     catch(PDOException){$result['state']='partial';$channels=[];}
     $result['phone']=[];
-    foreach($paired as $mid)if(isset($channels[$mid]))$result['phone'][]=['message'=>$mid,'channels'=>$channels[$mid]];
+    foreach($phonePosts as $mid)if(isset($channels[$mid]))$result['phone'][]=['message'=>$mid,'channels'=>$channels[$mid]];
     $rank=['critical'=>0,'high'=>1,'medium'=>2,'low'=>3,'informational'=>4];
     foreach($rows as $row){
         $mid=(int)$row['message_id'];
         $priority=vp3_owner_importance_v6($row['owner_priority']?:$row['importance']);
         $held=vp3_owner_hold_v6($row,$now);
-        if(in_array($held,['private',''],true)&&$row['kind']==='opportunity'&&!$mid)$held=vp3_owner_preference_v6($db,$scope,$row,$now)?:$held;
+        if(in_array($held,['private',''],true)&&in_array($row['kind'],['opportunity','report'],true)&&!$mid)$held=vp3_owner_preference_v6($db,$scope,$row,$now)?:$held;
         $route=match(true){
             $mid>0=>isset($channels[$mid])?'posted':'unconfirmed',
             $held!==''&&$held!=='private'=>$held,
+            $row['attention']==='pending'&&$quiet['active']=>'quiet_hours',
+            $row['attention']==='pending'&&$held!=='private'=>'awaiting_verification',
             $row['kind']==='work'&&$quiet['active']=>'quiet_hours',
             $row['kind']==='report'||$row['kind']==='work'||$held==='private'||$row['disposition']==='held'
                 ||($row['kind']==='opportunity'&&$row['importance']!=='high')=>'private',
             $quiet['active']=>'quiet_hours',
             default=>'awaiting_verification'
         };
+        if(isset($corrected[$row['decision_id']]))$route='corrected';
         $execution=$row['kind']==='work'?($work[(int)$row['run_id']]??'unconfirmed'):null;
         $item=['id'=>$row['decision_id'],'report'=>$row['report_id'],'role'=>$row['role_id'],'kind'=>$row['kind'],
             'version'=>(int)$row['version_no'],'priority'=>$priority,'original'=>$row['importance'],
@@ -183,12 +213,15 @@ function vp3_owner_snapshot_v6(PDO $db,array $user,array $policy,bool $debug=fal
             'execution'=>$execution,'verified'=>($channels[$mid]['work']??'')==='verified',
             'outcome'=>$row['outcome'],'until'=>(int)$row['snooze_until'],'at'=>(int)$row['created_epoch'],
             'message'=>isset($channels[$mid])?$mid:0,'channels'=>$channels[$mid]??null];
+        $item+=$progress[$row['decision_id']]??[];
+        if($row['attention']!==null)$item['review']=['state'=>$row['attention'],'reason'=>$row['attention_reason'],
+            'due'=>(int)$row['reconsider_at'],'deadline'=>(int)$row['deadline']];
         $result['items'][]=$item;
     }
     usort($result['items'],static fn($a,$b)=>$rank[$a['priority']]<=>$rank[$b['priority']]?:$b['at']<=>$a['at']);
     if($debug){
         $result['items']=array_map(static fn($r)=>['id'=>substr($r['id'],0,12)]+array_intersect_key($r,
-            array_flip(['role','priority','route','response','outcome','execution','verified','channels','at'])),$result['items']);
+            array_flip(['role','message','summary','kind','priority','route','response','outcome','execution','verified','channels','at','review','stage'])),$result['items']);
         unset($result['revision']);$result['quiet']=$quiet['active'];
     }
     return $result;
@@ -258,6 +291,11 @@ function vp3_owner_change_v6(PDO $db,array $actor,array $input):int
                 throw new RuntimeException('Review changed.',409);
             $reply=$row['response'];$outcome=$row['outcome'];$priority=$row['owner_priority'];$until=(int)$row['snooze_until'];
             switch($action){
+                case 'seen':break;
+                case 'correct':
+                    if(empty(vp3_owner_progress_v8($db,[$row])[$key]['correctable']))throw new RuntimeException('Source changed.',409);
+                    $reply='corrected';$until=0;break;
+                case 'performed':$reply='performed';$until=0;break;
                 case 'accept':case 'decline':case 'dismiss':
                     $reply=['accept'=>'accepted','decline'=>'declined','dismiss'=>'dismissed'][$action];$until=0;break;
                 case 'snooze':

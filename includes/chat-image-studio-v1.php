@@ -277,3 +277,28 @@ function vp3_image_studio_state_v1(PDO $pdo,array $scope,?int $before=null,?call
         'sources'=>array_map(static fn(array $source):array=>array_diff_key($source,['text'=>true]),$context['sources']),
         'source_coverage'=>$context['source_coverage'],'brainstorm'=>vp3_image_studio_latest_v1($pdo,$scope,$context)]+$history;
 }
+
+/** Public, fixed explanations only. SQL, source text and provider responses stay private. */
+function vp3_image_studio_concept_failure_v1(Throwable $error,int $status,string $fallback):array
+{
+    if($error instanceof Vp3ImageActiveRequestExceptionV1)
+        return ['image_in_progress','Another image is in progress. Check Image History before starting this one.'];
+    if($error instanceof Vp3SpecialistUnavailableV1)
+        return ['specialist_unavailable','This specialist is unavailable. Check its settings before generating this image.'];
+    if($status===409)return ['suggestion_changed','The suggestion or its sources changed. Reopen the current suggestion in Chat.'];
+    if($status!==503)return ['request_rejected',$fallback];
+    if($error instanceof PDOException)return ['image_storage','Image Studio could not verify the saved request. Check Image History for its status.'];
+    $cause=$error->getPrevious()?->getMessage()??$error->getMessage();
+    return match($cause){
+        'image_concept_cloud_unavailable','Base-image generation needs this Agent’s permitted VP3 Cloud route.'=>
+            ['cloud_unavailable','This Agent needs an available, permitted Cloud connection to create the image. Check its compute settings.'],
+        'service_usage_unavailable','Image generation needs the current job and Media Studio database upgrade.'=>
+            ['upgrade_required','Image generation needs the current database upgrade.'],
+        'service_budget_exceeded'=>['image_budget','The account’s image generation allowance has been reached.'],
+        'service_policy_denied'=>['image_policy','Image generation is disabled by the current account policy.'],
+        'personal_image_key_unavailable'=>['image_key','Check your OpenAI image key in AI Providers.'],
+        'provider_unavailable'=>['image_provider','No image provider is available. Check Image Generation and the OpenAI connection in Admin → AI.'],
+        'Top of Mind rules are unavailable.'=>['suggestion_rules','Top of Mind could not verify the sharing rules for this suggestion.'],
+        default=>['image_unconfirmed','Image Studio could not confirm this suggestion. Check Image History before trying again.'],
+    };
+}

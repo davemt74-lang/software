@@ -348,6 +348,9 @@ try {
   assert.equal(sends[1].conversation_id,42);
   console.log('PASS native Chat sends the exact visible source for both explicit and typed follow-up');
 
+  // Mount the real listening row before rendering the next card, regardless of poll timing.
+  await native.evaluate(() => window.dispatchEvent(new Event('vp3:agent-activity-listening-slot')));
+  await native.locator('#chatThread > #chatListeningContinuation').waitFor({state:'attached'});
   selected = first;
   await native.evaluate(() => window.VP3_COGNITIVE_PRESENTATION.refresh());
   await nativeCard.getByText(first.title,{exact:true}).waitFor();
@@ -359,6 +362,10 @@ try {
   };
   await addSyncedReply('Newer reply from another tab');
   await nativeCard.getByText(first.title,{exact:true}).waitFor();
+  assert.equal(await native.evaluate(() => window.VP3_COGNITIVE_PRESENTATION.followUpReference(42)),null);
+  selected = {...first,summary:'Updated details for the same Mission.'};
+  await native.evaluate(() => window.VP3_COGNITIVE_PRESENTATION.refresh());
+  await nativeCard.getByText(selected.summary,{exact:true}).waitFor();
   await native.locator('#chatInput').fill('Tell me more');
   await native.getByRole('button',{name:'Send',exact:true}).click();
   await native.getByText('Saved reply for turn 3',{exact:true}).waitFor();

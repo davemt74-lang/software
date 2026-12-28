@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
 import {createRequire} from 'node:module';
 const {chromium,webkit} = createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE || 'playwright');
 const origin = 'https://ddd.test';
 const source = path => fs.readFile(new URL('../'+path,import.meta.url));
 const assets = ['chat.css','chat-cognitive-presentation-v510.js','chat-cognitive-presentation-v510.css','chat-connection-diagnostics-v1.js',
   'chat-model-picker-v1.js','coding-canvas-sidebar-v1.css',
-  'chat-ddd-live-v1.js','chat-ddd-live-v1.css','chat-ddd-icons-v1.js','assets/ddd-agent-v1.webp',
+  'chat-ddd-tests-v10.js','chat-ddd-tests-v10.css',
+  'chat-ddd-productivity-v1.js','chat-ddd-productivity-v1.css','chat-ddd-live-v1.js','chat-ddd-live-v1.css','chat-ddd-icons-v1.js','assets/ddd-agent-v1.webp',
   'assets/ddd-human-v1.glb','modules/ddd-body-v1.js','modules/ddd-rig-v1.js','modules/ddd-editor-v1.js',
   'modules/ddd-wire-v1.js','modules/ddd-editor-v1.css',
   'modules/ddd-room-v1.js','modules/ddd-room-view-v1.js','modules/ddd-room-mesh-v1.js',
@@ -33,14 +35,18 @@ const html = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="v
   '<script src="/chat-connection-diagnostics-v1.js"></script><script src="/chat-cognitive-presentation-v510.js"></script></body></html>';
 
 const useWebkit=process.env.DDD_BROWSER==='webkit';
-const browser=useWebkit ? await webkit.launch({headless:true}) :
-  await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
-const page=await browser.newPage({viewport:{width:1536,height:1024},acceptDownloads:true,hasTouch:true});
-page.setDefaultTimeout(5000);
+let browser,page;
 const errors=[], reads=[], mutations=[];
 let names=['tasks','research','education'], phase='Prepare morning briefing', expiry=47000, percent=75;
 let fault=0, wrong=false, failAsset=false;
+let productivityResponse;
+const productReads=[];
 let adjustSnapshot = value => value;
+// Keep the prior deadline and next planned read distinct across live dashboard refreshes.
+const checkedAt=Date.now()-3000;
+const taskCheck={coverage:'ready',attempt:new Date(checkedAt).toISOString(),checked:new Date(checkedAt).toISOString(),
+  attempt_due:new Date(checkedAt-10000).toISOString(),due:new Date(checkedAt+300000).toISOString(),
+  eligible_delay_seconds:10,attempt_gap_seconds:310};
 function snapshot() {
   const now=Date.now();
   const iso=offset=>new Date(now+offset).toISOString();
@@ -57,13 +63,26 @@ function snapshot() {
       minute_schedule:{state:'completed',configured_seconds:300,expected_seconds:300,setting_applied:true,
         timer:{state:'running',age:4,by:'chat'},timer_verified:true,pass_source:'timer',
         host_interval:900,host_age:20,interval_seconds:300,cadence_verified:true,revision:'SECRET_INTERVAL'},
-      latest_assessment_run:{status:'completed',at:iso(-6000)},last_assessment:{at:iso(-6000),outcome:'idle',run_id:8}},
-    engagement:{gate:'ready',owner_review:{state:'ready',quiet:true,
+      latest_assessment_run:{status:'completed',at:iso(-6000)},last_assessment:{at:iso(-6000),outcome:'idle',run_id:8,
+        ob1_mission_unavailable:2,ob1_mission_invalid:4900,ob1_save_retries:1}},
+    engagement:{gate:'ready',chat_decisions:{reviewed:4,posted:1,held:2,private:1,rows:[
+      {role:'mission',status:'posted',reason:'posted',run_id:411,at:1766000000,source:'SECRET_NATIVE'},
+      {role:'commerce',status:'held',reason:'question_spacing',run_id:412,at:1766000001},
+      {role:'tasks',status:'private',reason:'owner_choice',run_id:413,at:1766000002},
+      {role:'tasks',status:'held',reason:'awaiting_evidence',run_id:414,at:1766000003},
+      {role:'tasks',status:'posted',reason:'SECRET_UNKNOWN',run_id:415,at:1766000003},
+      {role:'SECRET_OWNER',status:'posted',reason:'posted',run_id:416,at:1766000003}
+    ]},owner_review:{state:'ready',quiet:true,
       roles:{tasks:{state:'quiet',checked:1766000000},research:{state:'retrying',attempt:1766000050}},
-      items:[{id:'fbe876a5140c',role:'tasks',priority:'high',route:'posted',response:'accepted',outcome:'unknown',
-        execution:'executed',verified:true,channels:{main_push:['opened','failed'],phone_push:['accepted'],voice:'suppressed'},
+      items:[{id:'fbe876a5140c',role:'tasks',priority:'high',route:'posted',stage:'accepted',response:'accepted',outcome:'unknown',
+        execution:'executed',verified:true,channels:{main_push:['opened','failed'],phone_push:['accepted'],bell:'unread',voice:'suppressed',voice_reason:'agent_voice_off'},
         objective:'SECRET_PRIVATE_BENEFIT',token:'SECRET_DO_NOT_SEND'}]},role_reviews:{overdue:2,oldest_wait_seconds:327,awaiting_ob1:1,invalid:1,
-      roles:{gmail:{coverage:'limited',attempt:iso(-3000),checked:iso(-530000),due:iso(-230000),retry:iso(27000),
+      authority:{tasks:{review:'eligible',routes:{pending:'ask'}},ob1:{review:'coordinator'}},
+      engagement_routes:{tasks:'owner_rules',ob1:'coordinate'},
+      decisions:{tasks:{decision_status:'missing',contract_mode:'compact',decision_validated:false,repair_attempted:true,
+        preserved_holds:1,assignment_runs:[438],subject_outcomes:[{subject:1,state:'hold'},{subject:2,state:'queued',run_id:438,source:'SECRET_TASK'}]},
+        ob1:{decision_status:'validated',decision_validated:true,contract_mode:'full'}},
+      roles:{tasks:taskCheck,gmail:{coverage:'limited',attempt:iso(-3000),attempt_due:iso(-230000),checked:iso(-530000),due:iso(-230000),retry:iso(27000),
         awaiting_ob1:true,pending:true,lease:'SECRET_NOT_FOR_CLIPBOARD'},research:{coverage:'invalid'},
         brainstorm:{coverage:'limited',brief:{state:'queued',queued_seconds:27,oldest_dated_source_seconds:940,
           replacement_count:1,source:'SECRET_PRIVATE_BRIEF'}}}},specialist_scan:{at:iso(-22000),specialists:Object.fromEntries(Object.keys(labels).map(id=>[id,{coverage:'ready'}]))},
@@ -90,6 +109,7 @@ const refresh=async()=>{
   await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]')?.disabled);
   assert.ok(reads.length>n);
 };
+const draws=async()=>{await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));};
 const settle=async n=>page.waitForTimeout(n);
 async function measure() {
   return page.evaluate(()=>{
@@ -115,8 +135,12 @@ async function measure() {
       clipped:rects.some(r=>r.left<0||r.right>innerWidth||r.bottom>box(root.querySelector(expanded?'.ddd-motion':'.ddd-replay')).top)};
   });
 }
-page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
-try {
+async function launch(){
+  browser=useWebkit ? await webkit.launch({headless:true}) :
+    await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
+  page=await browser.newPage({viewport:{width:1536,height:1024},acceptDownloads:true,hasTouch:true});
+  page.setDefaultTimeout(5000);
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
   await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.report=text;}}}));
   await page.route(origin+'/**',async route=>{
     const request=route.request(), url=new URL(request.url());
@@ -126,6 +150,32 @@ try {
     if(request.method()==='POST') mutations.push(url.pathname);
     if(url.pathname==='/api/cognitive-presentation-v510.php'){
       if(url.searchParams.get('action')==='initiative_diagnostics'){
+        if(url.searchParams.get('scope')==='productivity'){
+          assert.equal(request.method(),'GET');
+          assert.equal(request.headers()['x-vp3-working-attention'],'SECRET_BINDING');
+          assert.equal(url.searchParams.get('agent_id'),'2');
+          assert.equal(url.searchParams.get('conversation_id'),'59');
+          const hours=Number(url.searchParams.get('hours'));
+          assert.ok([1,24,168,720].includes(hours));
+          productReads.push(hours);
+          return route.fulfill({json:{ok:true,productivity:productivityResponse(hours)}});
+        }
+        if(url.searchParams.get('scope')==='role_report'){
+          assert.equal(request.method(),'GET');
+          const more=url.searchParams.has('runs'),role=url.searchParams.get('role');
+          const t=Math.floor(Date.now()/1000)-10;
+          const profile=role==='profile'&&!more?{status:'ready',phones:1,enabled:1,browsers:1,events:[
+            {kind:'profile_visit',message_id:454,posted:t,recorded:t,guest:'SECRET_NAME',routes:[
+              {channel:'owner',number:1,stage:'shown',attempt:t+1,accepted:t+2,shown:t+3,reason:'SECRET_OWNER',token:'SECRET_TOKEN'},
+              {channel:'browser',number:1,stage:'accepted',accepted:t+2}]},
+            // The unrelated card deliberately has an epoch ending in the requested message ID.
+            {kind:'profile_message',message_id:452,posted:t-5-((t-5-454)%1000),block:'enqueue_failed',routes:[]},
+            {kind:'profile_call',message_id:451,posted:t-9,routes:[{channel:'owner',number:1,stage:'skipped',reason:'owner_off'}]}]}:undefined;
+          return route.fulfill({json:{ok:true,report:{agent_id:2,conversation_id:59,role,profile,scope:'9'.repeat(24),state:'ready',
+            observed:Math.floor(Date.now()/1000),records:[],rows:[{id:'workflow:'+(more?70:111),run_id:more?70:111,
+              title:'Inspect '+role,state:'completed',receipt:true,created_epoch:1700000000,updated_epoch:1700000030,pickup_seconds:12,
+              delivery:'private',secret:'PRIVATE_BODY'}],next:more?null:{stamp:'9'.repeat(24),runs:111,steps:-1,journal:-1}}}});
+        }
         reads.push(url);
         if(url.searchParams.get('scope')==='assessment' && fault!==403){
           return route.fulfill({json:{ok:true,checkpoint:{agent_id:2,conversation_id:wrong?61:59,
@@ -143,11 +193,302 @@ try {
     }
     return route.fulfill({json:{ok:true,private:'SECRET_RESPONSE'}});
   });
+}
+
+// The browser consumes native loop snapshots inside this test's ordinary Chat
+// shell. The PHP worker uses an isolated owner, local sources and a real clock.
+async function runNativeLoop(){
+  const start=async()=>{
+    await page.goto(origin);await open();await locator('.ddd-viz').waitFor();
+    assert.equal(await locator('.ddd-tile').count(),29);
+  };
+  const inspect=async(loop,presence)=>{
+    assert.equal(loop.status,'running');
+    assert.equal(loop.presence,presence);
+    assert.equal(Object.keys(loop.roles).length,29);
+    assert.ok(loop.exchanges.length);
+    adjustSnapshot=s=>({...s,loop});
+    await refresh();
+    await click('loops');
+    const report=locator('.ddd-role');
+    assert.equal(await report.locator('[data-r=loop-role]').count(),29);
+    assert.equal(await report.locator('.dr-content .dr-card').count(),loop.exchanges.length+2+
+      loop.management.assignments.length+loop.management.actions.length);
+    // A timer can turn several times in one UTC minute. OB1 reviews the
+    // committed productivity checkpoint, while live counters keep advancing.
+    const reviewed=loop.management.at;
+    assert.equal(reviewed,loop.productivity.coverage.last);
+    assert.equal(reviewed,loop.productivity.management.at);
+    assert.ok(reviewed<=loop.at&&Math.floor(reviewed/60)===Math.floor(loop.at/60));
+    assert.equal(loop.management.behind,reviewed<loop.at);
+    assert.equal((await report.innerText()).includes('Previous worker turn'),reviewed<loop.at);
+    for(const [role,row] of Object.entries(loop.roles)){
+      assert.equal(row.review_at,reviewed,role+' has the latest committed review');
+      assert.equal(row.review_at,loop.productivity.management.reviews[role].at);
+    }
+    console.log('PASS checkpoint · '+presence+' · worker '+loop.at+' · OB1 '+reviewed+' · 29 matching reviews');
+    assert.match(await report.innerText(),/Local rule/);
+    assert.match(await report.innerText(),/Latest OB1 model receipt/);
+    const [download]=await Promise.all([page.waitForEvent('download'),report.locator('[data-r=export]').click()]);
+    const saved=JSON.parse(await fs.readFile(await download.path(),'utf8')).loop;
+    const events=xs=>xs.map(x=>[x.id,x.from,x.to,x.received,x.completed,x.outcome]).sort();
+    assert.deepEqual(events(saved.exchanges),events(loop.exchanges));
+    for(const [role,row] of Object.entries(loop.roles)){
+      for(const k of ['cycles','away_cycles','received','sent','inspections'])assert.equal(saved.roles[role][k],row[k]);
+    }
+    await report.locator('[data-r=close]').click();
+    // The worker has an isolated test owner. Remap just this fixture's scope to the Chat shell.
+    const payload=loop.productivity;
+    assert.equal(payload.hours,24);
+    productivityResponse=()=>({...payload,agent_id:2,conversation_id:59});
+    await click('productivity');
+    const dash=locator('.ddd-productivity');
+    await dash.locator('.dp-stat').first().waitFor();
+    for(const k of ['completed','collaborations','checks','shared','received','findings']){
+      assert.equal(await dash.locator('.dp-stat[data-key="'+k+'"] strong').textContent(),payload.team[k].toLocaleString('en-US'));
+    }
+    const tab=title=>dash.locator('.dp-nav').getByRole('button',{name:title,exact:true}).click();
+    await tab('Specialists');
+    const rows=await dash.locator('.dp-table tbody tr').evaluateAll(trs=>trs.map(tr=>[tr.dataset.role,
+      tr.querySelector('[data-key=shared]')?.textContent,tr.querySelector('[data-key=contributions]')?.textContent]));
+    assert.equal(rows.length,29);
+    for(const [id,shared,assists] of rows){
+      assert.equal(shared,String(payload.roles[id].shared));
+      assert.equal(assists,String(payload.roles[id].contributions));
+    }
+    await tab('Collaboration map');
+    await dash.locator('.dp-map').waitFor();
+    assert.ok(await dash.locator('.dp-edge').count());
+    await tab('OB1 management');
+    const m=payload.management;
+    assert.ok(m.at>0&&m.at<=payload.now);
+    assert.deepEqual(Object.keys(m.reviews).sort(),Object.keys(loop.roles).sort());
+    const section=k=>dash.locator('.dp-manager-nav button[data-section="'+k+'"]').click();
+    await section('evaluations');
+    const roles=await dash.locator('.dp-manager-record').evaluateAll(rows=>
+      rows.map(row=>[row.dataset.role,row.querySelector('.dp-reason').textContent,row.querySelector('.dp-outcome span').textContent]));
+    assert.equal(roles.length,29);
+    for(const [role,summary,next] of roles){
+      const review=m.reviews[role];
+      assert.ok(review.at>0&&review.at<=m.at&&summary&&next);
+      assert.equal(summary,review.summary);assert.equal(next,review.next);
+    }
+    await section('impact');
+    for(const key of ['interventions','verified','failed','held','prevented']){
+      assert.equal(await dash.locator('.dp-measure[data-key="'+key+'"] strong').textContent(),m.stats[key].toLocaleString('en-US'));
+    }
+    await section('learning');
+    assert.equal(await dash.locator('.dp-manager-record').count(),m.learning.length);
+    console.log('PASS native OB1 management · '+presence+' · '+roles.length+' evaluations · '+m.timeline.length+' timeline entries');
+    await dash.locator('.dp-close').click();
+    console.log('PASS native productivity · '+presence+' · '+payload.team.checks+' checks · '+rows.length+' roles · '+payload.journeys.length+' trails');
+    assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+    console.log('PASS native DDD · '+presence+' · '+loop.cycles+' cycles · 29 roles · '+loop.exchanges.length+' handoffs');
+  };
+  await start();
+  const worker=spawn(process.env.VP3_PHP_BINARY||'php',['tests/agent-loop-v1.php','--stream'],
+    {cwd:new URL('../',import.meta.url),stdio:['pipe','pipe','inherit']});
+  const done=new Promise(resolve=>{worker.once('error',resolve);worker.once('close',resolve);});
+  const timeout=setTimeout(()=>worker.kill('SIGKILL'),200000);
+  const lines=createInterface({input:worker.stdout,crlfDelay:Infinity})[Symbol.asyncIterator]();
+  const checkpoint=async()=>{
+    for(;;){
+      const {value,done}=await lines.next();
+      assert.ok(!done,'The loop worker ended before the next checkpoint.');
+      if(value.startsWith('LOOP='))return JSON.parse(value.slice(5));
+    }
+  };
+  try{
+    const first=await checkpoint();
+    await inspect(first,'recent');
+    await browser.close();assert.ok(page.isClosed()&&!browser.isConnected());
+    console.log('Browser closed. Waiting for the independent worker.');
+    worker.stdin.end('closed\n');
+    const second=await checkpoint();
+    assert.equal(await done,0);
+    assert.ok(!browser.isConnected()&&second.at>first.at&&second.cycles>first.cycles);
+    assert.ok(second.productivity.management.at>first.productivity.management.at,'Management continued after the browser exited');
+    for(const [role,review] of Object.entries(first.productivity.management.reviews)){
+      assert.ok(second.productivity.management.reviews[role].at>review.at,role+' was evaluated with no active browser');
+    }
+    for(const [role,row] of Object.entries(first.roles)){
+      const next=second.roles[role];
+      assert.ok(next.cycles>row.cycles&&next.away_cycles>row.away_cycles,'Background checks for '+role);
+    }
+    const previous=new Set(first.exchanges.map(x=>x.id));
+    const created=second.exchanges.filter(x=>!previous.has(x.id));
+    const completed=second.exchanges.filter(x=>x.completed>first.at);
+    assert.ok(created.length||completed.length,'The worker advanced a handoff while the browser was closed.');
+    console.log('PASS closed browser · 29 roles advanced · '+created.length+' new handoffs · '+completed.length+' completed');
+    adjustSnapshot=s=>({...s,loop:second});
+    await launch();await start();await inspect(second,'away');
+    console.log('DDD_NATIVE_LOOP=PASS');
+  }finally{
+    clearTimeout(timeout);
+    if(worker.exitCode===null&&worker.signalCode===null)worker.kill();
+  }
+}
+
+try{
+  await launch();
+  if(process.argv.includes('--engagement-tests'))await runEngagementTests();
+  else if(process.argv.includes('--native-loop'))await runNativeLoop();
+  else if(process.argv.includes('--productivity'))await runProductivity();
+  else await runStandard();
+}finally{await browser?.close();}
+
+async function runEngagementTests(){
+  const config={url:'/api/ddd-tests-v10.php',module:'/chat-ddd-tests-v10.js',style:'/chat-ddd-tests-v10.css',saved:false};
+  const calls=[];
+  await page.route(origin+config.url,async route=>{
+    const req=route.request(),input=new URLSearchParams(req.postData());
+    const action=input.get('action');
+    calls.push(action);
+    assert.equal(req.headers()['x-vp3-working-attention'],'SECRET_BINDING');
+    assert.deepEqual(['owner','agent','chat','csrf_token'].map(k=>input.get(k)),['7','2','59','fake']);
+    const now=Math.floor(Date.now()/1000);
+    const active=action==='start'?{mode:'open',minutes:30,requested:now,start:now+1,end:now+1801,outcome:'running',
+      id:'a'.repeat(24),settings_match:true,worker_observed:false,elapsed:0,beats:0,hidden:0,max_gap:0,
+      loops:0,sweeps:0,jobs:0,worker_ms:0}:null;
+    await route.fulfill({json:{ok:true,owner:7,agent:2,chat:59,data:{now,active,runs:{},comparable:false,last_issue:null}}});
+  });
+  await page.route(origin+'/',route=>route.fulfill({contentType:'text/html',
+    body:html.replace('debugCanvas:', 'csrf:"fake",tests:'+JSON.stringify(config)+',debugCanvas:')}));
+  for(const width of [390,1366]){
+    await page.setViewportSize({width,height:844});
+    await page.goto(origin);await open();await locator('.ddd-viz').waitFor();
+    const entry=locator('button[data-ddd-tests]');
+    const controls=locator('.initiative-debug-actions button:visible');
+    const bounds=await controls.evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+    assert.ok(bounds.every(b=>b.x>=0&&b.right<=width));
+    assert.equal(await entry.count(),1);
+    await entry.click();
+    await locator('dialog.ddt [data-start]:enabled').click();
+    await locator('dialog.ddt [data-cancel]:enabled').waitFor();
+    await page.keyboard.press('Escape');
+    await locator('dialog.ddt').waitFor({state:'hidden'});
+    await locator('[data-initiative-debug-copy]').click();
+    await page.waitForFunction(()=>window.report?.includes('DDD · Engagement tests'));
+    const copied=await page.evaluate(()=>window.report);
+    assert.match(copied,/Chat open · running/);
+    assert.doesNotMatch(copied,/SECRET_BINDING|a{24}/);
+    await entry.click();await locator('dialog.ddt [data-cancel]:enabled').click();
+    await locator('dialog.ddt [data-start]:enabled').waitFor();
+    await locator('dialog.ddt [data-close]').click();
+    await locator('[data-initiative-debug-close]').click();
+    assert.equal(await locator('dialog.ddt').count(),0);
+    await open();
+    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-report]')?.textContent.includes('DDD · Engagement tests'));
+    await locator('[data-initiative-debug-close]').click();
+  }
+  assert.deepEqual(calls,['status','start','cancel','status','status','start','cancel','status']);
+  assert.deepEqual(errors,[]);
+  console.log('DDD_TESTS_INTEGRATION=PASS desktop and mobile launcher, restore, cancellation, copied results');
+}
+
+async function runStandard(){
+  // Use the actual settings and status code in the same dashboard, including
+  // the state in which the owner has never opened Activity Center or Agent Eyes.
+  {
+    const phone={ref:'1'.repeat(32),version:'2'.repeat(32),agent:'Longfellow',label:'Private handset',
+      enabled:true,reason:'ready',history:{activity:[
+        {kind:'gmail_arrival',stage:'opened',created:1700000000,attempt:1700000001,accepted:1700000002,shown:1700000003,opened:1700000004,http:201},
+        {kind:'phone_stream',stage:'retry',created:1699999999,reason:'worker_retry',retry:1700000020}
+      ],tests:[]}};
+    let writes=[],pending=false;
+    const pushUrl=origin+'/api/main-feed-push-v1.php';
+    const handler=async route=>{
+      const input=route.request().postDataJSON();
+      if(input.action!=='status')writes.push(input);
+      if(input.action==='phone_test'){
+        if(writes.length===1)return route.fulfill({status:409,json:{ok:false,code:'alert_busy',reason:'lock_timeout'}});
+        pending=true;
+        phone.test={kind:'test',stage:'queued',age:0};
+        phone.history.tests=[{kind:'test',stage:'queued',created:1700000009}];
+      }
+      return route.fulfill({json:{ok:true,subscribed:false,state:'worker_unavailable',test_available:true,owner_phones:[phone],
+        push_debug:{at:1700000009,heartbeat:'stale',worker_at:1699999465,interval:60,fresh_for:180,transport:true,
+          runtime:'8.2',wake:'available',checkpoints:[{mode:'minute',stage:'checking_inbox',started:1700000000,at:1700000001}]},
+        phone_delivery_state:'worker_unavailable',queue:pending?{queued:{count:1,oldest:1700000009}}:{},
+        routes:{available:true,agent:'Longfellow',browsers:1,registered:1,authorized:1,phones:1,renew:0,off:0,wrong_agent:0,
+          devices:[{channel:'main',here:true,label:'This browser',reason:'ready',registered:true,activity:[
+            {kind:'image_ready',stage:'accepted',created:1700000005,accepted:1700000006}]},
+            {channel:'phone',label:'Connected',registered:true,notifications:true,inbox:true,activity:[
+              {kind:'phone_location',stage:'skipped',reason:'missing_consent',created:1700000000}]}]}}});
+    };
+    await page.route(pushUrl,handler);
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(origin);
+    await page.evaluate(()=>{
+      delete window.VP3AgentEyes;
+      window.STONEFELLOW_NOTIFICATION_DRAWER={mainPush:true,csrf:'PRIVATE_CSRF',userId:7};
+    });
+    await page.addStyleTag({content:(await source('chat-notifications-drawer-v240.css')).toString()});
+    await page.addScriptTag({content:(await source('main-feed-push-v1.js')).toString()});
+    await open();
+    const button=locator('.ddd-metrics button[data-do=notifications]');
+    await button.waitFor();
+    await button.tap();
+    const modal=locator('.ddd-notifications[open]');
+    const tab=name=>modal.getByRole('button',{name,exact:true});
+    await modal.getByText('Gmail',{exact:true}).waitFor();
+    assert.equal(await modal.locator('article').count(),4);
+    assert.ok((await modal.innerText()).includes('Provider HTTP 201'));
+    await modal.locator('select').selectOption({label:'Problems'});
+    assert.equal(await modal.locator('article').count(),2);
+    await modal.locator('select').selectOption({index:0});
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/notifications.png'});
+    await tab('Diagnostics').click();
+    await modal.getByText(/544s ago/).waitFor();
+    assert.ok((await modal.innerText()).includes('checking inbox'));
+    assert.equal(writes.length,0);
+    await tab('Settings').click();
+    await modal.getByText('Longfellow · On').waitFor();
+    assert.equal(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/settings.png'});
+    await tab('Send test').tap();
+    await modal.getByText(/Last phone test/).waitFor();
+    assert.equal(writes.length,2);
+    assert.equal(writes[0].action,'phone_test');
+    assert.deepEqual(writes[0],writes[1]);
+    await tab('Refresh').click();
+    await tab('History').click();
+    await modal.getByText('Test',{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await modal.waitFor({state:'hidden'});
+    assert.ok(await button.isVisible());
+    await locator('[data-initiative-debug-copy]').click();
+    const copy=await page.evaluate(()=>window.report);
+    for(const text of ['phone_test','HTTP 409','lock_timeout','Owner phone 1','Gmail','checking inbox','1 queued','Provider HTTP 201']){
+      assert.ok(copy.includes(text),text+' visible in DDD copy');
+    }
+    assert.doesNotMatch(copy,/PRIVATE_CSRF|Private handset|1{32}|2{32}/);
+    await page.evaluate(()=>{
+      const drawer=document.createElement('aside');
+      drawer.id='standin';drawer.innerHTML='<header class="chat-notification-drawer-head"></header>';
+      document.body.append(drawer);
+      window.VP3MainPushOpenV1(drawer);
+      drawer.hidden=true;
+    });
+    assert.equal(await locator('#standin .main-push-panel').count(),1);
+    await page.setViewportSize({width:1440,height:900});
+    await button.click();
+    await tab('Settings').click();
+    await modal.getByText('Longfellow · On').waitFor();
+    assert.equal(await locator('.main-push-panel').count(),1);
+    await click('dismiss');
+    await page.waitForFunction(()=>document.querySelector('#standin .main-push-panel'));
+    await locator('[data-initiative-debug-close]').click();
+    await page.unroute(pushUrl,handler);
+    await page.setViewportSize({width:1536,height:1024});
+    reads.length=0;
+    console.log('PASS notification history, worker timing, safe retry, shared settings, mobile layout and redacted DDD export');
+  }
   // Replay a host that stops returning assets and both diagnostics after Chat opens.
   const embedded=execFileSync(process.env.VP3_PHP_BINARY||'php',['-r',
     "require 'includes/chat-fast-open-v1.php';echo vp3_chat_ddd_assets_v1();"],
     {cwd:new URL('../',import.meta.url),encoding:'utf8'});
-  assert.ok(embedded.includes('data-ddd-embedded'));
+  assert.ok(embedded.includes('data-ddd-embedded')&&embedded.includes('data-conversation-trace'));
   const blocked=[],scopes=[];
   let beganFull=0;
   let unstick;
@@ -279,20 +620,19 @@ try {
     assert.ok(await page.evaluate(()=>window.originalDDD.isConnected && window.originalDDD.closest('dialog').open),type);
   }
   const sections=[];
-  async function suite(name,run) {
+  async function suite(name,run,expected=10) {
     let count=0;
     const check=(value,message)=>{ assert.ok(value,name+' · '+message);count++; };
     await run(check);
-    assert.equal(count,10,'Verification count for '+name);
+    assert.equal(count,expected,'Verification count for '+name);
     sections.push([name,count]);
-    console.log('PASS '+name+' · '+count+'/10');
+    console.log('PASS '+name+' · '+count+'/'+expected);
   }
   const dashboard=locator('.ddd-viz'),title=locator('.ddd-objective strong');
   const active=()=>locator('.ddd-tile[data-state=working]').count();
   const wires=()=>locator('.ddd-flow').count();
   const wireIds=()=>locator('.ddd-flow').evaluateAll(nodes=>nodes.map(n=>n.dataset.wire.slice(7)));
   const text=sel=>locator(sel).innerText();
-  const draws=async()=>{await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));};
   const correct=stats=>stats.wires.every(w=>w.attached && w.aligned && w.visible);
 
   await suite('Data and objective',async check=>{
@@ -307,6 +647,72 @@ try {
     check((await text('.ddd-metrics')).includes('3 active specialists'),'active count');
     check((await text('.ddd-metrics')).includes('$0.08'),'ledger estimate');
   });
+  // Replay actual payload shapes in the shared DDD inspector, including
+  // information deliberately prohibited in exported diagnostics.
+  await page.addScriptTag({content:(await source('chat-conversation-trace-v1.js')).toString()});
+  await page.evaluate(()=>{
+    const t=VP3ConversationTrace;
+    const first=t.begin('voice');
+    t.emit('speech.final',{transcript:'SECRET_WORDS',audio:'SECRET_AUDIO'},first);
+    t.emit('speaker.match',{speaker:'SECRET_DISPLAY',confidence:.91,engine:'trained'},first);
+    t.emit('request.start',{},first);
+    window.sampleTurn=first;
+  });
+  await settle(120);
+  await locator('.ddd-metrics button[data-do=conversation]').click();
+  const timeline=locator('.ddd-conversation');
+  await timeline.getByText(/Speaker matched/).waitFor();
+  await page.evaluate(()=>{
+    const t=VP3ConversationTrace;
+    t.headers({status:200},sampleTurn);
+    t.headers({status:200},sampleTurn);
+    t.server({events:[
+      {stage:'server.session',at_ms:0,duration_ms:9,status:'ok'},
+      {stage:'server.provider',at_ms:12,duration_ms:75,provider:'openai',status:'ok'},
+      {stage:'server.token',at_ms:38,status:'ok'},
+      {stage:'server.done',at_ms:90,status:'ok'}
+    ]},sampleTurn);
+    t.emit('token.first',{},sampleTurn);
+    t.emit('reply.visible',{saved:true},sampleTurn);
+    t.emit('audio.first',{engine:'system'},sampleTurn);
+    t.emit('audio.end',{},sampleTurn);
+  });
+  await timeline.getByText(/Longest measured server stage/).waitFor();
+  assert.equal(await timeline.getByText('Headers received').count(),1);
+  assert.ok((await timeline.innerText()).includes('SECRET_DISPLAY'));
+  assert.equal(await timeline.locator('.ddd-turn-scale i[style*="width"]').count(),2);
+  await refreshViaEvent();
+  async function refreshViaEvent(){
+    await page.evaluate(()=>document.querySelector('[data-initiative-debug-refresh]').click());
+    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-report]')?.textContent.includes('server.provider'));
+  }
+  const dump=await locator('[data-initiative-debug-report]').textContent();
+  assert.ok(dump.includes('audio.first')&&!/SECRET_(DISPLAY|WORDS|AUDIO)/.test(dump));
+  for(const width of [1366,390,320]){
+    await page.setViewportSize({width,height:840});
+    await settle(120);
+    assert.ok(await timeline.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&n.getBoundingClientRect().right<=innerWidth),'timeline width '+width);
+    if(process.env.DDD_TRACE_QA)await page.screenshot({path:process.env.DDD_TRACE_QA+'-'+width+'.png'});
+  }
+  await page.evaluate(()=>{
+    const t=VP3ConversationTrace;
+    const id=t.begin('image');
+    t.emit('image.queued',{references:2},id);
+    t.emit('image.failed',{reason:'network'},id);
+  });
+  await timeline.getByText('Image failed',{exact:true}).waitFor();
+  await timeline.locator('select').selectOption('1');
+  await timeline.getByText('Playback ended').waitFor();
+  await timeline.getByText('Latest',{exact:true}).click();
+  await timeline.getByText('Pause capture').click();
+  assert.equal(await page.evaluate(()=>VP3ConversationTrace.begin('voice')),null);
+  await timeline.getByText('Resume capture').click();
+  await timeline.getByText('Clear history').click();
+  await timeline.getByText(/Send a message/).waitFor();
+  await timeline.locator('[data-do=dismiss]').click();
+  await page.setViewportSize({width:1536,height:1024});
+  await settle(350);
+  console.log('PASS real-time conversation timeline, privacy, DDD report, narrow phones, pause, history, clear');
   // The one-second clock must update the worker button, never the latency
   // cell beside it. Watch through a tick even if a live refresh also paints.
   const footer=locator('.ddd-metrics');
@@ -371,7 +777,7 @@ try {
         await dashboard.evaluate(el=>el.getBoundingClientRect().height>=innerHeight-1),
         'expanded ticker uses the full height and retains restore at '+width);
       assert.equal(await controls.count(),5,'camera, tracking, motion, view and Pose Studio at '+width);
-      assert.equal(await locator('.ddd-metrics > :visible').count(),8,'status bar at '+width);
+      assert.equal(await locator('.ddd-metrics > :visible').count(),9,'status bar at '+width);
       check(view.overflow<=1 && view.height<=1 && !view.clipped && !view.overlap && view.joins===4 &&
         view.wires.length===3 && correct(view),'cards, controls and live icon connectors fit '+width+' '+JSON.stringify(view));
       assert.ok(await dimmed(),'subdued cards at '+width);
@@ -473,6 +879,40 @@ try {
     check(reads.length===before && !mutations.length,'replay triggers no work or network');
     if (process.env.DDD_QA) await page.screenshot({path:process.env.DDD_QA+'/playback.png'});
   });
+  await suite('Every specialist and OB1 · normal and icon views',async check=>{
+    await refresh();await page.setViewportSize({width:1440,height:900});
+    const report=locator('.ddd-role'),dismiss=report.locator('[data-r=close]');
+    for(const expanded of [false,true]){
+      if(expanded)await click('expand');
+      for(const [id,expected] of Object.entries({...labels,ob1:'OB1'})){
+        const tile=locator('.ddd-tile[data-id="'+id+'"]');
+        await tile.evaluate((t,icon)=>{
+          const target=icon?t.querySelector('svg'):t;
+          t.focus({preventScroll:true});target.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+        },expanded);
+        check(await report.isVisible()&&await text('#ddd-role-title')===expected,'report '+id+' expanded='+expanded);
+        if(id==='tasks'||id==='ob1'){
+          for(let i=0;i<8;i++)await report.locator('[data-r=tab'+i+']').click();
+          assert.doesNotMatch(await report.innerText(),/SECRET_|PRIVATE_BODY/);
+          await report.locator('[data-r=tab4]').click();
+          await report.getByText(/fbe876a5140c/).first().waitFor();
+          await page.keyboard.press('Escape');
+        }else await dismiss.click();
+        await report.waitFor({state:'hidden'});
+      }
+      if(expanded)await click('expand');
+    }
+    await page.setViewportSize({width:390,height:844});await draws();await click('expand');
+    await locator('.ddd-tile[data-id=tasks]').tap();
+    for(let i=0;i<8;i++){
+      await report.locator('[data-r=tab'+i+']').click();
+      const fits=await report.evaluate(r=>r.scrollWidth<=innerWidth&&r.offsetHeight<=innerHeight&&r.querySelector('.dr-content').scrollWidth<=innerWidth);
+      check(fits,'mobile tab '+i+' fits');
+      if(process.env.DDD_QA&&[0,4,6].includes(i))await page.screenshot({path:process.env.DDD_QA+'/role-'+i+'.png'});
+    }
+    await dismiss.click();await click('expand');await page.setViewportSize({width:1536,height:1024});await draws();
+    assert.doesNotMatch(await text('.ddd-list'),/Diagnostic snapshot/,'report reads cannot replace actual specialist events');
+  },2*(Object.keys(labels).length+1)+8);
   await suite('Ticker, activity and reports',async check=>{
     await page.evaluate(()=>fetch('/api/phone-workspace-v1.php?action=state&token=SECRET_QUERY',{headers:{Authorization:'SECRET_HEADER'}}));
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('.ddd-bubble strong')).some(n=>n.textContent==='Phone'));
@@ -491,9 +931,31 @@ try {
     await click('expand');check(!await locator('.ddd-info').isVisible(),'expand');
     await click('expand');
     await locator('.ddd-tile[data-id=coding]').click();
-    check((await text('#initiativeDebugDetailTitle'))==='Coding','specialist diagnostics');
+    check(await locator('.ddd-role[open]').count()===1&&await text('#ddd-role-title')==='Coding','full screen specialist diagnostics');
+    await locator('[data-r="tab2"]').click();await locator('[data-r="older"]').click();
+    await locator('.ddd-role').getByText(/workflow:70/).first().waitFor();
+    assert.ok((await text('.dr-content')).includes('workflow:111')&&!(await text('.dr-content')).includes('PRIVATE_BODY'),'paged role history keeps earlier results and removes payloads');
+    const [historyExport]=await Promise.all([page.waitForEvent('download'),locator('[data-r=export]').click()]);
+    const roleFile=JSON.parse(await fs.readFile(await historyExport.path(),'utf8'));
+    assert.equal(roleFile.role,'coding');
+    assert.ok(roleFile.tasks.some(t=>t.run_id===70)&&roleFile.tasks.some(t=>t.run_id===111));
+    assert.doesNotMatch(JSON.stringify(roleFile),/PRIVATE_BODY|SECRET_|Inspect coding/);
+    await locator('[data-r="tab7"]').click();await locator('[data-r="classic"]').click();
+    assert.ok((await text('#initiativeDebugDetailTitle'))==='Coding','classic specialist diagnostics');
     await locator('.ddd-return').click();await locator('[data-initiative-debug-copy]').click();
     const copied=await page.evaluate(()=>window.report);
+    assert.match(copied,/4 reviewed · 1 posted · 2 waiting · 1 kept out of Chat/);
+    assert.match(copied,/Run 411.*Posted · Saved to Chat/);
+    assert.match(copied,/Latest OB1 decisions.*1 validated · 1 unvalidated · 0 without a receipt/);
+    assert.match(copied,/Decision status · missing · compact contract · repair attempted · preserved holds 1/);
+    assert.match(copied,/Subject 1 in this plan · hold.*Subject 2 in this plan · queued · Run 438/);
+    assert.doesNotMatch(copied,/SECRET_TASK/);
+    assert.match(copied,/Run 412.*Held · Waiting after a recent Chat post/);
+    assert.match(copied,/Run 413.*Private · Your preference or earlier decision applies/);
+    assert.match(copied,/Run 414.*Held · Waiting for current source evidence/);
+    assert.doesNotMatch(copied,/Run 41[56]|Missions skipped · Invalid record/);
+    assert.match(copied,/Missions skipped · Unavailable.*2/);
+    assert.match(copied,/Database recovery.*Saved on attempt 2 using the same model response/);
     assert.match(copied,/Admin interval: 5 min · verified/);
     assert.match(copied,/Last worker pickup: dispatch 0s · work 2s · run 82 · assignment 83/);
     assert.match(copied,/Run 83: .*pickup 1s.*attempts 1.*elapsed 1s.*Chat message 77 posted/);
@@ -505,15 +967,150 @@ try {
     assert.doesNotMatch(copied,/The host is checking less often/);
     assert.match(copied,/Last two completed short passes: 300 seconds apart · recent/);
     check(/Initiative Debug/.test(copied) && copied.includes('Specialists in this build') && !/SECRET_/.test(copied),'safe clipboard report');
-    assert.ok(copied.includes('327s oldest wait')&&copied.includes('Coverage Partial')&&copied.includes('Original deadline')
+    const [prior,next]=await page.evaluate(values=>values.map(value=>
+      new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'long'})),[taskCheck.attempt_due,taskCheck.due]);
+    assert.notEqual(prior,next);
+    const timingRow=copied.split('\n').find(line=>line.includes('Deadline for that attempt '+prior));
+    assert.ok(timingRow?.includes('Next inspection due '+next)&&timingRow.includes('Wait after becoming eligible 10s')
+      &&timingRow.includes('Time between attempts 310s'),'report preserves both deadlines and both durations on the same review');
+    assert.ok(copied.includes('327s oldest wait')&&copied.includes('Coverage Partial')
       &&copied.includes('Waiting for OB1')&&copied.includes('Record unavailable'),'role review timing and incomplete evidence survive copy');
-    assert.match(copied,/fbe876a5140c · tasks · high · posted · accepted · unknown · Preparation executed · Result verified · Voice suppressed · Main push opened, failed · Phone accepted/);
+    assert.match(copied,/fbe876a5140c · tasks · high · posted · accepted · accepted · unknown · Preparation executed · Result verified · Bell unread · Voice suppressed \(agent voice off\) · Main push opened, failed · Phone accepted/);
     assert.ok(copied.includes('Checked · Quiet')&&copied.includes('Review retry scheduled')&&!copied.includes('SECRET_PRIVATE_BENEFIT'));
     assert.ok(copied.includes('Time in queue 27s')&&copied.includes('Oldest dated source 940s')
       &&copied.includes('Replacements 1'),'the copied report distinguishes a new job from its older evidence');
     const [download]=await Promise.all([page.waitForEvent('download'),locator('[data-initiative-debug-download]').click()]);
     check((await fs.readFile(await download.path(),'utf8')).includes('Specialists in this build'),'download report');
   });
+  await suite('Profile delivery',async check=>{
+    const report=locator('.ddd-role');
+    await page.setViewportSize({width:390,height:844});await draws();await click('expand');
+    await locator('.ddd-tile[data-id=profile]').evaluate(t=>t.querySelector('svg').dispatchEvent(new MouseEvent('click',{bubbles:true})));
+    await report.locator('nav [data-r=tab8]').click();
+    await report.getByText('Chat message 454',{exact:false}).first().waitFor();
+    const content=await report.innerText();
+    check(content.includes('Owner phone 1 · App accepted for display'),'phone evidence');
+    check(content.includes('Browser 1 · Provider accepted'),'separate browser evidence');
+    check(content.includes('The queue write failed'),'queue error detail');
+    check(content.includes('Main Feed alerts were off for this phone.'),'opt-out retained');
+    check(!content.includes('SECRET_'),'no private data');
+    check(await report.evaluate(r=>r.scrollWidth<=innerWidth&&r.offsetHeight<=innerHeight&&r.querySelector('.dr-content').scrollWidth<=innerWidth),'phone width');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/profile-mobile.png'});
+    await report.locator('input[type=search]').fill('454');
+    const filtered=await report.innerText();
+    check(filtered.includes('Chat message 454')&&!filtered.includes('queue write failed')
+      &&!filtered.includes('Chat message 452'),'filter to Chat card despite matching timestamp');
+    await report.locator('input[type=search]').fill('Chat message 452');
+    assert.match(await report.innerText(),/The queue write failed/);
+    await report.locator('input[type=search]').fill('45');
+    assert.match(await report.innerText(),/No matching Profile events/);
+    await report.locator('input[type=search]').fill('');
+    const [download]=await Promise.all([page.waitForEvent('download'),report.locator('[data-r=export]').click()]);
+    const saved=await fs.readFile(await download.path(),'utf8');
+    check(JSON.parse(saved).profile.events.length===3&&!saved.includes('SECRET_'),'private export');
+    await page.setViewportSize({width:1536,height:1024});await draws();
+    await report.locator('[data-r=refresh]').click();
+    await report.getByText('Chat message 454',{exact:false}).first().waitFor();
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/profile-desktop.png'});
+    await report.locator('select').first().selectOption('tasks');
+    check(!await report.locator('nav [data-r=tab8]').isVisible(),'delivery limited to Profile');
+    check(!(await report.innerText()).includes('Chat message 454'),'old scope cleared');
+    await report.locator('[data-r=close]').click();await click('expand');await draws();
+  });
+
+  await suite('Continuous activity',async check=>{
+    const report=locator('.ddd-role'),dismiss=report.locator('[data-r=close]');
+    const ids=await locator('.ddd-tile').evaluateAll(nodes=>nodes.map(n=>n.dataset.id));
+    const handoffs=locator('.ddd-handoffs .ddd-handoff'),now=Math.floor(Date.now()/1000);
+    const loop={
+      status:'running',origin:'timer',presence:'away',at:now,began:now-65,cycles:7,
+      labels:{compare:'Compare evidence',peer_input:'Another role requested a fresh check.',blocked:'Check source access'},
+      roles:Object.fromEntries(ids.map(id=>[id,{action:id==='tasks'?'blocked':'compare',reason:'peer_input',coverage:'ready',
+        at:now-1,next:now+10,cycles:6,changes:1,inspections:3,away_cycles:4,blocked:0,sent:1,received:2,secret:'SECRET_DATA'}])),
+      exchanges:[
+        {id:'a'.repeat(12),from:'gmail',to:'tasks',kind:'finding',reason:'peer_input',at:now-10,received:now-8,
+          completed:now-5,outcome:'changed',count:2,run_id:431,purpose:'Check a deadline <img src=x>',body:'PRIVATE_BODY'},
+        {id:'b'.repeat(12),from:'ob1',to:'research',kind:'request',reason:'queued_work',at:now-3,received:0,completed:0,outcome:'pending'},
+        {id:'c'.repeat(12),from:'ob1',to:'unknown',kind:'review',at:now},
+        {id:'d'.repeat(12),from:'ob1',to:'ob1',kind:'request',at:now}]
+    };
+    loop.management={at:now,partial:true,assignments:[{role:'tasks',at:now-3,run:242,assessment:133,
+        attempts:2,start:now-80,status:'completed',output:'report',delivery:'pending',reason:'question_spacing',secret:'SECRET_BODY'}],
+      actions:[{role:'tasks',peer:'gmail',action:'consult',at:now-4,status:'active'}]};
+    adjustSnapshot=s=>({...s,loop,initiative:{...s.initiative,queue_review:{oldest_due_seconds:65,
+      rows:[{run_id:243,specialist:'tasks',kind:'preparation',reason:'due',age_seconds:3200,due_seconds:65,attempts:0}]}}});
+    await refresh();await draws();
+    check(ids.length===29&&await handoffs.count()===2,'only known endpoints with evidence');
+    check((await handoffs.last().innerText()).includes('Gmail → Tasks')&&await handoffs.first().innerText().then(v=>v.includes('OB1 → Research')),'newest directed handoffs');
+    await handoffs.last().press('Enter');
+    const trace=await report.innerText();
+    check(trace.includes('2s after send')&&trace.includes('5s after send')&&trace.includes('431')&&trace.includes('Another role requested a fresh check.'),'handoff evidence and timing');
+    check(trace.includes('<img src=x>')&&!await report.locator('img').count()&&!trace.includes('SECRET_')&&!trace.includes('PRIVATE_BODY'),'text only');
+    const [download]=await Promise.all([page.waitForEvent('download'),report.locator('[data-r=export]').click()]);
+    const saved=await fs.readFile(await download.path(),'utf8'),data=JSON.parse(saved).loop;
+    check(!/SECRET_|PRIVATE_BODY|Check a deadline/.test(saved)&&data.exchanges.length===1&&Object.keys(data.roles).join()==='gmail','scoped numeric export');
+    await dismiss.click();
+    await click('loops');
+    check(await report.locator('[data-r=loop-role]').count()===29&&(await report.innerText()).includes('No recent Chat presence'),'team view');
+    const work=await report.innerText();
+    check(['OB1 follow-through','Run 242','Run 133','Run 243','Incomplete evidence','Question spacing'].every(x=>work.includes(x)),'assignment, hold and queue timing');
+    await report.locator('[data-r=loop-role][data-role=tasks]').click();
+    check((await report.innerText()).includes('Check source access')&&!(await report.innerText()).includes('OB1 → Research'),'role filter and blocker');
+    await dismiss.click();
+    const [txt]=await Promise.all([page.waitForEvent('download'),locator('[data-initiative-debug-download]').click()]);
+    const exported=await fs.readFile(await txt.path(),'utf8');
+    check(exported.includes('away_cycles=4')&&exported.includes('from=gmail to=tasks')&&!exported.includes('Check a deadline'),'redacted DDD text');
+    await page.setViewportSize({width:390,height:844});await draws();await click('expand');
+    await handoffs.first().click();
+    check((await report.innerText()).includes('No receipt recorded')&&await report.evaluate(r=>r.scrollWidth<=innerWidth&&r.querySelector('.dr-content').scrollWidth<=innerWidth),'mobile expanded view and pending receipt');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/loop-mobile.png'});
+    await dismiss.click();await click('expand');await page.setViewportSize({width:1536,height:1024});await draws();
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/loop-live.png'});
+    fault=503;await refresh();await draws();
+    check(await handoffs.count()===2&&await text('.ddd-status')==='Read failed'&&
+      (await text('.ddd-connections')).includes('Stale'),'transient failure preserves labeled historical connections');
+    await click('loops');
+    check((await report.innerText()).includes('Historical reading'),'stale loop stays readable');
+    await dismiss.click();
+    const [last]=await Promise.all([page.waitForEvent('download'),locator('[data-initiative-debug-download]').click()]);
+    const prior=await fs.readFile(await last.path(),'utf8');
+    check(prior.includes('status=stale')&&prior.includes('assessment=133')&&prior.includes('run=243')&&!prior.includes('SECRET_'),'stale export preserves scope and exact evidence');
+    fault=0;
+    // Restore the handoff-only sample before checking every directed edge.
+    delete loop.management;
+    adjustSnapshot=s=>({...s,loop});
+    await refresh();await draws();
+    await click('pause');loop.exchanges=[];await refresh();
+    check(await handoffs.count()===2,'paused records retained');
+    await click('live');await draws();
+    check(await handoffs.count()===0,'no inferred handoffs from worker activity');
+    loop.exchanges=ids.map((from,i)=>({from,to:ids[(i+1)%ids.length],id:(i+1).toString(16).padStart(12,'0'),
+      at:now-i,received:now,completed:now,count:3,outcome:ids[(i+1)%ids.length]==='ob1'?'coordinate':'unchanged',kind:'report',reason:'new_report'}));
+    await refresh();await click('loops');
+    check(await report.locator('.dr-content .dr-card').count()===31,'29 directed handoffs and two worker cards');
+    check((await report.innerText()).includes('Local rule · Coordinate')&&(await report.innerText()).includes('Latest OB1 model receipt'),'local routing and model receipts are distinct');
+    const roleSelect=report.locator('select').first();
+    for(const id of ids){
+      await roleSelect.selectOption(id);
+      assert.equal(await report.locator('.dr-content .dr-card').count(),id==='ob1'?31:4,id);
+      assert.equal(await report.locator('.dr-metrics').count(),1,id);
+    }
+    check(await report.locator('[data-r=tab9]').getAttribute('aria-pressed')==='true','activity retained through 29 role changes');
+    await dismiss.click();await click('pause');
+    delete loop.roles.gmail;await refresh();
+    check(await handoffs.count()===0,'no prior links after removing a role');
+    await click('live');await click('loops');
+    check(!(await report.locator('.dr-content').innerText()).includes('Gmail'),'routes redacted when role access ends');
+    await dismiss.click();
+    loop.status='late';loop.fault='db_error';await refresh();await click('loops');
+    check((await report.innerText()).includes('Db error')&&await report.locator('.dr-card.dr-alert').count()===1,'stale worker');
+    await dismiss.click();
+    loop.status='off';await refresh();
+    check((await handoffs.count())===0,'inactive worker hides historical links');
+    adjustSnapshot=s=>s;await refresh();
+    check(!await locator('.ddd-connections').isVisible(),'unavailable evidence cleared');
+  },23);
+
   await suite('Expiry, fallback and scope',async check=>{
     names=['research'];percent=null;phase='Search <img src=x onerror=alert(1)>';expiry=1700;
     await refresh();await countWires(1);
@@ -805,6 +1402,28 @@ try {
   const shot=async name=>{if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/'+name+'.png'});};
   const fitsDialog=()=>locator('.ddd-inspect').evaluate(n=>n.getBoundingClientRect().right<=innerWidth&&n.scrollWidth<=n.clientWidth+1);
   await page.setViewportSize({width:1366,height:860});await page.reload();await open();await panelRow.waitFor();
+  const normalRows=reasonRows;
+  reasonRows=[
+    {run_id:205,at:when(21),specialist:'research',stage:'Research',status:'failed',
+      reason_code:'public_search_unavailable',search_failure:'provider_refused'},
+    {run_id:206,at:when(22),specialist:'brainstorm',stage:'Execution',phase:'Checking Chat access',status:'failed',
+      reason_code:'storage_contention',storage_diagnostic:{stage:'binding',code:'storage_contention',
+        reference:'abcdef123456',database_code:1205,sqlstate:'HY000',message:'SECRET_SQL'}},
+    {run_id:207,at:when(23),specialist:'ob1',stage:'Assessment',status:'failed',
+      reason_code:'assessment_unverified',assessment_error:'invalid_json'}
+  ];
+  await refresh();await issue(205);
+  assert.match(await detailText(),/Provider declined automated search/);
+  await dismiss();await issue(206);
+  assert.match(await detailText(),/HY000/);assert.match(await detailText(),/abcdef123456/);
+  assert.doesNotMatch(await detailText(),/SECRET_SQL/);
+  await dismiss();await issue(207);
+  assert.match(await detailText(),/invalid_json/);assert.match(await detailText(),/No retry scheduled/);
+  await dismiss();
+  const safeReport=await report();
+  assert.match(safeReport,/abcdef123456/);assert.doesNotMatch(safeReport,/SECRET_SQL/);
+  reasonRows=normalRows;await refresh();
+  console.log('PASS failure causes, retry status and scoped database diagnostics');
   await suite('Credential health',async check=>{
     await issue(204);
     check((await detailText()).includes('OpenAI'),'specific provider');
@@ -896,7 +1515,7 @@ try {
   });
   await suite('Recovery verification',async check=>{
     const verified=async id=>{await issue(id);const value=await detailText();await dismiss();return value;};
-    const ok={run_id:207,at:when(67),specialist:'brainstorm',model_provider:'openai',key_source:'account',kind:'preparation'};
+    const ok={run_id:207,at:when(67),specialist:'brainstorm',step:denied.step,model_provider:'openai',key_source:'account',kind:'preparation'};
     proof=[{...ok,at:when(38)}];await refresh();
     check(!(await verified(204)).includes('Credential verified'),'old receipt ignored');
     proof=[{...ok,key_source:'installation'}];await refresh();
@@ -909,6 +1528,10 @@ try {
     check((await verified(204)).includes('Credential verified'),'matched provider and key source');
     check((await report()).includes('Credential verified: Run 207'),'proof in export');
     check(!(await verified(202)).includes('Recovery verified'),'provider cannot clear stale assessment');
+    const unrelated=await verified(204);
+    assert.match(unrelated,/Later activity/);assert.doesNotMatch(unrelated,/Recovery verified/);
+    proof=[{...ok,replaces_run_id:204}];await refresh();
+    assert.match(await verified(204),/Recovery verified/);
     completedReview={run_id:208,at:when(72),outcome:'idle'};outcomeRun={...completedReview,status:'completed'};await refresh();
     check((await verified(202)).includes('Run 208'),'new verified assessment clears stale input');
     await click('recovery');
@@ -1212,7 +1835,7 @@ try {
     const panel=locator('.ddd-inspect'),inside=locator('.ddd-connection-body');
     await locator('[data-do=home] small:text-is("Connected")').waitFor();
     await locator('.pose-dots').waitFor();await click('expand');await settle(600);
-    check(await locator('.ddd-metrics > :visible').count()===8 && await locator('.ddd-motion').isVisible() && inventories===0,'live status without inventory traffic');
+    check(await locator('.ddd-metrics > :visible').count()===9 && await locator('.ddd-motion').isVisible() && inventories===0,'live status without inventory traffic');
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/connected.png'});
     // Repaint the live footer between press and release, as Chat diagnostics
     // can do on pointerdown. Exercise the status itself, not the button edge.
@@ -1256,4 +1879,173 @@ try {
   });
   assert.deepEqual(errors,[]);
   console.log('DDD_LIVE=PASS ('+sections.length+' sections, '+sections.reduce((n,s)=>n+s[1],0)+' checks)');
-} finally { await browser.close(); }
+}
+
+async function runProductivity(){
+  const now=Math.floor(Date.now()/1000);
+  const ids=['a','b','c','d'].map(s=>s.repeat(24));
+  const team={completed:1,checks:341,collaborations:1,advanced:1,changed:1,calls:8,measured:8,tokens:73000,
+    cost_micros:367000,cost_per_result_micros:367000,ids:{completed:[ids[3]],collaborations:[ids[3]]}};
+  const roles=Object.fromEntries([...new Set([...Object.keys(labels),'ob1'])].map(role=>[role,
+    {eligible:role!=='research',last:now-75,completed:Number(role==='tasks'),contributions:Number(role==='gmail')}]));
+  const warnings=['High activity, low productivity','Isolated specialist','Circular collaboration','Unproductive spending','Neglected opportunity','Stalled project']
+    .map((title,i)=>({role:i%2?'tasks':'gmail',title,why:'Work needs attention.',next:'Inspect the latest comparison.',ids,level:i%2?'medium':'high',at:now-45-i}));
+  const states=['active','held','verified','failed','expired','verified'];
+  const timeline=['high_activity','isolated','circular','spending','neglected','stalled'].map((code,i)=>({
+    role:i%2?'tasks':'gmail',peer:i===2?'tasks':null,id:String(i+1).repeat(24),code,
+    action:['inspect','observe','break_cycle','limit_retry','assign','recover'][i],status:states[i],
+    at:now-60-i,until:now+320,resolved:i>1?now-10:0,ids:[ids[0]],target:ids[0],proof:i===2?[ids[3]]:[],
+    why:'Repeated activity <img src=x onerror=window.unsafe()>',next:'Check the evidence again.',
+    outcome:i===2?'Duplicate handoff prevented.':'',run:100+i
+  }));
+  const management={at:now-45,partial:false,stats:{interventions:5,active:1,held:1,failed:1,expired:1,verified:2,
+      recovered:1,assigned:0,collaborations:1,prevented:1,median_seconds:120,results:1,discovery_seconds:640,cost_saved_micros:null},
+    timeline:[...timeline,{...timeline[0],role:'research',why:'SECRET_ROLE'},{...timeline[0],peer:'research',why:'SECRET_PEER'}],
+    reviews:Object.fromEntries(Object.keys(roles).map(role=>[role,{at:now-120,role,state:'ready',
+      summary:role==='research'?'SECRET_ROLE':'Workspace checked.',next:'Inspect this assignment.',
+      peer:role==='tasks'?'gmail':null,why:'Feedback favored this peer.',ids:[ids[1]]}])),
+    learning:[{role:'tasks',peer:'gmail',action:'consult',score:75,successes:2,failures:0,ids:[ids[1]]},
+      {role:'gmail',peer:null,action:'inspect',score:50,successes:1,failures:1,ids:[]}]
+  };
+  const result=hours=>({
+    management,hours,agent_id:2,conversation_id:59,now,since:now-3600*hours,stamp:'a'.repeat(24),
+    coverage:{since:now-3600*hours,last:now-30,partial:false,issues:[]},team,roles,warnings,
+    thresholds:{checks:120,watch_seconds:1800,findings:3,unused_seconds:3600,legs:3,calls:5,tokens:20000,cost_micros:500000,opportunity_seconds:3600,reviews:3,stalled_seconds:3600},
+    ob1:{eligible:27,reviewed:25,waiting:2,coverage_pct:93,assigned:1,followed:1,follow_pct:100},
+    growth:{new_sources:9,reused_sources:2,connections:6,decisions_changed:1,ids:{decisions_changed:[ids[1]]}},
+    brief:[{title:'Resolved one task',text:'A finding informed a task.',ids}],
+    events:[
+      {kind:'outcome',role:'tasks',contributors:['gmail'],parent:ids[2],title:'A verified result <img src=x onerror=window.unsafe()>',at:now-50,id:ids[3]},
+      {kind:'assignment',role:'tasks',parent:ids[1],at:now-60,id:ids[2]},
+      {kind:'comparison',role:'tasks',from:'gmail',original:'review',next:'assign',parent:ids[0],status:'changed',at:now-70,id:ids[1]},
+      {kind:'handoff',role:'gmail',from:'tasks',at:now-80,id:ids[0]}
+    ],
+    journeys:[{id:ids[0],roles:['gmail','tasks'],ids,at:now-50,outcome:true}]
+  });
+  productivityResponse=result;
+  await page.goto(origin);await open();await locator('.ddd-viz').waitFor();
+  assert.equal(productReads.length,0);
+  const view=locator('.ddd-productivity');
+  const press=i=>view.locator('.dp-nav button').nth(i).click();
+  const fits=async()=>assert.ok(await view.evaluate(box=>
+    [box,box.querySelector('.dp-body')].every(n=>n.scrollWidth<=n.clientWidth+1)&&box.clientHeight<=innerHeight+1&&box.clientWidth>=innerWidth-1));
+  const capture=async key=>{
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/'+key+'.png'});
+  };
+  await click('productivity');
+  await view.locator('.dp-stat').first().waitFor();
+  await fits();await capture('team');
+  assert.equal(await view.locator('.dp-stat[data-key=completed] strong').innerText(),'1');
+  await view.locator('.dp-stat[data-key=completed]').click();
+  assert.match(await view.innerText(),/<img src/);assert.equal(await view.locator('img').count(),0);
+  assert.match(await view.locator('.dp-refs').innerText(),/Record #dddddddddd · Linked record #cccccccccc/);
+  await press(1);assert.equal(await view.locator('.dp-warning').count(),6);
+  await view.locator('summary').click();
+  assert.match(await view.innerText(),/120 rule checks/);
+  await view.locator('.dp-warning').first().click();
+  assert.equal(await view.locator('.dp-event').count(),4);
+  await press(2);assert.match(await view.innerText(),/25 \/ 27/);
+  await press(3);
+  const section=k=>view.locator('.dp-manager-nav button[data-section="'+k+'"]').click();
+  const role=view.getByRole('combobox',{name:'Management specialist'});
+  const decision=view.locator('.dp-manager-timeline .dp-manager-record');
+  assert.equal(await decision.count(),6);
+  assert.doesNotMatch(await view.innerText(),/SECRET_/);
+  assert.equal(await view.locator('img').count(),0);
+  assert.match(await decision.first().innerText(),/Prioritize inspection/);
+  assert.match(await decision.nth(2).innerText(),/Duplicate handoff prevented/);
+  await decision.nth(2).locator('summary').click();
+  assert.match(await decision.nth(2).innerText(),/Proof #dddddddddd/);
+  await fits();await capture('management');
+  await decision.nth(2).getByRole('button',{name:/View evidence/}).click();
+  assert.equal(await view.locator('.dp-event').count(),2);
+  await view.getByRole('button',{name:/Back to OB1 management/}).click();
+  await role.selectOption('tasks');
+  assert.equal(await decision.count(),3);
+  await view.getByRole('combobox',{name:'Intervention status'}).selectOption('held');
+  assert.equal(await decision.count(),1);
+  await section('evaluations');
+  assert.equal(await view.locator('.dp-manager-record').count(),1);
+  assert.match(await view.innerText(),/Feedback favored this peer/);
+  await role.selectOption('');
+  assert.equal(await view.locator('.dp-manager-record').count(),28);
+  assert.doesNotMatch(await view.innerText(),/SECRET_/);
+  await capture('evaluations');
+  await section('impact');
+  assert.equal(await view.locator('.dp-measure').count(),14);
+  assert.match(await view.locator('[data-key=discovery_seconds]').innerText(),/640 s/);
+  assert.match(await view.locator('[data-key=cost_saved_micros]').innerText(),/Unmeasured/);
+  assert.match(await view.locator('[data-key=median_seconds]').innerText(),/120 s/);
+  await capture('impact');
+  await view.locator('[data-key=verified] button').click();
+  assert.equal(await decision.count(),2);
+  await section('learning');
+  assert.match(await view.innerText(),/75 \/ 100/);
+  assert.equal(await view.locator('.dp-manager-record progress').count(),2);
+  await role.selectOption('tasks');assert.equal(await view.locator('.dp-manager-record').count(),1);
+  await capture('adaptation');
+  await press(0);await view.locator('.dp-open-manager').click();
+  assert.equal(await decision.count(),6);
+  await press(4);assert.equal(await view.locator('.dp-table tbody tr').count(),29);
+  assert.equal(await view.locator('tr[data-role=research] button').count(),0);
+  await view.locator('thead button').first().click();
+  assert.equal(await view.locator('[aria-sort]').getAttribute('aria-sort'),'ascending');
+  await view.locator('tr[data-role=gmail] .dp-name').click();
+  assert.match(await view.innerText(),/Contributors/);
+  await press(5);assert.equal(await view.locator('.dp-edge').count(),3);
+  await capture('map');
+  await view.locator('.dp-replay').click();assert.equal(await view.locator('.dp-event').count(),1);
+  await view.locator('input[type=range]').press('End');
+  assert.equal(await view.locator('.dp-event').count(),4);
+  await view.locator('.dp-arrow').last().click();assert.equal(await view.locator('.dp-event').count(),1);
+  await press(5);await view.locator('.dp-filters select').first().selectOption('profile');
+  assert.match(await view.innerText(),/No linked records/);
+  await press(6);await view.locator('[data-key=decisions_changed]').click();
+  assert.equal(await view.locator('.dp-event').count(),1);
+  await press(7);await view.locator('.dp-brief').first().click();
+  assert.match(await view.innerText(),/A finding informed a task/);
+  await page.keyboard.press('Escape');await view.waitFor({state:'hidden'});
+  assert.equal(await view.locator('.dp-event').count(),0);
+  await page.setViewportSize({width:390,height:844});await draws();await click('expand');
+  await click('productivity');await view.locator('.dp-stat').first().waitFor();
+  await capture('mobile');await fits();
+  await page.setViewportSize({width:320,height:620});
+  for(let i=0;i<8;i++){await press(i);await fits();}
+  await press(3);
+  for(const key of ['timeline','impact','learning','evaluations']){
+    await section(key);await fits();await capture('management-mobile-'+key);
+  }
+  const reload=async response=>{
+    productivityResponse=response;
+    await view.locator('.dp-tools button').first().click();
+    await page.waitForFunction(()=>!document.querySelector('.ddd-productivity .dp-tools button').disabled);
+  };
+  await reload(h=>({...result(h),management:null}));
+  assert.match(await view.innerText(),/No management report/);
+  assert.equal(await view.locator('.dp-manager-record').count(),0);
+  await reload(h=>({...result(h),management:{...management,timeline:[],partial:true}}));
+  assert.match(await view.innerText(),/Management evidence is incomplete/);
+  await section('timeline');
+  assert.match(await view.innerText(),/No interventions or holds/);
+  await view.locator('.dp-open-manager').click();
+  assert.equal(await view.locator('.dp-manager-record').count(),28);
+  await reload(result);await press(7);
+  for(const hours of [1,168,720]){
+    await view.locator('.dp-tools select').selectOption(String(hours));
+    await view.locator('.dp-brief').first().waitFor();assert.equal(productReads.at(-1),hours);
+  }
+  await press(1);
+  productivityResponse=h=>({...result(h),conversation_id:900});
+  await view.locator('.dp-tools button').first().click();
+  await view.getByText('History unavailable',{exact:true}).waitFor();
+  assert.equal(await view.locator('.dp-warning').count(),0);
+  productivityResponse=h=>({...result(h),coverage:{partial:true,last:now,issues:['model_history']}});
+  await view.locator('.dp-tools button').first().click();await view.locator('.dp-warning').first().waitFor();
+  assert.match(await view.innerText(),/Partial history/);
+  await view.locator('.dp-warning').first().click();
+  await view.locator('.dp-body .dp-link').first().click();
+  await locator('.ddd-role[open]').waitFor();
+  await view.waitFor({state:'hidden'});
+  assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+  console.log('PASS DDD productivity · 8 sections including OB1 management · 29 roles · 6 warnings · four periods · scope change · replay · 320px to 1536px');
+}

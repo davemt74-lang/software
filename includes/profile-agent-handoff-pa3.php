@@ -286,7 +286,12 @@ function vp3_profile_handoff_admit_pa3(PDO $pdo,array $ctx,array $conversation,i
     $savedTurn=vp3_profile_handoff_row_pa3($pdo,$turnId)??throw new RuntimeException('Visitor turn was not saved.');
     if(!$voiceAdmitted&&!isset($ctx['profile_attachment_fingerprint'])&&!isset($ctx['profile_image_edit_fingerprint'])&&function_exists('vp3_profile_speech_message_pa4a')){
         // Optional narration never grants or changes the public responder.
-        try{vp3_profile_speech_message_pa4a($pdo,$ctx,$savedTurn);}catch(VP3ProfileSpeechException $e){if($e->httpStatus!==403)throw $e;}
+        try{$speechItem=vp3_profile_speech_message_pa4a($pdo,$ctx,$savedTurn);}catch(VP3ProfileSpeechException $e){if($e->httpStatus!==403)throw $e;}
+    }
+    if(!$voiceAdmitted&&$savedTurn['transport']==='native'){
+        require_once __DIR__.'/profile-main-feed-v1.php';
+        $agentOnly=!$ownerRequired&&($savedTurn['chat_mode']==='agent'||$thread['requested_mode']==='agent');
+        vp3_profile_main_feed_post_v1($pdo,$agentOnly?'agent_message':'handoff',$savedTurn,$speechItem??null);
     }
     return $savedTurn;
 }
@@ -328,6 +333,18 @@ function vp3_profile_handoff_public_pa3(PDO $pdo,int $owner,int $conversationId)
     unset($out['can_claim'],$out['can_reply'],$out['can_delegate'],$out['can_resolve']);
     return $out+vp3_profile_handoff_dispatch_projection_pa3($pdo,$owner,$conversationId);
 }
+/** Session recognition alone cannot disclose a visitor's name after an account switch or a privacy change. */
+function vp3_profile_handoff_visitor_label_pa3(PDO $pdo,array $row,string $fallback='Visitor'): string
+{
+    $visitor=(int)$row['visitor_user_id'];
+    if($visitor<1)return $fallback;
+    $q=$pdo->prepare('SELECT u.display_name FROM profile_visit_sessions s
+        JOIN users u ON u.id=s.visitor_user_id AND u.is_active=1
+        JOIN user_profiles p ON p.user_id=u.id AND p.share_visit_identity=1
+        WHERE s.id=? AND s.owner_user_id=? AND s.visitor_user_id=? AND s.identity_disclosed=1');
+    $q->execute([(int)$row['profile_session_id'],(int)$row['owner_user_id'],$visitor]);
+    return mb_substr(trim((string)$q->fetchColumn()),0,100)?:$fallback;
+}
 function vp3_profile_handoff_owner_card_pa3(PDO $pdo,array $turn,int $chatCid=0,int $chatAid=0): array
 {
     $owner=(int)$turn['owner_user_id'];$cid=(int)$turn['conversation_id'];$out=vp3_profile_handoff_projection_pa3($turn);
@@ -349,12 +366,9 @@ function vp3_profile_handoff_owner_card_pa3(PDO $pdo,array $turn,int $chatCid=0,
     if($out['chat']['media_call_active']||$out['chat']['phone_call_active']){$out['can_delegate']=false;$out['can_resolve']=false;}
     if($out['response']['mode']==='user_responses')$out['can_delegate']=false;
     $q=$pdo->prepare("SELECT message FROM profile_agent_messages WHERE id=? AND conversation_id=? AND sender_type='visitor'");$q->execute([(int)$turn['visitor_message_id'],$cid]);$message=$q->fetchColumn();if(!is_string($message))vp3_profile_handoff_error_pa3('HANDOFF_CHANGED',409);
-    // CRM recognition is mutable across account switches; it cannot rename an
-    // older conversation or disclose a different member's identity on its card.
-    $q=$pdo->prepare('SELECT CASE WHEN s.visitor_user_id=? THEN s.identity_disclosed ELSE 0 END identity_disclosed,u.display_name FROM profile_visit_sessions s LEFT JOIN users u ON u.id=? WHERE s.id=? AND s.owner_user_id=?');$q->execute([(int)$turn['visitor_user_id'],(int)$turn['visitor_user_id'],(int)$turn['profile_session_id'],$owner]);$session=$q->fetch(PDO::FETCH_ASSOC);
     $q=$pdo->prepare('SELECT display_name FROM user_agents WHERE id=? AND owner_user_id=?');$q->execute([(int)$turn['profile_agent_id'],$owner]);$agent=$q->fetchColumn();
-    $out['visitor_label']=!empty($session['identity_disclosed'])&&is_string($session['display_name']??null)?mb_substr(trim($session['display_name']),0,100):'Visitor';
-    if($out['visitor_label']==='')$out['visitor_label']='Visitor';$out['visitor_message']=mb_substr($message,0,4000);$out['agent_name']=is_string($agent)?mb_substr($agent,0,100):'Profile Agent';
+    $out['visitor_label']=vp3_profile_handoff_visitor_label_pa3($pdo,$turn);
+    $out['visitor_message']=mb_substr($message,0,4000);$out['agent_name']=is_string($agent)?mb_substr($agent,0,100):'Profile Agent';
     $q=$pdo->prepare("SELECT id,sender_type,message,created_at,CASE WHEN context_json=? THEN 1 ELSE 0 END private_attachment FROM profile_agent_messages WHERE conversation_id=? AND sender_type IN ('visitor','owner','agent','receipt') ORDER BY id DESC LIMIT 20");
     $q->execute([VP3_PROFILE_CHAT_ATTACHMENT_CONTEXT_V1,$cid]);$history=$q->fetchAll(PDO::FETCH_ASSOC);
     $out['history']=array_reverse(array_map(static fn(array $m):array=>['id'=>(int)$m['id'],'sender_type'=>$m['sender_type']==='receipt'?'system':(string)$m['sender_type'],'message'=>mb_substr((string)$m['message'],0,8000),'created_at'=>(string)$m['created_at']],$history));
@@ -433,10 +447,15 @@ function vp3_profile_handoff_delivery_pa3(PDO $pdo,array $user,array $input): ar
         $q=$pdo->prepare('SELECT * FROM profile_agent_handoff_deliveries_pa3 WHERE turn_id=? AND tab_id=? AND chat_conversation_id=? AND chat_agent_id=? AND turn_version=?');$q->execute([$turnId,$tab,$cid,$aid,$revision]);$delivery=$q->fetch(PDO::FETCH_ASSOC);
         if(!$delivery){
             $q=$pdo->prepare('SELECT chat_message_id FROM profile_agent_handoff_deliveries_pa3 WHERE turn_id=? AND owner_user_id=? AND chat_conversation_id=? AND chat_agent_id=? ORDER BY created_at_ms DESC LIMIT 1');$q->execute([$turnId,$uid,$cid,$aid]);$messageId=(int)$q->fetchColumn();
+            $created=$messageId===0;
             if($messageId)vp3_profile_handoff_card_identity_pa3($pdo,$uid,$cid,$messageId,$turnId,(int)$turn['conversation_id']);
             else{$ctx=['sources'=>[],'profile_handoff'=>['contract'=>VP3_PROFILE_HANDOFF_PA3,'turn_id'=>$turnId,'revision'=>$revision,'conversation_id'=>(int)$turn['conversation_id']]];$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant','Profile visitor conversation.',?,?)")->execute([$cid,json_encode($ctx,JSON_THROW_ON_ERROR),vp3_profile_handoff_date_pa3()]);$messageId=(int)$pdo->lastInsertId();$pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([vp3_profile_handoff_date_pa3(),$cid,$uid]);}
             $deliveryId=bin2hex(random_bytes(16));$pdo->prepare('INSERT INTO profile_agent_handoff_deliveries_pa3(delivery_id,turn_id,owner_user_id,tab_id,chat_conversation_id,chat_agent_id,chat_message_id,turn_version,conversation_epoch,created_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?)')->execute([$deliveryId,$turnId,$uid,$tab,$cid,$aid,$messageId,$revision,(int)$turn['conversation_epoch'],vp3_profile_handoff_now_pa3()]);
             $delivery=['delivery_id'=>$deliveryId,'chat_message_id'=>$messageId];
+            if($created&&$turn['transport']==='native'){
+                require_once __DIR__.'/profile-main-feed-alert-v1.php';
+                vp3_profile_main_feed_alert_v1($pdo,$uid,$aid,$cid,$messageId);
+            }
         }
         vp3_profile_handoff_card_identity_pa3($pdo,$uid,$cid,(int)$delivery['chat_message_id'],$turnId,(int)$turn['conversation_id']);
         vp3_profile_response_followthrough_delivered_v1($pdo,$live,$turn,$delivery,$cid,$aid);

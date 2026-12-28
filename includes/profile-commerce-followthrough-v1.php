@@ -77,7 +77,12 @@ function vp3_profile_commerce_publication_v1(PDO $pdo,array $scope,string $id): 
         ||!preg_match('/\A[a-f0-9]{64}\z/D',(string)$promotion['source_sha256']))throw new RuntimeException('The saved creative source could not be verified.',409);
     $draftRows=vp3_profile_analytics_rows_v1($pdo,'SELECT draft_json FROM agent_commerce_marketing_drafts_v1 WHERE owner_user_id=? AND product_id=? AND request_key=?',[$owner,(int)$pub['product_id'],$pub['draft_key']],true);
     $draft=count($draftRows)===1?vp3_profile_analytics_json_v1($draftRows[0]['draft_json']):null;
-    $source=vp3_profile_analytics_rows_v1($pdo,'SELECT id,user_id,media_type,mime_type FROM user_media_assets WHERE id=?',[(int)$pub['source_asset_id']],true)[0]??null;
+    try{
+        $source=vp3_profile_analytics_rows_v1($pdo,'SELECT id,user_id,media_type,mime_type FROM user_media_assets WHERE id=?',[(int)$pub['source_asset_id']],true)[0]??null;
+    }catch(PDOException $error){
+        if(!vp3_profile_snapshot_changed_v11($pdo,$error))throw $error;
+        throw new RuntimeException('The exact draft and original image are unavailable.',409,$error);
+    }
     if(!$draft||($draft['product_id']??null)!==(int)$pub['product_id']||($draft['asset_id']??null)!==(int)$pub['source_asset_id']
         ||($draft['asset_sha256']??null)!==$promotion['source_sha256']||!$source||(int)$source['user_id']!==$owner||$source['media_type']!=='photo')
         throw new RuntimeException('The exact draft and original image are unavailable.',409);
@@ -319,16 +324,17 @@ function vp3_profile_commerce_exchanges_v1(PDO $pdo,int $owner,array $publicatio
 }
 
 /** Discover both receipt bindings and frozen metadata so a missing binding is not a zero. */
-function vp3_profile_commerce_orders_v1(PDO $pdo,int $owner,array $publication,array $window,array $clicks,array $history): array
+function vp3_profile_commerce_orders_v1(PDO $pdo,int $owner,array $publication,array $window,array $clicks,array $history,?Vp3ProfileOrderRowsV11 $orderRows=null): array
 {
     $out=vp3_profile_commerce_group_v1(['recorded_attributed_orders']);$out+=['order_ids'=>[],'orders'=>[],'gap'=>false];
     if(($clicks['coverage']??null)==='unavailable')return array_replace($out,vp3_profile_commerce_group_v1(['recorded_attributed_orders'],'storage_unavailable','unavailable'));
     if(!isset($clicks['rows'])||in_array($clicks['coverage'],['unavailable','unconfigured'],true)
         ||!vp3_profile_analytics_tables_v1($pdo,['agent_promotion_orders_v1','agent_commerce_orders_v800','agent_commerce_order_items_v800']))return $out;
     $links=vp3_profile_analytics_rows_v1($pdo,'SELECT b.order_id,b.click_id FROM agent_promotion_orders_v1 b JOIN agent_promotion_clicks_v1 c ON c.click_id=b.click_id WHERE c.publication_id=? ORDER BY b.order_id',[$publication['publication_id']],true);
-    $orders=vp3_profile_analytics_rows_v1($pdo,'SELECT * FROM agent_commerce_orders_v800 WHERE owner_user_id=? ORDER BY id',[$owner],true);
-    $items=vp3_profile_analytics_rows_v1($pdo,'SELECT i.* FROM agent_commerce_order_items_v800 i JOIN agent_commerce_orders_v800 o ON o.id=i.order_id WHERE o.owner_user_id=? ORDER BY i.id',[$owner],true);
-    $products=vp3_profile_analytics_rows_v1($pdo,'SELECT id,owner_user_id FROM agent_commerce_products_v800 WHERE owner_user_id=? ORDER BY id',[$owner],true);
+    $orderRows??=new Vp3ProfileOrderRowsV11($pdo,$owner);
+    $orders=$orderRows->read($pdo,$owner,'orders');
+    $items=$orderRows->read($pdo,$owner,'items');
+    $products=$orderRows->read($pdo,$owner,'products');
     $orderMap=[];$itemMap=[];$productMap=[];$linkMap=[];$candidates=[];
     foreach($products as $row)$productMap[(int)$row['id']]=$row;
     foreach($links as $row){$linkMap[(int)$row['order_id']][]=$row['click_id'];$candidates[(int)$row['order_id']]=true;}
@@ -358,14 +364,15 @@ function vp3_profile_commerce_orders_v1(PDO $pdo,int $owner,array $publication,a
     $out['gap']=$gap;$out['coverage']=$gap?'limited':'ready';$out['reason']=$gap?'source_proof_incomplete':'complete';return $out;
 }
 
-function vp3_profile_commerce_checkouts_v1(PDO $pdo,int $owner,array $window,array $orders): array
+function vp3_profile_commerce_checkouts_v1(PDO $pdo,int $owner,array $window,array $orders,?Vp3ProfileOrderRowsV11 $orderRows=null): array
 {
     $out=vp3_profile_commerce_group_v1(['verified_checkout_openings']);
     if(($orders['coverage']??null)==='unavailable')return vp3_profile_commerce_group_v1(['verified_checkout_openings'],'storage_unavailable','unavailable');
     if(!isset($orders['orders'])||in_array($orders['coverage'],['unconfigured','unavailable'],true)
         ||!vp3_profile_analytics_table_v1($pdo,'agent_commerce_checkout_attempts_v800'))return $out;
     if(!profile_promotion_capture_checkout_clock_v1($pdo))return vp3_profile_commerce_group_v1(['verified_checkout_openings'],'checkout_clock_unconfigured');
-    $rows=vp3_profile_analytics_rows_v1($pdo,'SELECT a.* FROM agent_commerce_checkout_attempts_v800 a JOIN agent_commerce_orders_v800 o ON o.id=a.order_id WHERE o.owner_user_id=? ORDER BY a.id',[$owner],true);
+    $orderRows??=new Vp3ProfileOrderRowsV11($pdo,$owner);
+    $rows=$orderRows->read($pdo,$owner,'attempts');
     $counts=['current'=>0,'previous'=>0];$gap=($orders['gap']??false)===true;$clockGap=false;
     foreach($rows as $attempt){
         $order=$orders['orders'][(int)$attempt['order_id']]??null;if(!$order)continue;
@@ -453,15 +460,17 @@ function vp3_profile_commerce_followthrough_v1(PDO $pdo,array $scope,array $sele
         try{$clicks=vp3_profile_commerce_clicks_v1($pdo,$owner,$safe,$window);}catch(Throwable $error){$clicks=vp3_profile_commerce_error_v1($error,['recorded_cta_clicks','conversation_attributed_clicks']);}
         try{if($historyError)throw $historyError;$exchanges=vp3_profile_commerce_exchanges_v1($pdo,$owner,$safe,$window,$history);}
         catch(Throwable $error){$exchanges=vp3_profile_commerce_error_v1($error,['promotion_linked_exchanges']);}
-        try{$orders=vp3_profile_commerce_orders_v1($pdo,$owner,$safe,$window,$clicks,$history??[]);}catch(Throwable $error){$orders=vp3_profile_commerce_error_v1($error,['recorded_attributed_orders']);}
-        try{$checkouts=vp3_profile_commerce_checkouts_v1($pdo,$owner,$window,$orders);}catch(Throwable $error){$checkouts=vp3_profile_commerce_error_v1($error,['verified_checkout_openings']);}
+        $orderRows=new Vp3ProfileOrderRowsV11($pdo,$owner);
+        try{$orders=vp3_profile_commerce_orders_v1($pdo,$owner,$safe,$window,$clicks,$history??[],$orderRows);}catch(Throwable $error){$orders=vp3_profile_commerce_error_v1($error,['recorded_attributed_orders']);}
+        try{$checkouts=vp3_profile_commerce_checkouts_v1($pdo,$owner,$window,$orders,$orderRows);}catch(Throwable $error){$checkouts=vp3_profile_commerce_error_v1($error,['verified_checkout_openings']);}
         try{
             if(($orders['coverage']??null)==='unavailable')throw new RuntimeException('Publication order proof is unavailable.',503);
             if(!isset($orders['order_ids'])||in_array($orders['coverage'],['unconfigured','unavailable'],true))throw new RuntimeException('Publication order proof is unavailable.',424);
             $orderNotBefore=[];foreach($orders['orders'] as $id=>$order)$orderNotBefore[$id]=$order['_at'];
-            $commerce=vp3_profile_analytics_commerce_v1($pdo,$owner,$window,$history??[],$orders['order_ids'],$orderNotBefore);
+            $commerce=vp3_profile_analytics_commerce_v1($pdo,$owner,$window,$history??[],$orders['order_ids'],$orderNotBefore,$orderRows);
             if(($orders['gap']??false)&&in_array($commerce['coverage'],['ready','limited'],true))$commerce=vp3_profile_commerce_partial_money_v1($commerce);
         }catch(Throwable $error){$commerce=vp3_profile_commerce_error_v1($error,['verified_paid_orders','verified_refunded_orders']);$commerce['money']=[];}
+        unset($orderRows);
         $sources=compact('clicks','exchanges','orders','checkouts','commerce');$metrics=[];$groups=[];$evidence=[];
         foreach(vp3_profile_commerce_catalog_v1() as $key=>[$group,$label,$definition]){
             $points=$sources[$group]['points'][$key];$metrics[]=vp3_profile_analytics_metric_v1($key,$group,$label,'count',$definition,$points['current'],$points['previous']);

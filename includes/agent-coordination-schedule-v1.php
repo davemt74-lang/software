@@ -7,19 +7,34 @@ require_once __DIR__.'/agent-coordination-work-v1.php';
 require_once __DIR__.'/agent-coordination-rules-v1.php';
 require_once __DIR__.'/agent-coordination-scan-details-v1.php';
 
-/** Rechecking under the owner lock keeps simultaneous Chat and service sweeps cheap. */
-function vp3_coordination_scan_due_v1(array $user,array $binding): bool
+/** Both routes invalidate on an actual source change, but a browser
+ * check cannot consume a worker-only commitment review or vice versa. */
+function vp3_coordination_scan_state_v9(array $user,array $binding):array
+{
+    if(($binding['enabled']??false)!==true||!is_int($binding['conversation_id']??null)
+        ||$binding['conversation_id']<1||!is_string($binding['revision']??null))return [];
+    return vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),static function()use($user,$binding):array{
+        $state=agent_brain_v122_memory($user,'initiative_sweep','coordination-scan')['metadata']??[];
+        if(($state['conversation_id']??null)!==$binding['conversation_id']||($state['revision']??null)!==$binding['revision'])return [];
+        $valid=[];
+        foreach(['worker','chat'] as $route){
+            $at=$state[$route.'_at']??null;
+            if(is_int($at)&&$at>0&&$at<=time())$valid[$route.'_at']=$at;
+        }
+        foreach(VP3_COORDINATION_REPORT_FAMILIES_V1 as $role){
+            $since=$state['waiting_since'][$role]??null;
+            if(is_int($since)&&$since>0&&$since<=time())$valid['waiting_since'][$role]=$since;
+        }
+        return $valid;
+    });
+}
+
+function vp3_coordination_scan_due_v1(array $user,array $binding,bool $worker=false,?array &$clocks=null): bool
 {
     if(($binding['enabled']??false)!==true||!is_int($binding['conversation_id']??null)
         ||$binding['conversation_id']<1||!is_string($binding['revision']??null))return false;
-    return vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),static function()use($user,$binding):bool{
-        $state=agent_brain_v122_memory($user,'initiative_sweep','coordination-scan')['metadata']??[];
-        $scanned=$state['scanned_at']??null;
-        $now=time();
-        return ($state['conversation_id']??null)!==$binding['conversation_id']
-            ||($state['revision']??null)!==$binding['revision']
-            ||!is_int($scanned)||$scanned>$now||$now-$scanned>=30;
-    });
+    $clocks=vp3_coordination_scan_state_v9($user,$binding);
+    return time()-($clocks[$worker?'worker_at':'chat_at']??0)>=30;
 }
 
 /** Only a completed discovery for this Agent, Chat and policy can explain a scan. */
@@ -66,6 +81,12 @@ function vp3_coordination_scan_checkpoint_v1(array $user,array $binding,?string 
             $specialists[$family]=$summary;
         }
         $result=['at'=>gmdate(DATE_ATOM,$scanned),'outcome'=>$outcome,'specialists'=>$specialists];
+        foreach(['worker','chat'] as $route){
+            $at=$state[$route.'_at']??null;
+            if(!is_int($at)||$at<1||$at>$scanned)continue;
+            $result[$route.'_at']=$at;
+            $result[$route.'_due_at']=$at+30;
+        }
         if($findingFamily!==null&&isset($specialists[$findingFamily])){
             $result['findings']=$state['finding_decisions'][$findingFamily]??[];
             $result['office_before']=max(0,(int)($state['office_before']??0));
@@ -74,25 +95,50 @@ function vp3_coordination_scan_checkpoint_v1(array $user,array $binding,?string 
     });
 }
 
+/** Mirror both dependency checks on the first queued action (a) of run (r).
+ * The locked claimant remains authoritative if an edge changes after this read. */
+function vp3_initiative_job_unblocked_sql_v1(PDO $pdo):string
+{
+    $unblocked="NOT EXISTS (SELECT 1 FROM agent_workflow_action_dependencies d
+        JOIN agent_workflow_actions parent_action ON parent_action.id=d.depends_on_action_id
+        WHERE d.owner_user_id=a.owner_user_id AND d.action_id=a.id AND parent_action.status<>'completed')";
+    if(table_exists('agent_workflow_run_dependencies')){
+        $unblocked.=" AND NOT EXISTS (SELECT 1 FROM agent_workflow_run_dependencies d
+            JOIN agent_workflow_runs parent_run ON parent_run.id=d.depends_on_run_id AND parent_run.owner_user_id=d.owner_user_id
+            WHERE d.owner_user_id=r.owner_user_id AND d.run_id=r.id AND parent_run.status<>'completed')";
+    }
+    return $unblocked;
+}
+
 /** The job engine still claims under a row lock. Screen out jobs that are
- * waiting for a retry or a future action before they consume the queue window. */
-function vp3_initiative_job_due_sql_v1(PDO $pdo): string
+ * waiting for a retry or a future action before they consume the queue window.
+ * A blocked dependency still counts as pending when deduplicating new work.
+ * A short retry horizon is for coalescing only. Dispatch always uses UTC now. */
+function vp3_initiative_job_due_sql_v1(PDO $pdo,bool $dispatch=false,int $retryLookahead=0): string
 {
     require_once __DIR__.'/agent-job-engine-v1900.php';
     $pause=agent_job_control_ready_v1900($pdo)?" AND TRIM(COALESCE(r.pause_requested_at,''))=''":'';
+    $dependencies=$dispatch?' AND '.vp3_initiative_job_unblocked_sql_v1($pdo):'';
+    $at='UTC_TIMESTAMP()';
+    if($retryLookahead>0&&column_exists('agent_workflow_runs','attempt_count')){
+        $seconds=min(300,$retryLookahead);
+        $until=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+            ?"datetime(UTC_TIMESTAMP(),'+$seconds seconds')":"DATE_ADD(UTC_TIMESTAMP(), INTERVAL $seconds SECOND)";
+        $at="CASE WHEN r.attempt_count>0 THEN $until ELSE UTC_TIMESTAMP() END";
+    }
     return "(r.status IN ('approved','executing') AND COALESCE(r.current_action_id,0)=0
-        AND (r.next_attempt_at IS NULL OR r.next_attempt_at<=UTC_TIMESTAMP())
+        AND (r.next_attempt_at IS NULL OR r.next_attempt_at<=$at)
         AND (r.lease_expires_at IS NULL OR r.lease_expires_at<UTC_TIMESTAMP())$pause
         AND EXISTS (
             SELECT 1 FROM agent_workflow_actions a
             WHERE a.id=(SELECT first_action.id FROM agent_workflow_actions first_action
                 WHERE first_action.run_id=r.id AND first_action.owner_user_id=r.owner_user_id
                 AND first_action.status='queued' ORDER BY first_action.sequence_no,first_action.id LIMIT 1)
-            AND a.execution_target='cloud' AND (a.available_at IS NULL OR a.available_at<=UTC_TIMESTAMP())
+            AND a.execution_target='cloud' AND (a.available_at IS NULL OR a.available_at<=$at)$dependencies
         ))";
 }
 
-function vp3_coordination_pending_v1(PDO $pdo,array $user,array $binding,bool $savedOnly=false,bool $chatOnly=false,?string $specialistOnly=null): bool
+function vp3_coordination_pending_v1(PDO $pdo,array $user,array $binding,bool $savedOnly=false,bool $chatOnly=false,?string $specialistOnly=null,?string $primaryOnly=null): bool
 {
     $agent=vp3_initiative_binding_agent_v1($binding);
     $agentSql=$agent>0?'r.agent_id=?':'r.agent_id IS NULL';
@@ -105,9 +151,12 @@ function vp3_coordination_pending_v1(PDO $pdo,array $user,array $binding,bool $s
     $specialist=$json('$.coordination_route.specialist');
     $action=$json('$.coordination_route.action');
     $saved=$savedOnly?' AND CAST('.$json('$.coordination_saved').' AS CHAR) IN (\'true\',\'1\')':'';
-    $handoff=$chatOnly?" AND $specialist IN ('gmail','planning','tasks','canvas','connected-sites','transcripts','marketing','profile') AND $action IN ('ask','report')
+    $trigger=$json('$.coordination_route.trigger');
+    $handoff=$chatOnly?" AND (($specialist='annotation' AND $trigger='saved_finding' AND $action='report')
+        OR ($specialist IN ('gmail','planning','tasks','canvas','connected-sites','transcripts','marketing','profile') AND $action IN ('ask','report')))
         AND ".$json('$.coordination_work')." IS NULL AND ".$json('$.followthrough')." IS NULL":'';
     $familyFilter=$specialistOnly===null?" AND COALESCE($specialist,'') NOT IN ('casual','curiosity')":" AND $specialist=?";
+    if($primaryOnly!==null)$familyFilter.=' AND '.$json('$.primary').'=?';
     $due=vp3_initiative_job_due_sql_v1($pdo);
     $query=$pdo->prepare("SELECT 1 FROM agent_workflow_runs r WHERE r.owner_user_id=? AND $agentSql
         AND r.source_kind='agent_initiative' AND r.source_key LIKE 'coordination:%'
@@ -115,7 +164,7 @@ function vp3_coordination_pending_v1(PDO $pdo,array $user,array $binding,bool $s
         AND ($due OR (r.status='executing' AND r.lease_expires_at>=UTC_TIMESTAMP()))
         AND CAST($cid AS CHAR)=? AND $revision=?$saved$handoff$familyFilter LIMIT 1");
     $query->execute([(int)$user['id'],...($agent>0?[$agent]:[]),(string)$binding['conversation_id'],$binding['revision'],
-        ...($specialistOnly===null?[]:[$specialistOnly])]);
+        ...($specialistOnly===null?[]:[$specialistOnly]),...($primaryOnly===null?[]:[$primaryOnly])]);
     return $query->fetchColumn()!==false;
 }
 
@@ -263,7 +312,6 @@ function vp3_coordination_scan_recover_refs_v1(PDO $pdo,array $user,array $bindi
     return [$items,array_fill_keys($checked,true)];
 }
 
-/** Run inside the existing Initiative owner transaction, with one admission per pass. */
 /** Persist progress only with the worker transaction. Exact rechecks and browser reads never advance it. */
 function vp3_coordination_scan_page_v5(PDO $pdo,array $user,array $binding,int $before):array
 {
@@ -285,8 +333,8 @@ function vp3_coordination_scan_page_v5(PDO $pdo,array $user,array $binding,int $
 function vp3_coordination_schedule_v1(PDO $pdo,array $user,array $binding,bool $executionReady=true,?string &$phase=null,
     bool $observeOnly=false,bool $allowDelivery=true,?array &$observations=null): string
 {
-    if(!$pdo->inTransaction()||!vp3_coordination_scan_due_v1($user,$binding))return 'not_due';
-    return vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),static function()use($pdo,$user,$binding,$executionReady,&$phase,$observeOnly,$allowDelivery,&$observations):string{
+    if(!$pdo->inTransaction()||!vp3_coordination_scan_due_v1($user,$binding,$observations!==null,$clocks))return 'not_due';
+    return vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),static function()use($pdo,$user,$binding,$executionReady,&$phase,$observeOnly,$allowDelivery,&$observations,$clocks):string{
         $live=vp3_initiative_access_v1($pdo,$user,$binding);
         // Gmail invalidates the shared scan checkpoint when a finding changes. Keep the
         // older Tasks page separate so frequent mail cannot restart its progress.
@@ -314,7 +362,7 @@ function vp3_coordination_schedule_v1(PDO $pdo,array $user,array $binding,bool $
             $pending=vp3_coordination_pending_v1($pdo,$live,$binding,!$executionReady);
             $phase='candidate_selection';
             $discovery=[];
-            $outcome=vp3_coordination_admit_v1($pdo,$live,$binding,$executionReady,$pending,$discovery,$before,$next,$matches,$allowDelivery,$decisions,$observations);
+            $outcome=vp3_coordination_admit_v1($pdo,$live,$binding,$executionReady,$pending,$discovery,$before,$next,$matches,$allowDelivery,$decisions,$observations,$clocks['waiting_since']??[]);
             if($pending&&$outcome==='no_candidate')$outcome='queued_work';
         }
         foreach(vp3_coordination_scan_dispositions_v1($matches) as $family=>$rows){
@@ -326,8 +374,19 @@ function vp3_coordination_schedule_v1(PDO $pdo,array $user,array $binding,bool $
         if($next!==$before&&agent_brain_v122_upsert_system_memory($live,'initiative_sweep','coordination-office-page','Tasks report scan position.',[
             'conversation_id'=>$binding['conversation_id'],'revision'=>$binding['revision'],'before'=>$next,
         ])<1)throw new RuntimeException('Tasks report scan position could not be saved.',503);
-        if(agent_brain_v122_upsert_system_memory($live,'initiative_sweep','coordination-scan','Top of Mind source scan.',[
-            'conversation_id'=>$binding['conversation_id'],'revision'=>$binding['revision'],'scanned_at'=>time(),
+        $now=time();
+        $clocks[$observations===null?'chat_at':'worker_at']=$now;
+        if(!$observeOnly){
+            $waiting=[];
+            foreach($matches as $match){
+                $role=$match['specialist'];
+                if($match['reason']==='next_scan'&&vp3_coordination_chat_route_v1($match)&&empty($discovery[$role]['queued']))
+                    $waiting[$role]=$clocks['waiting_since'][$role]??$now;
+            }
+            $clocks['waiting_since']=$waiting;
+        }
+        if(agent_brain_v122_upsert_system_memory($live,'initiative_sweep','coordination-scan','Top of Mind source scan.',$clocks+[
+            'conversation_id'=>$binding['conversation_id'],'revision'=>$binding['revision'],'scanned_at'=>$now,
             'outcome'=>$outcome,'specialists'=>$discovery,'office_before'=>$before,
             'finding_decisions'=>vp3_coordination_finding_decisions_v1($decisions,$matches),
         ])<1)throw new RuntimeException('Top of Mind scan checkpoint could not be saved.',503);
@@ -335,8 +394,67 @@ function vp3_coordination_schedule_v1(PDO $pdo,array $user,array $binding,bool $
     });
 }
 
+/** Rank verified deadlines once, outside the sort comparator. Only a
+ * timestamp with a time component can supply an exact deadline. A date
+ * without a time retains its ordinary rule priority and owner time zone. */
+function vp3_coordination_deadline_v9(array $item,int $now,?DateTimeZone $zone=null,int $horizon=900):?int
+{
+    if(!empty($item['limited'])||!empty($item['history_only'])||!empty($item['all_day'])
+        ||in_array($item['status']??'',['cancelled','closed','resolved','completed'],true))return null;
+    $raw=$item['start_at']??$item['due_at']??null;
+    if(!is_string($raw)||strlen($raw)<=10)return null;
+    require_once __DIR__.'/agent-catch-up-v1.php';
+    $deadline=vp3_catch_up_timestamp_v1($raw,$zone??new DateTimeZone('UTC'));
+    if($deadline===null)return null;
+    if(isset($item['preparation_minutes'])){
+        require_once __DIR__.'/agent-ob1-commitments-v4.php';
+        $window=vp3_ob1_window_v4($item,$now);
+        if($window)$deadline=max($now,$window['depart']);
+    }
+    return $deadline>=$now&&$deadline<=$now+$horizon?$deadline:null;
+}
+
+/** Give time-sensitive work the first turn, then waiting roles. Within a
+ * turn, prefer the first eligible request from each role over a repeat.
+ * No scope, saved rule, pacing, grouping or authority check is bypassed. */
+function vp3_coordination_rank_v9(array $candidates,array $items,array $routes,array $waiting,int $now,?DateTimeZone $local=null):array
+{
+    $ranked=[];
+    foreach($candidates as $candidate){
+        $ref=$candidate['primary'];$item=$items[$ref];$role=$item['specialist'];
+        $chat=vp3_coordination_chat_route_v1($routes[$ref]);
+        $rank=match(true){
+            $role==='curiosity'=>8,
+            $ref===VP3_COORDINATION_PLANNING_START_V1=>7,
+            $role==='transcripts'&&$chat=>6,
+            $chat=>$candidate['priority']==='high'?0:1,
+            ($item['trigger']??null)==='resume'=>4,
+            ($item['trigger']??null)==='recent_search'=>5,
+            ($item['trigger']??null)==='catalog_pick'=>6,
+            default=>$role==='media'?3:($candidate['priority']==='high'?2:9),
+        };
+        // Carry only exact dates from the native adapters into queue ordering.
+        // A longer queue horizon never makes a distant item jump the Chat line.
+        $candidate['deadline']=in_array($role,['planning','gmail','tasks'],true)
+            ?(vp3_coordination_deadline_v9($item,$now,$role==='tasks'?$local:null,86400)??0):0;
+        $deadline=$chat&&$candidate['deadline']&&$candidate['deadline']<=$now+900?$candidate['deadline']:null;
+        $since=$chat?($waiting[$role]??null):null;
+        $aged=$since!==null&&$now-$since>=60;
+        $key=[$deadline!==null?0:($aged?1:2),$deadline??($aged?$since:0),$rank];
+        $ranked[]=['key'=>$key,'chat'=>$chat,'role'=>$role,'candidate'=>$candidate];
+    }
+    usort($ranked,static fn($a,$b)=>$a['key']<=>$b['key']);
+    $first=[];$repeat=[];$seen=[];
+    foreach($ranked as $row){
+        if(!$row['chat']){$first[]=$row['candidate'];continue;}
+        if(isset($seen[$row['role']]))$repeat[]=$row['candidate'];
+        else{$first[]=$row['candidate'];$seen[$row['role']]=true;}
+    }
+    return array_merge($first,$repeat);
+}
+
 function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $executionReady,bool $pending,array &$discovery,
-    int $officeBefore,int &$nextOfficeBefore,array &$matches,bool $allowDelivery,array &$decisions=[],?array &$observations=null): string
+    int $officeBefore,int &$nextOfficeBefore,array &$matches,bool $allowDelivery,array &$decisions=[],?array &$observations=null,array $waiting=[]): string
 {
     $snapshot=vp3_coordination_scan_page_v5($pdo,$user,$binding,$officeBefore);
     if($observations!==null)$observations=vp3_review_observations_v2($snapshot);
@@ -531,22 +649,17 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
             $olderOfficeCandidates[$primary]=true;
         }
     }
-    usort($candidates,static function(array $left,array $right)use($items,$routes):int{
-        $rank=static fn(array $candidate):int=>match(true){
-            $items[$candidate['primary']]['specialist']==='curiosity'=>8,
-            $candidate['primary']===VP3_COORDINATION_PLANNING_START_V1=>7,
-            $items[$candidate['primary']]['specialist']==='transcripts'&&vp3_coordination_chat_route_v1($routes[$candidate['primary']])=>6,
-            vp3_coordination_chat_route_v1($routes[$candidate['primary']])=>$candidate['priority']==='high'?0:1,
-            ($items[$candidate['primary']]['trigger']??null)==='resume'=>4,
-            ($items[$candidate['primary']]['trigger']??null)==='recent_search'=>5,
-            ($items[$candidate['primary']]['trigger']??null)==='catalog_pick'=>6,
-            default=>$items[$candidate['primary']]['specialist']==='media'?3:($candidate['priority']==='high'?2:9),
-        };
-        return $rank($left)<=>$rank($right);
-    });
-    $briefPriorityChecked=false;$recurringChecked=false;$idleMediaChecked=false;$historyChecked=false;$pendingSpecialists=[];
+    $local=null;
+    if(!empty($discovery['tasks']['found'])&&function_exists('user_calendar_default_timezone_v1300'))
+        $local=new DateTimeZone(user_calendar_default_timezone_v1300($pdo,$user));
+    $candidates=vp3_coordination_rank_v9($candidates,$items,$routes,$waiting,time(),$local);
+    $briefPriorityChecked=false;$recurringChecked=false;$idleMediaChecked=false;$historyChecked=false;
+    $batch=[];$situations=[];$batchLimit=vp3_initiative_limits_v1()['max_jobs'];
     foreach($candidates as $candidate){
         $primary=$candidate['primary'];$route=$routes[$primary];
+        // A bounded batch may contain different roles and priorities.
+        // Shared evidence determines the situation, never its position.
+        if($batch&&(!vp3_coordination_chat_route_v1($route)||isset($batch[$primary])))continue;
         if(($grouped[$primary]??null)===$items[$primary]['revision']&&vp3_coordination_chat_route_v1($route)){
             vp3_coordination_scan_mark_v1($matches,$primary,'shared_question');
             continue;
@@ -566,16 +679,14 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
             if($skipped==='no_candidate')$skipped='handoff_already_handled';
             continue;
         }
-        // Delivery is still serialized in Chat. Only the owning specialist's
-        // queued work can hold its next preparation.
-        if($pending&&!$media&&!$curiosity&&($pendingSpecialists[(int)$handoff][$route['specialist']]
-            ??=vp3_coordination_pending_v1($pdo,$user,$binding,!$executionReady,$handoff,$route['specialist']))){
+        // A queued or running task owns this exact source, never the role.
+        if($pending&&!$media&&!$curiosity&&vp3_coordination_pending_v1($pdo,$user,$binding,!$executionReady,$handoff,$route['specialist'],$primary)){
             vp3_coordination_scan_mark_v1($matches,$primary,'handoff_pending');
             if(isset($olderOfficeCandidates[$primary]))$nextOfficeBefore=$officePage['before'];
             if($skipped==='no_candidate')$skipped='queued_work';
             continue;
         }
-        if($allowDelivery&&!$briefPriorityChecked&&(!$handoff||$candidate['priority']!=='high')){
+        if(!$batch&&$allowDelivery&&!$briefPriorityChecked&&(!$handoff||$candidate['priority']!=='high')){
             $briefPriorityChecked=true;
             $brief=vp3_coordination_try_morning_brief_v1($pdo,$user,$binding,$snapshot,true);
             if($brief==='morning_brief_posted'){
@@ -629,15 +740,15 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
         }
         if(!$idleMediaChecked&&$routinePreparation){
             $idleMediaChecked=true;
-            // Low-priority background drafts may be continuously available. Leave an eligible quiet slot for Media.
-            $idle=vp3_coordination_admit_casual_v1($pdo,$user,$binding,$snapshot['items'],$coverage,$discovery,true);
+            // Routine drafts can be continuously available. Preserve an eligible introduction or media slot.
+            $idle=vp3_coordination_admit_casual_v1($pdo,$user,$binding,$snapshot['items'],$coverage,$discovery,true,allowStartersWithPrivateWork:true);
             if($idle!==null){
                 if($olderOfficeCandidates)$nextOfficeBefore=$officePage['before'];
                 return $idle;
             }
         }
         if($curiosity){
-            if(vp3_coordination_pending_v1($pdo,$user,$binding,specialistOnly:'curiosity')){
+            if(vp3_coordination_pending_v1($pdo,$user,$binding,specialistOnly:'curiosity',primaryOnly:$primary)){
                 $discovery['curiosity']['offer_gate']='handoff_pending';
                 vp3_coordination_scan_mark_v1($matches,$primary,'handoff_pending');
                 continue;
@@ -756,11 +867,12 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
         if($route['action']==='ask'&&isset($items[$primary]['response_revision'])){
             $work['coordination_response_revision']=$items[$primary]['response_revision'];
         }
+        if(isset($situations[$work['coordination_id']]))continue;
         $dedupeParts=['coordination.route.v1',$work['coordination_id'],$primary,$sources,$coverage,$route,$saved,
             $binding['revision'],$candidate['previous']];
         if($material!==null)$dedupeParts[]=$material;
         $dedupe=hash('sha256',json_encode($dedupeParts,JSON_THROW_ON_ERROR));
-        if(vp3_initiative_enqueue_v1($pdo,$user,'initiative.prepare',$work,$dedupe)){
+        if(vp3_initiative_enqueue_v1($pdo,$user,'initiative.prepare',$work,$dedupe,deadline:$candidate['deadline'])){
             if(($handoff||$curiosity||isset($mediaMatched[$primary]))&&!isset($recorded['candidate_count'][$primary])){
                 ++$discovery[$route['specialist']]['candidate_count'];
             }
@@ -770,6 +882,10 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
             unset($olderOfficeCandidates[$primary]);
             // A different assignment won the slot. Revisit the older page before advancing.
             if($olderOfficeCandidates)$nextOfficeBefore=$officePage['before'];
+            if($handoff){
+                $batch[$primary]=true;$situations[$work['coordination_id']]=true;
+                if(count($batch)<$batchLimit)continue;
+            }
             return $handoff||$curiosity?'queued_chat_handoff':($media?'queued_media_offer':'queued_private_work');
         }
         unset($olderOfficeCandidates[$primary]);
@@ -789,6 +905,7 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
             vp3_coordination_scan_mark_v1($matches,$primary,'dedupe_conflicts');
         }
     }
+    if($batch)return 'queued_chat_handoff';
     if($mediaMatched&&count($mediaMatched)===($discovery['media']['already_handled']??0)
         &&$mediaHeld===null&&($discovery['media']['offer_gate']??null)==='ready'){
         $discovery['media']['offer_gate']='already_offered';
@@ -871,13 +988,13 @@ function vp3_coordination_admit_casual_v1(PDO $pdo,array $user,array $binding,ar
         $discovery['media']['handoff_gate']='handoff_pending';
         $allowMedia=$allowHistory=false;
     }
-    if(!$allowMedia&&!$allowHistory&&(!$quiet||($mediaOnly&&!$allowStartersWithPrivateWork)))return null;
+    $background=!$quiet&&!$historyOnly&&$allowStartersWithPrivateWork&&vp3_starter_background_v1($pdo,$user,$cid);
+    if(!$allowMedia&&!$allowHistory&&!$background&&(!$quiet||($mediaOnly&&!$allowStartersWithPrivateWork)))return null;
     $scope=['verification_only'=>true]+vp3_agent_activity_scope_v1($pdo,$user,$agent,$cid);
     $snapshot=vp3_casual_checkin_sources_v1($pdo,$scope,$binding,null,new DateTimeImmutable('@'.$now),$items,
         allCandidates:true,mediaOnly:$mediaOnly,allowStartersWithPrivateWork:$allowStartersWithPrivateWork,historyOnly:$historyOnly);
     if(($allowMedia||$allowHistory)&&($snapshot['media_enabled']??false)!==true)$discovery['media']['handoff_gate']='disabled';
     elseif(($allowMedia||$allowHistory)&&in_array($snapshot['coverage'],['limited','unavailable'],true))$discovery['media']['handoff_gate']='verification_unavailable';
-    $pendingStarters=[];
     foreach($snapshot['items'] as $ref=>$item){
         if(($item['specialist']??null)!=='casual'||!vp3_coordination_source_ref_valid_v1($ref))continue;
         $media=in_array($item['trigger'],VP3_CASUAL_MEDIA_KINDS_V1,true);
@@ -886,14 +1003,11 @@ function vp3_coordination_admit_casual_v1(PDO $pdo,array $user,array $binding,ar
         $starter=$starterFamily!==null;
         if($media){
             if($history?!$allowHistory:!$allowMedia)continue;
-        }elseif(!$quiet||($mediaOnly&&!($starter&&$allowStartersWithPrivateWork))
+        }elseif((!$quiet&&!($starter&&$background))||($mediaOnly&&!($starter&&$allowStartersWithPrivateWork))
             ||!vp3_casual_checkin_allowed_v1($pdo,$user,$cid,$item['trigger']))continue;
         if($starterFamily==='media'){
             $mediaPending??=vp3_coordination_casual_media_pending_v1($pdo,$user,$binding);
             if($mediaPending)continue;
-        }elseif(in_array($starterFamily,VP3_COORDINATION_SPECIALISTS_V1,true)
-            &&($pendingStarters[$starterFamily]??=vp3_coordination_pending_v1($pdo,$user,$binding,chatOnly:true,specialistOnly:$starterFamily))){
-            continue;
         }
         $route=vp3_coordination_item_route_v1([],$item);
         $id=vp3_coordination_scan_id_v1($user,$binding,$ref.':'.$item['revision']);

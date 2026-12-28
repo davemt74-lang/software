@@ -10,7 +10,7 @@ final class Vp3CloudProcessV1
     private static array $clock=[];
     private static array $durations=[];
     private const SPANS=['db.owner_lock','db.chat_access','db.review_save','db.find_owners','db.schema',
-        'db.phone_owner','coordination','ob1','followups','inbox','initiative'];
+        'provider.routing','session.routing','provider.voice','db.phone_owner','coordination','ob1','followups','inbox','initiative'];
     private static string $prior='';
     private static array $locations=[];
     private static int $startedAt=0;
@@ -18,7 +18,8 @@ final class Vp3CloudProcessV1
     private static bool $page=false;
     private const MARKERS=['opening','identity','features','account','gates','runtime','maintenance_begin',
         'runtime_jobs','commerce','referrals','cognition','outcomes','radar','signal_scan','owner_lock','owner_locked',
-        'account_read','session_rechecked','activity_saved','eyes_write','eyes_saved','eyes_memory','adoption','notices','diagnostic_core','specialist_read'];
+        'account_read','session_rechecked','activity_saved','eyes_write','eyes_saved','eyes_memory','adoption','notices','diagnostic_core','specialist_read',
+        'speech_lookup','speech_access','speech_lock','speech_locked','speech_append','speech_project','speech_verify','speech_complete'];
     public static function canView():bool
     {
         if(!function_exists('current_user')||!function_exists('user_has_role')||!function_exists('has_permission'))return false;
@@ -133,9 +134,15 @@ final class Vp3CloudProcessV1
             self::$clock[$phase]=self::ms();self::$phase=$phase;
         }
     }
+    /** Milliseconds to the session-ready marker, including request startup. */
+    public static function sessionReadyMs():?int
+    {
+        return isset(self::$clock['session'])?(int)self::$clock['session']:null;
+    }
+
     public static function issue(string $code):void
     {
-        if(in_array($code,['partial','failed','busy','timeout','stale','unavailable'],true))self::$issue=$code;
+        if(in_array($code,['partial','failed','busy','timeout','stale','unavailable','account_unavailable','session_changed','activity_busy','activity_changed','activity_unavailable'],true))self::$issue=$code;
     }
     /** Admin only. Never persist a path, exception message, identity or stack. */
     public static function faultLocation(string $part,Throwable $error):void
@@ -190,7 +197,7 @@ final class Vp3CloudProcessV1
         $keys??=is_file(__DIR__.'/cloud-action-names-v1.php')?require __DIR__.'/cloud-action-names-v1.php':[];
         return isset($keys[$value])?$value:'';
     }
-    private static function build():string
+    public static function build():string
     {
         $path=dirname(__DIR__).'/VP3_RELEASE.json';
         if(!is_file($path)||!is_readable($path))return '';

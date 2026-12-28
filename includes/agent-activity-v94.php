@@ -92,7 +92,8 @@ function agent_activity_v94_record(array $user,string $surface,string $state,arr
     try{
     // The same owner lock used by Initiative serializes observation ordering
     // with report delivery, including the first activity row for this owner.
-    if(!request_performance_poll_owner_v1($pdo,$uid,$ownsTransaction))throw new RuntimeException('Activity owner is unavailable.',403);
+    if(!request_performance_poll_owner_v1($pdo,$uid,$ownsTransaction,$surface==='chat'&&$state!=='logged_out'))
+        throw new RuntimeException('Activity owner is unavailable.',403);
     $s=$pdo->prepare('SELECT *,CURRENT_TIMESTAMP AS checked_at FROM agent_activity_state WHERE user_id=? LIMIT 1');$s->execute([$uid]);$prev=$s->fetch()?:null;
     $prevDetails=json_decode((string)($prev['details_json']??''),true);if(!is_array($prevDetails))$prevDetails=[];
     $tab=is_string($context['activity_tab']??null)&&preg_match('/\A[a-f0-9]{32}\z/D',$context['activity_tab'])?$context['activity_tab']:'';

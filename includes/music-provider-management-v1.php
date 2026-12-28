@@ -192,8 +192,33 @@ function music_provider_v1_artwork_for_catalog(PDO $pdo,array $catalog): ?array
     return ['path'=>$path,'mime'=>$mime,'size'=>$size,'alt'=>(string)($photo['alt_text']??'')];
 }
 
+/** Resolve a page in one query. Older streaming-only installations have no publication table. */
+function music_provider_v1_publication_map(PDO $pdo,array $site,array $ids): array
+{
+    if(!$ids||!music_provider_v1_columns($pdo,'music_provider_publications_v1'))return [];
+    $in=implode(',',array_fill(0,count($ids),'?'));
+    $q=$pdo->prepare("SELECT recording_id,source_key,asset_id,audio_sha256 FROM music_provider_publications_v1
+        WHERE workspace_id=? AND site_id=? AND recording_id IN ($in)");
+    $q->execute([$site['workspace_id'],$site['site_id'],...$ids]);
+    return $q->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
+}
+
+/** The dashboard and new plays must describe the same current recording.
+ * A site's own upload cannot silently change to a newer VP3 rendition.
+ * Playback separately verifies all file bytes before issuing a ticket. */
+function music_provider_v1_asset_ready(array $asset,string $catalogPath,?array $publication): bool
+{
+    if($publication&&($publication['asset_id']!==$asset['asset_id']||$publication['audio_sha256']!==$asset['sha256']))return false;
+    if(!preg_match('/^[a-f0-9]{64}$/D',(string)$asset['sha256'])||(int)$asset['byte_size']<1
+        ||(int)$asset['byte_size']>67108864||(string)$asset['stored_path']!==$catalogPath)return false;
+    $path=music_media_local_path((string)$asset['stored_path']);$root=realpath(STONEFELLOW_ROOT.'/uploads');
+    if(!$path||!$root||!str_starts_with($path,$root.DIRECTORY_SEPARATOR))return false;
+    clearstatcache(true,$path);
+    return is_readable($path)&&filesize($path)===(int)$asset['byte_size'];
+}
+
 /** Safe selected public projection. Current audio readiness is separate from old-session authority. */
-function music_provider_v1_public_recording(PDO $pdo,array $site,string $recordingId,bool $requireSelected=true): array
+function music_provider_v1_public_recording(PDO $pdo,array $site,string $recordingId,bool $requireSelected=true,?array $publications=null): array
 {
     $recordingId=music_provider_v1_uuid($recordingId);$workspaceId=(int)$site['workspace_id'];
     if($requireSelected){
@@ -209,17 +234,8 @@ function music_provider_v1_public_recording(PDO $pdo,array $site,string $recordi
     if(!$work)music_provider_v1_error('unavailable',404,'This music is unavailable.');
     $q=$pdo->prepare('SELECT asset_id,stored_path,sha256,byte_size FROM music_assets_v1 WHERE asset_id=? AND workspace_id=? AND recording_id=?');
     $q->execute([$row['current_asset_id'],$workspaceId,$recordingId]);$asset=$q->fetch(PDO::FETCH_ASSOC);
-    $ready=$asset&&preg_match('/^[a-f0-9]{64}$/D',(string)$asset['sha256'])
-        &&(int)$asset['byte_size']>0&&(int)$asset['byte_size']<=67108864&&(string)$asset['stored_path']===(string)$catalog['audio_path'];
-    if($ready){
-        // Match the initial provider delivery profile. Legacy /audio paths may
-        // remain usable by the native player, but need the normal file repair
-        // upload before the external provider advertises them as ready.
-        $path=music_media_local_path((string)$asset['stored_path']);$uploadRoot=realpath(STONEFELLOW_ROOT.'/uploads');
-        if($path)clearstatcache(true,$path);
-        $ready=$path&&$uploadRoot&&str_starts_with($path,rtrim($uploadRoot,DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR)
-            &&filesize($path)===(int)$asset['byte_size'];
-    }
+    $publications??=music_provider_v1_publication_map($pdo,$site,[$recordingId]);
+    $ready=$asset&&music_provider_v1_asset_ready($asset,(string)$catalog['audio_path'],$publications[$recordingId]??null);
     $albumId=(int)($catalog['album_id']??0);$album=music_provider_v1_public_album($pdo,$workspaceId,$albumId);
     // A published song does not publish the draft/private release it was filed in.
     if($albumId>0)$public['album']=$album?(string)$album['title']:'';
@@ -249,8 +265,9 @@ function music_provider_v1_catalog(PDO $pdo,array $site,array $input,bool $manif
     $selected=music_provider_v1_selection($pdo,(string)$site['site_id']);$items=[];
     if($manifest){
         $ids=array_slice($selected,$offset,$limit);$next=$offset+count($ids)<count($selected)?$offset+count($ids):null;
+        $sources=music_provider_v1_publication_map($pdo,$site,$ids);
         foreach($ids as $id){
-            try{$items[]=music_provider_v1_public_recording($pdo,$site,$id,true);}
+            try{$items[]=music_provider_v1_public_recording($pdo,$site,$id,true,$sources);}
             catch(MusicProviderV1Exception $e){if($e->publicCode!=='unavailable')throw $e;$items[]=['recording_id'=>$id,'availability'=>'unavailable'];}
         }
     }else{
@@ -259,10 +276,23 @@ function music_provider_v1_catalog(PDO $pdo,array $site,array $input,bool $manif
         if($search!==''){$where.=" AND LOWER(t.title) LIKE ? ESCAPE '!'";$params[]='%'.str_replace(['!','%','_'],['!!','!%','!_'],mb_strtolower($search)).'%';}
         $q=$pdo->prepare('SELECT r.recording_id FROM music_recordings_v1 r JOIN artist_catalog_tracks_v181 t ON t.id=r.catalog_track_id AND t.workspace_id=r.workspace_id'.$where.' ORDER BY t.album_id,t.track_number,t.title,r.recording_id LIMIT '.($limit+1).' OFFSET '.$offset);
         $q->execute($params);$ids=$q->fetchAll(PDO::FETCH_COLUMN);$next=count($ids)>$limit?$offset+$limit:null;
-        foreach(array_slice($ids,0,$limit) as $id){
-            try{$item=music_provider_v1_public_recording($pdo,$site,$id,false);$item['selected']=in_array($id,$selected,true);$items[]=$item;}
+        $ids=array_slice($ids,0,$limit);
+        $sources=music_provider_v1_publication_map($pdo,$site,$ids);
+        foreach($ids as $id){
+            try{$item=music_provider_v1_public_recording($pdo,$site,$id,false,$sources);$item['selected']=in_array($id,$selected,true);$items[]=$item;}
             catch(MusicProviderV1Exception $e){if($e->publicCode!=='unavailable')throw $e;}
         }
+    }
+    // Return provenance exclusively to the originating site's authenticated import.
+    if($manifest&&$sources){
+        foreach($items as &$item){
+            if($source=$sources[$item['recording_id']]??null){
+                $item['source_key']=$source['source_key'];
+                $item['origin_asset_id']=$source['asset_id'];
+                $item['origin_sha256']=$source['audio_sha256'];
+            }
+        }
+        unset($item);
     }
     return ['ok'=>true,'installation_id'=>music_provider_v1_installation($pdo)['installation_id'],
         'site'=>music_provider_v1_site_projection($site),'items'=>$items,'recording_ids'=>$selected,'next_offset'=>$next];
@@ -272,19 +302,50 @@ function music_provider_v1_update_selection(PDO $pdo,array $site,array $input,st
 {
     $request=music_provider_v1_uuid($input['request_id']??null);
     $expected=music_provider_v1_management_integer($input['expected_selection_revision']??null);
-    $ids=$input['recording_ids']??null;
-    if(!is_array($ids)||!array_is_list($ids)||count($ids)>MUSIC_PROVIDER_V1_MAX_SELECTION)music_provider_v1_error('invalid_selection',422,'Choose up to 500 recordings explicitly.');
-    $ids=array_map('music_provider_v1_uuid',$ids);$ids=array_values(array_unique($ids));sort($ids,SORT_STRING);
-    $hash=hash('sha256',music_provider_v1_json(['action'=>'selection.update','site_id'=>$site['site_id'],'expected_selection_revision'=>$expected,'recording_ids'=>$ids]));
+    $normalize=static function($ids){
+        if(!is_array($ids)||!array_is_list($ids)||count($ids)>MUSIC_PROVIDER_V1_MAX_SELECTION)
+            music_provider_v1_error('invalid_selection',422,'Choose up to 500 recordings explicitly.');
+        $ids=array_values(array_unique(array_map('music_provider_v1_uuid',$ids)));sort($ids,SORT_STRING);
+        return $ids;
+    };
+    $patch=$input['action']==='selection.patch';
+    if($patch){
+        $add=$normalize($input['add_ids']??[]);$remove=$normalize($input['remove_ids']??[]);
+        if((!$add&&!$remove)||array_intersect($add,$remove))music_provider_v1_error('invalid_selection',422,'Choose the recordings to add or remove.');
+        $change=['add_ids'=>$add,'remove_ids'=>$remove];
+    }else{
+        $ids=$normalize($input['recording_ids']??null);$change=['recording_ids'=>$ids];
+    }
+    $hash=hash('sha256',music_provider_v1_json(['action'=>$input['action'],'site_id'=>$site['site_id'],'expected_selection_revision'=>$expected]+$change));
     $workspaceId=(int)$site['workspace_id'];
     $prior=music_provider_v1_management_receipt($pdo,$workspaceId,$actor,$request,$hash);
     if($prior)return $prior;
     if($expected!==(int)$site['selection_revision'])music_provider_v1_error('selection_conflict',409,'The selected songs changed. Refresh before saving.');
-    foreach($ids as $id){$item=music_provider_v1_public_recording($pdo,$site,$id,false);if($item['availability']!=='ready')music_provider_v1_error('unavailable',404,'A selected recording is unavailable for public streaming.');}
-    if(music_provider_v1_selection($pdo,(string)$site['site_id'])!==$ids){
-        $pdo->prepare('DELETE FROM music_provider_selections_v1 WHERE site_id=?')->execute([$site['site_id']]);
+    $before=music_provider_v1_selection($pdo,(string)$site['site_id']);
+    if($patch){
+        $ids=array_values(array_unique(array_merge(array_diff($before,$remove),$add)));sort($ids,SORT_STRING);
+        if(count($ids)>MUSIC_PROVIDER_V1_MAX_SELECTION)
+            music_provider_v1_error('selection_full',409,'The site has room for 500 recordings. Review the selection.');
+    }
+    $validate=$patch?$add:$ids;
+    $sources=music_provider_v1_publication_map($pdo,$site,$validate);
+    foreach($validate as $id){
+        $item=music_provider_v1_public_recording($pdo,$site,$id,false,$sources);
+        if($item['availability']!=='ready')music_provider_v1_error('unavailable',404,'A selected recording is unavailable for public streaming.');
+    }
+    if($before!==$ids){
+        // Expire removed grants in the same transaction. Re-adding a song
+        // cannot revive old media tickets. Unchanged songs keep their play.
+        $removed=array_values(array_diff($before,$ids));
+        if($removed){
+            $slots=implode(',',array_fill(0,count($removed),'?'));
+            $pdo->prepare("UPDATE music_provider_sessions_v1 SET state='revoked' WHERE site_id=? AND recording_id IN ($slots) AND expires_ms>? AND state NOT IN ('ended','stopped','revoked')")
+                ->execute(array_merge([$site['site_id']],$removed,[$now]));
+            $pdo->prepare("DELETE FROM music_provider_selections_v1 WHERE site_id=? AND recording_id IN ($slots)")
+                ->execute(array_merge([$site['site_id']],$removed));
+        }
         $q=$pdo->prepare('INSERT INTO music_provider_selections_v1(site_id,recording_id,position,selected_ms) VALUES(?,?,?,?)');
-        foreach($ids as $position=>$id)$q->execute([$site['site_id'],$id,$position,$now]);
+        foreach(array_diff($ids,$before) as $position=>$id)$q->execute([$site['site_id'],$id,$position,$now]);
         $site['selection_revision']=(int)$site['selection_revision']+1;$site['updated_ms']=$now;
         $pdo->prepare('UPDATE music_provider_sites_v1 SET selection_revision=?,updated_ms=? WHERE site_id=?')->execute([$site['selection_revision'],$now,$site['site_id']]);
     }
@@ -306,6 +367,8 @@ function music_provider_v1_owner_action(PDO $pdo,array $user,array $input,array 
         'site.verify','site.revoke'=>['request_id','expected_revision'],
         'site.rotate'=>['request_id','expected_revision','credential'],
         'site.change_origin'=>['request_id','expected_revision','credential','origin'],
+        'publishing.status'=>[],
+        'publishing.update'=>['request_id','expected_revision','expected_publishing_revision','enabled'],
         'catalog.read','import.manifest'=>['offset','limit','search'],
         'selection.update'=>['request_id','expected_selection_revision','recording_ids'],
         default=>music_provider_v1_error('unsupported_action',422,'Choose a supported music site action.'),
@@ -321,6 +384,7 @@ function music_provider_v1_owner_action(PDO $pdo,array $user,array $input,array 
         if(!$site||(int)$site['workspace_id']!==$workspaceId)music_provider_v1_error('unavailable',404,'This music site is unavailable.');
     }
     if(in_array($action,['catalog.read','import.manifest'],true))return music_provider_v1_catalog($pdo,$site,$input,$action==='import.manifest');
+    if($action==='publishing.status')return ['ok'=>true,'publishing'=>music_provider_publish_status($pdo,$site,$now)];
     $prepared=[];$request=music_provider_v1_uuid($input['request_id']??null);
     if($action!=='selection.update'){
         if($action==='site.create'||$action==='site.change_origin')$prepared['origin']=music_provider_v1_management_origin($input['origin']??null);
@@ -331,6 +395,11 @@ function music_provider_v1_owner_action(PDO $pdo,array $user,array $input,array 
             if(!in_array($environment,['production','staging'],true))music_provider_v1_error('invalid_request',422,'Choose production or staging for this site.');
             $prepared['environment']=$environment;
         }else $prepared['expected_revision']=music_provider_v1_management_integer($input['expected_revision']??null,1);
+        if($action==='publishing.update'){
+            if(!is_bool($input['enabled']??null))music_provider_v1_error('invalid_request',422,'Choose whether to allow publishing.');
+            $prepared['enabled']=$input['enabled'];
+            $prepared['expected_publishing_revision']=music_provider_v1_management_integer($input['expected_publishing_revision']??null);
+        }
     }
     $hash=hash('sha256',music_provider_v1_json(['action'=>$action,'site_id'=>$siteId,'prepared'=>$prepared]));
     $proof=null;
@@ -360,11 +429,20 @@ function music_provider_v1_owner_action(PDO $pdo,array $user,array $input,array 
         $site=$action==='site.create'?null:music_provider_v1_site($pdo,$siteId,true);
         if($action!=='site.create'&&(!$site||(int)$site['workspace_id']!==$workspaceId))music_provider_v1_error('unavailable',404,'This music site is unavailable.');
         if($action==='selection.update')return music_provider_v1_update_selection($pdo,$site,$input,$actor,$now);
-        $prior=music_provider_v1_management_receipt($pdo,$workspaceId,$actor,$request,$hash);if($prior)return $prior;
+        $prior=music_provider_v1_management_receipt($pdo,$workspaceId,$actor,$request,$hash);
+        if($prior){
+            // A delayed retry must never report an old grant as currently enabled.
+            if($action==='publishing.update')return ['ok'=>true,'publishing'=>music_provider_publish_status($pdo,$site,$now)];
+            return $prior;
+        }
         if($action==='site.create'){
             $q=$pdo->prepare('SELECT COUNT(*) FROM music_provider_sites_v1 WHERE workspace_id=?');$q->execute([$workspaceId]);
             if((int)$q->fetchColumn()>=MUSIC_PROVIDER_V1_MAX_SITES)music_provider_v1_error('site_limit',429,'This workspace reached its site registration limit.',['retryable'=>false]);
         }elseif((int)$site['revision']!==$prepared['expected_revision'])music_provider_v1_error('site_conflict',409,'This site connection changed. Refresh before saving.');
+        if($action==='publishing.update'){
+            $status=music_provider_publish_set($pdo,$site,$userId,$prepared['enabled'],$now,$prepared['expected_publishing_revision']);
+            return music_provider_v1_management_save_receipt($pdo,$workspaceId,$actor,$request,$hash,$siteId,['ok'=>true,'publishing'=>$status]);
+        }
         if(isset($prepared['origin'])){
             $q=$pdo->prepare('SELECT site_id FROM music_provider_sites_v1 WHERE workspace_id=? AND origin=?');$q->execute([$workspaceId,$prepared['origin']]);$existing=$q->fetchColumn();
             if($existing&&$existing!==$siteId)music_provider_v1_error('site_conflict',409,'This site origin is already registered in the workspace.');
@@ -405,12 +483,15 @@ function music_provider_v1_owner_action(PDO $pdo,array $user,array $input,array 
 }
 
 /** The backend credential can select public music; it cannot administer a site or edit a song. */
+require_once __DIR__.'/music-provider-report-v1.php';
 function music_provider_v1_backend_action(PDO $pdo,array $site,array $input,array $context=[]): array
 {
     music_provider_v1_require_schema($pdo);$now=music_provider_v1_now($context);$action=$input['action']??null;
     $fields=match($action){
         'catalog.read','import.manifest'=>['offset','limit','search'],
         'selection.update'=>['request_id','expected_selection_revision','recording_ids'],
+        'selection.patch'=>['request_id','expected_selection_revision','add_ids','remove_ids'],
+        'listening.report'=>['from_ms','until_ms','cursor'],
         default=>music_provider_v1_error('unsupported_action',403,'This site credential does not allow that action.'),
     };
     music_provider_v1_management_fields($input,$fields);
@@ -419,7 +500,8 @@ function music_provider_v1_backend_action(PDO $pdo,array $site,array $input,arra
     return music_provider_v1_atomic($pdo,function()use($pdo,$site,$input,$action,$now):array{
         $current=music_provider_v1_authorize_site($pdo,(string)$site['site_id'],$now,true);
         if((int)$current['revision']!==(int)$site['revision']||!hash_equals((string)$current['token_hash'],(string)$site['token_hash']))music_provider_v1_error('invalid_credential',401,'This music site credential changed.');
-        if($action==='selection.update')return music_provider_v1_update_selection($pdo,$current,$input,hash('sha256','site:'.$current['site_id'].':'.$current['revision']),$now);
+        if($action==='listening.report')return music_provider_v1_listening_report($pdo,$current,$input,$now);
+        if(in_array($action,['selection.update','selection.patch'],true))return music_provider_v1_update_selection($pdo,$current,$input,hash('sha256','site:'.$current['site_id'].':'.$current['revision']),$now);
         return music_provider_v1_catalog($pdo,$current,$input,$action==='import.manifest');
     });
 }

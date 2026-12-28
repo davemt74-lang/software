@@ -105,6 +105,11 @@ revisit_check(($promiseCounts['answered']??0)==1&&($promiseCounts['snoozed']??0)
 reminder_tick_v1($pdo,1,$snoozeAt->modify('+8 days +1 second'));
 revisit_check((int)$pdo->query("SELECT COUNT(*) FROM vp3_role_journal_v3 WHERE kind='promise' AND status='pending'")->fetchColumn()>=1,
     'a later schedule version wakes with its own delivery proof');
+$corrected=vp3_initiative_followup_origin_v1($pdo,$user,$principal,$id);
+$refreshed=vp3_initiative_followup_refresh_v1($pdo,$corrected);
+revisit_check($refreshed['focus']==='Review the updated launch status'
+    &&$corrected['origin_hash']===$origin['origin_hash']&&$corrected['reminder']['start_local']===$later,
+    'Eight days later the owner correction, original action and next step survive independently of transient evidence');
 $actionFixtureAgent=0;$actionFixtureCid=14;$principal=vp3_initiative_principal_v1($pdo,$user,0);
 $systemTask=initiative_action_task('System scheduled follow-up');$systemRoot=initiative_action_seed('task:'.$systemTask,'Reassess the System item');
 $review=initiative_action_reply($systemRoot,['action'=>['adapter'=>'proposal.revisit.create','arguments'=>['focus'=>'Reassess the System item','start_local'=>$when,'timezone'=>'UTC']]],'Revisit this System item at the exact time.');initiative_action_ack($review);

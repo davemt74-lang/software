@@ -52,7 +52,14 @@ function vp3_phone_agent_workspace_device_v1(PDO $pdo,int $owner,string $token,s
 function vp3_phone_agent_workspace_agent_v1(PDO $pdo,int $owner,int $agent): array
 {
     vp3_phone_agent_workspace_need_v1($agent>=0);
-    if ($agent===0) return ['id'=>0,'name'=>function_exists('system_agent_name')?system_agent_name():'Main Agent'];
+    if ($agent===0) {
+        // An original Main Feed borrows only the same display label as Chat.
+        // Do not relabel a separate system Inbox when Main Feed is named.
+        $feed=schema_metadata_table_exists($pdo,'agent_main_feeds_v1')?vp3_saved_main_feed_v1($pdo,$owner):null;
+        $name=($feed['agent_id']??null)===0?vp3_owner_chat_name_v1($pdo,$owner,null)
+            :(function_exists('system_agent_name')?system_agent_name():'Main Agent');
+        return ['id'=>0,'name'=>mb_substr($name,0,190)];
+    }
     $row=vp3_phone_sql_v1($pdo,'SELECT display_name FROM user_agents WHERE id=? AND owner_user_id=? AND is_active=1',[$agent,$owner])->fetch(PDO::FETCH_ASSOC);
     vp3_phone_agent_workspace_need_v1($row!==false,403);
     return ['id'=>$agent,'name'=>mb_substr((string)$row['display_name'],0,190)];
@@ -149,11 +156,11 @@ function vp3_phone_agent_workspace_adapter_v1(): void
     if (!function_exists('vp3_phone_agent_source_resolve_v1')) require_once __DIR__.'/phone-agent-workspace-sources-v1.php';
 }
 
-function vp3_phone_agent_workspace_source_v1(PDO $pdo,array $user,int $agent,string $kind,string $id,int $now): ?array
+function vp3_phone_agent_workspace_source_v1(PDO $pdo,array $user,int $agent,string $kind,string $id,int $now,?bool $alertPreview=null): ?array
 {
     vp3_phone_agent_workspace_need_v1(in_array($kind,VP3_PHONE_AGENT_KINDS_V1,true)&&$id!==''&&strlen($id)<=190,422);
     vp3_phone_agent_workspace_adapter_v1();
-    $source=vp3_phone_agent_source_resolve_v1($pdo,$user,$agent,$kind,$id,$now);
+    $source=vp3_phone_agent_source_resolve_v1($pdo,$user,$agent,$kind,$id,$now,$alertPreview);
     if ($source===null) return null;
     vp3_phone_agent_workspace_need_v1(($source['source_kind']??null)===$kind&&($source['source_id']??null)===$id
         &&is_string($source['source_revision']??null)&&preg_match('/^[a-f0-9]{64}$/D',$source['source_revision'])===1
@@ -619,6 +626,10 @@ function vp3_phone_agent_workspace_push_current_v1(PDO $pdo,array $device,array 
         $row=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=? AND item_ref=?',[$owner,$agent['id'],$source['id']])->fetch(PDO::FETCH_ASSOC);
         if (!$row||(int)$row['revision']!==$source['revision']) return false;
         $category=$row['source_kind']==='gmail_draft'?'draft':'activity';
+        if(!$opening&&empty($source['wake_revision'])&&in_array($row['source_kind'],['gmail_arrival','agent_result','image'],true)){
+            require_once __DIR__.'/owner-phone-alerts-v1.php';
+            if(vp3_owner_pwa_handles_v1($pdo,$live,$row['source_kind']==='image'?'image_ready':'agent_post',$row['source_id']))return false;
+        }
         if(!$opening && (vp3_phone_alert_routes_v1($pdo,$live)[$category]??'now')!=='now')return false;
         require_once __DIR__.'/call-images-v1.php';
         if(!vp3_call_image_phone_allowed_v1($pdo,$user,$row['source_kind'],$row['source_id'],$live,$e,$now))return false;
@@ -636,7 +647,7 @@ function vp3_phone_agent_workspace_push_current_v1(PDO $pdo,array $device,array 
         return (int)($source['wake_revision']??0)===(int)($receipt['wake_revision']??0)
             &&($receipt['read_epoch']??null)===null&&($receipt['acknowledged_epoch']??null)===null&&(int)($receipt['snoozed_until']??0)<=$now;
     } catch (RuntimeException|DomainException $error) {
-        if ($error instanceof PDOException) throw $error;
+        if ($error instanceof PDOException||in_array($error->getCode(),[429,500,502,503,504],true)) throw $error;
         return false;
     }
 }

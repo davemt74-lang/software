@@ -1039,7 +1039,7 @@ async function testInitiativeLoop(){
     assert.match(current,/Initiative: Could not verify/);
     assert.match(current,/Execution ready: Could not verify/);
     assert.match(current,/Server worker: Could not verify/);
-    assert.match(current,/Runtime status check: storage_schema\nRuntime database code: 42S22 \/ 1054/);
+    assert.match(current,/Runtime status check: storage_schema\nDatabase setup: A required table or column is missing\. Check the VP3 database upgrade\.\nRuntime database code: 42S22 \/ 1054/);
     assert.doesNotMatch(current,/Initiative: Off|never_seen|PRIVATE_/);
     assert.deepEqual(unavailableRuntime.ticks,[]);
     assert.deepEqual(unavailableRuntime.errors,[]);

@@ -110,6 +110,9 @@ function music_listening_test_run(): void
     music_listening_test_equal($pdo->inTransaction(),true,'Upgrade refusal lost caller transaction');
     $pdo->rollBack();
 
+    require_once __DIR__.'/fixtures/owner-alert-install-v3.php';
+    install_alert_target_v3($pdo,11);
+    $alertCount=static fn()=>(int)$pdo->query("SELECT COUNT(*) FROM vp3_main_pending_v2 WHERE kind='listening'")->fetchColumn();
     $input = music_listening_test_start();
     $start = music_listening_test_call($input,$clock);
     music_listening_test_equal($start['state'],'pending','Start is an attempt, not playing evidence');
@@ -134,16 +137,20 @@ function music_listening_test_run(): void
 
     $resume = music_listening_test_event($input,$start,1);
     $resumed = music_listening_test_call($resume,$clock);
+    music_listening_test_equal($alertCount(),0,'A start attempt or resume without audio generated an alert');
     $heartbeat = music_listening_test_event($input,$start,2,['action'=>'heartbeat','elapsed_ms'=>10000,'cumulative_played_ms'=>10000,'position_ms'=>10000]);
     $listened = music_listening_test_call($heartbeat,$clock+10000);
     music_listening_test_equal($listened['accepted_played_ms'],10000,'Ten seconds of continuous active playback were not counted once');
     music_listening_test_equal($listened['qualified_play'],true,'Legacy 10-second qualification changed');
     music_listening_test_equal($listened['completed'],null,'Unknown duration became completion evidence');
     music_listening_test_equal((float)music_listening_test_native($start['session_id'])['listened_seconds'],10.0,'Native history and receipt disagree');
+    music_listening_test_equal($alertCount(),1,'First verified playback interval did not alert once');
+    $pdo->exec("DELETE FROM vp3_main_pending_v2");
     $measured = music_listening_test_snapshot();
     music_listening_test_equal(music_listening_test_call($heartbeat,$clock+11000),$listened,'Lost-ACK event retry changed receipt');
     music_listening_test_equal(music_listening_test_call($resume,$clock+11000),$resumed,'Earlier receipt changed after newer evidence');
     music_listening_test_equal(music_listening_test_snapshot(),$measured,'Event replay duplicated credit/event/activity');
+    music_listening_test_equal($alertCount(),0,'Receipt retry sent a duplicate listening alert');
     music_listening_test_rejects(static fn()=>music_listening_test_call(array_replace($heartbeat,['position_ms'=>10001]),$clock+11000),409,'Changed payload under event ID');
     music_listening_test_rejects(static fn()=>music_listening_test_call(array_replace($heartbeat,['event_id'=>music_song_metadata_v1_uuid()]),$clock+11000),409,'Sequence reused by another event');
     $gap = music_listening_test_rejects(static fn()=>music_listening_test_call(music_listening_test_event($input,$start,4),$clock+11000),409,'Out-of-order sequence','sequence_gap');

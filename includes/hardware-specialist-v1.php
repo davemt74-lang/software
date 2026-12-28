@@ -113,20 +113,17 @@ function vp3_hardware_attention_v1(PDO $pdo,array $user,array $seen=[]):?array
     $uid=(int)$user['id'];
     if(!vp3_hardware_builds_enabled_v1()||!vp3_hardware_owned_ready_v1($pdo))return null;
     vp3_hardware_owned_scope_v1($pdo,$user);
-    $q=$pdo->prepare("SELECT e.event_sequence,e.detail_json,u.id,u.name FROM vp3_hardware_owned_events_v1 e
+    require_once __DIR__.'/agent-delivery-recovery-v9.php';
+    $bench=vp3_recovery_bench_filter_v9($pdo);
+    $q=$pdo->prepare("SELECT e.event_sequence,e.detail_json,u.id FROM vp3_hardware_owned_events_v1 e
       JOIN vp3_hardware_owned_units_v1 u ON u.id=e.unit_id AND u.owner_user_id=e.owner_user_id
-      WHERE e.owner_user_id=? AND e.event_type='bench_report' AND e.event_sequence>? AND u.installation_status<>'retired'
-      AND e.created_at>=? ORDER BY e.event_sequence DESC LIMIT 100");
+      WHERE e.owner_user_id=? AND e.event_sequence>? AND e.created_at>=? AND $bench
+      ORDER BY e.event_sequence LIMIT 1");
     $q->execute([$uid,(int)($seen['bench']??0),time()-604800]);
-    // A successful display test must not hide a separate audio failure on the same unit.
-    $latest=[];
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $event){
+    if($event=$q->fetch(PDO::FETCH_ASSOC)){
         $test=json_decode($event['detail_json'],true,8);
-        if(!in_array($test['test']??null,['audio','display','power','camera','reconnect'],true))continue;
-        $key=$event['id'].':'.$test['test'];
-        if(isset($latest[$key]))continue;
-        $latest[$key]=true;
-        if(($test['result']??'')!=='failed')continue;
+        if(!in_array($test['test']??null,['audio','display','power','camera','reconnect'],true)
+            ||($test['result']??'')!=='failed')return null;
         return ['kind'=>'bench','sequence'=>(int)$event['event_sequence'],'id'=>$event['id'],
             'text'=>'Hardware · You reported a failed '.$test['test'].' check on unit '.substr($event['id'],0,8).'. Open My hardware → Connect & Check to review the latest device readings and record a retest.'];
     }
@@ -138,7 +135,7 @@ function vp3_hardware_attention_v1(PDO $pdo,array $user,array $seen=[]):?array
     return vp3_store_signal_v7($pdo,$live);
 }
 
-/** Called by the existing private initiative worker only when higher-priority work has drained. */
+/** Called by the private initiative worker after other ready deliveries have been considered. */
 function vp3_hardware_pending_v1(PDO $pdo,array $user,array $policy):bool
 {
     if($pdo->inTransaction()||empty($policy['enabled'])||!table_exists('agent_personal_settings_v1')

@@ -47,7 +47,7 @@ function live_pipeline_prepare(array $user,int $agent,int $cid,bool $canReport=t
     scope_command($user,$agent,$cid,'off');scope_command($user,$agent,$cid,'on');
     db()->prepare("UPDATE chat_messages SET created_at='2000-01-01 00:00:00' WHERE conversation_id=?")->execute([$cid]);
     $packet=live_pipeline_packet($agent,$cid);live_pipeline_store($packet,$cid,$canReport);
-    $ref='live-context:'.$packet['session_id'];$before=count(scope_runs(1,$agent,'initiative.prepare'));
+    $ref='live-context:'.$packet['session_id'];
     $hadHeader=array_key_exists('HTTP_X_FIXTURE_ANONYMOUS',$_SERVER);$oldHeader=$_SERVER['HTTP_X_FIXTURE_ANONYMOUS']??null;
     if($anonymous)$_SERVER['HTTP_X_FIXTURE_ANONYMOUS']='1';
     try{
@@ -65,7 +65,11 @@ function live_pipeline_prepare(array $user,int $agent,int $cid,bool $canReport=t
             return json_encode(['jobs'=>[['tool'=>$tool,'primary'=>$ref,'refs'=>[$ref],
                 'focus'=>'Prepare one useful source-grounded next step or question.','report'=>true]]],JSON_THROW_ON_ERROR);
         };
-        $plan=scope_make_plan($user,$agent,'Actual live situation '.$serial);$planned=vp3_initiative_execute_v1(db(),$user,scope_claim($user,$plan),'initiative_scope_model_v1');
+        $plan=scope_make_plan($user,$agent,'Actual live situation '.$serial);
+        // Scheduling can create independent Curiosity and Brainstorm runs.
+        // Measure the single new preparation created by executing this plan.
+        $before=count(scope_runs(1,$agent,'initiative.prepare'));
+        $planned=vp3_initiative_execute_v1(db(),$user,scope_claim($user,$plan),'initiative_scope_model_v1');
         live_pipeline_check(!empty($planned['ok'])&&count(scope_runs(1,$agent,'initiative.prepare'))===$before+1,
             'one live model decision queues one preparation in the existing canonical workflow');
         $run=array_slice(scope_runs(1,$agent,'initiative.prepare'),-1)[0];$id=(int)$run['id'];$goal=json_decode($run['goal'],true,32,JSON_THROW_ON_ERROR);
@@ -169,7 +173,7 @@ live_reject(static fn()=>vp3_initiative_current_sources_v1(db(),$user,$pending['
     $pending['goal']['canonical_sources'],17,$pending['goal']['capability_sources']),503,
     'actual unknown live storage failure is unavailable rather than a known source deletion');
 live_pipeline_check(!vp3_initiative_deliver_pending_v1(db(),$user,17)
-    &&live_pipeline_stored($pending['id'])===array_replace($before,['initiative_delivery_reason'=>'result_unavailable'])
+    &&live_pipeline_stored($pending['id'])===array_replace($before,['initiative_delivery_reason'=>'result_unavailable','initiative_delivery_checked'=>1])
     &&count(scope_messages())===$messages&&count($GLOBALS['scopeInference'])===$models,
     'an unavailable live source preserves the exact pending result and records delivery backoff without model replay');
 db()->prepare('UPDATE agent_activity_state SET details_json=? WHERE user_id=1')->execute([$storedDetails]);
@@ -237,7 +241,6 @@ $ordinaryPacket=live_pipeline_packet(17,170);live_pipeline_store($ordinaryPacket
 $originalTask=(string)db()->query('SELECT memory_text FROM agent_memory_items WHERE id=1002')->fetchColumn();
 db()->prepare('UPDATE agent_memory_items SET memory_text=? WHERE id=1002')
     ->execute([str_repeat('An ordinary saved task detail. ',20).'ORDINARY_TASK_ROUTE_SENTINEL. Verify the existing supplier response.']);
-$before=count(scope_runs(1,17,'initiative.prepare'));
 $GLOBALS['scopeModel']=static function(string $prompt,string $protocol):string{
     $input=json_decode($prompt,true,32,JSON_THROW_ON_ERROR);$evidence=array_column($input['evidence'],null,'ref');
     live_pipeline_check($protocol==='vp3.initiative-plan.v1'&&isset($evidence['task:1002'])
@@ -248,6 +251,7 @@ $GLOBALS['scopeModel']=static function(string $prompt,string $protocol):string{
         'focus'=>'Prepare the ordinary private task follow-up without current sensory context.','report'=>true]]],JSON_THROW_ON_ERROR);
 };
 $ordinaryPlan=scope_make_plan($user,17,'Ordinary work with unsupported live retention');
+$before=count(scope_runs(1,17,'initiative.prepare'));
 $ordinaryPlanned=vp3_initiative_execute_v1(db(),$user,scope_claim($user,$ordinaryPlan),'initiative_scope_model_v1');
 live_pipeline_check(!empty($ordinaryPlanned['ok'])&&count(scope_runs(1,17,'initiative.prepare'))===$before+1,
     'unsupported live retention does not block the canonical planner from queueing ordinary useful work');
@@ -276,7 +280,7 @@ $messages=count(scope_messages());$models=count($GLOBALS['scopeInference']);live
 db()->exec('ALTER TABLE homeserver_https_requests RENAME COLUMN transient_context TO unsupported_transient_context');
 live_pipeline_store($pending['packet'],170,true);
 live_pipeline_check(!vp3_initiative_deliver_pending_v1(db(),$user,17)
-    &&live_pipeline_stored($pending['id'])===array_replace($saved,['initiative_delivery_reason'=>'result_unavailable'])
+    &&live_pipeline_stored($pending['id'])===array_replace($saved,['initiative_delivery_reason'=>'result_unavailable','initiative_delivery_checked'=>1])
     &&count(scope_messages())===$messages&&count($GLOBALS['scopeInference'])===$models,
     'a missing transient-retention flag at late delivery preserves the exact pending live result without replay or stale Chat output');
 live_fixture_close_cursors();db()->exec('ALTER TABLE homeserver_https_requests RENAME COLUMN unsupported_transient_context TO transient_context');

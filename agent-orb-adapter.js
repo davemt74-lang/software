@@ -100,17 +100,22 @@
 
   const displayStreams=new WeakSet();
   const recording=()=>Boolean(document.querySelector('[data-recording="true"],.is-recording,.chat-media-studio button.recording,[data-agent-state="recording"]'));
-  const state=()=>{const current=window.VP3ConversationControls?.state().state||document.body.dataset.stonefellowAgentState;const pending=(!current||current==='idle')&&$('sendChatButton')?.disabled;return {state:audible||current==='speaking'?'speaking':preparing||pending?'thinking':current||'idle',recording:recording(),voiceEnabled:window.VP3ConversationControls?.isEnabled?.()??$('chatVoiceButton')?.getAttribute('aria-pressed')==='true'};};
-  // Recognition is local. Only a ready, focused owner Chat can export coarse
-  // sensor observations to its existing proactive loop.
-  function liveSensoryContext(){
+  const state=()=>{const current=window.VP3ConversationControls?.state().state||document.body.dataset.stonefellowAgentState;const pending=$('chatThread')?.querySelector('.message.assistant.typing')||((!current||current==='idle')&&$('sendChatButton')?.disabled);return {state:audible||current==='speaking'?'speaking':preparing||pending?'thinking':current||'idle',recording:recording(),voiceEnabled:window.VP3ConversationControls?.isEnabled?.()??$('chatVoiceButton')?.getAttribute('aria-pressed')==='true'};};
+  // A focused first draft can bind one local voice turn before Chat is saved.
+  // Only the runtime's explicit numeric zero represents a draft.
+  function voiceTurnContext(){
     const chat=window.STONEFELLOW_CHAT,live=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
     if(!$('chatForm')||document.hidden||!document.hasFocus()||!chat||Number(chat.userId)!==sensoryPageOwner||sensoryPageAgent===null
       ||live?.isReady?.()!==true||live?.isRestoring?.()!==false)return null;
-    const owner=Number(chat.userId),agent=Number(chat.agentId||0),cid=Number(live.conversationId?.()),runtimeAgent=Number(live.agentId?.());
+    const owner=Number(chat.userId),agent=Number(chat.agentId||0),rawId=live.conversationId?.(),cid=Number(rawId),runtimeAgent=Number(live.agentId?.());
     if(!Number.isSafeInteger(owner)||owner<1||!Number.isSafeInteger(agent)||agent<0
-      ||!Number.isSafeInteger(cid)||cid<1||runtimeAgent!==agent||agent!==sensoryPageAgent)return null;
+      ||!Number.isSafeInteger(cid)||(cid<1&&rawId!==0)||runtimeAgent!==agent||agent!==sensoryPageAgent)return null;
     return {owner_user_id:owner,agent_id:agent,conversation_id:cid};
+  }
+  // Sensor observations can only be exported for an existing conversation.
+  function liveSensoryContext(){
+    const context=voiceTurnContext();
+    return context?.conversation_id>0?context:null;
   }
   const adapter={tvRequest:(body,{keepalive=false}={})=>api(cfg.tvEndpoint,body,keepalive),
     orbShapeReady:cfg.orbShapeReady===true,
@@ -123,7 +128,7 @@
     screenHistory:async(body={}, {signal,read=false}={})=>{const endpoint=cfg.screenSessionsEndpoint;const query=read?'?'+new URLSearchParams({...body,owner_key:String(cfg.ownerKey)}):'';const r=await fetch(endpoint+query,{method:read?'GET':'POST',credentials:'same-origin',cache:'no-store',signal,headers:read?{}:{'Content-Type':'application/json'},body:read?undefined:JSON.stringify({...body,owner_key:String(cfg.ownerKey),csrf_token:cfg.csrf})});const data=await r.json();if(!r.ok||!data.ok||String(data.owner_key)!==String(cfg.ownerKey)){const e=Error(data.error||'Sharing history account changed. Refresh this page.');e.status=r.ok?409:r.status;throw e;}return data;},
     screenAudio:async(blob,body,{signal}={})=>{const form=new FormData();form.append('audio',blob,'tab-audio.wav');for(const [key,value] of Object.entries({...body,owner_key:String(cfg.ownerKey),csrf_token:cfg.csrf}))form.append(key,String(value));const r=await fetch(cfg.screenAudioEndpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal,body:form});const data=await r.json();if(!r.ok||!data.ok){const e=Error(data.error||'Tab transcription unavailable.');e.status=r.status;throw e;}return data;},
     screenToChat:text=>{const input=$('chatInput');if(!input){location.href=cfg.chatUrl;return false;}input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();return true;},
-    ownerKey:cfg.ownerKey,chatUrl:cfg.chatUrl,state,liveSensoryContext,voiceFeatureUrl:cfg.voiceFeatureUrl,
+    ownerKey:cfg.ownerKey,chatUrl:cfg.chatUrl,state,liveSensoryContext,voiceTurnContext,voiceFeatureUrl:cfg.voiceFeatureUrl,
     trainedVoiceUrl:cfg.trainedVoiceUrl,trainedVoiceSource:'cloud',
     conversationRef:()=>window.STONEFELLOW_CHAT_CONTINUITY?.isRestoring?.()||window.STONEFELLOW_CHAT_CONTINUITY?.isReady?.()===false?null:({id:window.STONEFELLOW_CHAT_CONTINUITY?.conversationId?.()||0,agent:Number(window.STONEFELLOW_CHAT?.agentId||0)}),
     conversationUrl:ref=>{const u=new URL(cfg.chatUrl,location.href);if(Number.isSafeInteger(Number(ref?.id))&&Number(ref.id)>0){u.searchParams.set('conversation_id',String(ref.id));u.searchParams.set('agent',Number(ref.agent)>0?String(Number(ref.agent)):'system');}return u.href;},
@@ -216,9 +221,12 @@
         const id=String(p.id),revision=consentRevision(p,'voice'),enabled=activeConsent(p,'voice');
         const voice=local.find(row=>row.id==='voice:'+id),trained=local.find(row=>row.id==='trained-voice:'+id);
         const embeddings=enabled&&voice?.consentRevision===revision?voice.embeddings||[]:[];
-        return {id,name:p.display_name,consentRevision:revision,voiceConsent:enabled,voiceEmbeddings:embeddings,
+        const updated=embeddings.filter(v=>v?.length===64);
+        const ready=updated.length>=3?updated:embeddings.filter(v=>v?.length!==64);
+        return {id,name:p.display_name,consentRevision:revision,voiceConsent:enabled,
+          voiceEmbeddings:ready.length>=3?ready:embeddings,voiceProfileLegacy:ready.length>=3&&ready[0]?.length===32,
           voiceTrainedProfile:enabled&&trained?.consentRevision===revision?trained.profile||null:null,
-          voiceRecognitionEnabled:enabled&&embeddings.length>0,voiceProfileReady:enabled&&embeddings.length>=3};
+          voiceRecognitionEnabled:enabled&&embeddings.length>0,voiceProfileReady:enabled&&ready.length>=3};
       });
     },
     saveTrainedVoiceProfile:async request=>{
@@ -258,9 +266,15 @@
         voiceProfileReady:record.profile.embeddings.length>=lib.MIN_SAMPLES};
     },
     saveVoiceSample:async request=>{
-      const {id,name,consentRevision,record}=await updateVoiceRecord(request,'voice:'+request.id,previous=>
-        ({embeddings:[...(previous?.embeddings||[]),request.embedding].slice(-5)}));
-      return {id,name,consentRevision,voiceEmbeddings:record.embeddings,voiceRecognitionEnabled:true,voiceProfileReady:record.embeddings.length>=3};
+      const compatible=v=>v?.length===request.embedding.length;
+      const {id,name,consentRevision,record}=await updateVoiceRecord(request,'voice:'+request.id,previous=>{
+        // Keep an older working set until three compatible replacements
+        // have been accepted. Cancellation never erases the earlier voice.
+        const old=previous?.embeddings||[],next=[...old.filter(compatible),request.embedding].slice(-5);
+        return {embeddings:next.length>=3?next:[...old.filter(v=>!compatible(v)).slice(-3),...next]};
+      });
+      const voiceEmbeddings=record.embeddings.filter(compatible);
+      return {id,name,consentRevision,voiceEmbeddings,voiceRecognitionEnabled:true,voiceProfileReady:voiceEmbeddings.length>=3};
     },
     revokeLocalRecognition:(id,modality)=>participantApi({action:'revoke_local_'+modality+'_recognition',participant_id:Number(id)}),
     forgetVoice:id=>samples('forgetVoice',id),

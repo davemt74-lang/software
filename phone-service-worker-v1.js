@@ -60,7 +60,7 @@ async function phonePushActivityPreview(payload){
 async function phonePushBackgroundAction(payload,primary){
   if(!payload||primary.body||!['access','network','timeout','unavailable'].includes(primary.reason))return primary;
   // A missing holder cookie isn't a revoked grant. The encrypted wire caption
-  // was authorized at dispatch and never contains private message excerpts.
+  // honors the device mode and the verified owner grant at dispatch.
   const offline={...primary,useDispatch:primary.useDispatch||(!!payload.display&&primary.reason==='access')};
   if(!self.registration.pushManager||!self.crypto?.subtle||(primary.useDispatch&&payload.display))return offline;
   const controller=new AbortController();
@@ -164,13 +164,15 @@ async function phonePushOutcome(payload,result,kind='displayed'){
   if(done&&proof)await phoneForgetOutcome(proof);
 }
 let phoneReceiptFlush=null;
-function phoneFlushReceipts(){
+function phoneFlushReceipts(onPush=false){
   if(phoneReceiptFlush)return phoneReceiptFlush;
   phoneReceiptFlush=(async()=>{
     const muted=await caches.has(muteKey);
     const rows=await phoneReceiptStore((store,rows)=>{
       if(muted){store.clear();return [];}
-      return rows.filter(row=>!showing.has(row.event_ref)).slice(0,8);
+      // Immediate transport already retried these. Fresh pushes should not
+      // each replay them. App open and reconnect can retry immediately.
+      return rows.filter(row=>!showing.has(row.event_ref)&&(!onPush||Date.now()/1000-row.observed_epoch>=15)).slice(0,8);
     });
     for(const row of rows||[]){
       if(await caches.has(muteKey))break;
@@ -249,7 +251,7 @@ async function phonePushShow(payload){
   const preview=await phonePushBackgroundAction(payload,await phonePushActivityPreview(payload));
   if(['duplicate','withdrawn'].includes(preview.reason)||await caches.has(muteKey))return;
   // A definitive access or source denial always wins. Temporary transport
-  // errors can use the encrypted, action-only caption from dispatch.
+  // errors can use the encrypted, device-authorized caption from dispatch.
   const bundled=payload.display && !preview.body && (preview.useDispatch||preview.reason==='no_template');
   const display=preview.body?preview:bundled?payload.display:
     preview.reason==='private'?{title:'VP3 Phone',body:'Notification details are hidden by your privacy setting.'}:null;
@@ -274,7 +276,7 @@ self.addEventListener('push',event=>{
   if(!payload)return;
   const ref=payload.event_ref;
   if(!showing.has(ref))showing.set(ref,phonePushShow(payload).finally(()=>showing.delete(ref)));
-  event.waitUntil(Promise.all([showing.get(ref),phoneFlushReceipts()]));
+  event.waitUntil(Promise.all([showing.get(ref),phoneFlushReceipts(true)]));
 });
 self.addEventListener('notificationclick',event=>{
   event.notification.close();const data=event.notification.data;

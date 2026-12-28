@@ -15,13 +15,17 @@ function vp3_coordination_transcripts_sources_v1(PDO $pdo,array $scope,array $bi
         ||!artist_listening_v237_schema_ready()){
         return ['items'=>[],'coverage'=>'unavailable','failure'=>'storage_unavailable'];
     }
+    $offset=$scope['review_offset']??null;
     $scope=vp3_initiative_transcript_capabilities_scope_v1($pdo,$scope,$binding);
     $user=$scope['user'];$principal=$scope['principal'];
     if($refs===null){
-        $scan=vp3_initiative_transcript_saved_scan_v1($pdo,$scope,$now,draftOnly:false);
+        $scan=vp3_initiative_transcript_saved_scan_v1($pdo,$scope,$now,draftOnly:false,reviewOffset:$offset);
         $ids=$scan['ids'];
         $focus=$scan['focus'];
-        if($scan['limited'])$out['coverage']='limited';
+        if($offset!==null){
+            $out['review_page']=['next'=>$scan['next']];
+            $versions=[$focus,$ids];
+        }elseif($scan['limited'])$out['coverage']='limited';
     }else{
         $ids=array_map(static fn(string $ref):int=>vp3_initiative_transcript_capabilities_id_v1('transcript:'.$ref),$refs);
         $focus=vp3_transcript_focus_id_v1($pdo,(int)$user['id'],$scope['agent_id'],$scope['conversation_id'],$now);
@@ -43,6 +47,7 @@ function vp3_coordination_transcripts_sources_v1(PDO $pdo,array $scope,array $bi
             if($refs===null)$out['coverage']='limited';
             continue;
         }
+        if(isset($versions))$versions[]=[$id,$saved['source_hash'],!empty($saved['fresh']),$saved['generated_at']??null];
         if(empty($saved['fresh']))continue;
         $item=vp3_coordination_transcript_item_v1($session,$saved);
         if($item===null)continue;
@@ -61,6 +66,7 @@ function vp3_coordination_transcripts_sources_v1(PDO $pdo,array $scope,array $bi
             &&$generatedAt>$now->getTimestamp()-VP3_COORDINATION_TRANSCRIPT_RECENT_SECONDS_V1;
         $out['items'][$item['ref']]=$item;
     }
+    if(isset($versions))$out['review_page']['inventory']=hash('sha256',json_encode($versions,JSON_THROW_ON_ERROR));
     return $out;
 }
 

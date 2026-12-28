@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /** Read-only context from native arrival records. CRM recognition is not identity proof. */
-function vp3_profile_arrival_context_v1(PDO $pdo,array $item,array $source,bool $lock=false): array
+function vp3_profile_arrival_context_v1(PDO $pdo,array $item,array $source,bool $lock=false,bool $includePrivateContext=true): array
 {
     $owner=(int)$item['owner_user_id'];$visitor=(int)$item['visitor_user_id'];$stamp=(int)$item['created_at_ms'];
     $voice=vp3_profile_speech_voice_row_pa4a($pdo,(int)$item['voice_assignment_id'],$lock);
@@ -28,7 +28,7 @@ function vp3_profile_arrival_context_v1(PDO $pdo,array $item,array $source,bool 
         if(!$rows&&(int)$item['arrival_generation']===1)$context['visit_kind']='first_recorded';
         $context['coverage']=!$bounded&&($checked>0||!$rows)?'ready':'limited';
 
-        if($context['visit_kind']==='returning'){
+        if($includePrivateContext&&$context['visit_kind']==='returning'){
             $q=$pdo->prepare("SELECT * FROM profile_speech_items_pa4a WHERE owner_user_id=? AND voice_assignment_id=? AND kind='visitor_message' AND id<? AND created_at_ms<? ORDER BY id DESC LIMIT 21".($lock?vp3_profile_handoff_lock_pa3($pdo):''));
             $q->execute([$owner,(int)$voice['id'],(int)$item['id'],$stamp]);$messages=$q->fetchAll(PDO::FETCH_ASSOC);if(count($messages)>20)$context['coverage']='limited';
             foreach(array_slice($messages,0,20) as $prior){
@@ -39,7 +39,7 @@ function vp3_profile_arrival_context_v1(PDO $pdo,array $item,array $source,bool 
             }
         }
     }
-    if(($source['identity_disclosed']??false)===true&&$visitor>0){
+    if($includePrivateContext&&($source['identity_disclosed']??false)===true&&$visitor>0){
         // Relationship visibility follows today's explicit identity disclosure.
         // Missing optional relationship storage does not invent a relationship.
         try{$q=$pdo->prepare('SELECT relationship_scope,status FROM user_relationships WHERE owner_user_id=? AND related_user_id=? LIMIT 2'.($lock?vp3_profile_handoff_lock_pa3($pdo):''));$q->execute([$owner,$visitor]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);

@@ -544,6 +544,12 @@ function music_listening_v1_handle(PDO $pdo, ?array $user, array $input, array $
         $pdo->prepare('UPDATE music_listening_sessions_v1 SET '.implode(',',array_map(static fn(string $field)=>$field.'=?',$fields)).' WHERE session_id=?')->execute($values);
         $reply=music_listening_v1_receipt($saved,$legacy,$delta);
         $pdo->prepare('INSERT INTO music_listening_receipts_v1 (session_id,event_id,seq,request_hash,receipt_json) VALUES (?,?,?,?,?)')->execute([(int)$saved['session_id'],$event,$seq,$hash,music_listening_v1_json($reply)]);
+        // A pending player start is not listening. Alert once, only on the
+        // first accepted interval. Receipt replays returned before this point.
+        if($userId>0&&$delta>0&&(int)$saved['accepted_played_ms']===$delta){
+            require_once __DIR__.'/owner-alert-events-v3.php';
+            vp3_owner_alert_event_v3($pdo,$userId,'listening',(string)$saved['session_id']);
+        }
         return $reply;
     });
     music_listening_v1_after_commit($pdo,$user,$track,$receipt);return $receipt;

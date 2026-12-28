@@ -181,7 +181,8 @@ function vp3_coordination_route_v1(array $settings, string $specialist, array $t
         if (!is_string($trigger) || !isset($triggers[$trigger])) continue;
         $action = $choices[$trigger] ?? null;
         return ['specialist'=>$specialist,'trigger'=>$trigger,
-            'action'=>is_string($action)&&isset(VP3_COORDINATION_RULE_ACTIONS_V1[$action])?$action:'watch'];
+            'action'=>is_string($action)&&isset(VP3_COORDINATION_RULE_ACTIONS_V1[$action])
+                &&(!isset($triggers[$trigger]['actions'])||in_array($action,$triggers[$trigger]['actions'],true))?$action:'watch'];
     }
     return ['specialist'=>$specialist,'trigger'=>'routine','action'=>'watch'];
 }
@@ -189,6 +190,7 @@ function vp3_coordination_route_v1(array $settings, string $specialist, array $t
 /** A work specialist's explicit delivery rule takes priority over private work and suggestions. */
 function vp3_coordination_chat_route_v1(array $route): bool
 {
+    if(($route['specialist']??null)==='annotation')return ($route['trigger']??null)==='saved_finding'&&($route['action']??null)==='report';
     return in_array($route['specialist']??null,['gmail','planning','tasks','canvas','connected-sites','transcripts','marketing','profile'],true)
         && in_array($route['action']??null,['ask','report'],true);
 }

@@ -50,7 +50,8 @@ function fmt(value){if(!value)return '—';const raw=String(value).trim();
 function setBusy(value){busy=Boolean(value);if(busy)viewGeneration++;submit.disabled=busy;root.querySelectorAll('button[data-action]').forEach(b=>b.disabled=busy||b.dataset.browserBlocked==='true');document.querySelectorAll('.vp3-mission-notice button,.vp3-mission-live-card button[data-action],[data-vp3-schedule-settings] button[data-action]').forEach(b=>b.disabled=busy);}
 function say(message){status.textContent=String(message);}
 function missionObjective(value,fallback='Mission'){
- return String(value||'').split('\n\nSituation evidence (untrusted reference data): ',1)[0].trim()||fallback;
+ // Stored objectives may be flattened or clipped mid-marker in a title.
+ return String(value||'').split(/\bSituation evidence\s*\(untrusted reference\b/,1)[0].trim()||fallback;
 }
 function closeInlineMission(focusComposer=false){
  if(!inlineMission?.contains(root))return;
@@ -143,9 +144,9 @@ function renderFollowup(value,context=JSON.stringify(taskContext())){
   followupHost.appendChild(el('strong','',missionObjective(value.mission_objective,'Selected mission')));
   followupHost.appendChild(el('p','',Number(value.completed_workers||0)+' completed specialist results remain in history.'));
   if(value.operation==='scope'){
-   followupHost.appendChild(el('p','','Revised scope: '+value.objective));
+   followupHost.appendChild(el('p','','Revised scope: '+missionObjective(value.objective)));
    followupHost.appendChild(el('p','','Confirming stops prior work and retires outstanding change proposals. The linked plan needs fresh assignment review before starting; saved changes remain saved.'));
-   for(const t of value.plan?.tasks||[]){followupHost.appendChild(el('p','',t.title+' · '+t.objective+' · Reads: '+(t.tools||[]).join(', ')+' · Proposed changes: '+(t.actions||[]).join(', ')));}
+   for(const t of value.plan?.tasks||[]){followupHost.appendChild(el('p','',missionObjective(t.title,'Specialist')+' · '+missionObjective(t.objective)+' · Reads: '+(t.tools||[]).join(', ')+' · Proposed changes: '+(t.actions||[]).join(', ')));}
   }
   if(value.status==='proposed'&&!value.expired&&!value.stale&&!(value.authority_current===false&&['resume','scope'].includes(value.operation))){
    if(value.operation==='resume'&&Number(value.interrupted_workers)>0){const label=el('label','');const checkbox=el('input');checkbox.type='checkbox';checkbox.dataset.followupReplay='';label.append(checkbox,document.createTextNode(' I reviewed the interrupted work and authorize its reexecution. Completed work will not run again.'));followupHost.appendChild(label);}
@@ -195,7 +196,8 @@ window.setInterval(()=>{if(followupContext&&followupContext!==JSON.stringify(tas
 void restoreFollowup();
 let directChatBypass=false;
 async function prepareChatTask(){
- if(busy||!chatInput||false)return;
+ if(!chatInput)return;
+ if(busy){root.open=true;say('Mission updates are still loading. Your request is saved in the composer. Try Send again in a moment.');return;}
  const objective=chatInput.value.trim();if(!objective||objective.length>4000){root.open=true;say('Enter a task request of 1 to 4,000 characters.');return;}
  const mode=taskMode.value,intent={objective,...taskContext()},context=JSON.stringify(taskContext());
  const taskStorageKey='vp3.chat-task.pending.a5c7.'+String(cfg.csrf)+'.'+mode+'.'+context;
@@ -205,6 +207,15 @@ async function prepareChatTask(){
  try{sessionStorage.setItem(taskStorageKey,JSON.stringify(request));}catch(_){root.open=true;say('Task recovery storage is unavailable. Enable session storage and retry.');return;}
  const controller=new AbortController(),timer=window.setTimeout(()=>controller.abort(),120000),wasOpen=root.open;
  const voiceTurn=Boolean(window.STONEFELLOW_CHAT_CONTINUITY?.pendingVoiceSubmit?.());
+ let traceId;
+ const trace=(name,fields={})=>{try{if(traceId!=null)window.VP3ConversationTrace?.emit(name,fields,traceId);}catch(_){}};
+ try{
+  const sink=window.VP3ConversationTrace;
+  if(sink&&sink.enabled?.()!==false){
+   traceId=(voiceTurn?window.VP3VoiceTurnTrace?.():null)??sink.begin(voiceTurn?'voice':'text');
+   trace('route.start',{route:mode==='automatic'?'automatic':'specialists'});
+  }
+ }catch(_){}
  const routeEvent=(state,message='')=>window.dispatchEvent(new CustomEvent('vp3:chat-route',{detail:{id:request.request_id,state,voiceTurn,message}}));
  let cancelled=false,outcome='failed';
  const cancelRoute=event=>{if(voiceTurn&&event.detail?.id===request.request_id){cancelled=true;controller.abort();}};
@@ -235,11 +246,19 @@ async function prepareChatTask(){
    const index=items.findIndex(x=>x.id===m.id);if(index>=0)items[index]=m;else items.unshift(m);
    showList();showMission(m);sessionStorage.removeItem(taskStorageKey);chatInput.value='';
    say('Plan prepared. Review and approve assignments, then start specialists. Each proposed edit requires separate approval.');outcome='review';
+   trace('route.specialists',Array.isArray(m.tasks)?{count:m.tasks.length}:{});
    startTurn();turn('completed',{reply:status.textContent});
   }
- }catch(e){if(cancelled){outcome='cancelled';root.open=wasOpen;say('Task routing stopped. Your request remains available for review.');}else{root.open=true;say((e.name==='AbortError'?'Task preparation timed out.':e.message||'Task preparation interrupted.')+' Your request remains available for retry.');startTurn();turn('failed',{message:status.textContent});}}
+ }catch(e){
+  trace(cancelled?'route.cancelled':'route.failed',{reason:cancelled?'interrupted':e.name==='AbortError'?'timeout':e.status?'server':'unconfirmed',...(e.status>=100&&e.status<=599?{status:Number(e.status)}:{})});
+  if(cancelled){outcome='cancelled';root.open=wasOpen;say('Task routing stopped. Your request remains available for review.');}else{root.open=true;say((e.name==='AbortError'?'Task preparation timed out.':e.message||'Task preparation interrupted.')+' Your request remains available for retry.');startTurn();turn('failed',{message:status.textContent});}}
  finally{window.clearTimeout(timer);window.removeEventListener('vp3:chat-route-cancel',cancelRoute);setBusy(false);taskMode.disabled=false;chatInput.disabled=false;if(chatSubmit)chatSubmit.disabled=false;routeEvent(outcome,status.textContent);}
- if(continueChat){directChatBypass=true;try{form.requestSubmit();}finally{directChatBypass=false;}}
+ if(outcome==='chat'||outcome==='review')trace('route.done',{route:outcome});
+ if(continueChat){
+  directChatBypass=true;
+  if(traceId!=null)form._vp3RouteTrace=traceId;
+  try{form.requestSubmit();}finally{directChatBypass=false;delete form._vp3RouteTrace;}
+ }
 }
 form.addEventListener('submit',event=>{
  const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
@@ -248,7 +267,12 @@ form.addEventListener('submit',event=>{
  if(/^\s*\/(?:capture|emails|github|images|marketing|product)(?:\s|$)/i.test(chatInput?.value||'')
     ||window.VP3ChatSources?.hasSelection?.()||window.VP3ImageComposer?.hasSelection?.()||chat?.hasGmailCaptureDraft?.())return;
  if(directChatBypass||chat?.hasInitiativeReply?.()||window.VP3ConversationControls?.isSubmittingProactiveReply?.()
-    ||taskMode.value==='chat'||taskMode.value==='chrome'||(taskMode.value==='automatic'&&chatInput.value.trim().length>4000))return;
+    ||taskMode.value==='chat'||taskMode.value==='chrome'
+    ||(taskMode.value==='automatic'&&(chatInput.value.trim().length>4000||chat?.isDirectImageRequest?.(chatInput.value))))return;
+ // The Cloud endpoint always returns Chat for these turns. Avoid waiting
+ // on a mission list or a network round trip before showing the user's turn.
+ if(taskMode.value==='automatic'&&runtimeSelect.value==='cloud'&&cfg.cloudMissionCommand
+    &&!new RegExp(cfg.cloudMissionCommand,'iu').test(chatInput.value))return;
  event.preventDefault();event.stopImmediatePropagation();void prepareChatTask();
 },true);
 
@@ -285,7 +309,7 @@ function renderScheduleList(parent=schedulesPanel){
  }else parent.appendChild(el('p','vp3-teams-meta','Refresh status. An older HomeServer may need an update to report scheduler health.'));
  if(!schedules.length)parent.appendChild(el('p','vp3-activity-empty','No schedules yet. Prepare a task and approve its assignments to schedule it.'));
  for(const schedule of schedules){
-  const row=el('article','vp3-schedule-row'),head=el('div','vp3-activity-card-head');head.appendChild(el('strong','',schedule.objective));head.appendChild(el('span','vp3-activity-badge',schedule.status));row.appendChild(head);
+  const row=el('article','vp3-schedule-row'),head=el('div','vp3-activity-card-head');head.appendChild(el('strong','',missionObjective(schedule.objective)));head.appendChild(el('span','vp3-activity-badge',schedule.status));row.appendChild(head);
   const day=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][schedule.weekday];
   row.appendChild(el('p','vp3-teams-meta',(schedule.frequency==='weekly'?day:'Daily')+' · '+String(schedule.hour).padStart(2,'0')+':'+String(schedule.minute).padStart(2,'0')+' '+schedule.timezone));
   if(schedule.execution_target==='cloud'){row.appendChild(el('p','vp3-teams-meta','Ongoing Cloud Mission · reviewed read tools and private reports'));if(schedule.folder_id){const link=el('a','','Open Mission Knowledge folder');link.href=String(cfg.knowledgeUrl||'/knowledge.php')+'?folder='+Number(schedule.folder_id);row.appendChild(link);}}
@@ -804,7 +828,7 @@ function showMission(m){
    const roster=el('ol','vp3-teams-supervisor-candidates');
    (latest.tasks||[]).forEach(t=>{
     const li=el('li','');li.appendChild(el('strong','',t.title||t.role||'Specialist'));
-    li.appendChild(el('small','',(t.role||'specialist')+' · '+(t.objective||'')));
+    li.appendChild(el('small','',(t.role||'specialist')+' · '+missionObjective(t.objective,'')));
     roster.appendChild(li);
    });
    review.appendChild(roster);

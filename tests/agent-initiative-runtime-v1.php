@@ -444,8 +444,10 @@ $badPlan='PRIVATE_BAD_PLAN';
 $badPlanCalls=0;
 $prepareCount=static fn():int=>(int)$pdo->query("SELECT COUNT(*) FROM agent_workflow_runs WHERE capability_key='initiative.prepare'")->fetchColumn();
 $preparationsBeforeInvalid=$prepareCount();
-$invalid=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],static function()use($badPlan,&$badPlanCalls):string{
+$invalid=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],static function(string $prompt)use($badPlan,&$badPlanCalls):string{
     $badPlanCalls++;
+    if($badPlanCalls===2)runtime_check(str_contains($prompt,'source_repair')&&!str_contains($prompt,$badPlan),
+        'one format correction uses verified sources without rejected output');
     return $badPlan;
 });
 $assessmentError=$invalid['health']['assessment_error']??[];
@@ -456,9 +458,9 @@ runtime_check(!$invalid['ok']&&$invalid['reason']==='assessment_unverified'&&$in
     &&$invalid['health']['reason']==='assessment_unverified'&&$invalid['health']['retry_due_at']===''
     &&($assessmentError['code']??null)==='invalid_json'&&($assessmentError['output_bytes']??null)===strlen($badPlan)
     &&strtotime($assessmentError['at']??'')>0&&$assessmentError['is_historical']===false
-    &&$assessmentError['run_id']===$failure['run_id']&&$badPlanCalls===1&&$prepareCount()===$preparationsBeforeInvalid
+    &&$assessmentError['run_id']===$failure['run_id']&&$badPlanCalls===2&&$prepareCount()===$preparationsBeforeInvalid
     &&!str_contains(json_encode($invalid),$badPlan),
-    'malformed planner output exposes a safe verified diagnostic without retry, dispatch or model text');
+    'twice-malformed output exposes a safe verified diagnostic without further retry, dispatch or model text');
 runtime_check($invalid['health']['latest_assessment_run']['status']==='failed'
     &&$invalid['health']['latest_assessment_run']['run_id']===$failure['run_id']
     &&$invalid['health']['latest_assessment_run']['reason_code']==='assessment_unverified'

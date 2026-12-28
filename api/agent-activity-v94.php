@@ -47,6 +47,11 @@ try{
   // A heartbeat never needs a full InnoDB lock timeout. Keep the existing
   // transaction and observation ordering, including live-context fencing.
   $pdo=db();
+  if($surface==='chat'&&$pageBinding!==''&&is_file(dirname(__DIR__).'/includes/ddd-windows-v10.php')){
+    require_once dirname(__DIR__).'/includes/ddd-windows-v10.php';
+    vp3_ddd_observe_v10((int)$user['id'],($input['reason']??'')==='pagehide'?'depart':(!empty($context['visible'])?'beat':'hidden'),
+      (int)($context['conversation_id']??0),(int)($context['agent_id']??-1));
+  }
   $record=static fn()=>agent_activity_v94_record($user,$surface,$state,$context,(string)($input['reason']??'heartbeat'));
   $activity=$pdo instanceof PDO?request_performance_poll_transaction_v1($pdo,$record):$record();
   if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('activity_saved');
@@ -106,8 +111,16 @@ try{
     'owner_user_id'=>(int)$user['id'],'trace_id'=>agent_runtime_v125_trace_id()]+$core,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
 }catch(Throwable $e){
   if($e instanceof PDOException&&request_performance_poll_busy_v1($e)){
-    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('busy');
-    http_response_code(409);header('Retry-After: 2');
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('activity_busy');
+    http_response_code(409);header('Retry-After: 2');header('X-VP3-Activity-Issue: activity_busy');
     echo json_encode(['ok'=>false,'code'=>'activity_busy']);exit;
   }
-  agent_runtime_v125_trace('activity.error',['error_class'=>get_class($e)]);http_response_code(in_array($e->getCode(),[403,409,503],true)?$e->getCode():400);echo json_encode(['ok'=>false,'error'=>$e->getMessage(),'trace_id'=>agent_runtime_v125_trace_id()]);}
+  $status=in_array($e->getCode(),[403,409,503],true)?$e->getCode():400;
+  $reason=match($status){409=>'activity_changed',503=>'activity_unavailable',default=>null};
+  if($reason)header('X-VP3-Activity-Issue: '.$reason);
+  if($reason&&class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue($reason);
+  if($status===503)header('Retry-After: 3');
+  agent_runtime_v125_trace('activity.error',['error_class'=>get_class($e)]);
+  http_response_code($status);
+  echo json_encode(['ok'=>false,'error'=>$e->getMessage(),'trace_id'=>agent_runtime_v125_trace_id()]+($reason?['code'=>$reason]:[]));
+}

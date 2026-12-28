@@ -113,6 +113,7 @@ function personal_capability_has_v242(string $key,?array $user=null): bool{retur
 function has_permission(string $key,?array $user=null): bool
 {
     $user??=current_user();if(!$user||empty($user['is_active']))return false;
+    if(!isset($user["role"])){ $u=db()->prepare("SELECT role FROM users WHERE id=?");$u->execute([$user["id"]]);$user["role"]=$u->fetchColumn(); }
     $q=db()->prepare('SELECT 1 FROM role_permissions WHERE role=? AND permission_key=?');$q->execute([(string)$user['role'],$key]);return(bool)$q->fetchColumn();
 }
 function csrf_token(): string{return 'pa3-fixture-csrf';}

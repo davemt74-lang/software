@@ -31,6 +31,7 @@ function vp3_production_schema_v1(PDO $pdo,string $options): void
         created_epoch BIGINT NOT NULL,updated_epoch BIGINT NOT NULL,
         FOREIGN KEY(production_id) REFERENCES vp3_productions_v1(id) ON DELETE CASCADE
     )".$options);
+    schema_metadata_ensure_index($pdo,'vp3_production_tasks_v1','capture_review_v8',['owner_user_id','state','due_epoch']);
     require_once __DIR__.'/production-cut-inputs-v5.php';
     vp3_cut_inputs_schema_v5($pdo,$options);
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_production_operations_v1 (
