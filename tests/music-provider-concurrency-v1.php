@@ -205,9 +205,12 @@ function provider_concurrency_publication(PDO $pdo,array $site,string $recording
         provider_publication_line($workers['begin'],'BEFORE_INSERT');
         // The actual grant transaction must already hold the same mutex as the
         // canonical writer. NOWAIT proves this with a second native connection.
+        // The same NOWAIT conflict reports ER_LOCK_NOWAIT on MySQL and
+        // ER_LOCK_WAIT_TIMEOUT on MariaDB. Require the native code for each.
+        $nowaitCode = stripos((string)$pdo->getAttribute(PDO::ATTR_SERVER_VERSION), 'MariaDB') !== false ? 1205 : 3572;
         $pdo->beginTransaction();$blocked=false;
         try{$q=$pdo->prepare('SELECT id FROM artist_workspaces_v181 WHERE id=1 FOR UPDATE NOWAIT');$q->execute();$q->closeCursor();}
-        catch(PDOException $error){if((int)($error->errorInfo[1]??0)!==3572)throw $error;$blocked=true;}
+        catch(PDOException $error){if((int)($error->errorInfo[1]??0)!==$nowaitCode)throw $error;$blocked=true;}
         finally{if($pdo->inTransaction())$pdo->rollBack();}
         provider_playback_test_equal($blocked,true,'Grant insertion did not hold the canonical publication mutex');
         $workers['withdraw']=provider_publication_worker(['operation'=>'catalog','published'=>false,'barriers'=>['workspace'=>true]]);
