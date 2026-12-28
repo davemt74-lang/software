@@ -12,7 +12,8 @@ function music_connect_install(PDO $pdo): void {
         approved INTEGER NOT NULL,snapshot TEXT NOT NULL,updated_at BIGINT NOT NULL)'.$tail);
     foreach(music_provider_campaign_schema_statements($driver) as $sql)$pdo->exec($sql);
     music_edition_install($pdo);
-    if (!music_connect_ready($pdo))
+    music_connect_v2_install($pdo);
+    if (!music_connect_ready($pdo) || !music_connect_v2_ready($pdo))
         music_provider_v1_error('schema_unavailable',503,'Connect tables need an integrity review. Existing data was preserved.');
 }
 

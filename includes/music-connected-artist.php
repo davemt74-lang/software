@@ -17,6 +17,7 @@ function music_connected_artist_action(PDO $pdo,array $site,array $input):array 
     return music_provider_v1_atomic($pdo,static function()use($pdo,$site,$input){
         $now=music_provider_v1_now();
         $current=music_provider_v1_authorize_site($pdo,$site['site_id'],$now,true);
+        music_connect_v2_require_domain($current);
         if($current['token_hash']!==$site['token_hash'])music_provider_v1_error('connection_inactive',403,'Connection changed.');
         $prior=music_connected_artist_read($pdo,$current);
         $action=$input['action'];
@@ -52,6 +53,7 @@ function music_connected_artist_review(PDO $pdo,int $owner,int $workspace,string
         if((int)$q->fetchColumn()!==$owner||!music_provider_v1_manager($pdo,$workspace,$owner))music_provider_v1_error('forbidden',403,'Artist owner approval required.');
         $site=music_provider_v1_authorize_site($pdo,$id,music_provider_v1_now(),true);
         if((int)$site['workspace_id']!==$workspace)music_provider_v1_error('forbidden',403,'Use your own artist site.');
+        music_connect_v2_require_domain($site);
         if($approve&&!music_provider_publish_state($pdo,$site,music_provider_v1_now(),true)['grant'])music_provider_v1_error('forbidden',403,'Check publishing permission first.');
         $q=$pdo->prepare('UPDATE music_provider_artist_v1 SET approved=?,version=version+1,updated_at=? WHERE site_id=? AND site_revision=? AND version=?');
         $q->execute([(int)$approve,time(),$id,$site['revision'],$version]);
@@ -62,7 +64,7 @@ function music_connected_artist_review(PDO $pdo,int $owner,int $workspace,string
 function music_connected_artist_public(PDO $pdo,int $workspace,?callable $verify=null):array {
     try{
         $q=$pdo->prepare("SELECT a.site_id FROM music_provider_artist_v1 a JOIN music_provider_sites_v1 s ON s.site_id=a.site_id AND s.revision=a.site_revision
-            WHERE s.workspace_id=? AND s.status='active' AND a.approved=1 ORDER BY a.updated_at DESC,a.site_id LIMIT 1");
+            WHERE s.workspace_id=? AND s.status='active' AND s.verified_ms IS NOT NULL AND a.approved=1 ORDER BY a.updated_at DESC,a.site_id LIMIT 1");
         $q->execute([$workspace]);$id=$q->fetchColumn();
         if(!$id)return [];
         $site=music_provider_v1_authorize_site($pdo,$id,music_provider_v1_now());

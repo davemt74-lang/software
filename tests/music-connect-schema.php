@@ -14,9 +14,19 @@ function verify_schema(bool $ok,string $label):void{
 }
 verify_schema(!music_connect_ready($db),'Empty install is pending');
 music_connect_install($db);
+verify_schema(music_connect_v2_ready($db),'V2 request and binding tables ready');
+$db->exec('DROP TABLE music_provider_requests_v2');
+$db->exec('DROP TABLE music_provider_bindings_v2');
+verify_schema(music_connect_ready($db)&&!music_connect_v2_ready($db),'Earlier Connect tools stay available before v2 upgrade');
 $db->exec("INSERT INTO music_provider_progress_v1 VALUES ('stable','approved',1,2)");
 music_connect_install($db);
 verify_schema(music_connect_ready($db)&&$db->query('SELECT phase FROM music_provider_progress_v1')->fetchColumn()==='approved','Upgrade repeat preserves prior approval');
+verify_schema(music_connect_v2_ready($db),'V2 upgrade adds both tables');
+$db->exec('ALTER TABLE music_provider_requests_v2 RENAME TO saved_requests');
+$db->exec('CREATE TABLE music_provider_requests_v2 AS SELECT * FROM saved_requests WHERE 1=0');
+verify_schema(!music_connect_v2_ready($db),'Missing unique request hash blocks new approvals');
+$db->exec('DROP TABLE music_provider_requests_v2');
+$db->exec('ALTER TABLE saved_requests RENAME TO music_provider_requests_v2');
 $db->exec('ALTER TABLE music_film_receipts_v1 RENAME TO saved_receipts');
 $db->exec('CREATE TABLE music_film_receipts_v1 AS SELECT * FROM saved_receipts WHERE 1=0');
 verify_schema(!music_connect_ready($db),'Missing compound receipt key blocks duplicate settlement');

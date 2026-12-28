@@ -67,6 +67,7 @@ function music_edition_pilot(PDO $pdo,array $site,array $input):array {
     return music_provider_v1_atomic($pdo,static function()use($pdo,$site,$edition,$request){
         $now=music_provider_v1_now();
         $current=music_provider_v1_authorize_site($pdo,$site['site_id'],$now,true);
+        music_connect_v2_require_domain($current);
         if($current['token_hash']!==$site['token_hash']||!music_provider_publish_state($pdo,$current,$now,true)['grant'])
             music_provider_v1_error('forbidden',403,'Publishing approval required.');
         $unit=['merchant'=>hash('sha256','pilot:'.$site['origin']),'workspace_id'=>$site['workspace_id'],'site_id'=>$site['site_id'],

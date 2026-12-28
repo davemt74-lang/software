@@ -145,6 +145,7 @@ function music_analytics_v1_source(array $row,string $channel): array
         try{$source=json_decode((string)$row['source_json'],true,16,JSON_THROW_ON_ERROR);}catch(JsonException){$source=[];}
         if(!is_array($source))$source=[];
         $surface=in_array($source['surface']??'',['player','agent','embed','canvas'],true)?$source['surface']:'player';
+        if (($source['provenance']??null)==='installation_only')return ['url'=>null,'provenance'=>'installation_only','surface'=>$surface];
         $origin=music_listening_v1_origin((string)($source['verified_origin']??''));
         if(!$origin||!str_starts_with($origin,'https://'))return ['url'=>null,'provenance'=>'registered_site_reported_page','surface'=>$surface];
         try{$safe=music_provider_v1_playback_source(['site_id'=>$row['site_id'],'origin'=>$origin],['source_url'=>(string)($source['url']??''),'source_surface'=>$surface]);}

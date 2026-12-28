@@ -10,6 +10,10 @@ function music_site_connect_v1_start(array $query, int $now): array
     // A launch only needs the Stoneward hostname. VP3 fixes the scheme and
     // the proof path. Older clients still submit one canonical HTTPS origin.
     $hostOnly = array_key_exists('site', $query);
+    $outbound = array_key_exists('v',$query);
+    if ($outbound && (!$hostOnly || $query['v']!=='2')) {
+        music_provider_v1_error('invalid_request',422,'Use a supported Stoneward sign-in request.');
+    }
     if ($hostOnly && (!is_string($query['site']) || !preg_match('/^[a-z0-9.-]{1,253}$/D', $query['site']))) {
         music_provider_v1_error('invalid_origin', 422, 'Start the connection from the public Stoneward site.');
     }
@@ -18,11 +22,11 @@ function music_site_connect_v1_start(array $query, int $now): array
     $request = $query['request'] ?? null;
     if ($origin !== $input || !is_string($request) || !preg_match('/^[a-f0-9]{64}$/D', $request)
         || (array_key_exists('popup', $query) && $query['popup'] !== '1')
-        || array_diff(array_keys($query), [$hostOnly ? 'site' : 'origin', 'request', 'popup'])) {
+        || array_diff(array_keys($query), [$hostOnly ? 'site' : 'origin', 'request', 'popup', 'v'])) {
         music_provider_v1_error('invalid_request', 422, 'Open a new connection request from your Stoneward admin.');
     }
     return ['origin'=>$origin, 'request_hash'=>hash('sha256', $request), 'expires_at'=>$now + 600,
-        'popup'=>isset($query['popup'])];
+        'popup'=>isset($query['popup'])] + ($outbound ? ['v'=>2] : []);
 }
 
 function music_site_connect_v1_check(array $request, int $now): void
@@ -33,7 +37,7 @@ function music_site_connect_v1_check(array $request, int $now): void
 }
 
 /** Each review is bound to one signed-in account and its current connection permissions. */
-function music_site_connect_v1_workspace(PDO $pdo, int $workspaceId, int $userId, string $origin, int $nowMs, bool $lock): ?array
+function music_site_connect_v1_workspace(PDO $pdo, int $workspaceId, int $userId, string $origin, int $nowMs, bool $lock, ?array $prepared=null): ?array
 {
     if (!music_provider_v1_manager($pdo, $workspaceId, $userId)) return null;
     $suffix = $lock && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
@@ -41,8 +45,12 @@ function music_site_connect_v1_workspace(PDO $pdo, int $workspaceId, int $userId
     $q->execute([$workspaceId, $origin]);
     $site = $q->fetch(PDO::FETCH_ASSOC);
     if (!$site) return ['site_id'=>null, 'revision'=>0, 'publishing_revision'=>0];
-    if ((int)$site['creator_user_id'] !== $userId || $site['environment'] !== 'production'
-        || !in_array($site['status'], ['pending','active'], true)) return null;
+    if ((int)$site['creator_user_id'] !== $userId || $site['environment'] !== 'production') return null;
+    if (!in_array($site['status'], ['pending','active'], true)) {
+        // Only a voluntary Stoneward disconnect leaves a binding on the revoked revision.
+        $binding=$prepared ? music_connect_v2_binding($pdo,$site,$lock) : null;
+        if ($site['status']!=='revoked' || !$binding || !hash_equals($binding['control_hash'],$prepared['control_hash'])) return null;
+    }
     $access = music_provider_publish_state($pdo, $site, $nowMs, $lock)['status'];
     return ['site_id'=>$site['site_id'], 'revision'=>(int)$site['revision'], 'publishing_revision'=>$access['revision']];
 }
@@ -64,10 +72,14 @@ function music_site_connect_v1_review(PDO $pdo, array $user, array $request, int
     music_provider_v1_require_schema($pdo);
     music_provider_publish_require_schema($pdo);
     music_provider_v1_base_url();
+    if (($request['v']??1)===2) {
+        if (!music_connect_v2_ready($pdo)) music_provider_v1_error('schema_unavailable',503,'Run Database Upgrade on VP3 before using this request.');
+        $request=music_connect_v2_review($pdo,$request,$nowMs);
+    }
     $workspaces = [];
     foreach (music_workspace_resources_v330_accessible_workspaces($pdo, $user) as $workspace) {
         $id = (int)$workspace['id'];
-        $snapshot = music_site_connect_v1_workspace($pdo, $id, (int)$user['id'], $request['origin'], $nowMs, false);
+        $snapshot = music_site_connect_v1_workspace($pdo, $id, (int)$user['id'], $request['origin'], $nowMs, false, $request['prepared']??null);
         if ($snapshot !== null) {
             $workspaces[$id] = ['name'=>trim((string)$workspace['workspace_name']) ?: 'Workspace #'.$id,
                 'owner'=>(int)$workspace['artist_user_id'] === (int)$user['id'], 'snapshot'=>$snapshot];
@@ -83,7 +95,7 @@ function music_site_connect_v1_review(PDO $pdo, array $user, array $request, int
 }
 
 /** Only show a local explanation and a strictly formatted incident reference to the signed-in manager. */
-function music_site_connect_v1_unavailable(string $origin, string $reason, int $status, string $ray): never
+function music_site_connect_v1_unavailable(string $origin, string $reason, int $status, string $ray, bool $domainProof = false): never
 {
     $guidance = match ($reason) {
         'challenge' => 'Cloudflare requested browser verification. VP3 cannot complete an interactive challenge. Check Cloudflare Security Events for this request.',
@@ -97,21 +109,16 @@ function music_site_connect_v1_unavailable(string $origin, string $reason, int $
         'response' => 'The artist site returned an unexpected response. Check that the verification endpoint serves current JSON during pairing.',
         default => 'VP3 could not complete the HTTPS request. Check PHP cURL and outbound HTTPS on the VP3 host.',
     };
-    $line = 'GET '.$origin.'/api/vp3-music-pair.php';
+    $line = 'GET '.$origin.($domainProof ? '/api/vp3-connect-domain.php' : '/api/vp3-music-pair.php');
     if ($status >= 100 && $status <= 599) $line .= ' · HTTP '.$status;
     $line .= ' · '.gmdate('Y-m-d H:i:s').' UTC';
     if (preg_match('/\A[a-f0-9]{16}(?:-[a-z0-9]{3,5})?\z/iD', $ray)) $line .= ' · Ray ID '.$ray;
     music_provider_v1_error('verification_unavailable', 502, $guidance, ['proof_reason'=>$reason, 'check'=>$line]);
 }
 
-/** No redirects, callback paths, secrets or browser-provided network overrides. */
-function music_site_connect_v1_proof(array $request, array $context): array
+function music_site_connect_v1_observer(int &$status, string &$ray, string &$reason): Closure
 {
-    $provider = music_provider_v1_base_url().'/api/music-provider-v1.php';
-    $status = 0;
-    $ray = '';
-    $reason = 'dns';
-    $observe = static function (int $http, string $type, array $headers, string $ip, int $errno) use (&$status, &$ray, &$reason): void {
+    return static function (int $http, string $type, array $headers, string $ip, int $errno) use (&$status, &$ray, &$reason): void {
         $status = $http;
         $ray = $headers['cf-ray'] ?? '';
         $reason = match (true) {
@@ -126,6 +133,16 @@ function music_site_connect_v1_proof(array $request, array $context): array
             default => 'response',
         };
     };
+}
+
+/** No redirects, callback paths, secrets or browser-provided network overrides. */
+function music_site_connect_v1_proof(array $request, array $context): array
+{
+    $provider = music_provider_v1_base_url().'/api/music-provider-v1.php';
+    $status = 0;
+    $ray = '';
+    $reason = 'dns';
+    $observe = music_site_connect_v1_observer($status, $ray, $reason);
     try {
         $fetch = $context['verify_request'] ?? vp3_connected_site_transport_v1(
             $request['origin'], '/api/vp3-music-pair.php', 'Stoneward', observeDiscovery:$observe, freshProof:true
@@ -169,7 +186,7 @@ function music_site_connect_v1_approve(PDO $pdo, int $userId, array $review, arr
     music_provider_publish_require_schema($pdo);
     $workspaceId = filter_var($input['workspace_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
     $choice = $review['workspaces'][$workspaceId] ?? null;
-    if (!$choice || $choice['snapshot'] !== music_site_connect_v1_workspace($pdo, $workspaceId, $userId, $request['origin'], $now, false)) {
+    if (!$choice || $choice['snapshot'] !== music_site_connect_v1_workspace($pdo, $workspaceId, $userId, $request['origin'], $now, false, $request['prepared']??null)) {
         music_provider_v1_error('site_conflict', 409, 'The workspace or connection changed. Review the site before connecting.');
     }
     $reconnect = $choice['snapshot']['site_id'] !== null;
@@ -181,7 +198,13 @@ function music_site_connect_v1_approve(PDO $pdo, int $userId, array $review, arr
     }
     $publish = ($input['publish'] ?? null) === '1';
     // Never hold the database transaction across a network request.
-    $proof = music_site_connect_v1_proof($request, $context);
+    if (($request['v']??1)===2) {
+        if ($legacy || ($input['confirm']??null)!=='1')
+            music_provider_v1_error('forbidden',403,'Check the code in Stoneward before approving this installation.');
+        $proof=music_connect_v2_approve_proof($pdo,$request,$now,$context);
+    } else {
+        $proof = music_site_connect_v1_proof($request, $context);
+    }
     return music_provider_v1_atomic($pdo, static function () use (
         $pdo, $workspaceId, $userId, $choice, $request, $proof, $publish, $reconnect, $context
     ): array {
@@ -194,7 +217,7 @@ function music_site_connect_v1_approve(PDO $pdo, int $userId, array $review, arr
         $q->execute([$workspaceId]);
         if (!$q->fetchColumn()) music_provider_v1_error('unavailable', 403, 'The workspace is unavailable.');
         $origin = $request['origin'];
-        $snapshot = music_site_connect_v1_workspace($pdo, $workspaceId, $userId, $origin, music_provider_v1_now($context), true);
+        $snapshot = music_site_connect_v1_workspace($pdo, $workspaceId, $userId, $origin, music_provider_v1_now($context), true, $request['prepared']??null);
         if (!$snapshot || $snapshot !== $choice['snapshot']) {
             music_provider_v1_error('site_conflict', 409, 'This connection or its permissions changed during verification. Review it again.');
         }
@@ -211,12 +234,20 @@ function music_site_connect_v1_approve(PDO $pdo, int $userId, array $review, arr
         music_site_connect_v1_check($proof, intdiv($now, 1000));
         $siteId = $snapshot['site_id'] ?? music_song_metadata_v1_uuid();
         $revision = $snapshot['revision'] + 1;
-        $expires = $now + MUSIC_PROVIDER_V1_CREDENTIAL_TTL_MS;
-        $challenge = bin2hex(random_bytes(32));
+        $prepared = ($request['v']??1)===2 ? $request['prepared'] : null;
+        if ($prepared) {
+            music_connect_v2_claim($pdo,$request,$snapshot['site_id'],$now);
+        } elseif ($reconnect && music_connect_v2_ready($pdo)
+            && music_connect_v2_binding($pdo,music_provider_v1_site($pdo,$siteId,true),true)) {
+            music_provider_v1_error('connection_conflict',409,'Update Stoneward before reconnecting this installation.');
+        }
+        $expires = $now + ($prepared ? (int)$prepared['ttl_days']*MUSIC_CONNECT_V2_DAY : MUSIC_PROVIDER_V1_CREDENTIAL_TTL_MS);
+        $challenge = $prepared['challenge'] ?? bin2hex(random_bytes(32));
+        $verified = ($prepared['security']??null)==='standard' ? null : $now;
         if ($reconnect) {
             $pdo->prepare("UPDATE music_provider_sites_v1 SET revision=?,status='active',challenge=?,token_hash=?,
                 credential_expires_ms=?,updated_ms=?,verified_ms=? WHERE site_id=?")
-                ->execute([$revision, $challenge, $tokenHash, $expires, $now, $now, $siteId]);
+                ->execute([$revision, $challenge, $tokenHash, $expires, $now, $verified, $siteId]);
         } else {
             $q = $pdo->prepare('SELECT COUNT(*) FROM music_provider_sites_v1 WHERE workspace_id=?');
             $q->execute([$workspaceId]);
@@ -226,10 +257,11 @@ function music_site_connect_v1_approve(PDO $pdo, int $userId, array $review, arr
             $pdo->prepare("INSERT INTO music_provider_sites_v1 (site_id,workspace_id,creator_user_id,origin,label,
                 environment,revision,selection_revision,status,challenge,token_hash,credential_expires_ms,created_ms,updated_ms,verified_ms)
                 VALUES(?,?,?,?,?,'production',1,0,'active',?,?,?,?,?,?)")
-                ->execute([$siteId, $workspaceId, $userId, $origin, substr($origin, 8, 120), $challenge, $tokenHash, $expires, $now, $now, $now]);
+                ->execute([$siteId, $workspaceId, $userId, $origin, substr($origin, 8, 120), $challenge, $tokenHash, $expires, $now, $now, $verified]);
         }
         $pdo->prepare('INSERT INTO music_provider_credentials_v1(token_hash,site_id,issued_revision,expires_ms,created_ms) VALUES(?,?,?,?,?)')
             ->execute([$tokenHash, $siteId, $revision, $expires, $now]);
+        if ($prepared) music_connect_v2_bind($pdo,$siteId,$revision,$prepared);
         $site = music_provider_v1_authorize_site($pdo, $siteId, $now, true);
         // Grants bind to the new site revision. An unchecked box never carries an old grant forward.
         if ($publish) music_provider_publish_set($pdo, $site, $userId, true, $now, 0);

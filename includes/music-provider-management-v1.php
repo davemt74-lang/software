@@ -107,7 +107,7 @@ function music_provider_v1_site(PDO $pdo,string $siteId,bool $lock=false): ?arra
 function music_provider_v1_authorize_site(PDO $pdo,string $siteId,int $nowMs,bool $lock=false): array
 {
     $site=music_provider_v1_site($pdo,$siteId,$lock);
-    if(!$site||$site['status']!=='active'||$site['verified_ms']===null
+    if(!$site||$site['status']!=='active'||!music_connect_v2_active($pdo,$site,$lock)
         ||$nowMs<(int)$site['created_ms']||$nowMs>=(int)$site['credential_expires_ms']
         ||!music_provider_v1_manager($pdo,(int)$site['workspace_id'],(int)$site['creator_user_id'])) {
         music_provider_v1_error('connection_inactive',403,'This music connection is unavailable.');
@@ -130,7 +130,7 @@ function music_provider_v1_site_projection(array $site,bool $owner=false): array
         'label'=>$site['label'],'environment'=>$site['environment'],'revision'=>(int)$site['revision'],
         'selection_revision'=>(int)$site['selection_revision'],'status'=>$site['status'],
         'credential_expires_ms'=>(int)$site['credential_expires_ms'],'created_ms'=>(int)$site['created_ms'],
-        'updated_ms'=>(int)$site['updated_ms'],'verified_ms'=>$site['verified_ms']===null?null:(int)$site['verified_ms']];
+        'updated_ms'=>(int)$site['updated_ms'],'domain_verified'=>$site['verified_ms']!==null,'verified_ms'=>$site['verified_ms']===null?null:(int)$site['verified_ms']];
     if($owner&&$site['status']==='pending') $result['verification']=[
         'url'=>$site['origin'].'/api/vp3-music-site.php',
         'response'=>['ok'=>true,'protocol'=>'vp3_music_site_v1','site_id'=>$site['site_id'],'origin'=>$site['origin'],'challenge'=>$site['challenge']],

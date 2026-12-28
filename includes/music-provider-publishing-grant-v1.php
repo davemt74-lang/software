@@ -49,7 +49,7 @@ function music_provider_publish_state(PDO $pdo,array $site,int $now,bool $lock):
     $bound=$row&&(int)$row['site_revision']===(int)$site['revision'];
     $configured=$bound&&(int)$row['enabled']===1;
     $workspaceId=(int)$site['workspace_id'];
-    $available=$site['environment']==='production'&&$site['status']==='active'&&$site['verified_ms']!==null
+    $available=$site['environment']==='production'&&$site['status']==='active'&&music_connect_v2_active($pdo,$site,$lock)
         &&$now>=(int)$site['created_ms']&&$now<(int)$site['credential_expires_ms']
         &&music_provider_v1_manager($pdo,$workspaceId,(int)$site['creator_user_id'])!==null;
     $user=$configured&&$available?music_provider_v1_manager($pdo,$workspaceId,(int)$row['authorized_by']):null;

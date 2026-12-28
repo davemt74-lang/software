@@ -112,6 +112,9 @@ function music_provider_v1_playback_source(array $site,array $input): array
     if(!is_string($candidate)||strlen($candidate)>2048)music_provider_v1_error('invalid_request',422,'The playback page is invalid.');
     $result=['site_id'=>$site['site_id'],'verified_origin'=>$site['origin'],'url'=>null,'reason'=>'unavailable',
         'provenance'=>'registered_site_reported_page','surface'=>$surface,'page_verified'=>false];
+    if (array_key_exists('verified_ms',$site) && $site['verified_ms']===null) {
+        return ['verified_origin'=>null,'reason'=>'unverified_domain','provenance'=>'installation_only']+$result;
+    }
     if($candidate==='')return $result;
     if(preg_match('/[\x00-\x20\x7f\\\\]/',$candidate)){$result['reason']='invalid';return $result;}
     $parts=parse_url($candidate);

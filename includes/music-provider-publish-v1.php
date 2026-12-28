@@ -173,6 +173,9 @@ function music_provider_publish_action(PDO $pdo,string $bearer,array $body,array
     $base+=['enabled'=>$grant!==null,'grant_id'=>$grant['grant_id']??null];
     if($mode==='publish.inventory')return $base+music_publish_inventory($pdo,$site,$body,$grant);
     if($mode==='connect.status'){
+        if (music_connect_v2_ready($pdo) && ($binding=music_connect_v2_binding($pdo,$site))) {
+            $base+=['security'=>$binding['security'],'ttl_days'=>(int)$binding['ttl_days']];
+        }
         $workspace=$pdo->prepare('SELECT workspace_name FROM artist_workspaces_v181 WHERE id=?');
         $workspace->execute([$site['workspace_id']]);
         return $base+['workspace_name'=>(string)$workspace->fetchColumn(),

@@ -235,6 +235,7 @@ require_once __DIR__.'/music-provider-management-v1.php';
 require_once __DIR__.'/music-provider-publishing-grant-v1.php';
 require_once __DIR__.'/music-provider-playback-v1.php';
 
+require_once __DIR__.'/music-connect-v2.php';
 require_once __DIR__.'/music-connect-tools.php';
 require_once __DIR__.'/music-edition.php';
 require_once __DIR__.'/music-provider-campaigns-v1.php';

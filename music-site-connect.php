@@ -59,6 +59,11 @@ try {
         unset($_SESSION[$sessionKey]);
         session_write_close();
         if (($_POST['action'] ?? '') === 'cancel') {
+            if (($request['v']??1)===2) {
+                $pdo->prepare("UPDATE music_provider_requests_v2 SET state='cancelled'
+                    WHERE request_hash=? AND origin=? AND state='pending'")
+                    ->execute([$request['request_hash'],$request['origin']]);
+            }
             $state = 'cancelled';
             music_connect_progress_write($pdo,$request,'cancelled');
         } else {
@@ -70,6 +75,7 @@ try {
     } else {
         $pending = music_site_connect_v1_review($pdo, $user, $request, music_provider_v1_now(),
             (int)($_SESSION['music_workspace_id'] ?? 0));
+        $request = $pending['request'];
         $preferred = $pending['preferred'];
         $reconnecting = $preferred !== null && $pending['workspaces'][$preferred]['snapshot']['site_id'] !== null;
         $_SESSION[$sessionKey] = $pending;
@@ -121,6 +127,9 @@ p{margin:0 0 16px}
 .pair{background:#eef4fc;border:1px solid #d7e4f4;border-radius:12px;color:#163e70;padding:14px 16px;margin-bottom:16px}
 .pair strong,.workspace strong{display:block;overflow-wrap:anywhere}
 .workspace{margin:0 0 16px}
+.policy{margin:0 0 16px;border-left:3px solid #28655e;padding:3px 0 3px 12px;overflow-wrap:anywhere}
+.policy small{display:block;margin-top:4px}
+.policy code{font-size:13px;letter-spacing:0}
 .workspace strong{font-size:18px;color:#17263b}
 code{font:bold 20px/1.25 ui-monospace,monospace;letter-spacing:.07em}
 label,small{display:block}
@@ -144,7 +153,7 @@ input{flex:none;width:18px;height:18px;accent-color:#193d68;margin:2px 0}
 <p class="music-sites-kicker">VP3 Connect</p>
 <h1><?= e($title) ?></h1>
 <?php if ($state === 'review'): ?>
-<p>Confirm the site and code match your request in Stoneward.</p>
+<p>Only continue if you started this request in your Stoneward admin.</p>
 <div class="pair">
 <div><small>Artist site</small><strong><?= e($request['origin']) ?></strong></div>
 <div><small>Verification code</small><code><?= e(strtoupper(substr($request['request_hash'], 0, 8))) ?></code></div>
@@ -152,6 +161,25 @@ input{flex:none;width:18px;height:18px;accent-color:#193d68;margin:2px 0}
 <form method="post" action="<?= e($path) ?>" autocomplete="off">
 <?= csrf_field() ?>
 <input type="hidden" name="form_id" value="<?= e($pending['form_id']) ?>">
+<?php if (($request['v']??1)===2): $record=$request['prepared']; $mode=$record['security']; ?>
+<section class="policy" aria-label="Connection security">
+<strong><?= e(match($mode) {
+    'standard'=>'Standard · Installation approval',
+    'https'=>'Enhanced · HTTPS verification',
+    'dns'=>'Enhanced · DNS verification',
+    'managed'=>'Enhanced · Managed hosting',
+}) ?></strong>
+<?php if ($mode==='standard'): ?>
+<small>This installation supplied the address above. VP3 has not verified domain ownership. Public artist details and campaigns require Enhanced security.</small>
+<?php elseif ($mode==='dns'): ?>
+<small>Confirm this TXT record is published before approving. Keep it in place for renewal.</small>
+<code>_vp3-connect.<?= e(substr($request['origin'],8)) ?><br>vp3-connect=<?= e($record['challenge']) ?></code>
+<?php else: ?>
+<small>VP3 checks domain control before approval and on each renewal.</small>
+<?php endif; ?>
+<small>Access lasts <?= (int)$record['ttl_days'] ?> days. Stoneward can renew automatically while authorized. Revoke access in Sites &amp; streaming.</small>
+</section>
+<?php endif; ?>
 <?php if (count($pending['workspaces']) === 1): ?>
 <div class="workspace"><small>Music workspace</small><strong><?= e($pending['workspaces'][$preferred]['name']) ?></strong></div>
 <input type="hidden" name="workspace_id" value="<?= (int)$preferred ?>">
@@ -165,6 +193,9 @@ input{flex:none;width:18px;height:18px;accent-color:#193d68;margin:2px 0}
 </select>
 <?php endif; ?>
 <p>Stoneward will be able to browse your public catalog, select songs and stream them on this site.</p>
+<?php if (($request['v']??1)===2): ?>
+<label class="choice"><input type="checkbox" name="confirm" value="1" required><span>I matched the site and eight-character code in Stoneward.</span></label>
+<?php endif; ?>
 <p id="replacement"<?= $reconnecting ? '' : ' hidden' ?>>Reconnecting replaces this site's access and keeps your song selection. To keep publishing enabled, allow it again below.</p>
 <label class="choice"><input type="checkbox" name="publish" value="1"><span>Allow song publishing <small>Optional. Stoneward admins can publish recordings and credits to this workspace.</small></span></label>
 <small>You can revoke access in Sites &amp; streaming.</small>
@@ -199,12 +230,16 @@ showAccess();
 <?php if ($proofCheck !== ''): ?><p><small><?= e($proofCheck) ?></small></p>
 <p>No connection was changed. After correcting the issue, start a new request in Stoneward.</p><?php endif; ?>
 <?php endif; ?>
-<p>You can close this tab and return to Stoneward.</p>
-<div class="actions"><button class="music-sites-button primary" type="button" id="close">Return to Stoneward</button>
+<p>Return to Stoneward Admin → Settings → VP3 Connect to check the connection.</p>
+<?php $sameTabStandard = empty($request['popup']) && ($request['prepared']['security']??null)==='standard'; ?>
+<?php if ($sameTabStandard): ?>
+<p>Reopen Stoneward Admin from your saved site address or choose the original Settings page from your browser’s Back history. <?= $state === 'connected' ? 'Your approval stays saved.' : '' ?></p>
+<?php endif; ?>
+<div class="actions"><?php if (!$sameTabStandard): ?><button class="music-sites-button primary" type="button" id="close">Return to Stoneward</button><?php endif; ?>
 <?php if ($state === 'connected'): ?><a class="music-sites-button" href="<?= e(url('/music-sites.php?workspace='.$workspaceId)) ?>">Sites &amp; streaming</a><?php endif; ?></div>
 <script nonce="<?= $nonce ?>">
-document.getElementById('close').addEventListener('click', function () {
-    <?php if ($state === 'connected' && empty($request['popup'])): ?>
+document.getElementById('close')?.addEventListener('click', function () {
+    <?php if ($state === 'connected' && empty($request['popup']) && ($request['prepared']['security']??null)!=='standard'): ?>
     window.location.replace(<?=json_encode($request['origin'].'/admin/?view=settings#vp3-return',JSON_HEX_AMP|JSON_HEX_TAG)?>);
     return;
     <?php endif; ?>

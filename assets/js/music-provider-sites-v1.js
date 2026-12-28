@@ -90,9 +90,10 @@
       const card = node('article', undefined, 'music-sites-card');
       card.append(node('h3', site.label));
       const expired = site.credential_expires_ms <= Date.now();
-      const status = expired && site.status === 'active' ? 'Credential expired' : ({active: 'Verified', pending: 'Verification needed', revoked: 'Access revoked'}[site.status] || 'Unavailable');
+      const status = expired && site.status === 'active' ? 'Credential expired' : ({active: site.domain_verified === false ? 'Connected · Standard' : 'Verified', pending: 'Verification needed', revoked: 'Access revoked'}[site.status] || 'Unavailable');
       card.append(node('span', status, 'music-sites-badge ' + (expired ? 'pending' : site.status)));
       card.append(node('p', site.origin));
+      if (site.status === 'active' && site.domain_verified === false) card.append(node('p', 'Installation approved. Domain ownership is unverified.'));
       card.append(node('p', (site.environment === 'staging' ? 'Staging / testing' : 'Production') + ' · Credential expires ' + new Date(site.credential_expires_ms).toLocaleDateString()));
       const open = node('button', 'Manage site & songs', 'music-sites-button');
       open.type = 'button';open.disabled = busy;
@@ -178,7 +179,8 @@
     if (!loading) loadPublishing(selectedSite);
     byId('Detail').hidden = false;
     byId('DetailTitle').textContent = selectedSite.label;
-    byId('DetailOrigin').textContent = selectedSite.origin;
+    byId('DetailOrigin').textContent = selectedSite.origin +
+      (selectedSite.status === 'active' && selectedSite.domain_verified === false ? ' · Domain unverified' : '');
     byId('NewOrigin').value = selectedSite.origin;
     const proof = selectedSite.verification;
     byId('Verification').hidden = !proof;
@@ -275,7 +277,8 @@
   byId('PublishingToggle').addEventListener('click', () => {
     if (busy || !selectedSite || !publishing || publishing.site_id !== selectedSite.site_id) return;
     const enabled = !publishing.configured;
-    if (enabled && !confirm('Allow ' + selectedSite.origin + ' to add public songs to this VP3 workspace? Existing songs and streaming selections stay unchanged.')) return;
+    const warning = selectedSite.domain_verified === false ? 'This installation’s domain is unverified. ' : '';
+    if (enabled && !confirm(warning + 'Allow ' + selectedSite.origin + ' to add public songs to this VP3 workspace? Existing songs and streaming selections stay unchanged.')) return;
     mutate({action: 'publishing.update', site_id: selectedSite.site_id, request_id: crypto.randomUUID(),
       expected_revision: selectedSite.revision, expected_publishing_revision: publishing.revision, enabled}, data => {
       if (selectedSite?.site_id === data.publishing.site_id) showPublishing(data.publishing);
