@@ -38,49 +38,55 @@ try {
     }
     $pending = $_SESSION[$sessionKey] ?? [];
     $request = $pending['request'] ?? [];
-    music_site_connect_v1_check($request, time());
-    if (!is_logged_in()) {
-        music_connect_progress_write(db(),$request,'signin');
-        // VP3 consumes this fixed local destination once after native login.
-        // Keep the artist site, proof and return path out of the sign-in URL.
-        vp3_funnel_capture(['return_to'=>$path]);
-        redirect(url('/login.php'));
-    }
-    require_login();
-    $user = current_user();
-    $pdo = db();
-    if (!$pdo) music_provider_v1_error('unavailable', 503, 'The music workspace is temporarily unavailable.');
-    if ($method === 'POST') {
-        if ($connectQuery || !is_string($_POST['csrf_token'] ?? null) || !verify_csrf()
-            || ($pending['user_id'] ?? null) !== (int)$user['id'] || !is_string($_POST['form_id'] ?? null)
-            || !hash_equals($pending['form_id'] ?? '', $_POST['form_id'])) {
-            music_provider_v1_error('forbidden', 403, 'This form has changed. Review the latest request before connecting.');
-        }
-        unset($_SESSION[$sessionKey]);
-        session_write_close();
-        if (($_POST['action'] ?? '') === 'cancel') {
-            if (($request['v']??1)===2) {
-                $pdo->prepare("UPDATE music_provider_requests_v2 SET state='cancelled'
-                    WHERE request_hash=? AND origin=? AND state='pending'")
-                    ->execute([$request['request_hash'],$request['origin']]);
-            }
-            $state = 'cancelled';
-            music_connect_progress_write($pdo,$request,'cancelled');
-        } else {
-            $result = music_site_connect_v1_approve($pdo, (int)$user['id'], $pending, $_POST);
-            $workspaceId = (int)$_POST['workspace_id'];
-            $state = 'connected';
-            music_connect_progress_write($pdo,$request,'approved');
-        }
+    // Back from a completed same-tab approval may revisit the now consumed form.
+    // Show neutral navigation help without reissuing a grant or assuming success.
+    if ($method === 'GET' && !$request) {
+        $state = 'return';
     } else {
-        $pending = music_site_connect_v1_review($pdo, $user, $request, music_provider_v1_now(),
-            (int)($_SESSION['music_workspace_id'] ?? 0));
-        $request = $pending['request'];
-        $preferred = $pending['preferred'];
-        $reconnecting = $preferred !== null && $pending['workspaces'][$preferred]['snapshot']['site_id'] !== null;
-        $_SESSION[$sessionKey] = $pending;
-        $state = 'review';
-        music_connect_progress_write($pdo,$request,'review');
+        music_site_connect_v1_check($request, time());
+        if (!is_logged_in()) {
+            music_connect_progress_write(db(),$request,'signin');
+            // VP3 consumes this fixed local destination once after native login.
+            // Keep the artist site, proof and return path out of the sign-in URL.
+            vp3_funnel_capture(['return_to'=>$path]);
+            redirect(url('/login.php'));
+        }
+        require_login();
+        $user = current_user();
+        $pdo = db();
+        if (!$pdo) music_provider_v1_error('unavailable', 503, 'The music workspace is temporarily unavailable.');
+        if ($method === 'POST') {
+            if ($connectQuery || !is_string($_POST['csrf_token'] ?? null) || !verify_csrf()
+                || ($pending['user_id'] ?? null) !== (int)$user['id'] || !is_string($_POST['form_id'] ?? null)
+                || !hash_equals($pending['form_id'] ?? '', $_POST['form_id'])) {
+                music_provider_v1_error('forbidden', 403, 'This form has changed. Review the latest request before connecting.');
+            }
+            unset($_SESSION[$sessionKey]);
+            session_write_close();
+            if (($_POST['action'] ?? '') === 'cancel') {
+                if (($request['v']??1)===2) {
+                    $pdo->prepare("UPDATE music_provider_requests_v2 SET state='cancelled'
+                        WHERE request_hash=? AND origin=? AND state='pending'")
+                        ->execute([$request['request_hash'],$request['origin']]);
+                }
+                $state = 'cancelled';
+                music_connect_progress_write($pdo,$request,'cancelled');
+            } else {
+                $result = music_site_connect_v1_approve($pdo, (int)$user['id'], $pending, $_POST);
+                $workspaceId = (int)$_POST['workspace_id'];
+                $state = 'connected';
+                music_connect_progress_write($pdo,$request,'approved');
+            }
+        } else {
+            $pending = music_site_connect_v1_review($pdo, $user, $request, music_provider_v1_now(),
+                (int)($_SESSION['music_workspace_id'] ?? 0));
+            $request = $pending['request'];
+            $preferred = $pending['preferred'];
+            $reconnecting = $preferred !== null && $pending['workspaces'][$preferred]['snapshot']['site_id'] !== null;
+            $_SESSION[$sessionKey] = $pending;
+            $state = 'review';
+            music_connect_progress_write($pdo,$request,'review');
+        }
     }
 } catch (MusicProviderV1Exception $error) {
     $phase = 'failed';
@@ -100,6 +106,7 @@ $title = match ($state) {
     'review' => 'Connect Stoneward to VP3',
     'connected' => 'Site connected',
     'cancelled' => 'Connection cancelled',
+    'return' => 'Return to Stoneward',
     default => 'Connection unavailable',
 };
 ?><!doctype html>
@@ -152,7 +159,9 @@ input{flex:none;width:18px;height:18px;accent-color:#193d68;margin:2px 0}
 <article>
 <p class="music-sites-kicker">VP3 Connect</p>
 <h1><?= e($title) ?></h1>
-<?php if ($state === 'review'): ?>
+<?php if ($state === 'return'): ?>
+<p>There is no pending approval in this tab. Return to Stoneward Admin → Settings → VP3 Connect to check your connection or start a new request.</p>
+<?php elseif ($state === 'review'): ?>
 <p>Only continue if you started this request in your Stoneward admin.</p>
 <div class="pair">
 <div><small>Artist site</small><strong><?= e($request['origin']) ?></strong></div>
