@@ -144,11 +144,13 @@ function music_provider_renditions(array $asset): array
  * HEAD and 416 need no audio I/O. Keep the same seekable handle contract as
  * the legacy route. No database lock is held during this transfer.
  */
-function music_provider_rendition_snapshot(array $media)
+function music_provider_rendition_snapshot(array $media,bool $compact=false)
 {
-    // Small leading probes fit in bounded memory. Keep sparse offsets for seeks.
+    // HTTP callers can read from byte zero of an isolated requested span.
+    // Keep absolute byte offsets for callers using the legacy seekable handle.
+    $offset=$compact?0:$media['range']['start'];
     $probe=$media['method']==='HEAD'||!$media['range']['length']||
-        (!$media['range']['start']&&$media['range']['length']<=524288);
+        (!$offset&&$media['range']['length']<=524288);
     $out=$probe?@fopen('php://memory','w+b'):@tmpfile();
     if(!$out)music_provider_v1_error('temporarily_unavailable',503,'Audio delivery is temporarily unavailable.');
     $source=null;
@@ -159,7 +161,7 @@ function music_provider_rendition_snapshot(array $media)
             $source=@fopen($media['path'],'rb');
             $stat=$source?fstat($source):null;
             if(!$stat||($stat['mode']&0170000)!==0100000||$stat['size']!==$media['original_size'])music_provider_hosted_unavailable();
-            if(fseek($out,$plan['start'])!==0)music_provider_v1_error('temporarily_unavailable',503,'Audio delivery is temporarily unavailable.');
+            if(fseek($out,$offset)!==0)music_provider_v1_error('temporarily_unavailable',503,'Audio delivery is temporarily unavailable.');
             $first=intdiv($plan['start'],MUSIC_PROVIDER_BLOCK_BYTES);
             $last=intdiv($plan['end'],MUSIC_PROVIDER_BLOCK_BYTES);
             for($i=$first;$i<=$last;$i++){

@@ -41,7 +41,7 @@ try{
         $_SESSION['stoneward_audio_v1']=array_slice($entries,-8,null,true);
     }
     session_write_close();
-    $media=music_provider_v1_media($pdo,$cached['ticket'],['hosted_audience'=>'chat','method'=>$method,
+    $media=music_provider_v1_media($pdo,$cached['ticket'],['hosted_audience'=>'chat','compact_range'=>true,'method'=>$method,
         'range'=>(string)($_SERVER['HTTP_RANGE']??''),'if_range'=>(string)($_SERVER['HTTP_IF_RANGE']??'')]);
     if(vp3_stoneward_connection_v1($pdo,$owner,$connection['id'])!==$connection)throw new RuntimeException('Unavailable');
     @ini_set('zlib.output_compression','0');
@@ -61,7 +61,7 @@ try{
         header('X-Accel-Buffering: no');
         if($status===206)header('Content-Range: bytes '.$range['start'].'-'.$range['end'].'/'.$media['size']);
         if($method==='GET'){
-            if(fseek($media['handle'],(int)$range['start'])!==0)throw new RuntimeException('Unavailable');
+            if(fseek($media['handle'],(int)($media['handle_offset']??$range['start']))!==0)throw new RuntimeException('Unavailable');
             $remaining=(int)$range['length'];
             while($remaining>0&&!feof($media['handle'])){
                 $chunk=fread($media['handle'],min(65536,$remaining));

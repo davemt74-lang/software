@@ -535,7 +535,9 @@ function music_provider_v1_media(PDO $pdo,string $ticket,array $context=[]): arr
             // Release the site lock before copying verified blocks. Recheck
             // authority after I/O so a concurrent withdrawal stops delivery.
             try{
-                $asset['handle']=music_provider_rendition_snapshot($result);
+                $compact=($context['compact_range']??false)===true;
+                $asset['handle']=music_provider_rendition_snapshot($result,$compact);
+                if($compact)$result['handle_offset']=0;
                 $auth=music_provider_v1_ticket_context($pdo,$ticket,$context);
                 if(!$auth['hosted'])music_provider_hosted_unavailable();
                 $result['handle']=$asset['handle'];

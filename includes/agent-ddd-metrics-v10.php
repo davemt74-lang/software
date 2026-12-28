@@ -31,6 +31,7 @@ final class Vp3DddMetricsV10
     private array $origins=[],$status=[],$holds=[],$latestReview=[],$pending=[],$nextCheck=[];
     private ?int $unlinked=null;
     private bool $sqlite;
+    private ?array $siteHandoffs=null;
 
     public function __construct(private PDO $db,private array $live,private array $binding,private array $scope,
         private array $grants,private array $epochs,private int $start,private int $end,private array $unavailable=[])
@@ -150,6 +151,22 @@ final class Vp3DddMetricsV10
         $edges=$issues=[];
         $loop=vp3_loop_load_v1($this->db,$this->scope,$this->epochs);
         if(!$loop)$this->issue('loop_missing');
+        // Count only timestamped milestones that were inside this sample.
+        // Keep no grant, case reference, order, site name or evidence text.
+        if($loop&&isset($this->epochs['connected-sites'])){
+            $this->siteHandoffs=['assigned'=>0,'received'=>0,'verified'=>0,'withdrawn'=>0,
+                'longest_seconds'=>null,'retention_limited'=>count($loop['exchanges'])>=192];
+            foreach($loop['exchanges'] as $e){
+                if(!isset($e['site_proof']))continue;
+                if($this->in($e['at']))++$this->siteHandoffs['assigned'];
+                if($this->in($e['received']))++$this->siteHandoffs['received'];
+                if(!$this->in($e['completed']))continue;
+                if($e['outcome']==='withdrawn')++$this->siteHandoffs['withdrawn'];
+                if(!in_array($e['outcome'],['changed','unchanged'],true)||!$e['received'])continue;
+                ++$this->siteHandoffs['verified'];
+                $this->siteHandoffs['longest_seconds']=max((int)$this->siteHandoffs['longest_seconds'],$e['completed']-$e['at']);
+            }
+        }
         $labels=vp3_loop_labels_v1();
         foreach($loop['roles']??[] as $role=>$checkpoint){
             $why=$checkpoint['reason']??'';
@@ -605,6 +622,6 @@ final class Vp3DddMetricsV10
             ];
         }
         return ['start'=>$this->start,'end'=>$this->end,'roles'=>$this->roles,'totals'=>$this->finish($totals,$times),
-            'unlinked_assistant'=>$this->unlinked,'partial'=>(bool)$this->issues,'issues'=>array_keys($this->issues)];
+            'site_handoffs'=>$this->siteHandoffs,'unlinked_assistant'=>$this->unlinked,'partial'=>(bool)$this->issues,'issues'=>array_keys($this->issues)];
     }
 }

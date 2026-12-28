@@ -43,6 +43,7 @@ function vp3_initiative_specialist_evidence_v1(PDO $pdo,array $user,array $bindi
         // Gmail content requires its dedicated mailbox path. Proposed Curiosity
         // questions are not evidence of owner preferences.
         if(in_array($specialist,['gmail','curiosity','casual','operator'],true))continue;
+        if(!empty($item['site_case'])&&!empty($item['history_only']))continue;
         $route=vp3_coordination_item_route_v1($settings,$item);
         $ownedProduct=$specialist==='marketing'&&vp3_product_marketing_ref_kind_v1($ref)!==null;
         if(($route['action']==='watch'&&$specialist!=='profile'&&!$ownedProduct)||$route['trigger']==='start_plan')continue;
@@ -55,6 +56,7 @@ function vp3_initiative_specialist_evidence_v1(PDO $pdo,array $user,array $bindi
             'private_summary_only'=>in_array($specialist,['canvas','connected-sites','marketing','profile'],true),
             'revision'=>vp3_coordination_source_hash_v1([$item['revision'],$route]),
         ];
+        if(!empty($item['site_case'])&&isset($item['case_ref']))$evidence[$key]['case_ref']=$item['case_ref'];
         if(!empty($item['limited']))$evidence[$key]['coverage']='limited';
         if($specialist==='tasks'&&!empty($item['limited'])&&isset($item['inventory_revision'])){
             $evidence[$key]['inventory_revision']=$item['inventory_revision'];

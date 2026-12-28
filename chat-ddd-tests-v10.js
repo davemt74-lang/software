@@ -280,10 +280,28 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
   }
   function siteDiagnostics(d){
     const date=t=>t?new Date(t*1000).toLocaleString():'—';
-    return (d?.siteChecks||[]).map(s=>[s.origin+' · '+s.status,'Contact '+date(s.contact),'Verified through '+date(s.verified),
+    const handoffs=[];
+    if(d?.siteChecks?.length)for(const r of [d.active,d.runs?.open,d.runs?.closed]){
+      const h=r?.metrics?.site_handoffs;
+      if(!h)continue;
+      handoffs.push(['Chat '+r.mode+' · OB1 site handoffs',h.assigned+' assigned',h.received+' received',
+        h.verified+' verified',h.withdrawn+' withdrawn',h.longest_seconds==null?'':'Longest completion '+h.longest_seconds+'s',
+        h.retention_limited?'Recent history only':''].filter(Boolean).join(' · '));
+    }
+    return handoffs.concat((d?.siteChecks||[]).flatMap(s=>[
+      ['Current site · '+s.origin+' · Workspace '+s.workspace+' · '+s.status,
+      'Last Stoneward worker receipt '+date(s.worker),'Source '+s.source,'Open issues '+s.open_cases,
+      s.retry?'Retry eligible '+date(s.retry):'',s.live_pending?'Live card queued':'','Contact '+date(s.contact),'Verified through '+date(s.verified),
       'Sequence '+s.sequence,'Pending '+s.pending,'Oldest '+date(s.oldest),'Duplicates suppressed '+s.duplicates,
       'Last event '+date(s.activity),'Next report '+date(s.next),'Last delivery '+date(s.delivery),
-      s.incomplete.length?'Incomplete '+s.incomplete.join(', '):''].filter(Boolean).join(' · '));
+      s.incomplete.length?'Incomplete '+s.incomplete.join(', '):''].filter(Boolean).join(' · '),
+      ...Object.entries(s.windows||{}).map(([name,w])=>[
+        s.origin+' · Chat '+w.mode+(name==='running'?' so far':'')+(w.joined?' · Joined mid-test':''),
+        w.worker+' worker batches',w.manual+' manual',w.legacy?w.legacy+' unknown source':'',
+        w.accepted+' accepted events',w.duplicates+' repeated',w.partials+' partial batches',
+        'Peak queue '+w.peak,'Max sync delay '+w.lag+'s','Last card created '+date(w.delivery)
+      ].filter(Boolean).join(' · '))
+    ]));
   }
   function draw(){
     const compare=mode==='compare',active=running();

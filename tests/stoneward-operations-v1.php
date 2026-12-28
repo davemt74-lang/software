@@ -53,6 +53,11 @@ function operations_test(array $fixture):void {
     catch(MusicProviderV1Exception $e){$check($e->httpStatus,403,'Owner only');}
     sw_ops_decide($db,11,$choose);
     $check(sw_ops_views($db,11)[0]['status'],'awaiting','No false all-clear');
+    $probe=sw_ops_row($db,$id,$grant);
+    $check(sw_ops_cases($probe,['metrics'=>['worker_at'=>0],'run_source'=>'manual'],[]),[],'New approval gets worker grace');
+    $open=['metrics'=>['db_ok'=>0],'run_source'=>'worker'];
+    $before=music_provider_v1_json(sw_ops_cases($probe,$open,[]));
+    $check(music_provider_v1_json(sw_ops_cases($probe,$open,json_decode($before,true))),$before,'Unchanged case survives storage order');
     $bad=$data;$bad['events'][0]['email']='redacted@example.test';$post($bad,422);
     $post(['scopes'=>['health']]+$data,422);
     $check($post($data)['accepted'],array_column($data['events'],'id'),'Acknowledged event IDs');
@@ -84,6 +89,64 @@ function operations_test(array $fixture):void {
            sw_ops_window(['zone'=>'America/New_York']+$settings,strtotime('2026-03-09 15:00 UTC'))[0],82800,'DST');
     $post(['seq'=>5,'pending'=>1,'oldest'=>$now,'through'=>$now]+$data);
     $check(sw_ops_diagnostics($db,11)[0]['status'],'partial','Backlog visible');
+    // A new offer must never destroy a working schedule or its receipts.
+    $other=bin2hex(random_bytes(16));
+    $check($post(['grant'=>$other]+$offer)['access'],'pending','Replacement awaits owner');
+    sw_ops_decide($db,11,['action'=>'revoke','grant'=>$other]+$choose);
+    $check(sw_ops_row($db,$id,$grant)['access_state'],'active','Declined new key preserves existing grant');
+    $check($post(['grant'=>$other]+$offer)['access'],'revoked','Delayed old approval stays retired');
+    $scopes=explode(',',$choose['scopes']);
+    $now=time();$window=sw_ops_window($settings,$due);
+    $db->prepare('UPDATE music_provider_ops_v1 SET approved=? WHERE grant_id=?')->execute([$window[0]-1,$grant]);
+    $ctl=sw_ops_state(sw_ops_row($db,$id,$grant));
+    foreach($scopes as $scope)$ctl['coverage'][$scope]=['from'=>$window[0]-1,'through'=>$window[0]];
+    $db->prepare('UPDATE music_provider_ops_v1 SET control_json=? WHERE grant_id=?')->execute([json_encode($ctl),$grant]);
+    $late=['id'=>hash('sha256','late'),'ref'=>hash('sha256','purchase'),'type'=>'refund','at'=>$window[1]-1,'amount'=>300,'currency'=>'USD'];
+    $batch=['seq'=>6,'ops_version'=>2,'run_source'=>'worker','through'=>$now,'metrics'=>['db_ok'=>1,'open_orders'=>2,'paid_blocked'=>1],
+        'incomplete'=>['music'],'events'=>[$late],'releases'=>[['ref'=>hash('sha256','vinyl'),'open'=>2,'blocked'=>1,'paid'=>1]],
+        'pending'=>1,'pending_by_scope'=>['audience'=>1]]+$offer;
+    $post(['releases'=>[['ref'=>'private@example.com']]]+$batch,422);
+    $checked=$post($batch);$post($batch);
+    $check($checked['accepted'],[$late['id']],'Late event accepted exactly once');
+    $view=sw_ops_views($db,11,true)[0];
+    $check($view['incomplete'],['music','audience'],'Independent dataset backlog');
+    $check(in_array('vinyl_blocked',array_column($view['cases'],'kind'),true),true,'Healthy scope routed despite music gap');
+    $period=array_values(array_filter($view['reports'],static fn($r)=>isset($r['period'])))[0]['period'];
+    $check($period['money']['USD']['refund'],300,'Correction applied by event date');
+    $check($period['revision'],2,'Original scheduled card retained with one correction');
+    $check($period['partial'],['audience','music'],'Current and historical coverage are independent');
+    $post(['seq'=>7,'run_source'=>'manual','events'=>[],'pending'=>0,'pending_by_scope'=>[],'incomplete'=>[]]+$batch);
+    $post(['seq'=>8,'events'=>[],'pending'=>0,'pending_by_scope'=>[],'incomplete'=>['store']]+$batch);
+    $view=sw_ops_views($db,11,true)[0];
+    $check(array_values(array_filter($view['reports'],static fn($r)=>isset($r['period'])))[0]['period']['partial'],[],'Current outage leaves earlier complete day intact');
+    $check($view['previous']['store']['open_orders'],2,'Last full snapshot kept separately');
+    $check(count($view['reports']),2,'Corrections never duplicate Chat cards');
+    // Use deterministic half-open windows. A receipt on the boundary belongs to the second run.
+    $db->prepare('UPDATE music_provider_ops_receipts_v2 SET received=? WHERE grant_id=? AND seq IN (6,7)')->execute([$now-4,$grant]);
+    $db->prepare('UPDATE music_provider_ops_receipts_v2 SET received=? WHERE grant_id=? AND seq=8')->execute([$now-2,$grant]);
+    $diag=sw_ops_diagnostics($db,11,['runs'=>['open'=>['mode'=>'open','start'=>$now-4,'end'=>$now-2],
+        'closed'=>['mode'=>'closed','start'=>$now-2,'end'=>$now-1]]])[0]['windows'];
+    $check([$diag['open']['worker'],$diag['open']['manual'],$diag['closed']['worker'],$diag['closed']['manual']],[1,1,1,0],'Independent closed window excludes manual sync');
+    $retain=['store','vinyl'];
+    $trim=['seq'=>9,'requested_scopes'=>$retain,'request_seq'=>1,'metrics'=>['open_orders'=>1],'incomplete'=>[],
+        'pending'=>0,'pending_by_scope'=>[],'events'=>[]]+$batch;
+    $check($post($trim)['effective_scopes'],$retain,'Immediate withdrawal');
+    $check((int)$db->query("SELECT COUNT(*) FROM music_provider_ops_events_v1 WHERE event_type='signup'")->fetchColumn(),0,'Withdrawn data purged');
+    $check(count(sw_ops_views($db,11,true)[0]['reports']),2,'Continuing schedule and reports');
+    $add=['health','store','vinyl'];
+    $change=['seq'=>10,'scopes'=>$retain,'requested_scopes'=>$add,'request_seq'=>2]+$trim;
+    $check($post($change)['pending_scopes'],$add,'No implicit expansion');
+    $decision=['action'=>'decline_change','scopes'=>'store,vinyl','request_seq'=>2,'requested_scopes'=>$add]+$choose;
+    sw_ops_decide($db,11,$decision);
+    $check($post(['seq'=>11]+$change)['pending_scopes'],[],'Stale replacement cannot re-open after decline');
+    $post(['seq'=>12,'request_seq'=>3]+$change);
+    try{sw_ops_decide($db,11,$decision);throw new RuntimeException('Superseded decision allowed');}
+    catch(MusicProviderV1Exception $e){$check($e->httpStatus,422,'Reject stale approval');}
+    sw_ops_decide($db,11,['request_seq'=>3,'action'=>'approve_change']+$decision);
+    $check($post(['seq'=>13]+array_diff_key($change,['requested_scopes'=>true,'request_seq'=>true]))['effective_scopes'],$add,'One old-wire batch after approval');
+    $check(sw_ops_views($db,11)[0]['incomplete'],['health'],'No retroactive coverage');
+    $post(['seq'=>14,'scopes'=>$add,'metrics'=>['open_orders'=>0,'db_ok'=>1]]+array_diff_key($change,['requested_scopes'=>true,'request_seq'=>true]));
+    $check(sw_ops_views($db,11)[0]['status'],'current','Approved expansion received');
     $db->exec('UPDATE music_provider_ops_v1 SET last_seen=1');
     $check(sw_ops_views($db,11)[0]['status'],'stale','Stale heartbeat');
     sw_ops_decide($db,11,['action'=>'revoke']+$choose);
@@ -92,6 +155,41 @@ function operations_test(array $fixture):void {
     $check($post($data)['access'],'revoked','Delayed receipt rejected');
     $check($post($offer)['access'],'revoked','Delayed offer rejected');
     $check((int)$db->query("SELECT COUNT(*) FROM chat_messages WHERE message LIKE '%4100%'")->fetchColumn(),0,'No business data embedded in chat');
+    // A backlog of invalid connections cannot monopolize twelve delivery slots.
+    // Work with disposable replicas that share only this fixture's owner.
+    $now=time();$query=$db->prepare('SELECT * FROM music_provider_sites_v1 WHERE site_id=?');
+    $query->execute([$id]);$template=$query->fetch(PDO::FETCH_ASSOC);
+    $replicate=static function(string $table,array $data)use($db){
+        $cols=implode(',',array_keys($data));$marks=implode(',',array_fill(0,count($data),'?'));
+        $db->prepare("INSERT INTO $table ($cols) VALUES ($marks)")->execute(array_values($data));
+    };
+    $copy=sw_ops_row($db,$id,$grant);
+    $copy['access_state']='active';$copy['scopes']='health';$copy['last_seen']=$now;
+    $copy['schedule_json']=json_encode(['live'=>true,'frequency'=>'off']+$settings);
+    $copy['snapshot']='{"metrics":{"db_ok":1}}';$copy['verified_to']=$now;
+    for($i=1;$i<=63;$i++){
+        $copy['site_id']=music_song_metadata_v1_uuid();$copy['offered']=$now-$i;
+        $copy['live_pending']=$i<=13?1:0;$copy['last_seen']=$now-100+$i;
+        $copy['site_revision']=$template['revision'];
+        if($i>12){
+            $replicate('music_provider_sites_v1',['site_id'=>$copy['site_id'],'origin'=>"https://site-$i.example.com",
+                'token_hash'=>hash('sha256','test-'.$i)]+$template);
+        }
+        $replicate('music_provider_ops_v1',$copy);
+    }
+    $check(count(sw_ops_views($db,11,false,null,true)),51,'51 validated sites after filtering invalid grants');
+    $check(count(sw_ops_views($db,12)),0,'No tenant bleed');
+    $answer=sw_ops_brain($db,$owner,0,2,'Stoneward site health at site-63.example.com');
+    $check(count($answer)===1&&str_contains($answer[0]['text'],'site-63.example.com'),true,'Named site before context cap');
+    $check(sw_ops_brain($db,$owner,0,2,'Stoneward health at unrelated.example.com'),[],'Unknown site gives no unrelated answer');
+    sw_ops_worker($db);
+    $check((int)$db->query('SELECT COUNT(*) FROM music_provider_ops_v1 WHERE retry_at IS NOT NULL')->fetchColumn(),12,'Twelve blocked sites back off');
+    $db->exec('UPDATE music_provider_ops_v1 SET retry_at=1 WHERE retry_at IS NOT NULL');
+    sw_ops_worker($db);
+    $check((int)$db->query("SELECT COUNT(*) FROM music_provider_ops_reports_v1 WHERE report_key='live'")->fetchColumn(),1,'Healthy thirteenth live-only site progresses');
+    sw_ops_install($db);
+    $check(sw_ops_ready($db),true,'Schema re-install preserves reports');
+
 }
 
 $process=null;

@@ -37,6 +37,11 @@ function vp3_evidence_discovery_v5(PDO $db,array $user,array $binding,string $ro
         }
         if($state==='unconfigured')return $catalog+['source_keys'=>[],'source_page'=>$offset,'reset_pages'=>true];
         if($catalog['coverage']!=='ready')$detail['catalog']=$catalog['coverage'];
+        // Connected Sites already counts individual cases in its catalog. A grouped
+        // receipt for those same records must not inflate OB1's finding count.
+        if($role==='connected-sites')foreach($reports as $report){
+            if(str_starts_with($report['source_kind']??'','stoneward_'))$count--;
+        }
         $count+=$catalog['found'];
         $versions[]=$catalog['evidence'];
         $pageComplete=$pageComplete&&$catalog['coverage']==='ready';
@@ -93,6 +98,11 @@ function vp3_evidence_private_page_v5(PDO $db,array $user,array $binding,string 
         if($offset<0||$scope['conversation_id']<1||!vp3_agent_chat_conversation_v380($db,$scope['conversation_id'],(int)$live['id'],
             $scope['agent_id']===0?null:['id'=>$scope['agent_id']]))throw new RuntimeException('Private specialist review required.',403);
         $page=$read($scope);
+        if(in_array($role,['connected-sites','media','commerce','marketing'],true)
+            &&schema_metadata_table_exists($db,'music_provider_ops_v1')){
+            require_once __DIR__.'/agent-stoneward-cases-v1.php';
+            $page=vp3_site_case_page_v1($db,$scope,$role,$page);
+        }
         vp3_specialist_runtime_assert_v1($db,$live,$role,true,$stamp);
         return $page;
     });

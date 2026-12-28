@@ -408,6 +408,7 @@
         const p=item.period;
         if(p){
           node('p',format(p.start)+' – '+format(p.end),card);
+          if(p.corrected)node('small','Corrected with later records · '+format(p.corrected),card);
           if(p.partial.length)node('p','Incomplete coverage · '+p.partial.join(', '),card);
           node('p',Object.entries(p.counts).map(([k,n])=>words(k)+' '+n).join(' · ')||
             (p.partial.length?'Waiting for complete records.':'No recorded changes in this period.'),card);
@@ -418,6 +419,7 @@
           }
         }else{
           node('p',item.summary,card);
+          for(const issue of (item.signals||[]).slice(0,4))node('p',issue,card);
           for(const e of item.recent)node('p',join([words(e.type),e.label,e.currency?e.currency+' '+(e.amount/100).toFixed(2):'',format(e.at)]),card);
         }
         node('small','Current site · '+item.status+(item.verified?' · Through '+format(item.verified):'')+(item.pending?' · '+item.pending+' pending':''),card);

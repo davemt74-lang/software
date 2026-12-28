@@ -15,7 +15,7 @@ try {
         music_provider_http_v1_cors($context['origin'],['GET','HEAD'],['range','if-range']);
     }
     $media=music_provider_v1_media($pdo,$ticket,[
-        'method'=>$method,'range'=>(string)($_SERVER['HTTP_RANGE']??''),'if_range'=>(string)($_SERVER['HTTP_IF_RANGE']??''),
+        'compact_range'=>true,'method'=>$method,'range'=>(string)($_SERVER['HTTP_RANGE']??''),'if_range'=>(string)($_SERVER['HTTP_IF_RANGE']??''),
         'origin'=>(string)($_SERVER['HTTP_ORIGIN']??''),
     ]);
     music_provider_http_v1_cors($media['origin'],['GET','HEAD'],['range','if-range']);
@@ -38,7 +38,7 @@ try {
         header('X-Accel-Buffering: no');
         if ($status===206) header('Content-Range: bytes '.$range['start'].'-'.$range['end'].'/'.$media['size']);
         if ($method==='GET') {
-            if (fseek($media['handle'],(int)$range['start'])!==0) throw new RuntimeException('Stream position unavailable.');
+            if (fseek($media['handle'],(int)($media['handle_offset']??$range['start']))!==0) throw new RuntimeException('Stream position unavailable.');
             $remaining=(int)$range['length'];
             while ($remaining>0&&!feof($media['handle'])) {
                 $chunk=fread($media['handle'],min(65536,$remaining));

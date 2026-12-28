@@ -633,7 +633,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $pdo = db();
             if (!$pdo instanceof PDO) throw new RuntimeException('Database connection is unavailable.');
-            // A current catalog installation needs only the three reporting
+            // A current catalog installation needs only the reporting
             // tables. Avoid account-wide backfills on that path or a retry.
             if (!$complete && vp3_upgrade_complete($pdo,true)) {
                 sw_ops_install($pdo);

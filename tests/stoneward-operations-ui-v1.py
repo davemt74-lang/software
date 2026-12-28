@@ -26,6 +26,12 @@ def check(browser, width):
             if body['action'] in ('approve','schedule'):
                 assert body['grant']==record['grant']
                 record.update(status='partial',settings=body)
+                if body['action']=='approve':
+                    record.update(pending_scopes=['audience','health','music','store','vinyl'],request_seq=9,
+                                  worker=1798494000,source='worker',releases=[dict(ref='ab'*32,label='Public release',open=4,paid=3,blocked=1)])
+            if body['action']=='decline_change':
+                assert body['request_seq']==9 and body['requested_scopes']==record['pending_scopes']
+                record.update(pending_scopes=[])
             r.fulfill(json=dict(ok=True,owner=11,sites=[] if body['action']=='revoke' else [record]))
         elif path.endswith('/sites'):
             r.fulfill(json=dict(ok=True,connections=[],providers={'stoneward':True}))
@@ -44,9 +50,13 @@ def check(browser, width):
     panel.get_by_text('Approve site reporting',exact=True).click()
     panel.get_by_text('Incomplete · music').wait_for()
     assert record['settings']['frequency']=='daily'
+    panel.get_by_text('Decline changes',exact=True).click()
+    panel.get_by_text('Expansion declined.',exact=False).wait_for()
+    assert 'Last worker receipt' in panel.inner_text()
     assert panel.locator('.sw-ops-tabs button').count()==7
     for name,value in [('Music','41'),('Audience','46'),('Store','USD 12.99'),('Vinyl','A & B'),('Health','Db ok'),('Overview','Incomplete'),('Reports','Next report')]:
         panel.get_by_role('button',name=name,exact=True).click()
+        if name=='Vinyl':assert 'Public release' in panel.inner_text() and '1 blocked' in panel.inner_text()
         assert value in panel.inner_text(),panel.inner_text()
         assert panel.evaluate('(p)=>p.scrollWidth<=p.clientWidth+1')
     panel.locator('label select').select_option('weekly')
@@ -54,7 +64,7 @@ def check(browser, width):
     panel.get_by_text('Report preferences saved.').wait_for()
     panel.get_by_text('Revoke site reporting').click()
     panel.get_by_text('Check for sites').wait_for()
-    assert actions==['list','approve','schedule','revoke'] and not errors,(actions,errors)
+    assert actions==['list','approve','decline_change','schedule','revoke'] and not errors,(actions,errors)
     page.evaluate("window.dispatchEvent(new CustomEvent('vp3:participant-task-context',{detail:{participant_id:12}}))")
     assert page.locator('.sw-ops').count()==0
     print('PASS',width,'private approval, seven tabs, partial scope, daily, weekly, revocation, participant isolation')

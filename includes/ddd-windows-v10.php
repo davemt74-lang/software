@@ -205,7 +205,13 @@ function vp3_ddd_test_scope_v10(PDO $db,array $user,int $agent,int $chat):array
     $dir=STONEFELLOW_ROOT.'/private/runtime-v125/workers';
     require_once __DIR__.'/agent-worker-interval-v1.php';
     $interval=vp3_worker_interval_read_v1($dir);
-    $settings=vp3_role_hash_v3([$policy,$rules['revision']??'', $interval['revision']??null,
+    $grants=[];
+    if(schema_metadata_table_exists($db,'music_provider_ops_receipts_v2')){
+        $q=$db->prepare("SELECT site_id,grant_id,scopes,site_revision,schedule_json FROM music_provider_ops_v1
+            WHERE owner_id=? AND access_state='active' ORDER BY site_id,grant_id");
+        $q->execute([(int)$user['id']]);$grants=$q->fetchAll(PDO::FETCH_NUM);
+    }
+    $settings=vp3_role_hash_v3([$grants,$policy,$rules['revision']??'', $interval['revision']??null,
         $interval['seconds']??null,$interval['timer']??null]);
     return [$live,$policy,$scope,$access,$settings,$interval['seconds']??0,isset($epochs['media'])];
 }

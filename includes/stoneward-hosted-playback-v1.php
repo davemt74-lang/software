@@ -56,6 +56,16 @@ function vp3_stoneward_hosted_authorize_v1(PDO $pdo,int $owner,array $connection
     return $row;
 }
 
+/** Keep a ticket within its signed lifetime, leaving headroom for a final
+ * authorization round trip. Reusing a ticket never bypasses the listener and
+ * origin checks on each request, or the provider's signed media checks. */
+function vp3_stoneward_hosted_cache_expiry_v1(int $expiresMs,int $now):int
+{
+    $expires=min($now+300,intdiv($expiresMs,1000))-15;
+    if($expires<=$now)throw new RuntimeException('The private stream expired.',503);
+    return $expires;
+}
+
 /** The artist's short-lived grant is consumed within VP3, never returned to Chat. */
 function vp3_stoneward_hosted_ticket_v1(PDO $pdo,int $owner,array $connection,string $track,string $binding,?callable $transport=null): array
 {
@@ -76,5 +86,5 @@ function vp3_stoneward_hosted_ticket_v1(PDO $pdo,int $owner,array $connection,st
     if(($receipt['mode']??null)!==$source['mode'])throw new RuntimeException('The listening mode changed.',409);
     parse_str((string)parse_url($receipt['media']['url'],PHP_URL_QUERY),$query);
     if(!is_string($query['ticket']??null))throw new RuntimeException('The stream could not be verified.',502);
-    return ['ticket'=>$query['ticket'],'expires'=>min(time()+60,intdiv((int)$receipt['media']['ticket_expires_ms'],1000))];
+    return ['ticket'=>$query['ticket'],'expires'=>vp3_stoneward_hosted_cache_expiry_v1((int)$receipt['media']['ticket_expires_ms'],time())];
 }
