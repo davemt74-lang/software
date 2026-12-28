@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import vm from 'node:vm';
+const read=path=>readFile(new URL('../'+path,import.meta.url),'utf8');
+const source=await read('homeserver-status-r7.js');
+const host={};
+vm.runInNewContext(source,host);
+const model=host.VP3HomeServerStatusR7, now=Date.parse('2026-12-28T13:00:00Z');
+const fresh={paired:true,connected:true,last_seen_at:'2026-12-28 13:00:00',readiness:{ready:true},
+  agent_brain_ready:true,diagnostics:{round_trip_verified:false,last_roundtrip_at:'2026-12-28 12:59:00'}};
+assert.equal(model.read(fresh,now+19999).state,'Connected');
+for(const offset of [-1,20000,90000])assert.equal(model.read(fresh,now+offset).state,'Uncertain');
+assert.equal(model.read({...fresh,last_seen_at:null},now).state,'Uncertain');
+assert.equal(model.read(fresh,now).verified,'Unverified');
+assert.equal(model.read({...fresh,state:'revoked'},now).saved,false);
+assert.equal(model.read(null,now,true).saved,null);
+assert.equal(model.read({paired:false,readiness:{ready:false}},now).saved,null);
+assert.equal(model.read({installed_version:'2.4',latest_release:{version:'2.5.0'},update_available:false},now).update,'Unverified');
+assert.equal(model.read({...fresh,readiness:{ready:false}},now).capabilities,'Database blocked');
+const partial=model.read({...fresh,readiness:{ready:false,features:{connection:true,https:true,private_inference:false,commerce:false}}},now);
+assert.equal(partial.capabilities,'Agent Chat ready');
+assert.equal(partial.blocker,'Database check failed for Private inference, Commerce connector');
+assert.equal(model.read({...fresh,scheduling_connector:{blocker:'revocation_unconfirmed'}},now).blocker,'Connector revocation needs verification');
+assert.equal(model.read({...fresh,reconciliation:{needs_reconciliation:true}},now).capabilities,'Sync pending');
+console.log('PASS contact boundary, missing and future time, revocation, unknown status, sync and database blockers');
+
+const origin='https://status-r7.test';
+const sidebar=await read('includes/main-sidebar.php'), settings=await read('settings-homeserver.php');
+assert.ok(sidebar.indexOf('homeserver-status-r7.js')<sidebar.indexOf('homeserver-vp3.js'));
+const markup=html=>html.replace(/<\?=\s*e\(url\((['"])(.*?)\1\)\)\s*\?>/g,(_,q,url)=>url)
+  .replace(/<\?=[^]*?mainSidebarIsChat[^]*?\?>/g,'1').replace(/<\?[^]*?\?>/g,'')
+  .replace(/<script[^]*?<\/script>/gi,'');
+const head=sidebar.slice(sidebar.indexOf('<button class="vp3-homeserver-status"'),sidebar.indexOf('<button id="closeChatSidebar"'));
+const modal=sidebar.slice(sidebar.indexOf('<div class="vp3-homeserver-modal"'),sidebar.indexOf('<script src="<?= e(url(\'/homeserver-status-r7'));
+const pageHTML='<!doctype html><body>'+markup(head+modal+settings.slice(settings.indexOf('<section class="hs-settings"'),settings.indexOf('</main>')))+
+  '<section id="panel"><header class="initiative-debug-header"><h2>DDD</h2><div class="initiative-debug-actions">'+
+  ['refresh','copy','download','close'].map(key=>'<button data-initiative-debug-'+key+'>'+key+'</button>').join('')+
+  '</div></header><div class="initiative-debug-content"></div></section></body>';
+const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
+const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
+try{
+  const page=await browser.newPage(),errors=[],operations=[];
+  page.on('pageerror',e=>errors.push(String(e)));
+  page.setDefaultTimeout(7000);
+  let mode='stale';
+  const assets=['chat-ddd-live-v1.js','chat-ddd-icons-v1.js','chat-ddd-live-v1.css'];
+  await page.route('**/*',async route=>{
+    const req=route.request(),url=new URL(req.url()),name=url.pathname.slice(1);
+    if(url.origin!==origin)return route.abort();
+    if(!name)return route.fulfill({contentType:'text/html',body:pageHTML});
+    if(assets.includes(name))return route.fulfill({contentType:name.endsWith('.css')?'text/css':'text/javascript',body:await read(name)});
+    if(!name.startsWith('api/'))return route.abort();
+    const action=new URLSearchParams(req.postData()).get('action')||'read';
+    operations.push([name,action]);
+    if(mode==='denied')return route.fulfill({status:503,json:{ok:false,error:'Status unavailable'}});
+    const stamp=ms=>new Date(Date.now()-ms).toISOString();
+    const seen=stamp(mode==='stale'?50000:mode==='expire'?19000:500);
+    const shared={connected:true,readiness:{ready:mode!=='schema'},
+      diagnostics:{round_trip_verified:true,last_roundtrip_at:"2026-01-14T02:03:04Z"}};
+    if(name==='api/ddd-connections-v1.php'){
+      return route.fulfill({json:{ok:true,owner:7,hardware:{state:'Unavailable'},checked:stamp(0),
+        home:{...shared,state:'Connected',saved:true,brain:true,installed:'2.4.0',seen,update:'Update available'}}});
+    }
+    return route.fulfill({json:{ok:true,status:{...shared,connection_state:'connected',transport:'vp3_https',
+      paired:true,installed_version:'2.4.0',latest_release:{version:'2.5.0'},update_available:true,agent_brain_ready:true,
+      last_seen_at:seen,capabilities:['agent.chat']}}});
+  });
+  await page.goto(origin);
+  await page.evaluate(()=>{
+    window.STONEFELLOW_CHAT={userId:7};
+    window.STONEFELLOW_CHAT_CONTINUITY_V87={isReady:()=>window.chatReady,isInitialRestorePending:()=>!window.chatReady};
+  });
+  for(const file of ['homeserver-status-r7.js','homeserver-vp3.js','homeserver-settings-v1210.js','homeserver-model-inventory-v1.js']){
+    await page.addScriptTag({content:await read(file)});
+  }
+  await page.evaluate(async()=>{
+    const ddd=await import('/chat-ddd-live-v1.js');
+    window.canvas=ddd.mount(document.querySelector('#panel'),{
+      live:()=>true,specialists:[['research','Research']],csrf:'test',conversationId:2,connections:{owner:7,url:'/api/ddd-connections-v1.php'}
+    });
+  });
+  await page.waitForFunction(()=>document.getElementById('hsAvailability').textContent==='Uncertain');
+  assert.deepEqual(operations,[['api/homeserver-connection-v1200.php','read']]);
+  await page.evaluate(()=>{window.chatReady=true;window.dispatchEvent(new Event('vp3:chat-context-ready'));});
+  async function check(state,detail){
+    await page.waitForFunction(([state,detail])=>{
+      const text=id=>document.getElementById(id).textContent;
+      return text('hsSaved')==='Saved'&&text('vp3HomeServerSaved')==='Saved'&&
+        text('hsAvailability')===state&&text('vp3HomeServerAvailability')===state&&
+        text('hsReadiness')===detail&&text('vp3HomeServerReadiness')===detail&&
+        text('hsVersion')===text('vp3HomeServerInstalled')&&text('hsUpdate')===text('vp3HomeServerUpdate')&&
+        text('hsRoundTripStatus')===text('vp3HomeServerVerified')&&text('hsRoundTripStatus')!=='Unverified'&&
+        canvas.connectionReport().includes('HomeServer · '+state+' · Saved')&&canvas.connectionReport().includes(detail);
+    },[state,detail]);
+    assert.ok(await page.locator('#vp3HomeServerConnectPanel').isHidden());
+    assert.ok(await page.locator('#hsTokenPanel').isHidden());
+    if(state==='Uncertain')assert.match(await page.locator('[data-inventory-status]').textContent(),/Waiting for recent/);
+  }
+  async function refresh(next){
+    mode=next;
+    await page.evaluate(()=>{
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.querySelector('[data-initiative-debug-refresh]').click();
+    });
+  }
+  await check('Uncertain','Unverified');
+  await refresh('live');
+  await check('Connected','Agent Chat ready');
+  await refresh('denied');
+  await check('Uncertain','Unverified');
+  await refresh('schema');
+  await check('Connected','Database blocked');
+  await refresh('expire');
+  await check('Connected','Agent Chat ready');
+  await check('Uncertain','Unverified');
+  await refresh('live');
+  await check('Connected','Agent Chat ready');
+  assert.ok(operations.every(([,action])=>['read','status'].includes(action)));
+  await page.locator('#hsTestConnection').click();
+  await page.waitForFunction(()=>document.getElementById('hsAlert').textContent.includes('Cloud → HomeServer → Cloud verified'));
+  assert.deepEqual(operations.filter(([,action])=>!['read','status'].includes(action)),[['api/homeserver-connection-v1200.php','test_connection']]);
+  await page.evaluate(()=>canvas.destroy());
+  assert.deepEqual(errors,[]);
+  console.log('PASS real Settings, Chat and DDD views, late Chat, stale status, wake, denied read, database fault, expiry and one owner test');
+}finally{await browser.close();}

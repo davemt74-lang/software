@@ -84,7 +84,10 @@ function homeserver_https_v1300_transient_ready(PDO $pdo): bool
     // Only an absent migration can use legacy request semantics. A denied or
     // failed metadata read cannot prove that existing requests are nonprivate.
     if(($state==='42S02'&&$code===1146&&preg_match("/\\ATable '[^']+\\.homeserver_https_requests' doesn't exist\\z/",$detail))
-        ||($state==='42S22'&&$code===1054&&$detail==="Unknown column 'transient_context' in 'field list'")
+        ||($state==='42S22'&&$code===1054&&in_array($detail,[
+            "Unknown column 'transient_context' in 'field list'",
+            "Unknown column 'transient_context' in 'SELECT'", // MariaDB 11
+        ],true))
         ||($state==='HY000'&&$code===1&&in_array($detail,['no such table: homeserver_https_requests','no such column: transient_context'],true)))return false;
     // Driver errors can include SQL, credentials or request content. Do not
     // retain the original exception in a publicly logged exception chain.

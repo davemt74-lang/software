@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once dirname(__DIR__).'/includes/homeserver-readiness-r7.php';
 require dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/ddd-connections-v1.php';
 
@@ -38,6 +39,8 @@ if($action==='models'){
         vp3_ddd_reply_v1(compact('owner','agent','cloud','home','pref'));
     }catch(Throwable){vp3_ddd_reply_v1([],503);}
 }
+$home['readiness']=homeserver_readiness_public_r7($pdo);
+if(!empty($home['saved']))$home+=vp3_ddd_home_evidence_r7($pdo,$owner);
 try{$hardware=vp3_ddd_hardware_v1($pdo,$user,$action==='hardware');}
 catch(Throwable){$hardware=['state'=>'Unavailable'];}
 vp3_ddd_reply_v1(compact('owner','home','hardware')+['checked'=>gmdate('c')]);

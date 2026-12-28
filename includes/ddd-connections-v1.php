@@ -10,18 +10,24 @@ function vp3_ddd_home_v1(PDO $pdo,int $owner):array
     $seen=strtotime(($row['last_seen_at']??'').' UTC')?:0;
     if(empty($row['last_seen_at']))$seen=0;
     $paired=$session ? $status==='active' : $status==='paired'&&!empty($row['relay_token_enc']);
+    // A lost HTTPS session can leave the saved connection intact. Never
+    // use this display-only flag to authorize a model or an operation.
+    $saved=$paired||(!$session&&!empty($row['homeserver_token_enc'])&&!in_array($status,['revoked','disconnected'],true));
     $online=$paired&&$seen>0&&$seen<=time()+5&&time()-$seen<=VP3_HOMESERVER_HTTPS_ONLINE_SECONDS;
     $state=match(true){
-        $online=>'Connected',$paired=>'Offline',$status==='revoked'=>'Revoked',
+        $online=>'Connected',$saved=>'Offline',$status==='revoked'=>'Revoked',
         $status==='pending'=>'Pairing',default=>'Not paired'
     };
     $installed=trim((string)($row['installed_version']??''));
+    // The native app currently reports "2.4". Show a valid two-part
+    // product version without inventing a patch or qualifying an update.
+    $displayVersion=homeserver_vp3_version_valid($installed)||preg_match('/^\d+\.\d+$/D',$installed);
     $latest='';
     try{
         $latest=trim((string)$pdo->query("SELECT version FROM homeserver_releases WHERE channel='stable' AND is_published=1 ORDER BY is_latest DESC,published_at DESC,id DESC LIMIT 1")->fetchColumn());
     }catch(PDOException){ /* Connection health is independent of the releases table. */ }
     $update=match(true){
-        !$paired=>'Pair to check for updates',
+        !$saved=>'Not verified',
         !homeserver_vp3_version_valid($installed)||!homeserver_vp3_version_valid($latest)=>'Not verified',
         version_compare($installed,$latest,'<')=>'Update available',
         version_compare($installed,$latest,'>')=>'Newer than stable',default=>'Up to date'
@@ -29,11 +35,32 @@ function vp3_ddd_home_v1(PDO $pdo,int $owner):array
     $caps=json_decode((string)($row['capabilities_json']??''),true);
     $features=is_array($caps['features']??null)?$caps['features']:[];
     $brain=$online&&in_array('agent.chat',$features,true)&&!empty($caps['inference']['available']);
-    return ['state'=>$state,'connected'=>$online,'transport'=>$session?'VP3 HTTPS':($paired?'Custom relay':''),
-        'seen'=>$seen?gmdate('c',$seen):null,'installed'=>homeserver_vp3_version_valid($installed)?$installed:'',
+    return ['state'=>$state,'saved'=>$saved,'connected'=>$online,
+        'transport'=>$session||($saved&&empty($row['relay_token_enc']))?'VP3 HTTPS':($saved?'Custom relay':''),
+        'seen'=>$seen?gmdate('c',$seen):null,'installed'=>$displayVersion?$installed:'',
         'latest'=>homeserver_vp3_version_valid($latest)?$latest:'','update'=>$update,
         'brain'=>$brain,'inventory'=>$brain&&$session!==null&&in_array('agent.delegation.v1',$features,true),
         'settings'=>url('/settings-homeserver.php')];
+}
+
+// Read the same round-trip proof and sync flag that Settings receives.
+// The live reconciliation helpers can initialize tables or schedule work.
+function vp3_ddd_home_evidence_r7(PDO $pdo,int $owner):array
+{
+    $diagnostics=['round_trip_verified'=>false,'last_roundtrip_at'=>null];
+    $reconciliation=['needs_reconciliation'=>true];
+    try{
+        $q=$pdo->prepare('SELECT last_roundtrip_ok,last_roundtrip_at FROM homeserver_agent_state WHERE user_id=? LIMIT 1');
+        $q->execute([$owner]);
+        $row=$q->fetch(PDO::FETCH_ASSOC);
+        if((int)($row['last_roundtrip_ok']??0)===1){
+            $diagnostics=['round_trip_verified'=>true,'last_roundtrip_at'=>$row['last_roundtrip_at']];
+        }
+        $q=$pdo->prepare('SELECT needs_reconciliation FROM homeserver_reconciliation_state_v246 WHERE user_id=? LIMIT 1');
+        $q->execute([$owner]);
+        $reconciliation['needs_reconciliation']=(string)$q->fetchColumn()!=='0';
+    }catch(Throwable){ /* Unknown proof stays unverified. */ }
+    return compact('diagnostics','reconciliation');
 }
 
 function vp3_ddd_products_v1(PDO $pdo,array $user):array

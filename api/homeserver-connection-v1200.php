@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once dirname(__DIR__).'/includes/homeserver-readiness-r7.php';
 
 require_once dirname(__DIR__) . '/includes/bootstrap.php';
 require_once dirname(__DIR__) . '/includes/homeserver-cloud-pairing-actions-v1200.php';
@@ -47,6 +48,7 @@ function homeserver_connection_v1200_response(int $userId, bool $force=false): a
         static fn(): array => homeserver_commerce_agent_v1000_status($userId),
         ['configured'=>false,'provisioned'=>false,'contract'=>'commerce-agent-v1','version'=>'v10.00']
     );
+    $status['readiness'] = homeserver_readiness_public_r7(db() ?: null);
     return $status;
 }
 

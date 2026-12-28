@@ -1,0 +1,58 @@
+name: HomeServer R7 Cloud qualification
+on:
+  push:
+    branches: [codex/homeserver-r7-phase1]
+  pull_request:
+    paths:
+      - '**/homeserver*'
+      - 'api/ddd-connections-v1.php'
+      - 'includes/ddd-connections-v1.php'
+      - 'chat-ddd-live-v1.js'
+      - 'settings-homeserver.php'
+      - 'includes/main-sidebar.php'
+permissions:
+  contents: read
+jobs:
+  cloud:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: connection-fixture
+          MYSQL_DATABASE: connection
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -pconnection-fixture"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, curl
+          coverage: none
+      - name: Check release schema, saved connection and isolated grants
+        env:
+          VP3_CONNECTION_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=connection;charset=utf8mb4
+          VP3_CONNECTION_MYSQL_USER: root
+          VP3_CONNECTION_MYSQL_PASSWORD: connection-fixture
+          VP3_R7_TEST_MYSQL: '1'
+        run: |
+          php tests/homeserver-readiness-r7.php
+          php tests/homeserver-release-inventory-r7.php
+          php tests/homeserver-connector-grants-r7.php
+          php tests/connection_lifecycle.php
+          php tests/homeserver-status-r7.php
+      - name: Exercise status displays and existing client contracts
+        run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          npx playwright install chromium
+          node tests/homeserver-status-r7.mjs
+          node tests/homeserver-scheduling-v620-contract.mjs
+          node tests/homeserver-cloud-pairing-v1200-contract.mjs
+          node tests/homeserver-account-pairing-v1210-contract.mjs
+          node tests/homeserver-chat-device-code-v1.mjs

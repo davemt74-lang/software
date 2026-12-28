@@ -220,7 +220,7 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
       </div>
     <?php endif; ?>
     <div class="vp3-homeserver-head-actions">
-      <button class="vp3-homeserver-status" id="vp3HomeServerStatus" type="button" data-state="unpaired" data-status-url="<?= e(url('/api/homeserver-status.php')) ?>" data-csrf="<?= e(csrf_token()) ?>" aria-haspopup="dialog" aria-controls="vp3HomeServerModal" title="HomeServer status">
+      <button class="vp3-homeserver-status" id="vp3HomeServerStatus" type="button" data-state="checking" data-wait-for-chat="<?= $mainSidebarIsChat ? '1' : '0' ?>" data-status-url="<?= e(url('/api/homeserver-status.php')) ?>" data-csrf="<?= e(csrf_token()) ?>" aria-haspopup="dialog" aria-controls="vp3HomeServerModal" title="HomeServer status">
         <span class="vp3-homeserver-dot" aria-hidden="true"></span><span class="vp3-homeserver-status-label">HomeServer</span>
       </button>
       <button class="chat-icon-button mobile-only" id="closeChatSidebar" type="button" aria-label="Close menu">×</button>
@@ -332,6 +332,11 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
       <div class="vp3-homeserver-summary" id="vp3HomeServerSummary" data-state="unpaired"><span class="vp3-homeserver-dot" aria-hidden="true"></span><div><strong id="vp3HomeServerSummaryTitle">Checking HomeServer…</strong><span id="vp3HomeServerSummaryDetail">Loading connection status.</span></div></div>
       <div class="vp3-homeserver-error" id="vp3HomeServerError" hidden></div>
       <div class="vp3-homeserver-grid">
+        <div class="vp3-homeserver-field"><small>Connection record</small><strong id="vp3HomeServerSaved">—</strong></div>
+        <div class="vp3-homeserver-field"><small>Availability</small><strong id="vp3HomeServerAvailability">—</strong></div>
+        <div class="vp3-homeserver-field"><small>Capability readiness</small><strong id="vp3HomeServerReadiness">—</strong></div>
+        <div class="vp3-homeserver-field"><small>Last verified round trip</small><strong id="vp3HomeServerVerified">—</strong></div>
+        <div class="vp3-homeserver-field"><small>Blocker</small><strong id="vp3HomeServerBlocker">—</strong></div>
         <div class="vp3-homeserver-field"><small>Cloud Connection</small><strong id="vp3HomeServerRelay">—</strong></div>
         <div class="vp3-homeserver-field"><small>Last Seen</small><strong id="vp3HomeServerLastSeen">—</strong></div>
         <div class="vp3-homeserver-field"><small>Installed</small><strong id="vp3HomeServerInstalled">—</strong></div>
@@ -342,7 +347,7 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
         <div class="vp3-homeserver-field"><small>Provider</small><strong id="vp3HomeServerProvider">—</strong></div>
         <div class="vp3-homeserver-field"><small>Model</small><strong id="vp3HomeServerModel">—</strong></div>
       </div>
-      <div class="vp3-homeserver-panel" id="vp3HomeServerConnectPanel">
+      <div class="vp3-homeserver-panel" id="vp3HomeServerConnectPanel" hidden>
         <h3>Connect HomeServer</h3>
         <p>Use the single pairing flow in Settings → HomeServer. Generate the one-time VP3 pairing token there, then paste it into the local HomeServer.</p>
         <div><a class="vp3-homeserver-download primary" href="<?= e(url('/settings-homeserver.php')) ?>">Open HomeServer Settings</a></div>
@@ -357,7 +362,8 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
     </div>
   </section>
 </div>
-<script src="<?= e(url('/homeserver-vp3.js?v=homeserver-v1305-final-20260924')) ?>" defer></script>
+<script src="<?= e(url('/homeserver-status-r7.js?v=1')) ?>" defer></script>
+<script src="<?= e(url('/homeserver-vp3.js?v=homeserver-v1305-final-20260924-r7')) ?>" defer></script>
 <script src="<?= e(url('/agent-ui-v034.js?v=compact-sidebar-20261110')) ?>" defer></script>
 <?php if ($mainSidebarCanChat): ?><script src="<?= e(url('/coding-canvas-sidebar-v1.js?v='.substr(hash_file('sha256', __DIR__.'/../coding-canvas-sidebar-v1.js'), 0, 12))) ?>" defer></script><?php endif; ?>
 <?php if ($mainSidebarCodingCanvas): ?>

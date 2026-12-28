@@ -25,9 +25,9 @@
   };
   const policyReasons={
     unpaired:'Pair HomeServer to view this VP3 app’s effective tool permissions.',
-    offline:'HomeServer is offline. The last known policy is not cached in VP3.',
+    offline:'Waiting for recent HomeServer contact.',
     unsupported:'Update HomeServer to a build with Agent action-policy support.',
-    credentials_unavailable:'Re-pair HomeServer to restore policy visibility.',
+    credentials_unavailable:'HomeServer policy credentials are unavailable.',
     remote_unavailable:'HomeServer policy could not be read through the VP3 HTTPS connection.',
     invalid_response:'HomeServer returned an unsupported policy response.'
   };
@@ -107,38 +107,51 @@
     policyList.appendChild(note);
   }
 
-  function render(data){
-    status=data||{};
-    const connected=Boolean(status.connected);
-    const update=Boolean(status.update_available);
-    const state=update?'update':connected?'connected':status.state==='error'?'error':status.state==='unpaired'?'unpaired':'offline';
-    const buttonLabel=update?'HomeServer connected, update available':connected?'HomeServer connected':status.state==='awaiting_approval'?'HomeServer approval required':status.state==='unpaired'?'Connect HomeServer':'HomeServer offline';
+  const model=globalThis.VP3HomeServerStatusR7;
+  const observation=model?.watch(view=>{
+    const online=view.online;
+    const update=online&&status?.update_available;
+    const state=update?'update':online?'connected':view.saved?'uncertain':view.saved===false?'unpaired':'error';
+    const summary=[view.identity,view.state,update?'Update available':''].filter(Boolean).join(' · ');
     button.dataset.state=state;
-    button.title=buttonLabel;
-    button.setAttribute('aria-label',buttonLabel);
-    const summaryTitle=update?'Connected · Update available':connected?'Connected':status.state==='awaiting_approval'?'Approval required':status.state==='unpaired'?'Not connected':status.state==='error'?'Connection error':'Offline';
-    text('vp3HomeServerSummaryTitle',summaryTitle);
-    text('vp3HomeServerSummaryDetail',connected?(status.transport==='vp3_https'?'VP3 HTTPS Relay is online and VP3 can reach this HomeServer.':'Custom Remote Bridge is online and VP3 can reach this HomeServer.'):(status.error||'Connect HomeServer to use your private Agent Brain from VP3.'));
-    const summary=document.getElementById('vp3HomeServerSummary');if(summary)summary.dataset.state=state;
-    text('vp3HomeServerRelay',status.transport==='vp3_https'?(connected?'VP3 HTTPS Relay · Connected':'VP3 HTTPS Relay · Reconnecting'):(status.relay_configured?(connected?'Custom relay · Connected':'Custom relay · Configured'):'Not configured'));
-    text('vp3HomeServerLastSeen',fmtDate(status.last_seen_at));
-    text('vp3HomeServerInstalled',status.installed_version?`v${status.installed_version}`:'Unknown');
+    button.title='HomeServer · '+summary;
+    button.setAttribute('aria-label',button.title);
+    text('vp3HomeServerSummaryTitle',summary);
+    text('vp3HomeServerSummaryDetail',view.blocker==='None reported'?'Recent HomeServer contact confirmed.':view.blocker);
+    const card=document.getElementById('vp3HomeServerSummary');
+    if(card)card.dataset.state=state;
+    text('vp3HomeServerSaved',view.identity);
+    text('vp3HomeServerAvailability',view.state);
+    text('vp3HomeServerReadiness',view.capabilities);
+    text('vp3HomeServerVerified',view.verified);
+    text('vp3HomeServerBlocker',view.blocker);
+    text('vp3HomeServerRelay',status?.transport==='vp3_https'?'VP3 HTTPS Relay':status?.relay_configured?'Custom relay':'Unknown');
+    text('vp3HomeServerLastSeen',view.contact==='Unverified'?view.contact:fmtDate(status?.last_seen_at));
+    text('vp3HomeServerInstalled',view.installed);
+    text('vp3HomeServerUpdate',view.update);
+    text('vp3HomeServerBrain',online&&status?.agent_brain_ready?view.capabilities:'Unverified');
+    show('vp3HomeServerConnectPanel',view.saved===false&&view.state==='Not paired');
+    if(disconnectButton)disconnectButton.hidden=view.saved!==true;
+    if(!online)renderPolicy({available:false,reason:view.saved===false?'unpaired':view.saved?'offline':'remote_unavailable'});
+  });
+
+  function render(data,failed=false){
+    status=data||{};
+    const view=observation?.observe(failed?null:status,failed);
+    const connected=view?.online===true;
+    const update=Boolean(status.update_available);
     const latest=status.latest_release||null;
-    text('vp3HomeServerLatest',latest&&latest.version?`v${latest.version}`:'No published release');
-    text('vp3HomeServerUpdate',update?'Update available':(status.installed_version&&latest?'Up to date':'Unknown'));
-    text('vp3HomeServerBrain',status.agent_brain_ready?'HomeServer ready':(connected&&status.paired?'VP3 Cloud fallback':'Not paired'));
+    text('vp3HomeServerLatest',latest&&latest.version?'v'+latest.version:'No published release');
     const inference=status.inference||{};
     text('vp3HomeServerCompute',inference.compute_source||(connected&&status.paired?'vp3_cloud':'—'));
     text('vp3HomeServerProvider',inference.selected_provider||(connected&&status.paired?'VP3 Cloud':'—'));
     text('vp3HomeServerModel',inference.model||'—');
     const caps=document.getElementById('vp3HomeServerCapabilities');
     if(caps){caps.replaceChildren();(Array.isArray(status.capabilities)?status.capabilities:[]).slice(0,40).forEach(cap=>{const span=document.createElement('span');span.className='vp3-homeserver-capability';span.textContent=String(cap);caps.appendChild(span)});if(!caps.children.length){const span=document.createElement('span');span.className='vp3-homeserver-capability';span.textContent='No capabilities reported';caps.appendChild(span)}}
-    show('vp3HomeServerError',Boolean(status.error));text('vp3HomeServerError',status.error||'');
-    show('vp3HomeServerConnectPanel',!status.paired);
+    const message=failed?'Status check failed. Refresh to try again.':view?.saved&&!connected?'':status.error;
+    show('vp3HomeServerError',Boolean(message));text('vp3HomeServerError',message||'');
     if(updateButton){const file=latest&&(latest.installer||latest.portable);updateButton.hidden=!file;updateButton.href=file&&file.url?file.url:'#';updateButton.textContent=update?'Download Update':'Download HomeServer'}
-    if(disconnectButton)disconnectButton.hidden=status.state==='unpaired';
-    if(!status.paired)renderPolicy({available:false,reason:'unpaired'});
-    else if(!connected)renderPolicy({available:false,reason:'offline'});
+    return connected;
   }
 
   async function parse(response){let data={};try{data=await response.json()}catch(_){throw new Error('VP3 returned an invalid HomeServer response.')}if(!response.ok||data.ok===false)throw Object.assign(new Error(data.error||`HomeServer request failed (${response.status})`),{data});return data}
@@ -151,20 +164,18 @@
   }
   async function load(force,includePolicy){
     if(busy||!api)return;setBusy(true);
+    const request=new AbortController(),timer=setTimeout(()=>request.abort(),includePolicy?30000:8500);
     try{
-      const response=await fetch(statusUrl(Boolean(force),Boolean(includePolicy)),{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+      const response=await fetch(statusUrl(Boolean(force),Boolean(includePolicy)),{signal:request.signal,credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
       const data=await parse(response);
-      render(data.status);
-      if(includePolicy)renderPolicy(data.policy||{available:false,reason:'unavailable'});
+      if(!data.status||typeof data.status.paired!=='boolean')throw new Error('Unknown connection status');
+      const live=render(data.status);
+      if(includePolicy&&live)renderPolicy(data.policy||{available:false,reason:'unavailable'});
     }catch(error){
       const message=error&&error.message?error.message:'HomeServer status unavailable';
-      const fallback=error&&error.data&&error.data.status
-        ? error.data.status
-        : {state:'error',connected:false,paired:false,error:message,capabilities:[]};
-      render(fallback);
-      if(includePolicy)renderPolicy({available:false,reason:'remote_unavailable'});
-      button.dataset.state='error';button.title=message;button.setAttribute('aria-label','HomeServer status unavailable');
-    }finally{setBusy(false)}
+      const fallback=status||{state:'error',connected:false,paired:false,error:message,capabilities:[]};
+      render(fallback,true);
+    }finally{clearTimeout(timer);setBusy(false)}
   }
   async function action(name,extra){
     if(busy)return;setBusy(true);
@@ -183,6 +194,17 @@
   });
   refreshButton&&refreshButton.addEventListener('click',()=>load(true,true));
   disconnectButton&&disconnectButton.addEventListener('click',async()=>{if(!confirm('Disconnect this HomeServer from VP3 on this account? The VP3 app permission can also be revoked from HomeServer.'))return;try{await action('disconnect');renderPolicy({available:false,reason:'unpaired'})}catch(_){}});
-  load(false,false);
-  window.setInterval(()=>{if(document.visibilityState==='visible'&&!busy)load(false,!modal.hidden)},10000);
+  // A delayed or failed history load must not compete with an optional status
+  // request. An explicit user action can still open and refresh the modal.
+  const canPoll=()=>button.dataset.waitForChat!=='1'||model?.chatReady()===true;
+  function passive(){
+    if(canPoll()&&document.visibilityState==='visible'&&!busy){
+      if(modal.hidden)void load(false,false);
+      else void load(false,true);
+    }
+  }
+  if(canPoll())passive();
+  else window.addEventListener('vp3:chat-context-ready',passive,{once:true});
+  document.addEventListener('visibilitychange',passive);
+  window.setInterval(()=>{passive();},10000);
 })();
