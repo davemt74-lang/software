@@ -82,17 +82,62 @@ function music_site_connect_v1_review(PDO $pdo, array $user, array $request, int
     ];
 }
 
+/** Only show a local explanation and a strictly formatted incident reference to the signed-in manager. */
+function music_site_connect_v1_unavailable(string $origin, string $reason, int $status, string $ray): never
+{
+    $guidance = match ($reason) {
+        'challenge' => 'Cloudflare requested browser verification. VP3 cannot complete an interactive challenge. Check Cloudflare Security Events for this request.',
+        'blocked' => 'The artist site refused the verification request. Check the site’s access and hosting security logs.',
+        'redirect' => 'The artist site redirected verification. Check the Public base URL in Stoneward, including www. VP3 must reach the exact HTTPS address directly.',
+        'missing' => 'No current verification record was found. Check that the endpoint is installed on the displayed host and start one fresh connection in Stoneward within ten minutes.',
+        'dns' => 'VP3 could not confirm a public address for this site. Check the artist domain and its public DNS records.',
+        'tls' => 'VP3 could not establish verified HTTPS. Check the artist site’s certificate, chain and hostname.',
+        'timeout' => 'The verification request timed out. Check the artist site’s response time and try again from Stoneward.',
+        'busy' => 'The artist site is temporarily unavailable or rate limited. Wait before starting a new connection.',
+        'response' => 'The artist site returned an unexpected response. Check that the verification endpoint serves current JSON during pairing.',
+        default => 'VP3 could not complete the HTTPS request. Check PHP cURL and outbound HTTPS on the VP3 host.',
+    };
+    $line = 'GET '.$origin.'/api/vp3-music-pair.php';
+    if ($status >= 100 && $status <= 599) $line .= ' · HTTP '.$status;
+    $line .= ' · '.gmdate('Y-m-d H:i:s').' UTC';
+    if (preg_match('/\A[a-f0-9]{16}(?:-[a-z0-9]{3,5})?\z/iD', $ray)) $line .= ' · Ray ID '.$ray;
+    music_provider_v1_error('verification_unavailable', 502, $guidance, ['proof_reason'=>$reason, 'check'=>$line]);
+}
+
 /** No redirects, callback paths, secrets or browser-provided network overrides. */
 function music_site_connect_v1_proof(array $request, array $context): array
 {
     $provider = music_provider_v1_base_url().'/api/music-provider-v1.php';
+    $status = 0;
+    $ray = '';
+    $reason = 'dns';
+    $observe = static function (int $http, string $type, array $headers, string $ip, int $errno) use (&$status, &$ray, &$reason): void {
+        $status = $http;
+        $ray = $headers['cf-ray'] ?? '';
+        $reason = match (true) {
+            strtolower($headers['cf-mitigated'] ?? '') === 'challenge' => 'challenge',
+            $http >= 300 && $http < 400 => 'redirect',
+            in_array($http, [401,403,406], true) => 'blocked',
+            $http === 404 => 'missing',
+            $http === 429 || $http >= 500 => 'busy',
+            $errno === 28 || $http === 408 => 'timeout',
+            in_array($errno, [35,51,58,60,77,83,90,91], true) => 'tls',
+            $http === 0 => 'transport',
+            default => 'response',
+        };
+    };
     try {
         $fetch = $context['verify_request'] ?? vp3_connected_site_transport_v1(
-            $request['origin'], '/api/vp3-music-pair.php', 'Stoneward'
+            $request['origin'], '/api/vp3-music-pair.php', 'Stoneward', observeDiscovery:$observe, freshProof:true
         );
+        $reason = 'transport';
         $proof = $fetch();
-    } catch (Throwable) {
-        music_provider_v1_error('verification_unavailable', 502, 'VP3 could not verify this site. Check that Stoneward is reachable over HTTPS and start a new connection.');
+    } catch (Throwable $error) {
+        if ($reason === 'dns' && $error->getCode() === 503) $reason = 'transport';
+        music_site_connect_v1_unavailable($request['origin'], $reason, $status, $ray);
+    }
+    if ($reason === 'challenge') {
+        music_site_connect_v1_unavailable($request['origin'], $reason, $status, $ray);
     }
     if (!is_array($proof) || ($proof['ok'] ?? null) !== true || ($proof['protocol'] ?? null) !== 'vp3_music_pair_v1'
         || ($proof['origin'] ?? null) !== $request['origin'] || ($proof['provider_url'] ?? null) !== $provider
@@ -100,7 +145,7 @@ function music_site_connect_v1_proof(array $request, array $context): array
         || !is_string($proof['credential_hash'] ?? null) || !preg_match('/^[a-f0-9]{64}$/D', $proof['credential_hash'])
         || !is_int($proof['expires_at'] ?? null)
         || array_diff(array_keys($proof), ['ok','protocol','origin','provider_url','request_hash','credential_hash','expires_at'])) {
-        music_provider_v1_error('verification_failed', 422, 'The request did not match this site. Open the latest connection request in Stoneward.');
+        music_provider_v1_error('verification_failed', 422, 'The request did not match this site. Open the latest connection request in Stoneward.', ['proof_reason'=>'mismatch']);
     }
     music_site_connect_v1_check($proof, intdiv(music_provider_v1_now($context), 1000));
     return ['credential_hash'=>$proof['credential_hash'], 'expires_at'=>$proof['expires_at']];

@@ -11,6 +11,10 @@ on:
     paths:
       - 'tests/music-provider-*.php'
       - 'tests/music-site-connect-v1.php'
+      - 'tests/music-site-connect-http-v1.py'
+      - 'tests/music-connect-tools.php'
+      - 'includes/music-connect-tools.php'
+      - 'includes/connected-site-http-v1.php'
       - 'includes/music-site-connect-v1.php'
       - 'includes/music-provider-*.php'
       - 'includes/music-catalog.php'
@@ -109,6 +113,10 @@ on:
     paths:
       - 'tests/music-provider-*.php'
       - 'tests/music-site-connect-v1.php'
+      - 'tests/music-site-connect-http-v1.py'
+      - 'tests/music-connect-tools.php'
+      - 'includes/music-connect-tools.php'
+      - 'includes/connected-site-http-v1.php'
       - 'includes/music-site-connect-v1.php'
       - 'includes/music-provider-*.php'
       - 'includes/music-catalog.php'
@@ -214,6 +222,7 @@ jobs:
           node --check assets/js/music-provider-sites-v1.js
           php -d allow_url_fopen=0 tests/music-provider-origin-v1.php
           php -d allow_url_fopen=0 tests/music-site-connect-v1.php
+          python3 tests/music-site-connect-http-v1.py
           php -d allow_url_fopen=0 tests/music-connect-schema.php
           php -d allow_url_fopen=0 tests/music-connect-tools.php
           php -d allow_url_fopen=0 tests/music-provider-continuity.php

@@ -131,6 +131,12 @@ function music_site_connect_test_run(): void
     $pdo->exec("DELETE FROM artist_team_members WHERE artist_user_id=14");
     $newToken = $credentials();
     $newProof = $makeProof($again, $newToken);
+    $prior = music_listening_test_snapshot();
+    $reject(static fn()=>$approve($rotation, static fn()=>throw new RuntimeException('private transport details'),
+        ['reconnect'=>'1','publish'=>'1']), 502, 'Failed proof accepted', 'verification_unavailable');
+    $equal(music_listening_test_snapshot(), $prior, 'Unreachable site mutated the prior connection');
+    $equal(music_provider_v1_authenticate($pdo, $token, $now)['site_id'], $siteId, 'Verification failure revoked current credential');
+    $equal(music_provider_v1_selection($pdo, $siteId), [$recording], 'Verification failure changed selected recordings');
     $reject(static fn()=>$approve($rotation, $newProof), 422, 'Implicit reconnect');
     $reject(static fn()=>$approveButton($rotation, $newProof, 'connect'), 422, 'Connect action rotated an active site');
     $reject(static fn()=>$approve($rotation, $makeProof($again, $token), ['reconnect'=>'1']), 409, 'Reused token', 'credential_conflict');

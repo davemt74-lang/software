@@ -2,6 +2,16 @@
 
 ## Current state
 
+The VP3 Connect verification patch targets artist approvals on top of Cloud
+`789f8521b02f` and Stoneward `ac2be586328a`. VP3 makes an anonymous HTTPS GET
+to the artist site's fixed `/api/vp3-music-pair.php` path. There is no browser
+session on that request. The approval window can show a filtered incident
+reference, UTC time and HTTP status. Existing clients still see the
+`proof_failed` phase, with an optional category for updated Stoneward clients.
+No schema change is required. Check the paired Stoneward deployment notes for
+host troubleshooting. Live acceptance requires a fresh approval from the actual
+artist site and confirmation in Stoneward.
+
 The latest open YouTube check-in in private Chat reads the owner's eligible VP3 playback history on demand.
 An owner can remember, edit or forget a viewing interest independently of playback recording. Continue watching
 uses the saved position. Suggestions use unplayed results from the same searches, with a visible reason or

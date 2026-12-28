@@ -37,6 +37,12 @@ function music_connect_ready(PDO $pdo): bool {
     } catch(Throwable){return false;}
 }
 
+// Keep the existing progress column and public phase for earlier Stoneward clients.
+// Never persist a remote header, URL or response in progress.
+const MUSIC_CONNECT_PROOF_REASONS = [
+    'challenge','blocked','redirect','missing','dns','tls','timeout','transport','response','mismatch','busy',
+];
+
 // Diagnostics never authorize access. A public pair commitment cannot be used as the polling reference.
 function music_connect_progress_write(?PDO $pdo,array $request,string $phase):void {
     $k=$request['progress_key']??'';$now=time();
@@ -59,5 +65,11 @@ function music_connect_progress(PDO $pdo,array $input):array {
         music_provider_v1_error('invalid_request',422,'Use a current sign-in reference.');
     $q=$pdo->prepare('SELECT phase,observed_at FROM music_provider_progress_v1 WHERE progress_key=? AND expires_at>?');
     $q->execute([$key,time()]);$r=$q->fetch(PDO::FETCH_ASSOC);
+    if ($r && str_starts_with($r['phase'], 'proof_')) {
+        $reason = substr($r['phase'], 6);
+        $result = ['ok'=>true,'phase'=>'proof_failed','observed_at'=>(int)$r['observed_at']];
+        if (in_array($reason, MUSIC_CONNECT_PROOF_REASONS, true)) $result['proof_reason'] = $reason;
+        return $result;
+    }
     return ['ok'=>true,'phase'=>$r['phase']??'unconfirmed','observed_at'=>(int)($r['observed_at']??0)];
 }

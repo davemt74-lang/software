@@ -23,6 +23,7 @@ $sessionKey = 'music_site_connect_v1';
 $state = 'error';
 $user = null;
 $message = '';
+$proofCheck = '';
 try {
     if (!in_array($method, ['GET', 'POST'], true)) {
         header('Allow: GET, POST');
@@ -76,7 +77,13 @@ try {
         music_connect_progress_write($pdo,$request,'review');
     }
 } catch (MusicProviderV1Exception $error) {
-    music_connect_progress_write($pdo??null,$request??[],str_starts_with($error->publicCode,'verification_')?'proof_failed':'failed');
+    $phase = 'failed';
+    if (str_starts_with($error->publicCode, 'verification_')) {
+        $reason = $error->details['proof_reason'] ?? null;
+        $phase = in_array($reason, MUSIC_CONNECT_PROOF_REASONS, true) ? 'proof_'.$reason : 'proof_failed';
+        $proofCheck = $error->details['check'] ?? '';
+    }
+    music_connect_progress_write($pdo??null,$request??[],$phase);
     http_response_code($error->httpStatus);
     $message = $error->getMessage();
 } catch (Throwable) {
@@ -188,7 +195,10 @@ showAccess();
 <?php if ($state === 'connected'): ?>
 <p><strong><?= e($request['origin']) ?></strong> is connected to <strong><?= e($pending['workspaces'][$workspaceId]['name']) ?></strong>. Song publishing is <?= $result['publishing'] ? 'enabled' : 'off' ?>.</p>
 <?php elseif ($state === 'cancelled'): ?><p>No changes were made.</p>
-<?php else: ?><p role="alert"><?= e($message) ?></p><?php endif; ?>
+<?php else: ?><p role="alert"><?= e($message) ?></p>
+<?php if ($proofCheck !== ''): ?><p><small><?= e($proofCheck) ?></small></p>
+<p>No connection was changed. After correcting the issue, start a new request in Stoneward.</p><?php endif; ?>
+<?php endif; ?>
 <p>You can close this tab and return to Stoneward.</p>
 <div class="actions"><button class="music-sites-button primary" type="button" id="close">Return to Stoneward</button>
 <?php if ($state === 'connected'): ?><a class="music-sites-button" href="<?= e(url('/music-sites.php?workspace='.$workspaceId)) ?>">Sites &amp; streaming</a><?php endif; ?></div>
