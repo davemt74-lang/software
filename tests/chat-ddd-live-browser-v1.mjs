@@ -168,7 +168,8 @@ async function launch(){
             {kind:'profile_visit',message_id:454,posted:t,recorded:t,guest:'SECRET_NAME',routes:[
               {channel:'owner',number:1,stage:'shown',attempt:t+1,accepted:t+2,shown:t+3,reason:'SECRET_OWNER',token:'SECRET_TOKEN'},
               {channel:'browser',number:1,stage:'accepted',accepted:t+2}]},
-            {kind:'profile_message',message_id:452,posted:t-5,block:'enqueue_failed',routes:[]},
+            // The unrelated card deliberately has an epoch ending in the requested message ID.
+            {kind:'profile_message',message_id:452,posted:t-5-((t-5-454)%1000),block:'enqueue_failed',routes:[]},
             {kind:'profile_call',message_id:451,posted:t-9,routes:[{channel:'owner',number:1,stage:'skipped',reason:'owner_off'}]}]}:undefined;
           return route.fulfill({json:{ok:true,report:{agent_id:2,conversation_id:59,role,profile,scope:'9'.repeat(24),state:'ready',
             observed:Math.floor(Date.now()/1000),records:[],rows:[{id:'workflow:'+(more?70:111),run_id:more?70:111,
@@ -996,7 +997,13 @@ async function runStandard(){
     check(await report.evaluate(r=>r.scrollWidth<=innerWidth&&r.offsetHeight<=innerHeight&&r.querySelector('.dr-content').scrollWidth<=innerWidth),'phone width');
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/profile-mobile.png'});
     await report.locator('input[type=search]').fill('454');
-    check(!(await report.innerText()).includes('queue write failed'),'filter to Chat card');
+    const filtered=await report.innerText();
+    check(filtered.includes('Chat message 454')&&!filtered.includes('queue write failed')
+      &&!filtered.includes('Chat message 452'),'filter to Chat card despite matching timestamp');
+    await report.locator('input[type=search]').fill('Chat message 452');
+    assert.match(await report.innerText(),/The queue write failed/);
+    await report.locator('input[type=search]').fill('45');
+    assert.match(await report.innerText(),/No matching Profile events/);
     await report.locator('input[type=search]').fill('');
     const [download]=await Promise.all([page.waitForEvent('download'),report.locator('[data-r=export]').click()]);
     const saved=await fs.readFile(await download.path(),'utf8');

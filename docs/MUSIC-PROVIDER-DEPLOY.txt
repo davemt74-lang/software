@@ -1,9 +1,9 @@
-VP3 CONNECT 392.1 · DEVELOPMENT BUILD
+VP3 CONNECT 393.1 · DEVELOPMENT BUILD
 
 Back up both sites and databases together before updating. Install Cloud first.
 Run Database Upgrade even on the previous Connect release. Check the API
 discovery flags connection_ready and connect_tools_ready. Both should be true.
-Install Stoneward 1.3.392 next. Check Settings → VP3 Connect → Connection health.
+Install Stoneward 1.3.393 next. Check Settings → VP3 Connect → Connection health.
 Start a fresh hostname sign-in. Keep the host firewall enabled. Verify the
 site and artist before approving. Publishing is a separate permission.
 

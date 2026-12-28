@@ -1423,7 +1423,16 @@ function roleInspector(panel,options,roster,signal,showDetails){
       if(!delivery||delivery.status==='unavailable'){card(last?'Delivery records unavailable':'Waiting for delivery records',status||'Check the current Profile report again.');return;}
       if(delivery.status==='main_feed_only'){card('Open Main Feed','Delivery history is available in the private Main Feed only.');return;}
       if(delivery.status==='partial')body.append(el('p','dr-warning','Some delivery records could not be read. Counts may be incomplete.'));
-      const events=delivery.events.filter(e=>matches([e,profileNames[e.kind]],1000*(e.posted||e.recorded)));
+      // A message number must never match part of an internal epoch. Keep
+      // the selected date window while searching the visible event details.
+      const messageQuery=text.match(/^(?:(?:chat )?message +|#)?([0-9]+)$/);
+      const events=delivery.events.filter(e=>{
+        const stamp=1000*(e.posted||e.recorded);
+        if(messageQuery)return stamp>=from&&e.message_id>0&&String(e.message_id)===messageQuery[1];
+        return matches([e.kind,profileNames[e.kind],e.block,profileBlock[e.block],
+          ...e.routes.map(r=>[r.channel,r.number,r.stage,profileStages[r.stage],r.reason,
+            profileReasons[r.reason],r.trace,r.http?'HTTP '+r.http:''])],stamp);
+      });
       const phones=events.flatMap(e=>e.routes).filter(r=>r.channel==='owner');
       metrics([['Events',events.length],['Phone approvals on',delivery.enabled+' / '+delivery.phones],['Phone display receipts',phones.filter(r=>r.shown).length],['Phone opens',phones.filter(r=>r.opened).length]]);
       section('From visit to notification',line([delivery.enabled?'Only current phone approvals are included':'No current owner phone approval. Check Notifications in Activity Center',
