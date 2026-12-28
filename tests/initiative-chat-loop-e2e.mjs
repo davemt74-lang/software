@@ -375,8 +375,23 @@ async function verifyGmail(page,writes){
   await page.clock.fastForward(350);
   await busyHeartbeat;
   await fixtureJson(await first);
-  // A timestamped saved Chat result can arrive while its owner drafts; only
-  // proactive voice uses the browser's current interruption availability.
+  // The report is prepared privately, but an owner question must wait for a quiet Chat.
+  const held=await state();
+  const pending=held.receipts.find(row=>row.status==='completed'&&
+    JSON.parse(row.result_json).initiative_tool_result?.output?.question===question);
+  assert.ok(pending,JSON.stringify(held.runs));
+  const prepared=JSON.parse(pending.result_json);
+  assert.equal(prepared.initiative_delivery,'pending');
+  assert.equal(prepared.initiative_delivery_reason,'question_spacing');
+  assert.equal(activeReports(held).length,0);
+  assert.equal(await page.locator('#chatInput').inputValue(),'My unfinished thought');
+  assert.deepEqual(await page.evaluate(()=>({speech:window.speechCalls,announcements:window.announcementCalls})),{speech:0,announcements:0});
+  await page.evaluate(()=>{document.body.dataset.stonefellowAgentState='idle';});
+  await page.locator('#chatInput').fill('');
+  const quiet=page.waitForResponse(response=>response.url().includes('/api/agent-activity-v94.php')
+    &&response.request().method()==='POST'&&response.request().postDataJSON()?.context?.chat_busy===false);
+  await page.evaluate(()=>window.StonefellowAgentActivity.refreshCoreContext());
+  assert.equal((await fixtureJson(await quiet)).agent_core_context.conversation_id,11);
   for(let attempt=0;attempt<4 && activeReports(await state()).length===0;attempt++){
     const tick=initiativeTick(page);
     await page.clock.fastForward(16000);
@@ -384,10 +399,8 @@ async function verifyGmail(page,writes){
   }
   const routed=await state();
   assert.equal(activeReports(routed).length,1,JSON.stringify({runs:routed.runs,receipts:routed.receipts,gmail:routed.gmail}));
-  assert.equal(await page.locator('#chatInput').inputValue(),'My unfinished thought');
+  assert.equal(JSON.parse(activeReports(routed)[0].context_json).initiative_run_id,pending.run_id);
   assert.deepEqual(await page.evaluate(()=>({speech:window.speechCalls,announcements:window.announcementCalls})),{speech:0,announcements:0});
-  await page.evaluate(()=>{document.body.dataset.stonefellowAgentState='idle';});
-  await page.locator('#chatInput').fill('');
   const post=page.locator('#chatThread .message').filter({hasText:summary});
   await post.waitFor();
   assert.match(await post.innerText(),/Check whether the jukebox is available in March\./);
@@ -620,10 +633,16 @@ async function verifyTranscript(page,writes){
   const assessment=await fixtureJson(await first);
   assert.equal(assessment.reason,'completed',JSON.stringify(await state()));
   const staged=await state();
-  assert.deepEqual(staged.model_calls.map(row=>row.protocol),['vp3.initiative-plan.v1']);
+  assert.equal(assessment.step,'preparation');
+  assert.deepEqual(staged.model_calls.map(row=>row.protocol),['vp3.transcript-research-plan.v1','vp3.topic-research.v1']);
   const queued=staged.runs.find(row=>JSON.parse(row.goal).tool==='topic.research');
-  assert.ok(queued,'the automatic assessment queued the existing report question');
-  assert.equal(staged.reports.length,0);
+  assert.equal(queued?.id,assessment.run_id);
+  assert.equal(queued.status,'completed');
+  const sourceGoal=JSON.parse(queued.goal);
+  assert.match(sourceGoal.primary,/^transcript-research:940201:[a-f0-9]{64}$/);
+  assert.deepEqual(Object.keys(sourceGoal.sources),[sourceGoal.primary]);
+  assert.equal(staged.reports.length,1);
+  assert.equal(JSON.parse(staged.reports[0].context_json).initiative_run_id,queued.id);
 
   const afterReload=initiativeTick(page);
   await page.reload({waitUntil:'domcontentloaded'});
@@ -634,9 +653,12 @@ async function verifyTranscript(page,writes){
   const report=page.locator('#chatThread .message').filter({hasText:quote});
   await report.waitFor();
   const finished=await state();
-  assert.deepEqual(finished.model_calls.map(row=>row.protocol),[
-    'vp3.initiative-plan.v1','vp3.transcript-research-plan.v1','vp3.topic-research.v1',
+  // A separate Brainstorm assessment can run between the two browser reloads.
+  const transcriptCalls=snapshot=>snapshot.model_calls.filter(row=>JSON.parse(row.prompt).role!=='brainstorm');
+  assert.deepEqual(transcriptCalls(finished).map(row=>row.protocol),[
+    'vp3.transcript-research-plan.v1','vp3.topic-research.v1','vp3.initiative-plan.v1',
   ]);
+  assert.deepEqual(JSON.parse(transcriptCalls(finished)[2].prompt).evidence.map(item=>item.ref),['chat-history:11']);
   const goal=JSON.parse(queued.goal);
   // An independent starter invitation may also be saved. Bind this result to
   // the exact transcript source so even a duplicate from another run fails.
@@ -679,10 +701,10 @@ async function verifyTranscript(page,writes){
   assert.equal(chatLink.searchParams.get('conversation_id'),'11');
   assert.equal(chatLink.searchParams.get('message_id'),String(messageId));
   assert.equal(await report.count(),1);
-  const transcriptCalls=(await state()).model_calls.filter(row=>JSON.parse(row.prompt).response_kind!=='office_entry_review');
-  assert.equal(transcriptCalls.length,3,'reading the report and reopening Chat reuse the completed result');
+  assert.deepEqual(transcriptCalls(await state()),transcriptCalls(finished),
+    'reading the report and reopening Chat reuse the completed result');
   assert.equal(writes.some(write=>write.action==='initiative_setting'),false);
-  console.log('PASS saved Transcription question → automatic signed-in Chat heartbeat and assessment → reload → leased Research worker and verified citation → saved Chat message and exact Transcription report item');
+  console.log('PASS saved Transcription question → automatic signed-in Chat heartbeat → leased Research worker and verified citation → reload and assessment → saved Chat message and exact Transcription report item');
 }
 
 try{
@@ -828,7 +850,20 @@ async function verifyBrainLoop(page,writes,responses,errors){
   assert.equal(brainRuns.length,2);assert.ok(brainRuns.every(row=>row.agent_id===7&&row.status==='completed'));
   assert.equal(brainReceipts.length,2);assert.ok(brainReceipts.every(row=>row.status==='completed'));
   const creativeRuns=state.runs.filter(row=>JSON.parse(row.goal).tool==='brainstorm.explore');
-  assert.ok(creativeRuns.length<=1,'Independent creative work shares canonical unchanged-context dedupe.');
+  const revisions=creativeRuns.map(run=>{
+    const goal=JSON.parse(run.goal);
+    assert.equal(goal.primary,'brainstorm-context:1:7');
+    assert.deepEqual(Object.keys(goal.sources),[goal.primary]);
+    assert.match(goal.sources[goal.primary],/^[a-f0-9]{64}$/);
+    return goal.sources[goal.primary];
+  });
+  assert.equal(new Set(revisions).size,revisions.length,'Independent creative work shares canonical unchanged-context dedupe.');
+  for(const run of creativeRuns.filter(row=>row.status==='failed')){
+    const receipt=state.receipts.find(row=>row.run_id===run.id&&row.status==='failed');
+    const failure=JSON.parse(receipt.result_json);
+    assert.deepEqual([failure.failure_cause,failure.changed_source,failure.change_kind],['source_changed','brainstorm','revised']);
+    assert.ok(creativeRuns.some(row=>row.id>run.id),'A changed creative source must be rechecked.');
+  }
   for(const run of creativeRuns.filter(row=>row.status==='completed')){
     const receipt=state.receipts.find(row=>row.run_id===run.id&&row.status==='completed');
     assert.ok(receipt,'A completed creative check retains its canonical receipt.');
@@ -904,13 +939,19 @@ async function verifyBrainLoop(page,writes,responses,errors){
   await page.getByRole('button',{name:'Send',exact:true}).click();
   await page.getByText('I have saved your new direction.',{exact:true}).waitFor();
   deferCheckinDelivery=false;
-  await fixtureJson(await page.request.post(base+'/fixture-checkin',{data:{csrf_token:'fixture',age_delivery_run_id:pendingCheckinRow.run_id}}));
-  const revalidatedCheckin=initiativeTick(page);
-  await page.clock.fastForward(17000);
-  await fixtureJson(await revalidatedCheckin);
+  const pendingReceipt=state.receipts.find(row=>row.action_id===pendingCheckinRow.id&&row.status==='completed');
+  assert.equal(pendingReceipt?.result_json,pendingCheckinRow.result_json);
+  await fixtureJson(await page.request.post(base+'/fixture-checkin',{data:{csrf_token:'fixture',age_delivery_run_id:pendingReceipt.run_id}}));
+  // A saved owner reply can put the browser timer into its quiet period.
+  // Wake the same worker explicitly to exercise deferred source revalidation.
+  const revalidatedCheckin=await fixtureJson(await page.request.post(base+'/api/cognitive-presentation-v510.php',{
+    headers:diagnosticHeaders,data:{action:'initiative_tick',agent_id:7,conversation_id:11,
+      csrf_token:'fixture',policy_revision:state.policy.revision},
+  }));
+  assert.equal(revalidatedCheckin.ok,true);
   state=await page.evaluate(async()=>fetch('/fixture-state').then(r=>r.json()));
-  const withheldCheckin=state.actions.map(row=>JSON.parse(row.result_json||'{}'))
-    .find(result=>result.initiative_tool_result?.output?.type==='initiative_chat_check_in');
+  const withheldCheckin=JSON.parse(state.actions.find(row=>row.id===pendingCheckinRow.id).result_json);
+  assert.equal(withheldCheckin.initiative_delivery_reason,'source_changed');
   assert.equal(withheldCheckin.initiative_delivery,'withheld','a saved owner turn invalidates the old conversational check-in');
   assert.equal(state.reports.length,1);assert.equal(brainCalls(state).length,4);
   assert.equal(await page.getByText('A check-in based on the earlier owner conversation.',{exact:true}).count(),0);

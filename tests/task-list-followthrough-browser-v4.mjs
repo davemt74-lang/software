@@ -112,6 +112,9 @@ try{
   await options(winner);await winner.getByRole('button',{name:'Release claim'}).click();
   await options(winner);await claimButton(winner).waitFor();await winner.getByRole('button',{name:'Close dialog'}).click();
   await a.getByRole('button',{name:'List settings',exact:true}).click();await a.getByRole('button',{name:'Refresh shared lists'}).click();
+  // Opening Options cancels an in-flight list read. Wait for the released claim on this phone.
+  await a.getByText('Refreshing shared lists…',{exact:true}).waitFor({state:'hidden'});
+  await ar.getByText(/^Claimed by /).waitFor({state:'hidden'});
   await options(ar);await claimButton(ar).click();
   await ar.getByText('Claimed by you',{exact:true}).waitFor();
   let lost=true;const attempts=[];await a.route('**/api/phone-location-v1.php',async route=>{const input=route.request().postDataJSON();if(input.action==='task_list_reply'&&input.choice==='blocked'){attempts.push(input);if(lost){lost=false;await route.fetch();return route.fulfill({status:503,json:{error:'Saved acknowledgement interrupted'}});}}return route.continue();});

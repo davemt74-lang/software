@@ -42,6 +42,11 @@ function initiative_http_transcript_model_v1(string $protocol,array $input,strin
     if(str_contains($prompt,'RAW PRIVATE RECORDING DETAILS'))throw new RuntimeException('Raw private transcript reached inference.');
     if($protocol==='vp3.initiative-plan.v1'){
         $refs=$input['tools']['topic.research']['source_refs']??[];
+        // Direct research may already have delivered the saved question before
+        // the generic planner assesses the remaining Chat evidence.
+        if($refs===[]&&array_column($input['evidence']??[],'ref')===['chat-history:11']){
+            return ['jobs'=>[],'opportunities'=>[]];
+        }
         if(count($refs)!==1||!str_starts_with($refs[0],'transcript-research:940201:'))throw new RuntimeException('Missing exact saved question.');
         // Exercise the same canonical bounded fallback used for an otherwise quiet assessment.
         return ['jobs'=>[],'opportunities'=>[]];
