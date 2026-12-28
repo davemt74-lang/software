@@ -176,6 +176,11 @@ $accountBrainTools = agent_brain_tools($user);
 vp3_connected_sites_ensure_schema_v100($pdo);
 $accountConnectedSites = vp3_connected_sites_for_user_v100($pdo, (int)$user['id']);
 $accountActiveConnectedSites = count(array_filter($accountConnectedSites, static fn($row)=>(string)($row['status']??'')==='active'));
+$accountPrivacy = null;
+if (($_GET['privacy'] ?? '') === '1') {
+    require_once __DIR__.'/includes/annotated-privacy-v1.php';
+    $accountPrivacy = vp3_annotated_privacy_inventory_v1($pdo, (int)$user['id']);
+}
 ?>
 <!doctype html>
 <html lang="en">
@@ -349,6 +354,7 @@ $accountActiveConnectedSites = count(array_filter($accountConnectedSites, static
             <a href="#profile">Profile & Photo</a>
             <a href="#agent-phone">Phone &amp; Agent Calls</a>
             <a href="#security">Security</a>
+            <a href="#privacy">Privacy</a>
             <a href="#agent-brain">Agent Brain</a>
             <a href="#access">Your Access</a>
             <a href="#connected-sites">Connected Sites</a>
@@ -560,6 +566,41 @@ $accountActiveConnectedSites = count(array_filter($accountConnectedSites, static
 
                 <button class="account-submit" type="submit">Update Password</button>
               </form>
+            </section>
+
+            <section class="account-panel" id="privacy">
+              <div class="account-panel-head">
+                <span>Privacy</span>
+                <h2>Your browser and research data</h2>
+                <p>Review how many records VP3 keeps for this account without displaying your searches, links or notes.</p>
+              </div>
+              <?php if ($accountPrivacy !== null): ?>
+                <?php if (!$accountPrivacy['complete']): ?>
+                  <p class="account-alert" role="status">Some counts could not be verified. Reload this page to try again.</p>
+                <?php endif; ?>
+                <dl>
+                  <?php foreach ([
+                      'annotations' => 'Browser annotations you shared',
+                      'followed_sources' => 'Sources you follow',
+                      'research_inbox' => 'Research Inbox records',
+                      'saved_searches' => 'Saved searches',
+                      'recent_searches' => 'Recent searches',
+                      'live_memberships' => 'Live room memberships, past and present',
+                      'claims' => 'Claims you created',
+                  ] as $category => $label): $count = $accountPrivacy['counts'][$category]; ?>
+                    <div class="agent-memory-row">
+                      <dt><?= e($label) ?></dt>
+                      <dd><strong><?= $count === null ? 'Unavailable' : number_format($count) ?></strong></dd>
+                    </div>
+                  <?php endforeach; ?>
+                </dl>
+              <?php endif; ?>
+              <?php if ($accountPrivacy === null): ?>
+                <a class="account-shell-button primary" href="<?= e(url('/account.php?privacy=1#privacy')) ?>">Show counts</a>
+              <?php else: ?>
+                <a class="account-shell-button" href="<?= e(url('/account.php#privacy')) ?>">Hide counts</a>
+              <?php endif; ?>
+              <a class="account-shell-button" href="<?= e(url('/connected-browsers.php#annotation-progress')) ?>">Manage connected browsers</a>
             </section>
 
             <section class="account-panel" id="connected-sites">

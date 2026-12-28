@@ -1,4 +1,10 @@
 name: Specialist remediation
+# Only new PR revisions share a slot. Isolate pushes and manual reruns so
+# neither running nor pending evidence can be displaced by another revision.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.run_attempt == 1 && github.event.pull_request.number || github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 on:
   push:
     branches: [vp3-specialist-remediation]

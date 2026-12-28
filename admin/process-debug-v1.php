@@ -78,6 +78,12 @@ require __DIR__.'/_header.php';
 <a class="btn" href="<?= e(url('/admin/platform-records.php?kind=jobs&period=all&status=failed&timezone=UTC')) ?>">Review failed runs</a>
 <?php else: ?><p>Workflow totals unavailable.</p><?php endif; ?>
 <a class="btn" href="<?= e(url('/admin/runtime-status.php')) ?>">Agent worker · <?= e((string)($agentWorker['state']??'unknown')) ?></a>
+<h2 id="annotation-health">Annotated and Browser Companion</h2>
+<?php if (($_GET['annotated'] ?? '') === '1'): ?>
+<?php require __DIR__.'/_annotated-health-v1.php'; ?>
+<?php else: ?>
+<a class="btn" href="?annotated=1#annotation-health">Check annotation health</a>
+<?php endif; ?>
 <h2>Requests and scheduled work</h2>
 <p>Recent requests and scheduled work across this installation. Times are UTC. The log keeps a limited window of observations from the last 24 hours. A CLI exit alone cannot verify delivery.</p>
 <div class="totals"><span><?= count($rows) ?> observed</span><span><?= $failed ?> flagged</span><span><?= $slow ?> took 2s or more</span></div>

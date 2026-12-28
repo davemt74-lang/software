@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require dirname(__DIR__).'/includes/bootstrap.php';
+require_once dirname(__DIR__).'/includes/annotated-limits-v1.php';
 require_once dirname(__DIR__).'/includes/extension-device-auth-v2001.php';
 require_once dirname(__DIR__).'/includes/live-rooms-v2070.php';
 
@@ -9,6 +10,7 @@ header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('X-Content-Type-Options: nosniff');
 vp3_extension_apply_cors_v2001();
+vp3_annotated_request_id_v1();
 header('Access-Control-Allow-Headers: Authorization, Content-Type, X-VP3-Extension-Version, X-VP3-Contract-Version');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 
@@ -55,10 +57,12 @@ try{
     if($method==='GET'){
         if($action==='list'){
             vp3_live_room_api_cap_v2070($auth,'team.chat.read');
+            vp3_annotated_guard_v1($pdo, $userId, 'live_read', 'vp3_live_room_api_json_v2070');
             vp3_live_room_api_json_v2070(200,['ok'=>true,'rooms'=>vp3_live_room_list_v2070($pdo,$userId,max(1,min(100,(int)($_GET['limit']??50))))]);
         }
         if($action==='source_rooms'){
             vp3_live_room_api_cap_v2070($auth,'team.chat.read');
+            vp3_annotated_guard_v1($pdo, $userId, 'live_read', 'vp3_live_room_api_json_v2070');
             $url=trim((string)($_GET['url']??''));
             if($url==='')throw new InvalidArgumentException('A source URL is required.');
             vp3_live_room_api_json_v2070(200,['ok'=>true]+vp3_live_room_rooms_for_source_v2070(
@@ -67,11 +71,13 @@ try{
         }
         if($action==='room'){
             vp3_live_room_api_cap_v2070($auth,'team.chat.read');
+            vp3_annotated_guard_v1($pdo, $userId, 'live_read', 'vp3_live_room_api_json_v2070');
             $room=vp3_live_room_require_v2070($pdo,trim((string)($_GET['room']??'')),$userId,false);
             vp3_live_room_api_json_v2070(200,['ok'=>true,'room'=>vp3_live_room_public_v2070($pdo,$room,$userId,true)]);
         }
         if($action==='poll'){
             vp3_live_room_api_cap_v2070($auth,'team.chat.read');
+            vp3_annotated_guard_v1($pdo, $userId, 'live_read', 'vp3_live_room_api_json_v2070');
             $payload=vp3_live_room_poll_v2070($pdo,$userId,trim((string)($_GET['room']??'')),max(0,(int)($_GET['after']??0)),false);
             vp3_live_room_api_json_v2070(200,['ok'=>true]+$payload);
         }
@@ -92,10 +98,12 @@ try{
 
     if($action==='create'){
         vp3_live_room_api_cap_v2070($auth,'team.share.create');
+        vp3_annotated_guard_v1($pdo, $userId, 'live_create', 'vp3_live_room_api_json_v2070');
         vp3_live_room_api_json_v2070(201,['ok'=>true,'room'=>vp3_live_room_create_v2070($pdo,$userId,$input)]);
     }
     if($action==='join'){
         vp3_live_room_api_cap_v2070($auth,'team.chat.read');
+        vp3_annotated_guard_v1($pdo, $userId, 'live_read', 'vp3_live_room_api_json_v2070');
         vp3_live_room_api_json_v2070(200,['ok'=>true,'room'=>vp3_live_room_join_v2070($pdo,$userId,trim((string)($input['room']??'')),!empty($input['cloak_mode']))]);
     }
     if($action==='leave'){
@@ -104,6 +112,7 @@ try{
     }
     if($action==='heartbeat'){
         vp3_live_room_api_cap_v2070($auth,'team.chat.read');
+        vp3_annotated_guard_v1($pdo, $userId, 'live_read', 'vp3_live_room_api_json_v2070');
         vp3_live_room_heartbeat_v2070($pdo,$userId,trim((string)($input['room']??'')));
         vp3_live_room_api_json_v2070(200,['ok'=>true,'present'=>true]);
     }
@@ -113,6 +122,7 @@ try{
     }
     if($action==='send'){
         vp3_live_room_api_cap_v2070($auth,'team.share.create');
+        vp3_annotated_guard_v1($pdo, $userId, 'live_send', 'vp3_live_room_api_json_v2070');
         vp3_live_room_api_json_v2070(201,['ok'=>true,'message'=>vp3_live_room_send_v2070(
             $pdo,$userId,trim((string)($input['room']??'')),(string)($input['body']??''),trim((string)($input['browser_share_id']??''))
         )]);
@@ -129,6 +139,6 @@ try{
 }catch(RuntimeException $e){
     vp3_live_room_api_json_v2070(422,['ok'=>false,'error'=>['code'=>'action_unavailable','message'=>$e->getMessage()]]);
 }catch(Throwable $e){
-    error_log('VP3 Live Rooms v20.70 failed: '.$e->getMessage());
+    error_log('VP3 Live Rooms v20.70 failed ['.vp3_annotated_request_id_v1().']: '.$e->getMessage());
     vp3_live_room_api_json_v2070(503,['ok'=>false,'error'=>['code'=>'service_unavailable','message'=>'Live Room request failed.']]);
 }

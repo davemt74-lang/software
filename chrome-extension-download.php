@@ -87,6 +87,7 @@ $files = [
     'options.css',
     'options.html',
     'options.js',
+    'annotated-onboarding-v1.js',
     'popup.html',
     'popup.css',
     'popup.js',

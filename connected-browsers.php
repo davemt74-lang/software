@@ -91,6 +91,20 @@ vp3_public_header('Connected Browsers — VP3','Manage browsers authorized to co
           <?php endforeach; ?>
         </div>
       <?php endif; ?>
+
+      <section id="annotation-progress" style="margin:1.25rem 0" data-endpoint="<?= e(url('/api/annotated-onboarding-v1.php')) ?>">
+        <h2 style="font-size:1.4rem;line-height:1.2;letter-spacing:-.02em">Welcome to Annotations</h2>
+        <p>Save a page selection or an email highlight with a note. Completed page and email readings also count. Browser Companion is optional.</p>
+        <p><a href="<?= e(url('/chrome-extension-download.php')) ?>">Download Browser Companion</a> · <a href="<?= e(url('/account.php#privacy')) ?>">Privacy inventory</a></p>
+        <?= csrf_field() ?>
+        <div style="display:flex;flex-wrap:wrap;gap:.5rem">
+          <button type="button" class="vp3-btn" data-review>Review progress</button>
+          <span data-dismiss hidden><button type="button" class="vp3-btn">Skip Browser Companion</button></span>
+        </div>
+        <p role="status" data-summary></p>
+        <ul data-steps></ul>
+      </section>
+      <script src="<?= e(url('/browser-companion/annotated-onboarding-v1.js')) ?>" defer></script>
     </div>
   </section>
 </main>

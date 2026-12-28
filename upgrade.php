@@ -10,6 +10,8 @@ header('Cache-Control: private, no-store');
 $upgradeLanding=$_SERVER['REQUEST_METHOD']==='GET' && !isset($_GET['check'])
     && str_contains((string)($_SERVER['HTTP_ACCEPT']??''),'text/html');
 if(!$upgradeLanding){
+require_once __DIR__.'/includes/annotated-onboarding-v1.php';
+require_once __DIR__.'/includes/annotated-limits-v1.php';
 require_once __DIR__.'/includes/media-library-lyrics.php';
 require_once __DIR__.'/includes/agent-discovery-schema-v1.php';
 require_once __DIR__.'/includes/companion-tools-schema.php';
@@ -407,6 +409,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('agent_participant_observers_v1')
         && table_exists('user_agent_voice_preferences')
         && ($schemaConnection ??= db()) instanceof PDO
+        && vp3_annotated_onboarding_ready_v1($schemaConnection)
+        && vp3_annotated_limits_ready_v1($schemaConnection)
         && vp3_specialist_install_complete_v1($schemaConnection)
         && music_song_metadata_v1_schema_ready($schemaConnection)
         && music_listening_v1_schema_ready($schemaConnection)
@@ -683,6 +687,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_live_room_ensure_schema_v2070();
             vp3_browser_trust_ensure_schema_v2080();
             vp3_search_ensure_schema_v2090();
+            vp3_annotated_onboarding_install_v1($pdo);
+            vp3_annotated_limits_install_v1($pdo);
             midi_v217_ensure_schema();
             artist_listening_v172_ensure_schema();
             vp3_coding_canvas_schema_v1($pdo);

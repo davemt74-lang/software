@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require dirname(__DIR__).'/includes/bootstrap.php';
+require_once dirname(__DIR__).'/includes/annotated-limits-v1.php';
 require_once dirname(__DIR__).'/includes/extension-device-auth-v2001.php';
 require_once dirname(__DIR__).'/includes/browser-trust-v2080.php';
 
@@ -72,6 +73,7 @@ try{
 
     if($action==='observe_source'){
         vp3_browser_trust_api_cap_v2080($auth,'team.chat.read');
+        vp3_annotated_guard_v1($pdo, $userId, 'source_observe', 'vp3_browser_trust_api_json_v2080');
         vp3_browser_trust_api_json_v2080(200,['ok'=>true]+vp3_browser_trust_observe_source_v2080($pdo,$userId,trim((string)($input['url']??'')),trim((string)($input['canonical_url']??'')),trim((string)($input['title']??'')),trim((string)($input['source_version_hash']??''))));
     }
     if($action==='notification_read'){
@@ -88,6 +90,7 @@ try{
     }
     if($action==='claim_create'){
         vp3_browser_trust_api_cap_v2080($auth,'team.share.create');
+        vp3_annotated_guard_v1($pdo, $userId, 'claim_create', 'vp3_browser_trust_api_json_v2080');
         vp3_browser_trust_api_json_v2080(201,['ok'=>true,'claim'=>vp3_browser_trust_claim_create_v2080($pdo,$userId,$input)]);
     }
     if($action==='claim_status'){
@@ -96,6 +99,7 @@ try{
     }
     if($action==='report_create'){
         vp3_browser_trust_api_cap_v2080($auth,'team.chat.read');
+        vp3_annotated_guard_v1($pdo, $userId, 'report_create', 'vp3_browser_trust_api_json_v2080');
         vp3_browser_trust_api_json_v2080(201,['ok'=>true,'report'=>vp3_browser_trust_report_create_v2080($pdo,$userId,trim((string)($input['target_type']??'')),trim((string)($input['target_id']??'')),trim((string)($input['reason']??'')),(string)($input['detail']??''))]);
     }
     vp3_browser_trust_api_json_v2080(404,['ok'=>false,'error'=>['code'=>'unknown_action','message'=>'Unknown Phase 9 action.']]);

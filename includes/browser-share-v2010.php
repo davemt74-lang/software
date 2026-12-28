@@ -20,7 +20,8 @@ final class VP3BrowserShareExceptionV2010 extends RuntimeException
     public function __construct(
         public readonly string $apiCode,
         public readonly int $httpStatus,
-        string $message
+        string $message,
+        public readonly int $retryAfter = 0
     ) {
         parent::__construct($message);
     }
@@ -335,10 +336,13 @@ function vp3_browser_share_existing_result_v2010(PDO $pdo,int $deviceDbId,string
 
 function vp3_browser_share_enforce_rate_v2010(PDO $pdo,int $deviceDbId): void
 {
-    $stmt=$pdo->prepare('SELECT COUNT(*) FROM browser_shares_v2010 WHERE device_id=? AND created_at>=DATE_SUB(NOW(),INTERVAL 1 HOUR)');
+    $stmt=$pdo->prepare('SELECT COUNT(*) AS total,
+        1 + TIMESTAMPDIFF(SECOND,NOW(),DATE_ADD(MIN(created_at),INTERVAL 1 HOUR)) AS retry_after
+        FROM browser_shares_v2010 WHERE device_id=? AND created_at>=DATE_SUB(NOW(),INTERVAL 1 HOUR)');
     $stmt->execute([$deviceDbId]);
-    if((int)$stmt->fetchColumn()>=VP3_BROWSER_SHARE_HOURLY_LIMIT_V2010){
-        throw new VP3BrowserShareExceptionV2010('rate_limited',429,'This browser has created too many shares recently. Try again later.');
+    $usage = $stmt->fetch(PDO::FETCH_ASSOC);
+    if((int)$usage['total']>=VP3_BROWSER_SHARE_HOURLY_LIMIT_V2010){
+        throw new VP3BrowserShareExceptionV2010('rate_limited',429,'This browser has created too many shares recently. Try again later.',max(1,(int)$usage['retry_after']));
     }
 }
 

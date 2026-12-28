@@ -1217,7 +1217,7 @@
     const observed=new Map();
     if(validTrace(opening?.trace)){
       for(const rows of [opening.rows,current.checkpoint?.processes?.rows,snapshot?.processes?.rows]){
-        if(Array.isArray(rows))for(const row of rows.slice(0,28))if(route(row))observed.set(row.trace,row);
+        if(Array.isArray(rows))for(const row of rows.slice(0,32))if(route(row))observed.set(row.trace,row);
       }
       lines.push('Cloud processes · this browser session'+(current.readFailed?' · last available snapshot':''));
       if(validTrace(trace)&&!observed.has(trace))lines.push('Chat trace '+trace+' · completed process record unavailable');
@@ -1267,7 +1267,11 @@
       url.search='';url.hash='';url.searchParams.set('trace',info.trace);
       const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';
       link.textContent='Cloud processes · Open this page trace';
-      panel.querySelector('[data-initiative-debug-connection]').before(link);
+      const annotated=document.createElement('a');
+      url.search='?annotated=1';url.hash='annotation-health';
+      annotated.href=url.href;annotated.target='_blank';annotated.rel='noopener noreferrer';
+      annotated.textContent='Check annotation health';
+      panel.querySelector('[data-initiative-debug-connection]').before(link,document.createElement('br'),annotated);
     }catch(_){}
   }
   function browserConnectionLines(connection) {

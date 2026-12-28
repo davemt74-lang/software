@@ -34,6 +34,7 @@ async function render() {
     ? `Connected${state.user?.display_name ? ` as ${state.user.display_name}` : ''}`
     : 'Not connected';
   disconnectBtn.hidden = !state.connected;
+  document.getElementById('annotation-progress').hidden = !state.connected;
   resetLocalBtn.hidden=state.connected||!state.local_paired;
   connectionError.hidden=!state.connection_error;
   connectionError.textContent=state.connection_error?.message||'';

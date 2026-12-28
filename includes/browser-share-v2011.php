@@ -205,6 +205,13 @@ function vp3_browser_share_create_v2011(PDO $pdo, array $session, array $input, 
         }
 
         vp3_browser_share_enforce_rate_v2010($pdo, $deviceDbId);
+        // A replay returns above. Charge a new share once in the same transaction,
+        // rolling back both counters and idempotency reservation on failure.
+        require_once __DIR__.'/annotated-limits-v1.php';
+        $retry = vp3_annotated_limit_retry_v1($pdo, $userId, 'browser_share_create');
+        if ($retry > 0) {
+            throw new VP3BrowserShareExceptionV2010('rate_limited', 429, 'Too many shares. Try again shortly.', $retry);
+        }
         $conversation = vp3_browser_share_destination_conversation_v2010($pdo, $userId, $destination);
         try {
             $message = vp3_human_send_message_v370(
