@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__.'/includes/annotated-onboarding-v1.php';
+require_once __DIR__.'/includes/annotated-limits-v1.php';
 require_once __DIR__.'/includes/hardware-builds-v1.php';
 require_once __DIR__.'/includes/hardware-store-payments-v1.php';
 require_once __DIR__.'/includes/hardware-owned-v1.php';
@@ -98,6 +100,17 @@ try {
     artist_workspace_v181_ensure_schema($pdo);
     vp3_plugin_migrate_legacy_v360($pdo);
     vp3_human_messaging_v370_migrate_legacy($pdo);
+    // A new site needs the same browser, research and search tables as an upgrade.
+    vp3_extension_device_token_ensure_schema_v2100($pdo);
+    vp3_browser_share_ensure_schema_v2010($pdo);
+    vp3_browser_share_media_ensure_schema_v2040($pdo);
+    if (!vp3_browser_source_feed_schema_ready_v2050($pdo)) vp3_browser_source_feed_ensure_schema_v2050($pdo);
+    vp3_research_ensure_schema_v2060($pdo);
+    vp3_live_room_ensure_schema_v2070($pdo);
+    vp3_browser_trust_ensure_schema_v2080($pdo);
+    vp3_search_ensure_schema_v2090($pdo);
+    vp3_annotated_onboarding_install_v1($pdo);
+    vp3_annotated_limits_install_v1($pdo);
     music_workspace_release_schema_v330_ensure($pdo);
     music_workspace_resources_v330_ensure_schema($pdo);
     artist_media_v182_ensure_schema($pdo);
@@ -241,9 +254,9 @@ try {
 
         $trackCount = (int)$pdo->query('SELECT COUNT(*) FROM tracks')->fetchColumn();
         if ($trackCount === 0) {
-            $stmt = $pdo->prepare('INSERT INTO tracks (title,album,duration,description,genre,mood,energy,tempo_bpm,keywords,audio_path,cover_path,sort_order,is_published,visibility) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)');
+            $stmt = $pdo->prepare('INSERT INTO tracks (title,album,duration,lyrics,description,genre,mood,energy,tempo_bpm,keywords,audio_path,cover_path,sort_order,is_published,visibility) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)');
             foreach (fallback_tracks() as $order => $track) {
-                $stmt->execute([$track['title'],$track['album'],$track['duration'],$track['description']??'',$track['genre']??'',$track['mood']??'',$track['energy']??'',$track['tempo_bpm']??null,$track['keywords']??'',$track['audio_path'],$track['cover_path'],$order+1,$track['visibility']??'public']);
+                $stmt->execute([$track['title'],$track['album'],$track['duration'],'',$track['description']??'',$track['genre']??'',$track['mood']??'',$track['energy']??'',$track['tempo_bpm']??null,$track['keywords']??'',$track['audio_path'],$track['cover_path'],$order+1,$track['visibility']??'public']);
             }
         }
         require_once __DIR__.'/includes/github-release-installation-v1.php';

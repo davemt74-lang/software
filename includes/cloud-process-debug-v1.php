@@ -20,6 +20,15 @@ final class Vp3CloudProcessV1
         'runtime_jobs','commerce','referrals','cognition','outcomes','radar','signal_scan','owner_lock','owner_locked',
         'account_read','session_rechecked','activity_saved','eyes_write','eyes_saved','eyes_memory','adoption','notices','diagnostic_core','specialist_read',
         'speech_lookup','speech_access','speech_lock','speech_locked','speech_append','speech_project','speech_verify','speech_complete'];
+    public static function isAnnotationRoute(string $route):bool
+    {
+        return in_array($route, [
+            'api/annotated-onboarding-v1.php', 'api/browser-share.php', 'api/browser-share-media-v2040.php',
+            'api/browser-source-feed-v2050.php', 'api/browser-trust-v2080.php', 'api/live-rooms-v2070.php',
+            'api/research-projects-v2060.php', 'api/search-v2090.php',
+        ], true);
+    }
+
     public static function canView():bool
     {
         if(!function_exists('current_user')||!function_exists('user_has_role')||!function_exists('has_permission'))return false;
@@ -101,7 +110,7 @@ final class Vp3CloudProcessV1
         if($phase==='session' && PHP_SAPI!=='cli' && session_status()===PHP_SESSION_ACTIVE && !empty($_SESSION['user_id'])){
             // No session id, hash, account or payload is logged.
             if(($_SESSION['vp3_trace_owner_v1']??null)!==$_SESSION['user_id']){
-                unset($_SESSION['vp3_previous_process_v1'],$_SESSION['vp3_page_traces_v1'],
+                unset($_SESSION['vp3_annotation_traces_v1'],$_SESSION['vp3_previous_process_v1'],$_SESSION['vp3_page_traces_v1'],
                     $_SESSION['vp3_phone_traces_v1'],$_SESSION['vp3_wait_traces_v1'],
                     $_SESSION['vp3_activity_traces_v1'],$_SESSION['vp3_eyes_traces_v1']);
                 $_SESSION['vp3_trace_owner_v1']=$_SESSION['user_id'];
@@ -114,6 +123,10 @@ final class Vp3CloudProcessV1
                 ||str_starts_with(self::$route,'admin/')||($_SERVER['HTTP_SEC_FETCH_DEST']??'')==='document');
             if(self::$route==='api/agent-activity-v94.php')self::remember('vp3_activity_traces_v1',3);
             if(self::$route==='api/agent-eyes.php')self::remember('vp3_eyes_traces_v1',3);
+            // Only include the signed-in web session. Bearer clients can belong to a different account.
+            if (self::isAnnotationRoute(self::$route) && !isset($_SERVER['HTTP_AUTHORIZATION'])
+                && !isset($_SERVER['REDIRECT_HTTP_AUTHORIZATION']) && !isset($_SERVER['HTTP_X_VP3_CONTRACT_VERSION'])
+                && self::$route !== 'api/browser-trust-v2080.php') self::remember('vp3_annotation_traces_v1',4);
             if(self::$page){
                 self::remember('vp3_page_traces_v1',8);
             }elseif(self::$route==='api/phone-workspace-v1.php'){
@@ -133,6 +146,11 @@ final class Vp3CloudProcessV1
         if(in_array($phase,['session','bootstrap','controller','initiative_work','upgrade_check','followups','inbox','maintenance','initiative','initiative_busy','initiative_unavailable','dispatch','complete','busy'],true)){
             self::$clock[$phase]=self::ms();self::$phase=$phase;
         }
+    }
+    /** Current opaque trace for HTTP response correlation. Empty when disabled. */
+    public static function requestId():string
+    {
+        return self::$id;
     }
     /** Milliseconds to the session-ready marker, including request startup. */
     public static function sessionReadyMs():?int
@@ -377,7 +395,7 @@ final class Vp3CloudProcessV1
             }else{
                 $ids=[];
                 foreach(['vp3_page_traces_v1'=>8,'vp3_wait_traces_v1'=>4,'vp3_phone_traces_v1'=>10,
-                    'vp3_activity_traces_v1'=>3,'vp3_eyes_traces_v1'=>3] as $key=>$max){
+                    'vp3_activity_traces_v1'=>3,'vp3_eyes_traces_v1'=>3,'vp3_annotation_traces_v1'=>4] as $key=>$max){
                     if(is_array($_SESSION[$key]??null))$ids=array_merge($ids,array_slice($_SESSION[$key],-$max));
                 }
             }

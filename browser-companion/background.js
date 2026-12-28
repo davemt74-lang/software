@@ -1,6 +1,6 @@
 const VP3_DEFAULT_BASE = 'https://vp3.me';
 const VP3_CONTRACT_VERSION = '1';
-const VP3_EXTENSION_VERSION = '22.26.0';
+const VP3_EXTENSION_VERSION = '22.26.1';
 const VP3_MEDIA_CLIP_MAX_SECONDS = 90;
 importScripts('screenshots-store.js', 'screenshots-worker.js', 'chat-research-worker.js', 'page-reading-v1.js', 'on-page-orb-worker-v1.js', 'automatic-reading-worker-v1.js');
 
@@ -2650,6 +2650,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'page_capture': if(!vp3OrbInternalV1(sender))throw new Error('Use page actions from Browser Companion.');return authorizedFetch('/api/extension-page-capture-v1.php',{method:'POST',json:message.payload||{}},'agent.message');
       case 'state': return publicState();
       case 'integration_diagnostics': return integrationDiagnostics();
+      case 'annotation_progress':
+        if (!vp3OrbInternalV1(sender)) throw new Error('Review annotation progress in Settings.');
+        return authorizedFetch('/api/annotated-onboarding-v1.php', {
+          method:'POST', body:new URLSearchParams({action:'review'}), credentials:'omit'
+        }, 'team.chat.read');
       case 'reset_local_connection': return resetLocalConnection(message.confirmed);
       case 'capture': return activeCapture();
       case 'tab_identity': return activeTabIdentity();

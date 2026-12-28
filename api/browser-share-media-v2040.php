@@ -1,12 +1,14 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__).'/includes/bootstrap.php';
+require_once dirname(__DIR__).'/includes/annotated-limits-v1.php';
 require_once dirname(__DIR__).'/includes/extension-device-auth-v2001.php';
 require_once dirname(__DIR__).'/includes/browser-share-media-v2040.php';
 
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 vp3_extension_apply_cors_v2001();
+vp3_annotated_request_id_v1();
 header('Access-Control-Allow-Headers: Authorization, Content-Type, X-VP3-Extension-Version, X-VP3-Contract-Version, X-VP3-Media-Kind, X-VP3-Media-Name, X-VP3-Media-Metadata, X-VP3-Messages-User');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 
@@ -109,6 +111,7 @@ try{
         vp3_browser_share_media_json_v2040(200,['ok'=>true,'media'=>vp3_browser_share_media_list_v2040($pdo,$shareId,$userId)]);
     }
 
+    vp3_annotated_guard_v1($pdo, $userId, 'media_upload', 'vp3_browser_share_media_json_v2040');
     $contentType=strtolower(trim(explode(';',(string)($_SERVER['CONTENT_TYPE']??''),2)[0]));
     if($contentType==='application/json'){
         $raw=(string)file_get_contents('php://input');
@@ -146,6 +149,6 @@ try{
 }catch(VP3BrowserShareExceptionV2010 $e){
     vp3_browser_share_media_json_v2040($e->httpStatus,['ok'=>false,'error'=>['code'=>$e->apiCode,'message'=>$e->getMessage()]]);
 }catch(Throwable $e){
-    error_log('VP3 Browser Share media v20.40 failed: '.$e->getMessage());
+    error_log('VP3 Browser Share media v20.40 failed ['.vp3_annotated_request_id_v1().']: '.$e->getMessage());
     vp3_browser_share_media_json_v2040(503,['ok'=>false,'error'=>['code'=>'service_unavailable','message'=>'Browser Share media request failed.']]);
 }

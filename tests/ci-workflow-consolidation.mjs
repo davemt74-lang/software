@@ -121,6 +121,12 @@ const browser=fs.readFileSync(path.join(workflowDir,'browser-companion-transacti
 assert.doesNotMatch(browser,/\n\s{2}package:\s*\n/,'historical v22.80 workflow must not remain an artifact authority');
 assert.match(browser,/browser-companion-transaction-release-gate-v2280\.mjs/,'Browser cumulative regression release gate must remain');
 
+assert.ok(browser.includes("      - '**/annotated-*'"), 'Annotated API, service and test changes trigger Browser Companion');
+for (const [extension, runtime] of [['php','php'], ['mjs','node']]) {
+  assert.ok(browser.includes(`for suite in tests/annotated-*.${extension}; do ${runtime} "$suite"; done`),
+    'Browser Companion runs the Annotated ' + extension + ' contracts');
+}
+
 const music=fs.readFileSync(path.join(workflowDir,'music-song-metadata-v1.yml'),'utf8');
 assert.match(music,/pull_request:\s*\n\s+paths:/,'Music integration gate must remain path-filtered');
 assert.match(music,/\n\s+workflow_dispatch:/,'Music integration gate must remain manually runnable');
@@ -249,6 +255,12 @@ for(const file of active){
     assert.equal(push.match(/^    branches(?:-ignore)?:/gm)?.length,1);
     assert.match(source,/^permissions:\n  contents: read\njobs:/m);
     assert.doesNotMatch(source,/continue-on-error:\s*true/);
+    if (file === 'specialist-contention.yml' || file === 'specialist-remediation.yml') {
+      assert.ok(source.includes('  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.run_attempt == 1 && github.event.pull_request.number || github.run_id }}-${{ github.run_attempt }}'),
+        file+' isolates each workflow, PR, push and rerun');
+      assert.ok(source.includes("  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}"),
+        file+' only cancels superseded PR checks');
+    }
     assert.ok(source.includes(rehearsals.get(file)),file+' must retain its specialist checks');
     continue;
   }

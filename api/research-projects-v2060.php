@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require dirname(__DIR__).'/includes/bootstrap.php';
+require_once dirname(__DIR__).'/includes/annotated-limits-v1.php';
 require_once dirname(__DIR__).'/includes/extension-device-auth-v2001.php';
 require_once dirname(__DIR__).'/includes/research-projects-v2060.php';
 
@@ -9,6 +10,7 @@ header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('X-Content-Type-Options: nosniff');
 vp3_extension_apply_cors_v2001();
+vp3_annotated_request_id_v1();
 header('Access-Control-Allow-Headers: Authorization, Content-Type, X-VP3-Extension-Version, X-VP3-Contract-Version');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 
@@ -94,7 +96,10 @@ try{
     }
 
     $writeActions=['create_project','update_project','set_member','remove_member','assign','create_finding','update_finding','finding_status','link_evidence','create_report','update_report','set_report_items','publish_report','unpublish_report'];
-    if(in_array($action,$writeActions,true))vp3_research_api_cap_v2060($auth,'knowledge.write');
+    if(in_array($action,$writeActions,true)){
+        vp3_research_api_cap_v2060($auth,'knowledge.write');
+        vp3_annotated_guard_v1($pdo, $userId, 'research_write', 'vp3_research_api_json_v2060');
+    }
 
     if($action==='create_project'){
         $project=vp3_research_create_project_v2060($pdo,$userId,(string)($input['title']??''),(string)($input['description']??''),max(0,(int)($input['team_id']??0)));
@@ -164,6 +169,6 @@ try{
 }catch(RuntimeException $e){
     vp3_research_api_json_v2060(422,['ok'=>false,'error'=>['code'=>'action_unavailable','message'=>$e->getMessage()]]);
 }catch(Throwable $e){
-    error_log('VP3 Research Projects v20.60 failed: '.$e->getMessage());
+    error_log('VP3 Research Projects v20.60 failed ['.vp3_annotated_request_id_v1().']: '.$e->getMessage());
     vp3_research_api_json_v2060(503,['ok'=>false,'error'=>['code'=>'service_unavailable','message'=>'Research request failed.']]);
 }

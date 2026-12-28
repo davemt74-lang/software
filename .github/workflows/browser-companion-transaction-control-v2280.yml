@@ -15,6 +15,20 @@ on:
       - '**/chat-browser*'
       - '**/chat-research*'
       - 'browser-companion/**'
+      - '**/annotated-*'
+      - 'admin/_annotated-health-v1.php'
+      - 'admin/process-debug-v1.php'
+      - 'account.php'
+      - 'connected-browsers.php'
+      - 'chrome-extension-download.php'
+      - 'api/browser-share*.php'
+      - 'api/browser-source-feed-v2050.php'
+      - 'api/browser-trust-v2080.php'
+      - 'api/live-rooms-v2070.php'
+      - 'api/research-projects-v2060.php'
+      - 'api/search-v2090.php'
+      - 'includes/browser-share-v201*.php'
+      - 'includes/cloud-process-debug-v1.php'
       - 'chat.js'
       - '.github/workflows/browser-companion-transaction-control-v2280.yml'
       - 'includes/bootstrap.php'
@@ -47,6 +61,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
+          extensions: pdo_sqlite, mbstring, dom, curl, sodium
           coverage: none
       - uses: actions/setup-node@v4
         with:
@@ -82,6 +97,15 @@ jobs:
           node tests/browser-companion-web-interaction-v2210.mjs
           node tests/browser-companion-multisite-v2220.mjs
           node tests/browser-companion-research-agent-v2230.mjs
+
+      - name: Check Annotated onboarding, privacy, API limits and diagnostics
+        run: |
+          set -euo pipefail
+          node --check browser-companion/annotated-onboarding-v1.js
+          node --check browser-companion/options.js
+          for file in api/annotated-*.php includes/annotated-*.php cron/annotated-*.php admin/_annotated-health-v1.php; do php -l "$file"; done
+          for suite in tests/annotated-*.php; do php "$suite"; done
+          for suite in tests/annotated-*.mjs; do node "$suite"; done
 
       - name: Chrome installation-folder connection and integration diagnostics
         run: node tests/browser-companion-integration-a5c11.mjs

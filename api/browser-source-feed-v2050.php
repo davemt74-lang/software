@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require dirname(__DIR__).'/includes/bootstrap.php';
+require_once dirname(__DIR__).'/includes/annotated-limits-v1.php';
 require_once dirname(__DIR__).'/includes/extension-device-auth-v2001.php';
 require_once dirname(__DIR__).'/includes/browser-source-feed-v2050.php';
 
@@ -9,6 +10,7 @@ header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('X-Content-Type-Options: nosniff');
 vp3_extension_apply_cors_v2001();
+vp3_annotated_request_id_v1();
 header('Access-Control-Allow-Headers: Authorization, Content-Type, X-VP3-Extension-Version, X-VP3-Contract-Version');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 
@@ -97,6 +99,7 @@ try{
 
     if($action==='publish'){
         vp3_browser_source_api_require_cap_v2050($auth,'team.share.create');
+        vp3_annotated_guard_v1($pdo, $userId, 'annotation_publish', 'vp3_browser_source_api_json_v2050');
         $item=vp3_browser_source_publish_v2050(
             $pdo,$userId,trim((string)($input['browser_share_id']??'')),trim((string)($input['visibility']??'private')),
             max(0,(int)($input['team_id']??0)),trim((string)($input['source_version_hash']??''))
@@ -105,6 +108,7 @@ try{
     }
     if($action==='follow_source'){
         vp3_browser_source_api_require_cap_v2050($auth,'team.chat.read');
+        vp3_annotated_guard_v1($pdo, $userId, 'source_follow', 'vp3_browser_source_api_json_v2050');
         $result=vp3_browser_source_follow_source_v2050(
             $pdo,$userId,trim((string)($input['source_id']??'')),!empty($input['follow']),
             trim((string)($input['url']??'')),trim((string)($input['canonical_url']??'')),trim((string)($input['title']??''))
@@ -118,6 +122,7 @@ try{
     }
     if($action==='comment'){
         vp3_browser_source_api_require_cap_v2050($auth,'team.chat.read');
+        vp3_annotated_guard_v1($pdo, $userId, 'annotation_comment', 'vp3_browser_source_api_json_v2050');
         $result=vp3_browser_source_comment_v2050(
             $pdo,$userId,trim((string)($input['browser_share_id']??'')),(string)($input['body']??''),trim((string)($input['parent_id']??''))
         );
@@ -131,6 +136,7 @@ try{
     }
     if($action==='research'){
         vp3_browser_source_api_require_cap_v2050($auth,'knowledge.write');
+        vp3_annotated_guard_v1($pdo, $userId, 'research_write', 'vp3_browser_source_api_json_v2050');
         vp3_browser_source_api_json_v2050(200,['ok'=>true]+vp3_browser_source_toggle_share_state_v2050(
             $pdo,$userId,trim((string)($input['browser_share_id']??'')),'research',!empty($input['enabled'])
         ));
@@ -143,6 +149,7 @@ try{
     }
     if($action==='share_team'){
         vp3_browser_source_api_require_cap_v2050($auth,'team.share.create');
+        vp3_annotated_guard_v1($pdo, $userId, 'annotation_publish', 'vp3_browser_source_api_json_v2050');
         $destination=is_array($input['destination']??null)?$input['destination']:[];
         vp3_browser_source_api_json_v2050(201,['ok'=>true]+vp3_browser_source_share_team_v2050(
             $pdo,$userId,trim((string)($input['browser_share_id']??'')),$destination
@@ -159,6 +166,6 @@ try{
 }catch(RuntimeException $e){
     vp3_browser_source_api_json_v2050(422,['ok'=>false,'error'=>['code'=>'action_unavailable','message'=>$e->getMessage()]]);
 }catch(Throwable $e){
-    error_log('VP3 Browser Source Feed v20.50 failed: '.$e->getMessage());
+    error_log('VP3 Browser Source Feed v20.50 failed ['.vp3_annotated_request_id_v1().']: '.$e->getMessage());
     vp3_browser_source_api_json_v2050(503,['ok'=>false,'error'=>['code'=>'service_unavailable','message'=>'Browser Source Feed request failed.']]);
 }
