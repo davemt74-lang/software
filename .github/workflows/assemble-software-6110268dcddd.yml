@@ -1,0 +1,439 @@
+name: VP3 Cloud ZIP 6110268dcddd
+on:
+  push:
+    branches: [vp3-cloud-deploy-6110268dcddd]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'davemt74-lang/software' && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE: '6110268dcdddf2807c4709d0d662c1fece0f7ce2'
+      TREE: '1fd9fe6eb40cca2b3f8e4b136d8cd3bdd1ece7b1'
+      PEER: '475005420f742982e63132b340583cfcc1e68787'
+      PACKAGE: 'VP3-Cloud-Full-6110268dcddd.zip'
+      TAG: 'vp3-cloud-connect-6110268dcddd'
+      EXPECTED_CONTENTS: '41390b2df39773a2086bdf5c676f50f67a0ba7e73d85f5f7b0cc2614dcb6a115'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6110268dcdddf2807c4709d0d662c1fece0f7ce2'
+          persist-credentials: false
+      - name: Rebuild the tested source and verify every archive entry
+        run: |
+          set -euo pipefail
+          export RELEASE_BASE="$RUNNER_TEMP/marker.json"
+          cat > "$RELEASE_BASE" <<'BASE_MARKER'
+          {
+            "release": "VP3 Cloud Development",
+            "task_controls": "sidebar-manual-v1",
+            "task_followthrough": "daily-views-delivery-v2",
+            "task_followthrough_upgrade_note": "docs/TASK-DAILY-DEPLOY.txt",
+            "task_routines": "templates-calendar-cycles-v3",
+            "task_list_followthrough": "phone-assignment-quick-responses-v4",
+            "task_list_followthrough_upgrade_note": "docs/TASK-LIST-FOLLOWTHROUGH-DEPLOY.txt",
+            "video_specialist_rough_cut": "approved-companion-takes-v1",
+            "video_specialist_rough_cut_upgrade_note": "docs/VIDEO-ROUGH-CUT-DEPLOY.txt",
+            "video_export_mp4": "saved-revision-private-worker-v1",
+            "video_export_chat": "private-specialist-receipts-v1",
+            "video_export_upgrade_note": "docs/VIDEO-EXPORT-DEPLOY.txt",
+            "task_phone_lists": "explicit-current-credential-grants-v3",
+            "task_routines_upgrade_note": "docs/TASK-ROUTINES-PHONES-DEPLOY.txt",
+            "task_reminders": "linked-recurring-and-calendar-days-1-30-v1",
+            "task_controls_upgrade_note": "docs/TASK-CONTROLS-DEPLOY.txt",
+            "mission_lifecycle_section": "A5C11",
+            "research_section": "R3",
+            "capture_routing_section": "R4",
+            "browser_agent_orb": "selected-page-actions-v1",
+            "pinch_motion_connection": "v1-hand21-examples-only",
+            "pinch_source": "1.7.0",
+            "motion_runtime": "pacing-metrics-v1",
+            "eyes_startup": "recovery-v1",
+            "eyes_participants": "independent-local-consent-v1",
+            "eyes_recognition_test": "current-camera-and-voice-v1",
+            "eyes_profile_improvement": "review-before-save-v1",
+            "agent_try_on": "product-portrait-v1",
+            "eyes_guided_photoshoots": "ordered-shots-feedback-v1",
+            "eyes_photographer": "reasoned-camera-modes-v1",
+            "eyes_creative_photos": "explicit-portrait-permission-v1",
+            "image_concept_sources": "top-of-mind-and-specialists-v1",
+            "eyes_live_participants": "chat-avatars-and-visit-corrections-v1",
+            "gesture_actions": "local-controls-v1",
+            "hardware_owned": "purchase-installation-records-v1",
+            "hardware_tracky": "existing-homeserver-observations-v1",
+            "hardware_owned_upgrade_note": "docs/HARDWARE-OWNED-DEPLOY.txt",
+            "github_workspace": "app-connection-canvas-v1",
+            "github_background_watches": "durable-owner-watches-v1",
+            "github_watch_worker": "github-watch-worker.php --once",
+            "github_watch_upgrade_note": "docs/GITHUB-WATCHES-DEPLOY.txt",
+            "github_owner_calls": "reviewed-priority-owner-calls-v1",
+            "github_owner_call_worker": "phone-operator-schedule-worker.php --dispatch",
+            "github_owner_call_upgrade_note": "docs/GITHUB-OWNER-CALLS-DEPLOY.txt",
+            "github_chat_sources": "reviewed-pr-snapshots-v1",
+            "github_chat_watches": "original-conversation-groups-v1",
+            "github_chat_upgrade_note": "docs/GITHUB-CHAT-DEPLOY.txt",
+            "github_failure_investigation": "bounded-owner-approved-v1",
+            "github_failure_investigation_note": "docs/GITHUB-FAILURE-INVESTIGATION-DEPLOY.txt",
+            "github_repair_assignments": "original-chat-reviewed-publication-v1",
+            "github_repair_assignments_note": "docs/GITHUB-REPAIR-HANDOFF-DEPLOY.txt",
+            "motion_training_upgrade_note": "docs/AGENT-MOTION-DEPLOY.txt",
+            "browser_page_reading": "quoted-source-suggestions-v1",
+            "browser_extension_version": "22.26.0",
+            "annotation_specialist": "package-managed-v1",
+            "annotation_workspace": "saved-source-review-v1",
+            "chat_source_commands": "reviewed-email-capture-groups-v1",
+            "chat_image_references": "ordered-private-photo-sets-v1",
+            "chat_source_commands_upgrade_note": "docs/CHAT-SOURCE-COMMANDS-DEPLOY.txt",
+            "browser_page_auto_reading": "vp3.browser-page-auto-reading.v1",
+            "project_knowledge_section": "R11",
+            "minimum_mission_schema": 79,
+            "build": "vp3-cloud-specialist-remediation-c700de8d5e92",
+            "commit": "c700de8d5e92b37df8fbb3c920eb3e3b920edf12",
+            "cloud_phone_workspace": "twilio-browser-phone-v1",
+            "profile_phone_entry": "owner-approved-twilio-line-v1",
+            "profile_phone_setup": "owner-readiness-v1",
+            "browser_calling_preference": "account-default-on-v1",
+            "browser_calling_control": "universal-user-menu-v1",
+            "profile_phone_setup_upgrade_note": "docs/PROFILE-PHONE-SETUP-DEPLOY.txt",
+            "profile_reliability_upgrade_note": "docs/PROFILE-AGENT-RELIABILITY-DEPLOY.txt",
+            "phone_push_section": "PS5C.4",
+            "phone_location_checkins": "location-specialist-v1",
+            "phone_owner_trip_status": "on-my-way-nearby-confirmed-arrival-ended-v1",
+            "phone_owner_trip_upgrade_note": "docs/PHONE-TRIP-STATUS-DEPLOY.txt",
+            "production_story_shots": "saved-order-capture-tracking-and-approved-rough-cuts-v1",
+            "production_workspace": "manual-stories-phone-assignments-v1",
+            "production_workspace_upgrade_note": "docs/PRODUCTIONS-DEPLOY.txt",
+            "production_desk": "shared-content-personal-layout-v1",
+            "production_video_delivery": "private-drafts-owner-review-version-history-v1",
+            "production_video_revision_followthrough": "linked-tasks-chat-responses-reminders-approval-v1",
+            "production_video_review_inbox": "owner-queue-review-tasks-chat-delivery-checklist-v1",
+            "production_desk_upgrade_note": "docs/PRODUCTION-DESK-DEPLOY.txt",
+            "production_email_routing": "owner-inbox-picker-and-reader-v1",
+            "production_email_routing_upgrade_note": "docs/PRODUCTION-EMAIL-DEPLOY.txt",
+            "phone_media_review": "receipt-backed-owner-retakes-v1",
+            "phone_media_review_upgrade_note": "docs/PHONE-MEDIA-REVIEW-DEPLOY.txt",
+            "phone_shell": "chat-inbox-requests-settings-v1",
+            "phone_push_worker_minimum_php": "8.2",
+            "phone_push_delivery_default": "off",
+            "phone_agent_workspace": "paired-owner-approved-v2",
+            "phone_canvas_delivery": "canonical-private-v1",
+            "canvas_source_editor": "owner-draft-v1",
+            "canvas_live_source": "checkpointed-provider-stream-v1",
+            "canvas_workflow_checks": "sample-actions-one-repair-v1",
+            "canvas_image_generation": "private-specialist-queue-v1",
+            "canvas_image_automation": "owner-trigger-grants-v1",
+            "canvas_image_reference_editing": "approved-private-sources-v1",
+            "canvas_image_gallery": "reviewed-version-reuse-v1",
+            "canvas_image_selections": "versioned-named-areas-v1",
+            "canvas_image_chat": "exact-area-reviewed-edits-v1",
+            "call_images": "live-participation-canonical-images-v1",
+            "call_visual_apps": "optional-visual-proposals-private-coding-drafts-phone-previews-v1",
+            "call_image_followthrough": "display-receipts-saved-summary-reviewed-knowledge-reminders-v1",
+            "call_image_collaboration": "exact-versions-phone-feedback-reference-photos-v1",
+            "conversation_images_upgrade_note": "docs/CONVERSATION-IMAGES-DEPLOY.txt",
+            "canvas_image_generation_upgrade_note": "docs/CANVAS-IMAGE-GENERATION-DEPLOY.txt",
+            "notification_reliability": "semantic-wake-v1",
+            "agent_phone_shell": "account-context-v1",
+            "phone_call_continuity": "inline-default-optional-window-v2",
+            "phone_scheduled_save": "atomic-calendar-operator-setting-v1",
+            "phone_schedule_history": "native-receipts-and-unassigned-reminders-v1",
+            "calendar_display_timezone": "owner-browser-choice-v1",
+            "phone_schedule_upgrade_note": "docs/PHONE-SCHEDULE-OPERATOR-DEPLOY.txt",
+            "phone_call_schedule_minimum_notice_seconds": 60,
+            "chat_history": "bounded-native-message-pages-v1",
+            "chat_history_page_size": 15,
+            "chat_loading_visual": "orb-stages-and-elapsed-time-v1",
+            "chat_loading_upgrade_note": "docs/CHAT-HISTORY-PROGRESS-DEPLOY.txt",
+            "phone_agent_activity": "all-view-background-v1",
+            "chat_sidebar_unread": "native-receipts-v1",
+            "specialist_invitations": "grounded-current-sources-v1",
+            "specialist_management": "SM1-owner-package-policy-v1",
+            "specialist_work_cycle": "resting-review-v1",
+            "specialist_task_history": "scoped-native-engagement-v1",
+            "specialist_soul_outlines": "specialist-outline-v1",
+            "specialist_management_upgrade_note": "docs/SPECIALIST-MANAGEMENT-DEPLOY.txt",
+            "specialist_usage": "SM2A-readonly-ledger-visibility-v1",
+            "specialist_usage_upgrade_note": "docs/SPECIALIST-USAGE-DEPLOY.txt",
+            "specialist_pricing": "SM2B-private-package-planning-v1",
+            "specialist_pricing_upgrade_note": "docs/SPECIALIST-PRICING-DEPLOY.txt",
+            "profile_voice_continuity": "signed-conversation-turns-v1",
+            "profile_voice_reports": "verified-carrier-receipts-v1",
+            "profile_owner_followthrough": "exact-request-targets-reminders-v1",
+            "profile_private_draft_specialist": "original-assignment-cloud-homeserver-v1",
+            "profile_voice_followthrough_upgrade_note": "docs/PROFILE-VOICE-FOLLOWTHROUGH-DEPLOY.txt",
+            "profile_image_owner_notices": "verified-native-chat-v1",
+            "profile_image_owner_notices_upgrade_note": "docs/PROFILE-IMAGE-OWNER-NOTICES-DEPLOY.txt",
+            "profile_visitor_reply_notifications": "verified-email-account-return-v1",
+            "profile_visitor_reply_crm": "verified-owner-contacts-v1",
+            "profile_visitor_reply_views": "visible-exact-message-v1",
+            "profile_visitor_replies_upgrade_note": "docs/PROFILE-VISITOR-REPLIES-DEPLOY.txt",
+            "profile_reply_followthrough": "exact-private-review-reminders-v1",
+            "profile_reply_followthrough_upgrade_note": "docs/PROFILE-REPLY-FOLLOWTHROUGH-DEPLOY.txt",
+            "phone_canvas_loading": "bounded-read-retry-v1",
+            "member_transcriptions": "account-bound-library-v1",
+            "admin_shell": "standard-header-v1",
+            "music_catalog_schema": "music-song-metadata-v1-20261126",
+            "music_listening_protocol": "native_listening_v1",
+            "music_provider_protocol": "vp3_music_provider_v1",
+            "music_provider_schema": "music-provider-v1-20261126",
+            "music_provider_upgrade_note": "docs/MUSIC-PROVIDER-DEPLOY.txt",
+            "music_source_page_profile": "public_music_pages_v2",
+            "music_analytics_protocol": "vp3_music_analytics_v1",
+            "music_analytics_period_basis": "session_start_cohort_v1",
+            "music_analytics_upgrade_note": "docs/MUSIC-ANALYTICS-DEPLOY.txt",
+            "music_listening_totals_protocol": "vp3_music_listening_totals_v1",
+            "music_listening_totals_basis": "all_retained_measured_history_v1",
+            "music_listening_totals_upgrade_note": "docs/MUSIC-LISTENING-TOTALS-DEPLOY.txt",
+            "music_chat_protocol": "vp3_music_chat_v1",
+            "music_chat_sources": [
+              "vp3",
+              "youtube"
+            ],
+            "music_chat_playlists": "owner-private-source-tagged-v1",
+            "music_chat_upgrade_note": "docs/MUSIC-CHAT-DEPLOY.txt",
+            "music_history_protocol": "vp3_music_history_v1",
+            "music_history_sources": [
+              "vp3",
+              "youtube"
+            ],
+            "music_history_coverage": "retained_owner_receipts_v1",
+            "music_history_upgrade_note": "docs/MUSIC-HISTORY-DEPLOY.txt",
+            "music_preferences_protocol": "vp3_music_preferences_v1",
+            "music_preferences_sources": [
+              "vp3",
+              "youtube"
+            ],
+            "music_preferences_evidence": "explicit-taste-separated-from-observation-v1",
+            "music_preferences_upgrade_note": "docs/MUSIC-PREFERENCES-DEPLOY.txt",
+            "media_research_protocol": "vp3_media_research_v1",
+            "media_research_storage": "canonical-results-revisioned-bookmarks-v1",
+            "media_research_reminders": "existing-ledger-exact-source-v1",
+            "media_research_followup": "source-bound-drafts-prepared-videos-native-artists-v1",
+            "media_research_upgrade_note": "docs/MEDIA-RESEARCH-DEPLOY.txt",
+            "music_performance_protocol": "vp3_music_performance_v1",
+            "music_performance_comparison": "preceding_equal_calendar_days_v1",
+            "music_performance_upgrade_note": "docs/MUSIC-PERFORMANCE-DEPLOY.txt",
+            "music_discovery_protocol": "vp3_music_discovery_v1",
+            "music_discovery_identity": "canonical-artist-and-published-album-v1",
+            "music_discovery_deploy_note": "docs/MUSIC-DISCOVERY-DEPLOY.txt",
+            "music_catalog_review_protocol": "vp3_music_catalog_review_v1",
+            "music_catalog_review_commit": "reviewed-atomic-contributor-replacement-v1",
+            "music_catalog_review_upgrade_note": "docs/MUSIC-CATALOG-REVIEW-DEPLOY.txt",
+            "music_intake_protocol": "vp3_music_intake_v1",
+            "music_stem_recovery_protocol": "vp3_stem_recovery_v1",
+            "music_intake_staging_lease_days": 7,
+            "music_intake_upgrade_note": "docs/MUSIC-INTAKE-DEPLOY.txt",
+            "music_session_protocol": "vp3_music_session_v1",
+            "music_session_sources": [
+              "vp3",
+              "youtube"
+            ],
+            "music_session_restore": "quiet-explicit-resume-v1",
+            "music_session_upgrade_note": "docs/MUSIC-SESSIONS-DEPLOY.txt",
+            "music_upgrade_note": "docs/MUSIC-CATALOG-LISTENING-DEPLOY.txt",
+            "phone_agent_email_calls": "owner-consented-v1",
+            "phone_agent_email_call_delivery_default": "off",
+            "gmail_draft_preferences": "owner-reviewed-email-soul-v1",
+            "gmail_attachment_understanding": "owner-reviewed-documents-v1",
+            "gmail_email_capture": "owner-selected-regions-v1",
+            "gmail_capture_history": "source-bound-recovery-v1",
+            "gmail_capture_action_menu": "context-aware-local-v1",
+            "gmail_capture_replies": "capture-bound-native-drafts-v1",
+            "gmail_capture_followthrough": "native-outcomes-and-annotation-history-v1",
+            "gmail_capture_specialists": "existing-loop-v1",
+            "profile_webmcp_owner_health": "private-owner-v201",
+            "profile_webmcp_public_discovery": "links-media-state-agent-v110",
+            "profile_webmcp_public_discovery_upgrade_note": "docs/PROFILE-WEBMCP-DISCOVERY-DEPLOY.txt",
+            "profile_webmcp_owner_health_upgrade_note": "docs/PROFILE-WEBMCP-OWNER-HEALTH-DEPLOY.txt",
+            "repository": "davemt74-lang/software",
+            "tracky_agent_eyes_section": "1G5",
+            "tracky_agent_eyes_scene_protocol": "tracky.agent-eyes.shared-scene.v1g3d",
+            "tracky_feature_track": "V2.81",
+            "tracky_release_section": 3,
+            "tracky_federated_automation_protocol": "physical_federated_automation.v1",
+            "tracky_federated_automation_execution_enabled": false,
+            "tracky_physical_trigger_runtime": true,
+            "tracky_distributed_action_execution": true,
+            "tracky_golden_operational_scenarios": 24,
+            "tracky_recovery_authority": "section7_authoritative_reconciliation",
+            "preserve_runtime_paths": [
+              "config.php",
+              ".env",
+              "private/",
+              "uploads/"
+            ],
+            "branch": "vp3-specialist-remediation",
+            "producer": "local-development",
+            "local_build_id": "1798394122857",
+            "agent_work_protocol": "v1",
+            "notification_previews": "verified-activity-v1",
+            "chat_images": "direct-recovery-v1",
+            "voice_interruptions": "v1",
+            "conversation_diagnostics": "v1",
+            "profile_engagement": "v1",
+            "ddd_specialist_reports": "v1",
+            "profile_alerts": "v2",
+            "continuous_loop": "v1",
+            "ddd_productivity": "v1",
+            "ob1_management": "v1",
+            "gmail_inbox_recovery": "late-label-and-saved-post-v1",
+            "chat_history_deferral": "v2",
+            "ob1_dispatch": "independent-v9",
+            "ddd_worker_trace": "v9",
+            "chat_startup": "local-core-v1",
+            "previous_build": "672c2f2e16a98b9077829c3f5def724d300ca480",
+            "schema_change_since_previous_build": true,
+            "ob1_mission_verification": "scoped-v1",
+            "ob1_assessment_saves": "bounded-retry-v1",
+            "specialist_findings": "private-chat-v2",
+            "ddd_chat_decisions": "v2",
+            "ob1_review": "role-decisions-v2",
+            "ob1_assignments": "bounded-parallel-v9",
+            "specialist_discovery": "independent-v9",
+            "finding_replies": "scoped-v2",
+            "specialist_results": "persistent-proof-v9",
+            "worker_coordination": "separate-clocks-v9",
+            "deadline_priority": "native-v9",
+            "delivery_queue": "independent-v9",
+            "ddd_engagement_tests": "outcomes-and-coverage-v11",
+            "ob1_next_steps": "verified-cross-batch-v11",
+            "specialist_analysis": "incremental-reads-v11",
+            "ddd_polling": "scoped-optional-reports-v11",
+            "worker_admission": "bounded-fair-v11",
+            "ob1_input": "shared-instructions-v11",
+            "stoneward_connect_source": "75a69683fcfad56a4458a9b12e088bedb064c8c2",
+            "stoneward_connect_path_check": "exact",
+            "stoneward_connect_client": "1.3.391",
+            "stoneward_connect_client_commit": "d7ce0723d52b861a71236b0709148e920f350ca7",
+            "connection_site_format": "hostname",
+            "stoneward_connect_upgrade_note": "Run VP3 Database Upgrade once if Connect has not been installed. Existing Connect installations with current specialist tables need no additional upgrade."
+          }
+          BASE_MARKER
+          python3 - <<'PYTHON_PACKAGE'
+          import hashlib,json,os,pathlib,re,runpy,shutil,subprocess,tempfile,time,zipfile
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git',*args]).decode().strip()
+          source=os.environ['SOURCE']
+          other=os.environ['PEER']
+          dest=Path(os.environ['PACKAGE']).resolve()
+          assert git('rev-parse','HEAD')==source
+          assert git('rev-parse','HEAD^{tree}')==os.environ['TREE']
+          is_vp=dest.name.startswith('VP3-')
+          stamp=int(git('log','-1','--format=%ct'))
+          stamp-=stamp%2
+          os.environ['TZ']='UTC'
+          os.environ['LC_ALL']='C'
+          with tempfile.TemporaryDirectory() as tmp:
+              stage=Path(tmp)/'site'
+              stage.mkdir()
+              if is_vp:
+                  helper='tools/github-release-manifest-v1.py'
+                  policy=runpy.run_path(helper)
+                  eligible=policy['eligible']
+                  for name in git('ls-files','-z').rstrip(chr(0)).split(chr(0)):
+                      if name in policy['GENERATED'] or not eligible(name):continue
+                      assert Path(name).is_file() and not Path(name).is_symlink(),name
+                      target=stage/name
+                      target.parent.mkdir(parents=True,exist_ok=True)
+                      shutil.copyfile(name,target)
+                  release=json.loads(Path(os.environ['RELEASE_BASE']).read_text())
+                  release.update(build='vp3-cloud-specialist-remediation-'+source[:12],commit=source,local_build_id=str(stamp*1000),
+                        previous_build='c700de8d5e92b37df8fbb3c920eb3e3b920edf12',stoneward_connect_source='d2b7aa81a39d9b7d0ec6f43c330db4da1d67edda',
+                        stoneward_connect_client='1.3.393',stoneward_connect_client_commit=other,ddd_engagement_tests='timed-jobs-and-media',
+                        stoneward_connect_upgrade_note='Run VP3 Database Upgrade before using the expanded Connect tools. Preserve private storage and configuration.')
+                  (stage/'VP3_RELEASE.json').write_text(json.dumps(release,indent=2,ensure_ascii=False)+'\n')
+                  subprocess.run(['python3',helper,'--source','.','--directory',str(stage),'--repository','davemt74-lang/software',
+                                  '--commit',source,'--run-id',str(stamp*1000),'--run-attempt','1'],check=True)
+                  need=['chat.php','index.php','upgrade.php','.htaccess','VP3_RELEASE_MANIFEST.json','includes/agent-annotation-inventory-v1.php',
+                        'includes/connected-stoneward-v1.php','includes/music-provider-campaigns-v1.php','includes/music-connect-tools.php',
+                        'api/music-provider-v1.php','includes/ddd-windows-v10.php','chat-ddd-tests-v10.js']
+              else:
+                  subprocess.run(['bash','scripts/release-zip.sh',tmp],check=True)
+                  with zipfile.ZipFile(Path(tmp)/'stonefellow-deploy.zip') as z:
+                      assert z.testzip() is None
+                      z.extractall(stage)
+                  manifest=stage/'DEPLOY-MANIFEST.txt'
+                  note=manifest.read_text()
+                  assert source in note
+                  manifest.write_text(re.sub(r'Built at UTC: [^\n]+','Source UTC: '+time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(stamp)),note)+
+                                      'Matched VP3 Cloud commit: '+other+'\n')
+                  need=['.htaccess','api/.htaccess','index.php','upgrade.php','version.php','vp3-connections.php','api/stoneward-vp3-audio.php',
+                        'api/stoneward-vp3.php','api/agent-scene-repair.php','api/vp3-music-connect.php','docs/VP3-LISTENER.txt']
+              names=sorted(f.relative_to(stage).as_posix() for f in stage.rglob('*') if f.is_file())
+              assert len(names)==len(set(names)) and all(n in names for n in need),set(need)-set(names)
+              digest=hashlib.sha256()
+              for name in names:
+                  f=stage/name
+                  assert not f.is_symlink() and not name.startswith('/') and '..' not in Path(name).parts
+                  assert name.split('/')[0] not in {'private','.git','.github','tests','uploads','storage','config.php','.env'}
+                  if not is_vp:assert name not in {'config/store.php','config/database.php','config/secrets.php','config/app-secret.php','assets/js/catalog.js','assets/js/releases.js'}
+                  data=f.read_bytes()
+                  if name not in (['VP3_RELEASE.json','VP3_RELEASE_MANIFEST.json'] if is_vp else ['DEPLOY-MANIFEST.txt']):
+                      assert Path(name).read_bytes()==data,name
+                  digest.update(name.encode()+b'\0'+hashlib.sha256(data).digest())
+                  f.chmod(0o644)
+                  os.utime(f,(stamp,stamp))
+              if dest.exists():raise ValueError('Choose a new destination')
+              subprocess.run(['zip','-X','-9','-q',str(dest),'-@'],input='\n'.join(names)+'\n',text=True,cwd=stage,check=True)
+              with zipfile.ZipFile(dest) as z:
+                  assert z.testzip() is None and z.namelist()==names
+                  for n in names:assert z.read(n)==(stage/n).read_bytes(),n
+              content=digest.hexdigest()
+              print('CHECKED',len(names),dest.name,'source',source,'paired with',other)
+              print('CONTENTS',content)
+              if os.getenv('EXPECTED_CONTENTS'):assert content==os.environ['EXPECTED_CONTENTS']
+              print('SHA256',hashlib.sha256(dest.read_bytes()).hexdigest(),dest.stat().st_size)
+          PYTHON_PACKAGE
+          unzip -tqq "$PACKAGE"
+          sha256sum "$PACKAGE"
+      - name: Publish the full development ZIP on the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'RELEASE_NOTES'
+          **VP3-Cloud-Full-6110268dcddd.zip** is the full, directly extractable VP3 Cloud development ZIP. Source [6110268dcddd](https://github.com/davemt74-lang/software/commit/6110268dcdddf2807c4709d0d662c1fece0f7ce2) on `vp3-specialist-remediation`, paired with Stoneward 1.3.393 [475005420f74](https://github.com/davemt74-lang/stoneward/commit/475005420f742982e63132b340583cfcc1e68787). The archive contains 4328 files. Use the named release asset. GitHub source archives have a different layout.
+
+          This pair supersedes the first 1.3.393 packages. It includes a DDD search correction so a timestamp cannot masquerade as a Chat message number. The paired checks cover this exact VP3 revision. Notification handling did not change.
+
+          ### Installation order
+
+          1. Back up both sites, their databases and private storage. Preserve configuration, secrets, uploads, local masters and the connection journal.
+          2. Extract the VP3 Cloud ZIP in the VP3 web root first. Run **Database Upgrade** to verify the additional Connect tables. Check that both `connection_ready` and `connect_tools_ready` are true in the provider discovery response. Stop on a schema conflict and preserve the original history.
+          3. Extract the Stoneward 1.3.393 ZIP in the separate artist site web root. Check **Admin → Settings → VP3 Connect** and resume pending imports before changing the selection. Use the matching build linked here. No new numbered Stoneward migration is required. Optional listener storage initializes on first use.
+          4. Personal listening needs separate consent. Sign in to Stoneward with listening history enabled. Open **Listening History → VP3 Connections** and create a one-time code. Enter it in VP3 **Connected Sites → Stonefellow (Stoneward)**. Enable **Use listening history for proactive suggestions** only if desired. Do not share the code. A publishing connection alone never shares listener history.
+          5. In DDD, compare equal 30–45 minute windows. Allow the 90-second departure grace period and check for timed work starting over five minutes after the last Chat signal. A visit or cycle alone cannot verify job execution.
+
+          ### Acceptance scorecard
+
+          Each point represents one passed check in controlled testing. These scores do not predict how often the agent will post on a live account.
+
+          | Area | Score | Ten checks |
+          | --- | --- | --- |
+          | Personal listening | 10/10 | Discovery, owner consent, single-use pairing, origin binding, measured history, public audio, queue limits, separate Media consent, owner-scoped DDD, revocation |
+          | Recording and recovery | 10/10 | Same-path replacement, publication identity, inventory, selection, new playback, pinned sessions, retry, disconnect interlock, resume, local master preservation |
+          | Database compatibility | 10/10 | Empty install, repeat installation, approval preservation, incomplete columns, receipt keys, ledger drift, unknown IDs, optional storage, SQLite, MariaDB |
+          | Canvas and Annotation | 10/10 | Validator feedback, retry limit, image budget, metering, page evidence, Gmail evidence, delivered notes, missing timestamps, revoked access, incomplete counts |
+          | DDD and role verification | 10/10 | Ready versus queue checks, job types, handoff outcomes, pickup delay, cycle gaps, job gaps, boundary overlap, later starts, desktop report, mobile report |
+          | Paired release | 10/10 | Revision pin, two-way connection, import, campaigns, open decisions, closed decisions, browser exit, worker progress, archive integrity, extracted retest |
+
+          ### Verification
+
+          The paired local suite passed 133 checks on extracted files, including 50 personal listener checks, 52 publication and import checks, 21 campaign checks and 10 storage checks. A separate Chromium test closed the browser, observed all 29 roles advance, and checked the new state on reopening. Controlled fixtures also covered 116 decision cases and 812 routing checks in each mode.
+
+          [VP3 team checks](https://github.com/davemt74-lang/software/actions/runs/52229439778) · [VP3 queue and Chat checks](https://github.com/davemt74-lang/software/actions/runs/52229439307) · [Stoneward paired checks](https://github.com/davemt74-lang/stoneward/actions/runs/52229477121)
+
+          These are controlled development results. Neither live hosting nor the 24-hour run was exercised. Notification behavior remains unchanged.
+          RELEASE_NOTES
+          printf '\nSHA-256 %s\n' "$(sha256sum "$PACKAGE" | cut -d ' ' -f 1)" >> "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --prerelease --latest=false --title 'VP3 Cloud · Paired development build · 6110268dcddd' --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Download the public asset and compare all bytes
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 6 --retry-all-errors --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/verified.zip" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$PACKAGE"
+          cmp "$PACKAGE" "$RUNNER_TEMP/verified.zip"
+          sha256sum "$RUNNER_TEMP/verified.zip"
+          echo "Verified https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$PACKAGE"
