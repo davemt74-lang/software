@@ -43,7 +43,7 @@ function provider_publish_test_server(&$process): string
     mkdir($public.'/api',0700,true);
     mkdir($public.'/includes',0700);
     $repo=dirname(__DIR__);
-    foreach(['music-provider-v1.php','music-provider-publish-v1.php','music-provider-media-v1.php'] as $name)
+    foreach(['music-provider-v1.php','music-provider-publish-v1.php','music-provider-media-v1.php','music-provider-artwork-v1.php'] as $name)
         copy($repo.'/api/'.$name,$public.'/api/'.$name);
     file_put_contents($public.'/includes/music-connected-artist.php',"<?php require_once ".var_export($repo.'/includes/music-connected-artist.php',true).";");
     file_put_contents($public.'/includes/music-provider-publish-v1.php',"<?php require_once ".var_export($repo.'/includes/music-provider-publish-v1.php',true).";");
@@ -76,7 +76,7 @@ function provider_publish_test_server(&$process): string
 
 /** Use ordinary cURL encoding for JSON status and binary song submissions. */
 function provider_publish_test_post(array $fx,array $body,?string $path=null,int $expected=200,?string $code=null,
-    bool $provider=false,?string $bearer=null,bool $browser=false): array
+    bool $provider=false,?string $bearer=null,bool $browser=false,array $covers=[]): array
 {
     $url=$fx['base_url'].'/api/'.($provider?'music-provider-v1.php':'music-provider-publish-v1.php');
     $ch=curl_init($url);
@@ -85,8 +85,11 @@ function provider_publish_test_post(array $fx,array $body,?string $path=null,int
     if($bearer!=='')$headers[]='Authorization: Bearer '.$bearer;
     if($browser)$headers[]='Origin: '.$fx['site']['origin'];
     $json=json_encode(['protocol'=>MUSIC_PROVIDER_V1_PROTOCOL]+$body,JSON_THROW_ON_ERROR);
-    if($path===null)$headers[]='Content-Type: application/json';
-    curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$path===null?$json:['request'=>$json,'audio_file'=>new CURLFile($path)],
+    $form=['request'=>$json];
+    if($path!==null)$form['audio_file']=new CURLFile($path);
+    foreach($covers as $key=>$file)$form[$key]=new CURLFile($file);
+    if(count($form)===1)$headers[]='Content-Type: application/json';
+    curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>count($form)===1?$json:$form,
         CURLOPT_HTTPHEADER=>$headers,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>10,CURLOPT_PROXY=>'']);
     $response=curl_exec($ch);
     if($response===false)throw new RuntimeException('Test HTTP request failed. '.curl_error($ch));

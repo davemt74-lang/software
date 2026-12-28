@@ -416,6 +416,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && music_listening_v1_schema_ready($schemaConnection)
         && music_provider_v1_schema_ready($schemaConnection)
         && music_provider_publish_schema_ready($schemaConnection)
+        && music_provider_catalog_sync_ready($schemaConnection)
+        && in_array('pending_catalog_json',music_provider_v1_columns($schemaConnection,'music_hosting_cards_v1'),true)
         && music_connect_ready($schemaConnection)
         && music_connect_v2_ready($schemaConnection)
         && vp3_music_chat_ready_v1($schemaConnection)

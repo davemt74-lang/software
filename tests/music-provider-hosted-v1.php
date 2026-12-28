@@ -51,6 +51,14 @@ function hosted_test_run(array $fx):void
     provider_publish_test_post($fx,$progress,null,403,'backend_required',true,null,true);
     provider_publish_test_post($fx,$progress,null,200,null,true);
     $check($pdo->query('SELECT pending_title FROM music_hosting_cards_v1')->fetchColumn(),$song['title'],'Missing pending song');
+    $preview=['artist'=>'Test artist','album'=>'Preview album','track_number'=>2,'duration_seconds'=>91,'artwork'=>'album'];
+    provider_publish_test_post($fx,$progress+['catalog'=>['thumbnail'=>'https://example.invalid/private']+$preview],null,422,'invalid_request',true);
+    $preview['thumbnail']='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=';
+    provider_publish_test_post($fx,$progress+['catalog'=>$preview],null,200,null,true);
+    require_once dirname(__DIR__).'/includes/music-hosting-activity-v1.php';
+    $pending=music_hosting_cards_v1($pdo,music_provider_v1_manager($pdo,1,11),0,2)[0]['preview'];
+    $check($pending['album'],'Preview album','Live album');
+    $check($pending['thumbnail'],'data:image/png;base64,'.$preview['thumbnail'],'Live cover');
     $published=provider_publish_test_post($fx,$create+['song'=>$song],$path)['published'];
     $check($pdo->query('SELECT pending_title FROM music_hosting_cards_v1')->fetchColumn(),null,'Uploaded song still pending');
     $rid=$published['recording_id'];
@@ -104,7 +112,11 @@ function hosted_test_run(array $fx):void
     $card=music_hosting_cards_v1($pdo,$owner,0,2,true);
     $check(count($card),1,'One main feed card');
     $check((int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn(),1,'No duplicate posts');
-    $check($card[0]['songs'],[['title'=>'Hosted fixture','stage'=>'active']],'Current recorded status');
+    $check(count($card[0]['songs']),1,'One song in current card');
+    $check($card[0]['preview'],null,'No pending preview after publishing');
+    $check($card[0]['songs'][0],['title'=>'Hosted fixture','track_id'=>(int)$published['catalog_track_id'],'album_id'=>0,
+        'album'=>'','release_date'=>'','track_number'=>0,'duration_seconds'=>91,'artist'=>'Test artist','genre'=>'Test','isrc'=>'',
+        'song_photo'=>0,'album_photo'=>0,'artwork'=>'none','stage'=>'active','latest'=>'active'],'Current recorded status');
     $check(count($card[0]['events']),4,'Event history');
     $check(music_hosting_cards_v1($pdo,$owner,0,1),[],'Shared chat denied');
     $check(music_hosting_cards_v1($pdo,['id'=>12],0,2),[],'Another owner denied');

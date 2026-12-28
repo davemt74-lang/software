@@ -2,6 +2,13 @@
 
 ## Current state
 
+The catalog sync development build maps Stoneward releases, track order, direct
+song art and inherited album covers into the native VP3 catalog. See the
+[paired deployment instructions](../VP3-HOSTED-PLAYBACK.txt). Upgrade Cloud
+first. The paired fixture uses 43 synthetic recordings and tests the private
+activity card, reviewed catalog updates, and playback without local audio.
+Live artist acceptance is still pending.
+
 The hosted-streaming development build requires Database Upgrade on VP3 Cloud before
 the Stoneward update. Use the paired builds together. See
 [hosted playback](../../docs/VP3-HOSTED-PLAYBACK.txt) for activation, tests, recovery

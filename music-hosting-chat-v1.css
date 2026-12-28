@@ -17,3 +17,28 @@
 .vp3-host-card ol{margin:6px 0;padding:0}
 .vp3-host-card li{border-bottom:1px solid #93afce30;padding:7px 0}
 .vp3-host-card footer{margin-top:12px}
+.vp3-host-card .vh-art .vh-art{position:absolute;bottom:0;right:0;width:43%;height:43%;border:2px solid #14283e;border-radius:5px;font-size:12px}
+.vp3-host-card .vh-current,.vp3-host-card .vh-latest:not([hidden]){display:block;margin-top:8px;padding:10px;border-radius:10px;background:#ffffff0d}
+.vp3-host-card .vh-record,.vp3-host-card .vh-group>summary{display:grid;align-items:center;gap:5px 12px;width:100%;grid-template-columns:50px minmax(0,1fr) auto}
+.vp3-host-card .vh-art{display:grid;place-content:center;position:relative;width:50px;height:50px;color:#a5d0ee;border-radius:7px;background:#11243c;font-size:20px;overflow:hidden}
+.vp3-host-card .vh-art img{display:block;position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;border-radius:0;margin:0}
+.vp3-host-card .vh-text{display:grid;line-height:1.45;gap:2px}
+.vp3-host-card .vh-text strong{font-size:14px;letter-spacing:0;color:#fff}
+.vp3-host-card .vh-text span{color:#cfdef0;font-size:12px;font-weight:400}
+.vp3-host-card .vh-text .vh-source{color:#a8c3dd;font-size:11px}
+.vp3-host-card .vh-state{font-size:11px;color:#9be1ca;font-weight:600}
+.vp3-host-card .vh-tabs{display:flex;gap:6px;margin:6px 0 10px}
+.vp3-host-card .vh-tabs button{flex:1;min-height:40px;border:1px solid #8bb9df75;border-radius:8px;background:#12223c;color:#cae6fc;font:inherit;cursor:pointer}
+.vp3-host-card .vh-tabs [aria-pressed=true]{color:#0c273e;background:#abe1ff;font-weight:650}
+.vp3-host-card .vh-tabs button:disabled{cursor:default;opacity:.6}
+.vp3-host-card .vh-group{border-bottom:1px solid #93afce38;margin:0;padding:6px 0}
+.vp3-host-card .vh-group>summary:after{content:'+';font-size:18px}
+.vp3-host-card .vh-group[open]>summary:after{content:'−'}
+.vp3-host-card .vh-group ol{border-left:2px solid #93afce40;padding-left:10px}
+.vp3-host-card{container-type:inline-size;width:100%}
+@container (max-width:380px){
+  .vp3-host-card .vh-record{grid-template-columns:44px minmax(0,1fr);gap:2px 9px}
+  .vp3-host-card .vh-art{width:44px;height:44px}
+  .vp3-host-card .vh-state{grid-column:2}
+  .vp3-host-card .vh-tabs button{font-size:12px}
+}

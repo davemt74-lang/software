@@ -1,3 +1,37 @@
+Stoneward and VP3 Cloud • Catalog sync
+Development build, December 28, 2026
+
+Back up the sites and databases first. Extract the VP3 Cloud package in the
+VP3 site root, run Database Upgrade there, then extract the Stoneward package
+in its site root. Existing connections stay in place. There is no Stoneward
+database migration. Catalog mapping on Cloud requires the new mapping table.
+The upgrade also adds a nullable pending preview on the private activity card.
+
+Open Stoneward Admin > VP3 Music > Publish to VP3. Use Songs for individual
+recordings and Albums for a release. Selection follows the recording between
+views. In Albums, review the cover and track order and select the release or
+individual songs. A song image takes priority. Use album cover removes the
+song override for this connection. JPEG, PNG and WebP covers up to 8 MiB are
+accepted subject to the host's upload limits. Review flags missing artwork.
+An artist may deliberately continue without a cover. No image is invented.
+
+Use Publish new for approved new listening copies. Use Update published for
+changes to this site's own VP3 uploads, including previous uploads missing
+album information. Review the selected changes and confirm. Updates reuse
+the same recording and audio asset. Changing a shared album cover affects
+the other songs inheriting it. Independently edited VP3 records, ambiguous
+album matches, and changed audio require review. Linking an existing native
+VP3 song by matching audio does not grant Stoneward editing access to it.
+
+VP3 stores native songs, albums and artwork. Stoneward preserves local audio
+and keeps Connect artwork choices in private storage. Publishing is separate
+from enabling hosting. Use the existing selection and verification steps for
+playback. The Media & Entertainment card in the owner's Main Feed shows
+current catalog activity. It uses a small temporary thumbnail where supported
+and reads the saved VP3 covers after publication. Catalog changes do not
+count as listens. No notification settings or delivery paths are changed.
+
+
 VP3 Cloud and Stoneward • Hosted streaming
 Development release, December 28, 2026
 

@@ -209,6 +209,9 @@ function music_provider_v1_install(PDO $pdo): array
     $driver=(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
     if ($driver==='sqlite') $pdo->exec('PRAGMA foreign_keys=ON');
     foreach (music_provider_v1_schema_statements($driver) as $sql) $pdo->exec($sql);
+    // Preview metadata is optional on the previous schema. Keep hosted playback usable during rollout.
+    if(!in_array('pending_catalog_json',music_provider_v1_columns($pdo,'music_hosting_cards_v1'),true))
+        $pdo->exec('ALTER TABLE music_hosting_cards_v1 ADD COLUMN pending_catalog_json TEXT NULL');
     music_provider_publish_install($pdo);
     music_connect_install($pdo);
     $insert=$driver==='sqlite'?'INSERT OR IGNORE INTO music_provider_settings_v1(id,installation_id,signing_key,created_ms) VALUES(1,?,?,?)'

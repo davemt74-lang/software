@@ -131,8 +131,22 @@
         updateCount();
       });
       const text = node('span');text.append(node('strong', item.metadata?.title || 'Untitled recording'));
-      const details = [item.metadata?.album, item.track_number ? 'Track ' + item.track_number : '', item.availability === 'ready' ? 'Ready for public streaming' : 'Audio needs attention'].filter(Boolean);
-      text.append(node('small', details.join(' · ')));label.append(checkbox, text);list.append(label);
+      const info = [item.metadata?.performers?.[0]?.name, item.metadata?.album, item.track_number ? 'Track ' + item.track_number : '',
+        item.album_release_date, item.metadata?.isrc].filter(Boolean);
+      if (info.length) text.append(node('small', info.join(' · ')));
+      const source = {album:'Album cover',song:'Song artwork',none:'No cover'}[item.artwork_source];
+      text.append(node('small', [source,item.availability === 'ready' ? 'Ready for public streaming' : 'Audio needs attention'].filter(Boolean).join(' · ')));
+      label.append(checkbox);
+      const covers = node('span', undefined, 'music-site-covers');
+      for (const [kind,id] of [['track',item.artwork_source === 'song' && item.catalog_track_id], ['album',item.album_artwork && item.album_id]]){
+        if(!Number.isSafeInteger(id)||id<=0)continue;
+        const cover=node('img');
+        cover.alt='';cover.loading='lazy';cover.decoding='async';cover.width=cover.height=54;
+        cover.src=new URL('artist-music-image.php?type='+kind+'&id='+id,location.href).href;
+        cover.onerror=()=>cover.remove();covers.append(cover);
+      }
+      if(covers.children.length)label.append(covers);
+      label.append(text);list.append(label);
     }
     byId('LoadMore').hidden = nextOffset === null;
     updateCount();renderUnavailable();
@@ -157,8 +171,8 @@
     if (!status.available) info.textContent = 'Reconnect this site and verify its production address to enable publishing.';
     else if (status.configured && !status.enabled) info.textContent = 'The manager who approved this connection no longer has access. Turn publishing off and enable it again to renew approval.';
     else info.textContent = status.enabled
-      ? 'This site can add public songs to your VP3 catalog. Turning publishing off leaves existing songs and streams in place.'
-      : 'Let the site administrator add public songs to your VP3 catalog, one at a time. Choose songs for streaming separately.';
+      ? 'This site can publish songs and albums and update credits and artwork on its uploads. Turning publishing off leaves existing songs and streams in place.'
+      : 'Allow songs, albums, credits and artwork from this site. Its admins can update the details of its uploads. Choose songs for streaming separately.';
     toggle.hidden = !status.available && !status.configured;
     toggle.className = 'music-sites-button ' + (status.configured ? 'danger' : 'primary');
     toggle.textContent = status.configured ? 'Disable publishing' : 'Enable publishing';
@@ -278,7 +292,7 @@
     if (busy || !selectedSite || !publishing || publishing.site_id !== selectedSite.site_id) return;
     const enabled = !publishing.configured;
     const warning = selectedSite.domain_verified === false ? 'This installation’s domain is unverified. ' : '';
-    if (enabled && !confirm(warning + 'Allow ' + selectedSite.origin + ' to add public songs to this VP3 workspace? Existing songs and streaming selections stay unchanged.')) return;
+    if (enabled && !confirm(warning + 'Allow ' + selectedSite.origin + ' to publish songs and albums and update credits and artwork for its uploads? Streaming selections stay unchanged.')) return;
     mutate({action: 'publishing.update', site_id: selectedSite.site_id, request_id: crypto.randomUUID(),
       expected_revision: selectedSite.revision, expected_publishing_revision: publishing.revision, enabled}, data => {
       if (selectedSite?.site_id === data.publishing.site_id) showPublishing(data.publishing);

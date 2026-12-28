@@ -206,7 +206,7 @@ input{flex:none;width:18px;height:18px;accent-color:#193d68;margin:2px 0}
 <label class="choice"><input type="checkbox" name="confirm" value="1" required><span>I matched the site and eight-character code in Stoneward.</span></label>
 <?php endif; ?>
 <p id="replacement"<?= $reconnecting ? '' : ' hidden' ?>>Reconnecting replaces this site's access and keeps your song selection. To keep publishing enabled, allow it again below.</p>
-<label class="choice"><input type="checkbox" name="publish" value="1"><span>Allow song publishing <small>Optional. Stoneward admins can publish recordings and credits to this workspace.</small></span></label>
+<label class="choice"><input type="checkbox" name="publish" value="1"><span>Allow song publishing <small>Optional. Stoneward admins can publish songs, albums, credits and artwork here. They can update details and covers for this site’s uploads. Streaming selection stays separate.</small></span></label>
 <small>You can revoke access in Sites &amp; streaming.</small>
 <div class="actions">
 <button class="music-sites-button primary" type="submit" name="action" value="<?= $reconnecting ? 'reconnect' : 'connect' ?>" id="approve"><?= $reconnecting ? 'Reconnect site' : 'Connect site' ?></button>

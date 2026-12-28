@@ -7,10 +7,12 @@ function music_publish_inventory(PDO $db,array $site,array $body,?array $grant):
     $offset=music_provider_v1_management_integer($body['offset']??0,0,1000000);
     $wid=(int)$site['workspace_id'];$id=$site['site_id'];
     $selected=array_fill_keys(music_provider_v1_selection($db,$id),true);
-    $q=$db->prepare("SELECT r.recording_id,r.current_asset_id,r.revision,t.title,a.sha256
+    $q=$db->prepare("SELECT r.recording_id,r.current_asset_id,r.revision,t.title,a.sha256,t.album_id,t.track_number,t.cover_photo_id,
+            al.title AS album_title,al.release_date,al.cover_photo_id AS album_cover,al.is_published AS album_published,al.visibility AS album_visibility
         FROM music_recordings_v1 r
         JOIN artist_catalog_tracks_v181 t ON t.workspace_id=r.workspace_id AND t.id=r.catalog_track_id
         JOIN tracks b ON b.id=t.source_track_id AND b.workspace_id=t.workspace_id
+        LEFT JOIN artist_catalog_albums_v181 al ON al.workspace_id=t.workspace_id AND al.id=t.album_id
         LEFT JOIN music_assets_v1 a ON a.recording_id=r.recording_id AND a.workspace_id=r.workspace_id AND a.asset_id=r.current_asset_id
         WHERE r.workspace_id=? AND r.archived_at IS NULL AND t.visibility='public' AND t.is_published=1
             AND b.visibility='public' AND b.is_published=1 ORDER BY r.recording_id");
@@ -34,6 +36,10 @@ function music_publish_inventory(PDO $db,array $site,array $body,?array $grant):
         catch(MusicProviderV1Exception $e){if($e->publicCode!=='unavailable')throw $e;}
         $changed=$p&&$visible&&($p['asset_id']!==$visible['asset_id']||$p['audio_sha256']!==$r['sha256']);
         $items[]=['id'=>$recording,'selected'=>isset($selected[$recording]),'title'=>$visible['metadata']['title']??'',
+            'album'=>$visible['metadata']['album']??'','album_id'=>$visible['album_id']??null,
+            'album_release_date'=>$visible['album_release_date']??'','track_number'=>$visible['track_number']??0,
+            'artist'=>$visible['metadata']['performers'][0]['name']??'','duration_hint_seconds'=>$visible['duration_hint_seconds']??null,
+            'artwork_source'=>$visible['artwork_source']??'none',
             'key'=>$p['source_key']??null,'revision'=>$p['source_revision']??null,'isrc'=>$visible['metadata']['isrc']??'',
             'sha'=>$visible&&($grant||$p)?$r['sha256']:null,'last'=>isset($streams[$recording])?(int)$streams[$recording]:null,
             'status'=>$changed?'changed':($visible['availability']??'unavailable')];

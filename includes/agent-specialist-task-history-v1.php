@@ -402,9 +402,9 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
             require_once __DIR__.'/music-hosting-activity-v1.php';
             foreach(array_slice(music_hosting_media_v1($pdo,$user,$agentId,$cid),0,5) as $event){
                 $when=intdiv($event['at'],1000);
-                $stage=['active'=>'Streaming from VP3','verified'=>'VP3 verified','uploaded'=>'Uploaded to VP3','connected'=>'Connected to Stoneward'][$event['stage']]??'Catalog update';
+                $stage=['active'=>'Streaming from VP3','verified'=>'VP3 verified','uploaded'=>'Uploaded to VP3','connected'=>'Connected to Stoneward','synced'=>'Catalog synced','linked'=>'Matched in VP3'][$event['stage']]??'Catalog update';
                 $direct['media'][]=['id'=>'hosting:'.substr(hash('sha256',json_encode($event)),0,20),'run_id'=>0,
-                    'title'=>$stage.' · '.$event['title'],'state'=>'step_completed','created_epoch'=>$when,'updated_epoch'=>$when,
+                    'title'=>$stage.' · '.$event['title'].(!empty($event['album'])?' · '.$event['album']:''),'state'=>'step_completed','created_epoch'=>$when,'updated_epoch'=>$when,
                     'last_engagement_epoch'=>null,'observed_epoch'=>$now,'phase'=>null];
             }
         }

@@ -33,7 +33,7 @@ function music_provider_v1_management_schema_statements(string $driver): array
         "CREATE TABLE IF NOT EXISTS music_hosting_cards_v1 (
             owner_user_id BIGINT NOT NULL, site_id CHAR(36) NOT NULL, site_revision INTEGER NOT NULL,
             conversation_id BIGINT NULL, message_id BIGINT NULL, updated_ms BIGINT NOT NULL,
-            pending_title VARCHAR(190) NULL, pending_key CHAR(64) NULL, pending_ms BIGINT NULL,
+            pending_title VARCHAR(190) NULL, pending_key CHAR(64) NULL, pending_ms BIGINT NULL, pending_catalog_json TEXT NULL,
             PRIMARY KEY(owner_user_id,site_id,site_revision), UNIQUE(message_id)
         ){$tail}",
         "CREATE TABLE IF NOT EXISTS music_hosting_events_v1 (
@@ -259,21 +259,29 @@ function music_provider_v1_public_recording(PDO $pdo,array $site,string $recordi
     $albumId=(int)($catalog['album_id']??0);$album=music_provider_v1_public_album($pdo,$workspaceId,$albumId);
     // A published song does not publish the draft/private release it was filed in.
     if($albumId>0)$public['album']=$album?(string)$album['title']:'';
-    $art=music_provider_v1_artwork_for_catalog($pdo,$catalog);
-    $revision=hash('sha256',music_provider_v1_json(array_intersect_key($catalog,array_flip(['id','title','album','album_id','description','genre','duration_seconds','track_number','cover_photo_id','visibility','is_published']))));
+    $albumArt=$album?music_provider_v1_artwork_for_catalog($pdo,$album):null;
+    $custom=(int)($catalog['cover_photo_id']??0)>0;
+    $art=$custom?music_provider_v1_artwork_for_catalog($pdo,$catalog):$albumArt;
+    $artUrl=$art||$albumArt?music_provider_v1_base_url().'/api/music-provider-artwork-v1.php?site_id='.rawurlencode((string)$site['site_id']).'&recording_id='.rawurlencode($recordingId):'';
+    $revision=hash('sha256',music_provider_v1_json([
+        array_intersect_key($catalog,array_flip(['id','title','album','album_id','description','genre','duration_seconds','track_number','cover_photo_id','visibility','is_published'])),
+        $album?array_intersect_key($album,array_flip(['title','release_date','description','cover_photo_id'])):null]));
     return ['recording_id'=>$recordingId,'work_id'=>$row['work_id'],'catalog_track_id'=>(int)$row['catalog_track_id'],
         'asset_id'=>$row['current_asset_id'],'metadata_revision'=>(int)$row['revision'],'work_revision'=>(int)$work['revision'],
         'catalog_revision'=>$revision,'metadata'=>$public,'album_id'=>$album?(int)$album['id']:null,
         'track_number'=>(int)($catalog['track_number']??0),'duration_hint_seconds'=>(int)($catalog['duration_seconds']??0)?:null,
         'availability'=>$ready?'ready':'temporarily_unavailable','availability_reason'=>$ready?null:'audio_requires_repair',
-        'artwork'=>$art?['url'=>music_provider_v1_base_url().'/api/music-provider-artwork-v1.php?site_id='.rawurlencode((string)$site['site_id']).'&recording_id='.rawurlencode($recordingId),'alt'=>$art['alt']]:null];
+        'album_release_date'=>(string)($album['release_date']??''),'album_description'=>mb_substr((string)($album['description']??''),0,2000),
+        'album_artwork'=>$albumArt?['url'=>$artUrl.'&kind=album','alt'=>$albumArt['alt']]:null,
+        'artwork_source'=>$art?($custom?'song':'album'):'none','artwork'=>$art?['url'=>$artUrl,'alt'=>$art['alt']]:null];
 }
 
 /** Internal media descriptor; callers must first authorize the current site. */
-function music_provider_v1_artwork(PDO $pdo,array $site,string $recordingId): ?array
+function music_provider_v1_artwork(PDO $pdo,array $site,string $recordingId,bool $albumOnly=false,bool $requireSelected=true): ?array
 {
-    $public=music_provider_v1_public_recording($pdo,$site,$recordingId,true);
-    $catalog=music_song_metadata_v1_catalog($pdo,(int)$site['workspace_id'],(int)$public['catalog_track_id']);
+    $public=music_provider_v1_public_recording($pdo,$site,$recordingId,$requireSelected);
+    $catalog=$albumOnly?music_provider_v1_public_album($pdo,(int)$site['workspace_id'],(int)$public['album_id'])
+        :music_song_metadata_v1_catalog($pdo,(int)$site['workspace_id'],(int)$public['catalog_track_id']);
     return $catalog?music_provider_v1_artwork_for_catalog($pdo,$catalog):null;
 }
 
