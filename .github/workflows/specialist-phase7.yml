@@ -75,7 +75,9 @@ jobs:
           if-no-files-found: error
   diagnostics:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    # The native closed-browser run and the complete DDD UI suite run in series.
+    # Allow both to finish without relaxing any of their own latency checks.
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
         with:

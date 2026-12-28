@@ -120,7 +120,11 @@ async function ownerUI(context,first,turn,action,second) {
   const normal=page.waitForResponse(r=>r.url()===chatEndpoint && r.request().method()==='POST' &&
     r.request().postDataJSON()?.action==='send' && r.request().postDataJSON()?.message===normalMessage);
   await page.locator('#sendChatButton').click();
-  assert.ok((await (await normal).json()).ok,'the ordinary owner Chat composer still sends to its agent');
+  const ordinary=await normal, confirmation=await ordinary.json();
+  assert.equal(ordinary.status(),200,'ordinary Chat send failed: '+(confirmation.error || 'unknown error'));
+  assert.equal(confirmation.ok,true,'the ordinary owner Chat composer still sends to its agent');
+  assert.equal(confirmation.conversation_id,scope.conversation_id);
+  assert.ok(confirmation.user_message_id>0 && confirmation.assistant_message_id>confirmation.user_message_id);
   // Assert the exact persisted Chat row, rather than unrelated optional page modules.
   await page.reload({waitUntil:'commit'});
   const saved=page.locator('#chatThread .message[data-chat-message-id="'+receipt.reply_message_id+'"]');

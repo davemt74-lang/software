@@ -652,8 +652,13 @@ function vp3_phone_chat_send_v1(PDO $pdo,array $user,?array $agent,array $princi
     }
     $requestHash=hash('sha256',json_encode([$uid,$aid,$request],JSON_THROW_ON_ERROR));
     $mode=($input['input_mode']??'text')==='voice'?'voice':'text';
-    $pdo->beginTransaction();
-    try {
+    // A send must commit its own receipt before returning a response.
+    if(vp3_phone_transaction_active_v1($pdo))throw new LogicException('Cannot send a phone command inside another transaction.');
+    // Companion polling can write between the authorization reads and Chat
+    // persistence. Reserve SQLite's writer up front as other phone actions do.
+    [$saved,$announce]=vp3_phone_transaction_v1($pdo,static function()use(
+        $pdo,$uid,$aid,$cid,$user,$principal,$input,$authority,$requestHash,$queryHash,$agent,$plan,$query
+    ):array{
         vp3_phone_account_v1($pdo,$uid,true);
         vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid,$authority);
         $saved=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_chat_turns_v1 WHERE owner_user_id=? AND agent_id=?
@@ -663,8 +668,7 @@ function vp3_phone_chat_send_v1(PDO $pdo,array $user,?array $agent,array $princi
                 throw new RuntimeException('This phone request changed. Send a new message.',409);
             }
             vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,(int)$saved['conversation_id'],$authority);
-            $pdo->commit();
-            return vp3_phone_chat_result_v1($saved,$mode,$pdo);
+            return [$saved,false];
         }
         if (!$cid) {
             $conversation=vp3_agent_chat_existing_conversation_v1($pdo,$user,$agent,artist_workspace_v181_scope_id($user));
@@ -691,17 +695,14 @@ function vp3_phone_chat_send_v1(PDO $pdo,array $user,?array $agent,array $princi
                     json_encode($payload,JSON_THROW_ON_ERROR),time()+600]);
         }
         vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid,$authority);
-        $pdo->commit();
-        $result=vp3_phone_chat_result_v1($saved,$mode,$pdo);
-        // Voice already reads its direct reply. Only a newly completed typed action queues an announcement.
-        if ($mode==='text' && !empty($turn['announce'])) {
-            $result['phone_updates']=[vp3_phone_chat_announcement_v1($saved)];
-        }
-        return $result;
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
-        throw $e;
+        return [$saved,!empty($turn['announce'])];
+    });
+    $result=vp3_phone_chat_result_v1($saved,$mode,$pdo);
+    // Voice already reads its direct reply. Only a newly completed typed action queues an announcement.
+    if ($mode==='text' && $announce) {
+        $result['phone_updates']=[vp3_phone_chat_announcement_v1($saved)];
     }
+    return $result;
 }
 
 /** Called by foreground private activity polling before it reads the latest Chat message ID. */

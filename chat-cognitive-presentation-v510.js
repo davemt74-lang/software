@@ -3775,6 +3775,7 @@
 
   function renderLiveContext(context, agentName = liveAgentName) {
     if (!liveHost) return;
+    const sameSource = !liveHost.hidden && liveState?.attention?.key === context?.attention?.key;
     liveState = context || null;
     liveAgentName = String(agentName || 'Agent');
     updateOrbInitiativeStatus();
@@ -3810,7 +3811,11 @@
       liveHost.innerHTML = markup;
       liveHost.hidden = !markup;
       if (markup) {
-        thread.append(liveHost);
+        // Insert at the same boundary as saved Chat turns. Updating the same
+        // card in place keeps a newer cross-tab reply ahead for follow-ups.
+        if (!sameSource || liveHost.parentNode !== thread) {
+          thread.insertBefore(liveHost,thread.querySelector(':scope > .chat-listening-continuation'));
+        }
         if (item?.control_kind) bindLiveTask();
         if (nearBottom && !input?.value.trim()) thread.scrollTop = thread.scrollHeight;
       }
