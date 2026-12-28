@@ -35,6 +35,11 @@ if (!is_array($input)) {
     $input = $_POST;
 }
 
+if (isset($_SERVER['HTTP_X_VP3_CHAT_STORAGE']) ||
+    array_intersect(['chat_storage','storage_destination','home_storage','private_home'],array_keys($input+$_GET+$_POST))) {
+    require_once dirname(__DIR__).'/includes/chat-storage-gate-r7.php';
+    vp3_check_chat_storage_r7($input);
+}
 $csrf = (string)($input['csrf_token'] ?? '');
 if ($csrf === '' || !hash_equals(csrf_token(), $csrf)) {
     http_response_code(419);

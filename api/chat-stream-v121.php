@@ -51,6 +51,11 @@ if(isset($_SERVER['HTTP_X_VP3_WORKING_ATTENTION'])&&!hash_equals(vp3_catch_up_pa
 }
 $pdo=db();if(!$pdo||!table_exists('chat_conversations')||!table_exists('chat_messages')||!user_agent_system_schema_ready_v236($pdo))throw new RuntimeException('Chat storage is not ready.');$brainAllowed=personal_capability_has_v242('agent_brain.access',$user);
 $input=json_decode((string)file_get_contents('php://input'),true);if(!is_array($input))$input=$_POST;$csrf=(string)($input['csrf_token']??'');if($csrf===''||!hash_equals(csrf_token(),$csrf)){http_response_code(401);throw new RuntimeException('Session expired. Refresh the page and try again.');}
+if (isset($_SERVER['HTTP_X_VP3_CHAT_STORAGE']) ||
+    array_intersect(['chat_storage','storage_destination','home_storage','private_home'],array_keys($input+$_GET+$_POST))) {
+    require_once dirname(__DIR__).'/includes/chat-storage-gate-r7.php';
+    vp3_check_chat_storage_r7($input,true);
+}
 if(($_SERVER['HTTP_X_VP3_CONVERSATION_TRACE']??null)==='1'){
     require_once dirname(__DIR__).'/includes/conversation-trace-v1.php';
     Vp3ConversationTraceV1::start();

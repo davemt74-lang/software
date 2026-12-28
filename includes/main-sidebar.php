@@ -245,6 +245,10 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
       <section class="chat-sidebar-history-section" aria-label="Recent chats">
         <div class="chat-history-heading">
           <div class="chat-history-label">Chats</div>
+          <?php if ($mainSidebarCanChat && !empty($mainSidebarPrivateDraft)): ?>
+            <a data-home-draft-r7 href="<?= e(url('/chat.php?chat_storage=home')) ?>"
+               aria-label="Open a private HomeServer draft in Main Feed">Private draft</a>
+          <?php endif; ?>
           <?php if ($mainSidebarCanChat): ?>
             <?php if ($mainSidebarUseNewChatButton): ?>
               <button class="chat-history-new" id="newChatButton" type="button" data-chat-view-target="chat" aria-label="New chat" title="New chat">+</button>

@@ -10,6 +10,13 @@ on:
       - 'chat-ddd-live-v1.js'
       - 'settings-homeserver.php'
       - 'includes/main-sidebar.php'
+      - 'chat.php'
+      - 'chat-home-r7.*'
+      - 'api/chat*.php'
+      - 'api/phone-chat-reply-v1.php'
+      - 'includes/*-r7.php'
+      - 'modules/ddd-editor-v1.*'
+      - 'tests/*-r7.*'
 permissions:
   contents: read
 jobs:
@@ -47,6 +54,7 @@ jobs:
           php tests/homeserver-connector-grants-r7.php
           php tests/connection_lifecycle.php
           php tests/homeserver-status-r7.php
+          php tests/workspace_sync_v1.php
       - name: Exercise status displays and existing client contracts
         run: |
           npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
@@ -56,3 +64,5 @@ jobs:
           node tests/homeserver-cloud-pairing-v1200-contract.mjs
           node tests/homeserver-account-pairing-v1210-contract.mjs
           node tests/homeserver-chat-device-code-v1.mjs
+          node tests/chat-home-r7.mjs
+          node tests/ddd-pose-drafts-r7.mjs

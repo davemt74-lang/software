@@ -97,3 +97,7 @@ footer{border-top:1px solid var(--line);padding:10px 17px 14px}
  #keys{grid-column:1/-1;min-height:35px}#keys button{height:35px;padding:2px 8px}
  header{padding:4px 9px}.seq{margin:0}
 }
+.pose-storage{display:flex;flex-wrap:wrap;align-items:center;gap:5px;grid-column:1/-1}
+#storage{font-size:12px;flex:1 1 120px;color:var(--dim);overflow-wrap:anywhere}
+#storage:is([data-state=error],[data-state=conflict],[data-state=edit],[data-state=locked],[data-state=pending]){color:#ffcf8e}
+.pose-storage button{font-size:12px;padding-inline:8px;height:30px}

@@ -1,6 +1,30 @@
 <?php
 declare(strict_types=1);
 
+// Resolve the destination before the legacy shell, composer or media scripts
+// can run. A failed private load must never fall through to ordinary Chat.
+if (array_key_exists('chat_storage', $_GET)) {
+    header('Cache-Control: private, no-store');
+    if (($_SERVER['REQUEST_METHOD']??'')!=='GET' || $_GET!==['chat_storage'=>'home']) {
+        http_response_code(400); exit('Invalid Chat destination.');
+    }
+    require __DIR__.'/includes/bootstrap.php';
+    require_once __DIR__.'/includes/participant-updates-v1.php';
+    require_once __DIR__.'/includes/chat-home-r7.php';
+    require_permission('chat.access');
+    $owner=current_user();
+    if (!$owner || !has_permission('account.access',$owner) || vp3_participant_scope_v1()!==null) {
+        http_response_code(403); exit('Open Main Feed as its owner.');
+    }
+    try {
+        $projection=vp3_home_feed_r7(db(), (int)$owner['id']);
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        vp3_home_draft_r7($projection,url('/chat.php'));
+    } catch (Throwable) {
+        http_response_code(503); exit('Private draft unavailable. Verify your Main Feed and try again.');
+    }
+}
+
 $chatRequestStarted = hrtime(true);
 // Keep the original destination before legacy selection or return-token routing can rewrite GET.
 $profileAnalyticsOriginalQuery = (string)($_SERVER['QUERY_STRING'] ?? '');
@@ -294,11 +318,13 @@ if(($_GET['hardware_builds']??null)==='1'&&vp3_hardware_builds_enabled_v1()&&has
 if(($_GET['hardware_owned']??null)==='1'&&vp3_hardware_builds_enabled_v1()&&has_permission('account.access',$user))$mainSidebarActive='hardware_builds';
 if(($_GET['hardware_store']??null)==='1'&&(string)setting('vp3_hardware_store_enabled_v1','1')==='1'&&has_permission('account.access',$user))$mainSidebarActive='hardware_store';
 $mainSidebarUseNewChatButton = true;
+$mainSidebarPrivateDraft = $mainFeedDestination && has_permission('account.access',$user)
+    && schema_metadata_table_exists($pdoForAgent, 'agent_main_feeds_v1');
 $mainSidebarHistoryRows = isset($recent) && is_array($recent) ? $recent : [];
 ob_start();
 require __DIR__ . '/includes/main-sidebar.php';
 $canonicalSidebarHtml = (string)ob_get_clean();
-unset($mainSidebarUser, $mainSidebarActive, $mainSidebarUseNewChatButton, $mainSidebarHistoryRows);
+unset($mainSidebarPrivateDraft, $mainSidebarUser, $mainSidebarActive, $mainSidebarUseNewChatButton, $mainSidebarHistoryRows);
 $html = preg_replace(
     '~<aside class="chat-sidebar" id="chatSidebar">.*?</aside>~s',
     $canonicalSidebarHtml,

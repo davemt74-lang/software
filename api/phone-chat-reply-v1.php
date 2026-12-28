@@ -18,6 +18,11 @@ try {
     $user=current_user();
     if (!$user) throw new RuntimeException('Sign in.',401);
     $input=vp3_phone_http_json_v1();
+    if (isset($_SERVER['HTTP_X_VP3_CHAT_STORAGE']) ||
+        array_intersect(['chat_storage','storage_destination','home_storage','private_home'],array_keys($input+$_GET+$_POST))) {
+        require_once dirname(__DIR__).'/includes/chat-storage-gate-r7.php';
+        vp3_check_chat_storage_r7($input);
+    }
     $csrf=$_SERVER['HTTP_X_CSRF_TOKEN']??null;
     if (!is_string($csrf) || !hash_equals(csrf_token(),$csrf)) throw new RuntimeException('Session expired.',419);
     $action=$input['action']??null;

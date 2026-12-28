@@ -78,8 +78,8 @@ function capture_r5_item(PDO $pdo,array $user,array $row,array $receipts=[]): ar
     if($item['knowledge_conflict'])$item['can_edit']=false;
     $item['revision']=capture_r5_revision(array_replace($item,['project_id'=>$d['project_public_id']]));
     $receipt=$receipts[(string)$s['id']]??null;$received=false;
-    if($receipt){$r=$receipt['data'];$received=($r['capture_id']??'')===$s['public_id']&&($r['delivery_revision']??'')===capture_r5_record_hash($d)
-        &&($r['share_revision']??'')===capture_r5_record_hash($s)&&($r['knowledge_revision']??'')===($k?capture_r5_record_hash($k):'');}
+    if($receipt){$r=$receipt['data'];$received=($r['capture_id']??'')===$s['public_id']&&($r['delivery_revision']??'')===capture_r5_record_hash(workspace_sync_project_v1('chats','browser_capture_deliveries_r4',$d))
+        &&($r['share_revision']??'')===capture_r5_record_hash(workspace_sync_project_v1('chats','browser_shares_v2010',$s))&&($r['knowledge_revision']??'')===($k?capture_r5_record_hash($k):'');}
     $item['sync']=['state'=>$received?'received':'pending','confirmed_at'=>$received?$receipt['synced_at']:null,'last_confirmed_at'=>$receipt['synced_at']??null];
     return $item;
 }

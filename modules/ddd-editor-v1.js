@@ -25,6 +25,94 @@ export function unpack(text,rest){
   return {pose:p,name:k.name.slice(0,32),ms:Math.round(k.ms),smooth:k.smooth!==false};
  });
 }
+// Browser drafts never grant protection. Keep the portable pose file free of
+// receipt, profile and queue metadata. An older owner file is read-only input.
+const poseRig='ddd-human-v1';
+const inTab=new WeakMap();
+function warnDraftLoss(event){event.preventDefault();event.returnValue=true}
+function keepInTab(storage,draft){
+ let held=inTab.get(storage.account);
+ if(!held){
+  held=new Map();
+  inTab.set(storage.account,held);
+  held.warn=event=>warnDraftLoss(event);
+  window.addEventListener('beforeunload',held.warn);
+ }
+ held.set(storage.scoped,draft);
+}
+function recoverInTab(storage){
+ const held=inTab.get(storage.account);
+ if(!held?.has(storage.scoped))return null;
+ const draft=held.get(storage.scoped);
+ held.delete(storage.scoped);
+ if(!held.size){
+  window.removeEventListener('beforeunload',held.warn);
+  inTab.delete(storage.account);
+ }
+ return draft;
+}
+function poseDraftStore({owner,agent,embedded,live,scope},rest){
+ const account=embedded?window.STONEFELLOW_CHAT:window;
+ const profile=embedded?account?.profileId:null;
+ const bound=Number.isSafeInteger(owner)&&owner>0&&Number.isSafeInteger(agent)&&agent>=0;
+ const valid=()=>!scope.signal.aborted&&(!embedded||Boolean(bound&&account&&account===window.STONEFELLOW_CHAT&&live()&&
+  Number(account.userId)===owner&&Number(account.agentId)===agent&&account.profileId===profile&&
+  (profile==null||Number.isSafeInteger(profile)&&profile>0)));
+ const principal=embedded?{owner,agent,profile:profile??null,rig:poseRig}:{owner:0,agent:0,profile:null,rig:poseRig};
+ const primary=embedded?'vp3.poses.v1:'+owner:'vp3.poses.standalone.v1';
+ const scoped=primary+':agent:'+principal.agent+(profile==null?'':':profile:'+profile);
+ const isOwner=!embedded||profile==null&&(account?.mainFeedDestination?.agent_id===agent||
+  (account&&!('mainFeedDestination' in account)&&account.mainFeedConversationId>0));
+ const matches=meta=>meta&&Object.entries(principal).every(([k,v])=>meta[k]===v);
+ let target=scoped,baseline=null,legacy=null,revision=0,blocked=false;
+ let keys=[],state='empty';
+ const read=key=>localStorage.getItem(key);
+ try{
+  if(!valid())throw Error();
+  baseline=read(scoped);
+  if(baseline===null&&isOwner){
+   const original=read(primary);
+   if(original===null)target=primary;
+   else{
+    const meta=JSON.parse(original).localDraft;
+    if(matches(meta)){target=primary;baseline=original}
+    else if(meta===undefined){
+     legacy=original;keys=unpack(original,rest);state='legacy';
+    }
+   }
+  }
+  if(baseline!==null){
+   const meta=JSON.parse(baseline).localDraft;
+   if(!matches(meta)||!Number.isSafeInteger(meta.revision)||meta.revision<1||typeof meta.pending!=='boolean')throw Error();
+   keys=unpack(baseline,rest);revision=meta.revision;state=meta.pending?'pending':'draft';
+  }
+ }catch{blocked=true;state='locked'}
+ const changed=()=>read(target)!==baseline||(legacy!==null&&read(primary)!==legacy);
+ async function write(json,pending){
+  // A check followed by setItem alone can lose a simultaneous edit in another tab.
+  // If exclusive access is unavailable, keep the unsaved document for export.
+  if(blocked||!valid())return 'locked';
+  try{
+   if(!navigator.locks?.request)return 'error';
+   return await navigator.locks.request(primary,{mode:'exclusive'},()=>{
+    if(!valid())return 'locked';
+    if(changed())return 'conflict';
+    const next=revision+1;
+    if(!Number.isSafeInteger(next))return 'error';
+    const doc=JSON.parse(json);
+    doc.localDraft={...principal,revision:next,pending};
+    const value=JSON.stringify(doc);
+    unpack(value,rest);
+    localStorage.setItem(target,value);
+    if(read(target)!==value)return 'error';
+    baseline=value;revision=next;
+    return pending?'pending':'draft';
+   });
+  }catch{return 'error'}
+ }
+ return {account,scoped,keys,state,write,valid,changed,watch:key=>key===null||key===target||legacy!==null&&key===primary,
+  baseline:()=>baseline,legacy};
+}
 function download(blob,name){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
@@ -87,6 +175,11 @@ function editorHTML(embedded){
  <div class="group axes"><button id="minus" aria-label="Rotate minus five degrees">−5°</button><select id="axis" aria-label="Rotation axis"><option>X axis</option><option>Y axis</option><option selected>Z axis</option></select><button id="plus" aria-label="Rotate plus five degrees">+5°</button></div>
  <div class="line"><input id="name" maxlength="32" placeholder="Pose name" aria-label="Pose name"><label><input id="duration" min="0.1" max="10" step="0.1" value="0.7" type="number" aria-label="Seconds to next pose"> sec</label></div>
  <div class="line"><button id="add" class="accent">+ Save pose</button><button id="replace">Update</button></div>
+ <div class="pose-storage">
+ <output id="storage" role="status"></output>
+ <button id="retryDraft" hidden>Retry local save</button>
+ <button id="pending" disabled title="Record your choice locally. No data will be sent.">Hold for HomeServer</button>
+ </div>
  <p id="hint">Drag a dot to pose. Drag empty space to orbit. Scroll or pinch to zoom.</p>
  <button id="verify">Check MediaPipe</button>
  <dialog id="health" style="max-width:min(90%,32rem);background:#102334;color:white;border:1px solid #40617b;border-radius:12px;overflow-wrap:anywhere">
@@ -122,18 +215,70 @@ export function studio(config){
  let rotation=false,handles=true,selected=9,index=-1,keys=[],undo=[],redo=[],camPose=null,outline=null,wantMask=true;
  let scale=1,px=1,points=[],view={yaw:0,elev:0,zoom:1,panX:0,panY:0,xray:false};
  let previousDraw=0,previousStatus='',tipUntil=0,suspended=false;
- const memory=owner>0?'vp3.poses.v1:'+owner:!embedded?'vp3.poses.standalone.v1':null;
+ const storage=poseDraftStore(config,rig.rest);
  const dock=embedded?config.dock:work;
  const insert=node=>node.insertBefore(wrap,node.firstChild);
  insert(dock);
  const hostPanel=embedded?config.panel:document.body;
  hostPanel.append(panel);
  const say=(txt,ms=3200)=>{tipUntil=performance.now()+ms;$('status').textContent=txt};
- try{const saved=memory&&localStorage.getItem(memory);if(saved)keys=unpack(saved,rig.rest)}catch{say('Browser storage unavailable. Save JSON to keep poses.',7000)}
- function persist(){
-  if(!memory)return;
-  try{localStorage.setItem(memory,pack(keys))}catch{say('Could not save locally. Use Save JSON.',7000)}
+ const storageMessages={
+  empty:'New loop · Not saved',
+  legacy:'Original local poses · Edits use a separate draft.',
+  draft:'Local draft · This browser only',
+  pending:'Pending · Local draft only. HomeServer delivery is unavailable.',
+  edit:'Unsaved edit · Add or update a pose to keep it.',
+  saving:'Saving a local draft…',
+  locked:'Storage unavailable or profile changed. Existing files are untouched. Use Save JSON.',
+  error:'Not saved · Kept in this tab. Retry or use Save JSON.',
+  conflict:'A different draft exists. This edit stays in this tab. Use Save JSON.'
+ };
+ keys=storage.keys;
+ let state=storage.state,edited=false,unsaved=false,request=0,hold=state==='pending';
+ function report(){
+  const visible=edited&&!unsaved&&!['locked','conflict'].includes(state)?'edit':state;
+  $('storage').dataset.state=visible;
+  $('storage').textContent=storageMessages[visible];
+  $('retryDraft').hidden=state!=='error'||edited;
+  $('pending').hidden=hold&&state==='pending';
+  $('pending').disabled=edited||!keys.length||!['draft','legacy'].includes(state);
  }
+ function markEdit(){edited=true;report()}
+ function allowReplace(){
+  if(!edited)return true;
+  if(!confirm('Discard this unsaved pose edit? Add or update a pose first to keep it.'))return false;
+  edited=false;report();return true;
+ }
+ function persist(pending=false){
+  hold=pending;edited=false;unsaved=true;
+  const version=++request,json=pack(keys);
+  state='saving';report();
+  storage.write(json,pending).then(result=>{
+   if(version!==request||signal.aborted)return;
+   state=result;
+   unsaved=!['draft','pending'].includes(state);
+   report();
+  });
+ }
+ const prior=storage.valid()?recoverInTab(storage):null;
+ if(prior){
+  ({keys,pose,index,phase,clip,edits}=prior.snapshot);
+  edited=prior.edited;unsaved=prior.unsaved;hold=prior.hold;
+  if(prior.baseline!==storage.baseline()||prior.legacy!==storage.legacy)state='conflict';
+  else if(unsaved)state='error';
+ }
+ listen(window,'storage',event=>{
+  if(!storage.watch(event.key))return;
+  try{if(!storage.changed())return}catch{}
+  state='conflict';report();
+ });
+ listen(window,'beforeunload',event=>{
+  if(edited||unsaved)warnDraftLoss(event)
+ });
+ for(const id of ['name','duration'])listen($(id),'input',markEdit);
+ listen($('retryDraft'),'click',()=>persist(hold));
+ listen($('pending'),'click',()=>persist(true));
+ report();
  const idle=()=>rig.sample('Idle',0);
  function snapshot(){
   return {keys:keys.slice(),pose:pose.slice(),index,phase,clip,edits};
@@ -150,7 +295,7 @@ export function studio(config){
   $('seek').value=Math.round(phase*10000);$('time').textContent=(phase*duration()).toFixed(2)+' s';
  }
  function choose(newClip,play=true){
-  if(newClip==='Custom'&&!keys.length)return;
+  if(newClip==='Custom'&&!keys.length||!allowReplace()){sync();return}
   body.off();phase=0;clip=newClip;edits=false;playing=play;pose=sample();index=-1;selectedFields();
   if(embedded)config.changeClip(clip,keys.length);
   dirty=true;sync();
@@ -192,10 +337,9 @@ export function studio(config){
   index=i;list();persist();
   if(!tracking)select(i);
   $('keys').scrollLeft=replace?$('keys').scrollLeft:$('keys').scrollWidth;
-  say((replace?'Updated ':'Saved ')+key.name);
  }
  function change(action){
-  if(index<0)return;
+  if(index<0||!allowReplace())return;
   remember();
   if(action==='remove'){keys.splice(index,1);index=Math.min(index,keys.length-1)}
   else if(action==='ease')keys[index]={...keys[index],smooth:!keys[index].smooth};
@@ -226,7 +370,7 @@ export function studio(config){
  }
  function angular(dir){
   remember();edit();const axis=[0,0,0];axis[$('axis').selectedIndex]=1;
-  pose=rig.turn(pose,selected,axis,dir*5*rad);dirty=true;
+  pose=rig.turn(pose,selected,axis,dir*5*rad);dirty=true;markEdit();
  }
  function cameraView(name){
   if(name==='360°'){rotation=true;view.elev=0;sync();return}
@@ -236,6 +380,7 @@ export function studio(config){
   sync();
  }
  function play(){
+  if(!allowReplace())return;
   body.off();if(edits&&keys.length){clip='Custom';phase=0}
   edits=false;playing=!playing;
   if(playing){pose=sample();index=-1;selectedFields()}
@@ -393,7 +538,7 @@ export function studio(config){
   const x=p[0]-drag.p[0],y=p[1]-drag.p[1];
   if(!drag.moved&&Math.hypot(x,y)<2*px)return;
   if(drag.hit>=0){
-   if(!drag.moved){remember();edit()}
+   if(!drag.moved){remember();edit();markEdit()}
    pose=rig.drag(drag.pose,drag.hit,unproject(x,drag.depth?0:y,drag.depth?-y:0));
   }else if(opened&&drag.pan){
    view.panX=drag.x+x/canvas.width;view.panY=drag.y+y/canvas.height;
@@ -440,15 +585,15 @@ export function studio(config){
  listen($('view'),'change',()=>cameraView($('view').value));
  listen($('motion'),'change',()=>choose($('motion').value));
  listen($('rate'),'change',()=>{rate=+$('rate').value});
- listen($('seek'),'input',()=>{body.off();playing=edits=false;phase=Number($('seek').value)/10000;pose=sample();index=-1;selectedFields();sync()});
- listen($('keys'),'click',e=>{const b=e.target.closest('[data-key]');if(b)select(+b.dataset.key)});
+ listen($('seek'),'input',()=>{if(!allowReplace()){showPhase();return}body.off();playing=edits=false;phase=Number($('seek').value)/10000;pose=sample();index=-1;selectedFields();sync()});
+ listen($('keys'),'click',e=>{const b=e.target.closest('[data-key]');if(b&&allowReplace())select(+b.dataset.key)});
  for(const b of root.querySelectorAll('[data-clip]'))listen(b,'click',()=>choose(b.dataset.clip));
  for(const key of ['prev','next','remove','ease'])listen($(key),'click',()=>change(key));
  const actions={verify:()=>{showStatus();$('health').showModal();void body.verify()},
   dismiss:()=>$('health').close(),retryCheck:()=>void body.verify(),play,orbit:()=>{rotation=!rotation;sync()},home:()=>cameraView('Front'),
   joints:()=>{if(playing||body.status().enabled)edit();else{handles=!handles;sync()}},
   xray:()=>{view.xray=!view.xray;sync()},plus:()=>angular(1),minus:()=>angular(-1),
-  neutral:()=>{remember();edit();pose=rig.rest.slice();dirty=true},
+  neutral:()=>{remember();edit();pose=rig.rest.slice();dirty=true;markEdit()},
   undo:()=>restore(undo,redo),redo:()=>restore(redo,undo),
   add:()=>storePose(false),replace:()=>storePose(true),
   save:()=>download(new Blob([pack(keys)],{type:'application/json'}),'VP3-poses.json'),
@@ -463,16 +608,23 @@ export function studio(config){
    const arr=unpack(await file.text(),rig.rest);
    if(signal.aborted)return;
    if(!arr.length||keys.length+arr.length>120)throw Error();
-   remember();const start=keys.length;keys=keys.concat(arr);list();select(start);persist();say('Loaded '+arr.length+' poses');
+   if(!allowReplace())return;
+   remember();const start=keys.length;keys=keys.concat(arr);list();select(start);persist();
   }catch{say('Choose a VP3 pose file. Each loop holds up to 120 poses.')}
  });
  signal.addEventListener('abort',()=>{
   cancelAnimationFrame(raf);watch.disconnect();intersection.disconnect();
   if(panel.open)panel.close();panel.remove();wrap.remove();renderer.free();
+  if((unsaved||edited)&&storage.account){
+   keepInTab(storage,{snapshot:snapshot(),name:$('name').value,duration:$('duration').value,
+    edited,unsaved,hold,baseline:storage.baseline(),legacy:storage.legacy});
+  }
   camPose=outline=null;undo=[];redo=[];keys=[];
  },{once:true});
  if(embedded){animating=true;view.yaw=rad*15;view.elev=rad*4}
- selected=7;list();resize();showStatus();render();raf=requestAnimationFrame(tick);
+ selected=7;list();
+ if(prior?.edited){$('name').value=prior.name;$('duration').value=prior.duration;animating=false}
+ resize();showStatus();render();raf=requestAnimationFrame(tick);
  const roomMotion={
   rig,
   connect(consumer,life){
