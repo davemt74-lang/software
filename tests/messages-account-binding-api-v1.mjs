@@ -10,6 +10,7 @@ import {spawn} from 'node:child_process';
 const root=process.cwd(),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'vp3-messages-identity-'));
 fs.mkdirSync(path.join(tmp,'api'));fs.mkdirSync(path.join(tmp,'includes'));
 for(const name of ['messages-v320.php','browser-share-chat-feed-v2020.php','browser-share-media-v2040.php'])fs.copyFileSync(path.join(root,'api',name),path.join(tmp,'api',name));
+for(const name of ['annotated-limits-v1.php','annotated-schema-v1.php'])fs.copyFileSync(path.join(root,'includes',name),path.join(tmp,'includes',name));
 for(const name of ['human-messaging-block-v370.php','browser-share-chat-feed-v2020.php','extension-device-auth-v2001.php','browser-share-media-v2040.php'])fs.writeFileSync(path.join(tmp,'includes',name),'<?php // Domain adapters are supplied by the isolated fixture.');
 fs.writeFileSync(path.join(tmp,'includes','bootstrap.php'),`<?php
 const VP3_BROWSER_SHARE_CHAT_FEED_V2020='fixture';const VP3_BROWSER_SHARE_FEED_LIMIT_MAX_V2020=100;
@@ -40,7 +41,7 @@ async function request({surface='messages',action='inbox',user=1,expected='1',me
   const body=new URLSearchParams({csrf_token:csrf,conversation_id:'10',message:'Fixture message',browser_share_id:'fixture-share',action});
   const endpoint=surface==='messages'?'messages-v320':surface==='media'?'browser-share-media-v2040':'browser-share-chat-feed-v2020';
   const response=await fetch(`http://127.0.0.1:${port}/api/${endpoint}.php?action=${encodeURIComponent(action)}&browser_share_id=fixture-share`,{method,headers,...(method==='POST'?{body}:{})});
-  return {status:response.status,data:await response.json()};
+  return {status:response.status,data:await response.json(),requestId:response.headers.get('X-VP3-Request-ID')};
 }
 let checks=0;const check=(ok,label)=>{assert.ok(ok,label);checks++;console.log('PASS '+label);};
 try{
@@ -62,6 +63,7 @@ try{
   result=await request({action:'send',method:'POST'});check(result.status===200&&result.data.message.sender_user_id===1,'current bound account can still send normally');
   result=await request({surface:'shares',action:'create_task',method:'POST',user:2,expected:'2'});check(result.status===200,'current bound account can still use share actions');
   result=await request({surface:'media'});check(result.status===200&&result.data.media[0].id==='media-1','media list accepts the rendered account binding');
+  check(!!result.requestId,'media list includes the server request ID');
   result=await request({surface:'media',user:2});check(result.status===403&&result.data.error.code==='account_changed'&&!result.data.media,'media list rejects changed account before serializing media');
   result=await request({surface:'media',user:0});check(result.status===401&&result.data.error.code==='login_required'&&!result.data.media,'bound media list detects logout even when public media exists');
   result=await request({surface:'media',user:2,expected:null});check(result.status===200&&result.data.media[0].id==='media-2','legacy media caller without optional binding remains compatible');
