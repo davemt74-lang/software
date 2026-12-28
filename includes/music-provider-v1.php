@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /** ML2B: explicit site grants and anonymous provider evidence, never a payment ledger. */
 const MUSIC_PROVIDER_V1_PROTOCOL = 'vp3_music_provider_v1';
-const MUSIC_PROVIDER_V1_SCHEMA = 'music-provider-v1-20261126';
+const MUSIC_PROVIDER_V1_SCHEMA = 'music-provider-v1-20261228';
 
 final class MusicProviderV1Exception extends RuntimeException
 {
@@ -73,7 +73,7 @@ function music_provider_v1_base_url(): string
 function music_provider_v1_columns(PDO $pdo, string $table): array
 {
     if (!preg_match('/^music_provider_[a-z0-9_]+$/D',$table)
-        && !in_array($table,['music_film_grants_v1','music_film_receipts_v1'],true)) return [];
+        && !in_array($table,['music_film_grants_v1','music_film_receipts_v1','music_hosting_cards_v1','music_hosting_events_v1'],true)) return [];
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')
         return array_column($pdo->query('PRAGMA table_info('.$table.')')->fetchAll(PDO::FETCH_ASSOC),'name');
     $q=$pdo->prepare('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
@@ -83,7 +83,7 @@ function music_provider_v1_columns(PDO $pdo, string $table): array
 function music_provider_v1_unique_keys(PDO $pdo, string $table): array
 {
     if (!preg_match('/^music_provider_[a-z0-9_]+$/D',$table)
-        && !in_array($table,['music_film_grants_v1','music_film_receipts_v1'],true)) return [];
+        && !in_array($table,['music_film_grants_v1','music_film_receipts_v1','music_hosting_cards_v1','music_hosting_events_v1'],true)) return [];
     $keys=[];
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') {
         $primary=[];
@@ -119,7 +119,7 @@ function music_provider_v1_schema_statements(string $driver): array
 function music_provider_v1_constraints_ready(PDO $pdo): bool
 {
     foreach (music_provider_v1_schema_statements((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) as $sql) {
-        if (!preg_match('/CREATE TABLE IF NOT EXISTS (music_provider_[a-z0-9_]+)/',$sql,$table)) continue;
+        if (!preg_match('/CREATE TABLE IF NOT EXISTS (music_provider_[a-z0-9_]+|music_hosting_cards_v1|music_hosting_events_v1)/',$sql,$table)) continue;
         $name=$table[1];$expected=[];
         preg_match_all('/(?:PRIMARY KEY|UNIQUE(?: KEY\s+[a-z0-9_]+)?)\s*\(([^)]+)\)/i',$sql,$groups);
         foreach ($groups[1] as $group) $expected[]=array_map('trim',explode(',',$group));
@@ -234,6 +234,7 @@ function music_provider_v1_report(PDO $pdo): array
 require_once __DIR__.'/music-provider-management-v1.php';
 require_once __DIR__.'/music-provider-publishing-grant-v1.php';
 require_once __DIR__.'/music-provider-playback-v1.php';
+require_once __DIR__.'/music-provider-hosted-v1.php';
 
 require_once __DIR__.'/music-connect-v2.php';
 require_once __DIR__.'/music-connect-tools.php';

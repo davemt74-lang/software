@@ -23,7 +23,7 @@ function music_publish_inventory(PDO $db,array $site,array $body,?array $grant):
     if(($offset||isset($body['snapshot']))&&($body['snapshot']??null)!==$stamp)
         music_provider_v1_error('inventory_changed',409,'Refresh the updated catalog.');
     $q=$db->prepare("SELECT recording_id,MAX(last_received_ms) FROM music_provider_sessions_v1
-        WHERE site_id=? AND workspace_id=? AND started_ms IS NOT NULL AND listen_class<>'staging_test'
+        WHERE site_id=? AND workspace_id=? AND started_ms IS NOT NULL AND listen_class='public_anonymous_unclassified'
         GROUP BY recording_id");
     $q->execute([$id,$wid]);$streams=$q->fetchAll(PDO::FETCH_KEY_PAIR);
     $items=[];

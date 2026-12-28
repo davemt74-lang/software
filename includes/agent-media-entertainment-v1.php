@@ -327,7 +327,9 @@ function vp3_initiative_media_report_v1(PDO $pdo,array $scope,DateTimeImmutable 
     $recentFinding=vp3_media_recent_play_finding_v1(array_values(array_filter($recentListening,
         static fn(array $play):bool=>($play['actions'][0]['kind']??null)==='stoneward_history')),$findings);
     if($recentFinding!==null)$findings[]=$recentFinding;
-    return ['coverage'=>$current['coverage'],'findings'=>$findings,'recent_offers'=>$recentOffers,'recent_listening'=>$recentListening];
+    require_once __DIR__.'/music-hosting-activity-v1.php';
+    $catalogEvents=music_hosting_media_v1($pdo,$scope['user'],(int)$scope['agent_id'],(int)$scope['conversation_id']);
+    return ($catalogEvents?['catalog_history'=>array_slice($catalogEvents,0,12)]:[])+['coverage'=>$current['coverage'],'findings'=>$findings,'recent_offers'=>$recentOffers,'recent_listening'=>$recentListening];
 }
 
 function vp3_media_recent_listening_v1(PDO $pdo,array $scope,DateTimeImmutable $now,array $nativeListening): array

@@ -1296,7 +1296,17 @@
     }
   }
 
+  const hostingActivity=window.VP3HostingChatV1?.({
+    scope:()=>contextReady&&!initialRestorePending&&!restoringConversation&&!historyParticipant&&conversationFeedActiveV1()
+      &&!window.VP3ParticipantContinuity?.selectedContext?.()&&!window.VP3PageLeavingV1?.()
+      ?{owner:Number(cfg.userId),agent:Number(cfg.agentId||0),conversation:conversationId,csrf_token:cfg.csrf,revision:chatRevision}:null,
+    thread, append:message=>{
+      const el=addMessage('assistant','Stoneward music activity · Media & Entertainment');
+      bindStoredMessagePa3(el,message,null,'assistant');return el;
+    }
+  });
   async function pollAgentActivity(force = false) {
+    hostingActivity?.refresh();
     if (window.VP3PageLeavingV1?.() || initialRestorePending || navigator.onLine === false || (document.hidden && !force)) return;
     if (activityRequest) {
       if (force && activityRequest.signal.aborted) activityWakePending = true;
@@ -2996,15 +3006,25 @@
       || !playback.title.trim() || playback.title.length > 200 || playback.artist.length > 160
       || playback.origin.length > 261 || playback.url.length > 512
       || !/^audio\/[a-z0-9.+-]{1,32}$/.test(playback.mime)) return null;
-    let url;
-    try { url = new URL(playback.url); } catch { return null; }
+    const hosted = playback.url.startsWith('/api/stoneward-hosted-v1.php?');
+    let url, artistSite;
+    try {
+      artistSite = new URL(playback.origin);
+      url = hosted ? new URL(playback.url, location.origin) : new URL(playback.url);
+    } catch { return null; }
     const track = url.searchParams.get('track_id');
-    if (url.protocol !== 'https:' || url.origin !== playback.origin || url.port || url.username || url.password
-      || !/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/.test(url.hostname) || url.hash
-      || url.pathname !== '/api/stoneward-vp3-audio.php' || url.search !== '?track_id='+track
-      || !/^[a-z0-9][a-z0-9_-]{0,119}$/i.test(track || '')) return null;
+    if (artistSite.protocol !== 'https:' || artistSite.origin !== playback.origin || artistSite.port
+      || !/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/.test(artistSite.hostname)
+      || url.username || url.password || url.hash || !/^[a-z0-9][a-z0-9_-]{0,119}$/i.test(track || '')) return null;
+    if (hosted) {
+      const play = url.searchParams.get('play');
+      if (url.origin !== location.origin || url.pathname !== '/api/stoneward-hosted-v1.php'
+        || !/^[a-f0-9]{32}\.\d{10}\.[a-f0-9]{64}\.[a-f0-9]{64}$/.test(play || '')
+        || playback.url !== url.pathname+'?track_id='+track+'&play='+play) return null;
+    } else if (url.origin !== playback.origin || url.pathname !== '/api/stoneward-vp3-audio.php'
+      || url.search !== '?track_id='+track) return null;
     return {
-      title:playback.title, artist:playback.artist, url, track,
+      title:playback.title, artist:playback.artist, url, artistSite, track,
       position:Number.isFinite(playback.position_seconds) && playback.position_seconds > 0 && playback.position_seconds < 86400
         ? playback.position_seconds : 0,
       ticket:typeof playback.ticket === 'string' && /^[a-zA-Z0-9._-]{16,4161}$/.test(playback.ticket) ? playback.ticket : ''
@@ -3150,7 +3170,7 @@
     if (!text || element.querySelector('[data-connected-site-audio-card]') || input.length < 1 || input.length > 3) return;
     const tracks = input.map(connectedSitePlaybackTrack);
     if (tracks.some(track => !track) || new Set(tracks.map(track => track.track)).size !== tracks.length
-      || tracks.some(track => track.url.origin !== tracks[0].url.origin)) return;
+      || tracks.some(track => track.artistSite.origin !== tracks[0].artistSite.origin)) return;
 
     const card = document.createElement('section');
     card.dataset.connectedSiteAudioCard = '';
@@ -3189,14 +3209,14 @@
   }
 
   function addConnectedSiteAudio(card, playback, context) {
-    const {url,position,ticket} = playback;
+    const {url,artistSite,position,ticket} = playback;
     const title = document.createElement('strong');
     title.textContent = playback.title;
     const source = document.createElement('a');
-    source.href = url.origin + '/';
+    source.href = artistSite.origin + '/';
     source.target = '_blank';
     source.rel = 'noopener noreferrer';
-    source.textContent = url.hostname;
+    source.textContent = artistSite.hostname;
     const caption = document.createElement('p');
     caption.textContent = playback.artist ? playback.artist + ' · ' : 'Stonefellow · ';
     caption.append(source);
@@ -3205,7 +3225,7 @@
     audio.preload = 'none';
     audio.crossOrigin = 'anonymous';
     audio.dataset.playerTitle = playback.title;
-    audio.dataset.playerAlbum = [playback.artist, url.hostname].filter(Boolean).join(' · ');
+    audio.dataset.playerAlbum = [playback.artist, artistSite.hostname].filter(Boolean).join(' · ');
     audio.dataset.connectedSitePlayback = '';
     audio.dataset.queueIgnore = '';
     audio.dataset.mediaSinglePlay = '';
@@ -3935,6 +3955,7 @@
   }
 
   function bindCoordinationReplyV1(element, context) {
+    if(context.source==='music_hosting_v1')hostingActivity?.refresh(true);
     if(context.source==='music_folder_review_v1')bindMusicFolderReviewV1(element);
     bindTaskControlsV1(element,context);
     const root=context.initiative_followthrough?.message_id;

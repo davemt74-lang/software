@@ -17,7 +17,7 @@ try {
         music_provider_http_v1_reply(['ok'=>true,'installation_id'=>music_provider_v1_installation($pdo)['installation_id'],
             'api_url'=>music_provider_v1_base_url().'/api/music-provider-v1.php','supported_protocols'=>[MUSIC_PROVIDER_V1_PROTOCOL],
             'connect_build'=>'2.0','connection_v2_ready'=>$v2Ready,'connect_tools_ready'=>$toolsReady,
-            'capabilities'=>array_merge(['catalog.read','selection.update','selection.patch','listening.report','import.manifest','playback.begin','playback.renew','playback.events','media.read','artwork.read'],$toolsReady?$extended:[]),
+            'capabilities'=>array_merge([...MUSIC_PROVIDER_HOSTED_ACTIONS,'hosted.progress','catalog.read','selection.update','selection.patch','listening.report','import.manifest','playback.begin','playback.renew','playback.events','media.read','artwork.read'],$toolsReady?$extended:[]),
             'visitor_access'=>'selected_public_recordings','uses'=>['public_streaming'],'cookies_required'=>false,
             'source_page_profile'=>'public_music_pages_v2','connection_profile'=>'stoneward_connect_v1',
             'connection_ready'=>music_provider_publish_schema_ready($pdo),'connection_site_format'=>'hostname',
@@ -31,7 +31,7 @@ try {
         music_provider_http_v1_cors($site['origin'],['POST'],['content-type','authorization']);
     }
     $input=music_provider_http_v1_input();$token=music_provider_http_v1_bearer();
-    if (in_array($input['action'],['catalog.read','selection.update','selection.patch','listening.report','import.manifest',...$extended],true)) {
+    if (in_array($input['action'],[...MUSIC_PROVIDER_HOSTED_ACTIONS,'hosted.progress','catalog.read','selection.update','selection.patch','listening.report','import.manifest',...$extended],true)) {
         // This is a server credential. Do not expose a cross-origin browser route
         // that encourages embedding it in public player code.
         if ((string)($_SERVER['HTTP_ORIGIN']??'')!=='') music_provider_v1_error('backend_required',403,'Use the site backend for music catalog management.');

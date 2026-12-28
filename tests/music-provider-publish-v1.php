@@ -49,6 +49,12 @@ function provider_publish_test_server(&$process): string
     file_put_contents($public.'/includes/music-provider-publish-v1.php',"<?php require_once ".var_export($repo.'/includes/music-provider-publish-v1.php',true).";");
     $boot="<?php\n".'define("STONEFELLOW_ROOT",dirname(__DIR__,2));'."\n".
         '$config='.var_export($config,true).";\n".'unset($_SERVER["HTTP_X_USER"]);$GLOBALS["musicSongTestUserId"]=0;'."\n";
+    if(db()->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
+        // The optional hosted test already checked this disposable database.
+        // Read credentials only from the CLI environment, never from the document root.
+        $boot.='$GLOBALS["musicSongTestConnection"]=new PDO(getenv("MUSIC_TEST_MYSQL_DSN"),getenv("MUSIC_TEST_MYSQL_USER"),getenv("MUSIC_TEST_MYSQL_PASSWORD"),
+            [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);'."\n";
+    }
     foreach(['/tests/fixtures/music-listening-v1.php','/includes/music-provider-v1.php','/includes/music-provider-http-v1.php'] as $name)
         $boot.='require_once '.var_export($repo.$name,true).";\n";
     file_put_contents($public.'/includes/music-provider-bootstrap-v1.php',$boot);
@@ -239,6 +245,8 @@ function provider_publish_test_run(array $fx): void
     db()->prepare('UPDATE artist_catalog_tracks_v181 SET is_published=0 WHERE id=?')->execute([$result['catalog_track_id']]);
     $check(provider_publish_test_post($fx,$lookup)['publications'][$song['source_key']]['status'],'unavailable','Withdrawal not reflected');
 }
+
+if(defined('MUSIC_PROVIDER_PUBLISH_TEST_LIBRARY_ONLY'))return;
 
 $process=null;
 try{

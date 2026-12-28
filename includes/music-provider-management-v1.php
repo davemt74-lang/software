@@ -24,6 +24,23 @@ function music_provider_v1_management_schema_statements(string $driver): array
             selected_ms BIGINT NOT NULL, PRIMARY KEY(site_id,recording_id),
             FOREIGN KEY(site_id) REFERENCES music_provider_sites_v1(site_id) ON DELETE CASCADE
         ){$tail}",
+        "CREATE TABLE IF NOT EXISTS music_provider_hosted_v1 (
+            site_id CHAR(36) NOT NULL, recording_id CHAR(36) NOT NULL,
+            site_revision INTEGER NOT NULL, asset_id CHAR(36) NOT NULL, proof_json {$text} NOT NULL,
+            PRIMARY KEY(site_id,recording_id),
+            FOREIGN KEY(site_id) REFERENCES music_provider_sites_v1(site_id) ON DELETE RESTRICT
+        ){$tail}",
+        "CREATE TABLE IF NOT EXISTS music_hosting_cards_v1 (
+            owner_user_id BIGINT NOT NULL, site_id CHAR(36) NOT NULL, site_revision INTEGER NOT NULL,
+            conversation_id BIGINT NULL, message_id BIGINT NULL, updated_ms BIGINT NOT NULL,
+            pending_title VARCHAR(190) NULL, pending_key CHAR(64) NULL, pending_ms BIGINT NULL,
+            PRIMARY KEY(owner_user_id,site_id,site_revision), UNIQUE(message_id)
+        ){$tail}",
+        "CREATE TABLE IF NOT EXISTS music_hosting_events_v1 (
+            owner_user_id BIGINT NOT NULL, site_id CHAR(36) NOT NULL, site_revision INTEGER NOT NULL,
+            recording_id CHAR(36) NOT NULL, asset_id CHAR(36) NOT NULL, stage VARCHAR(16) NOT NULL,
+            created_ms BIGINT NOT NULL, PRIMARY KEY(owner_user_id,site_id,site_revision,recording_id,asset_id,stage)
+        ){$tail}",
         "CREATE TABLE IF NOT EXISTS music_provider_credentials_v1 (
             token_hash CHAR(64) NOT NULL PRIMARY KEY, site_id CHAR(36) NOT NULL,
             issued_revision INTEGER NOT NULL, expires_ms BIGINT NOT NULL, created_ms BIGINT NOT NULL,
@@ -42,6 +59,9 @@ function music_provider_v1_management_required_columns(): array
     return [
         'music_provider_sites_v1'=>['site_id','workspace_id','creator_user_id','origin','label','environment','revision','selection_revision','status','challenge','token_hash','credential_expires_ms','created_ms','updated_ms','verified_ms'],
         'music_provider_selections_v1'=>['site_id','recording_id','position','selected_ms'],
+        'music_hosting_cards_v1'=>['owner_user_id','site_id','site_revision','conversation_id','message_id','updated_ms','pending_title','pending_key','pending_ms'],
+        'music_hosting_events_v1'=>['owner_user_id','site_id','site_revision','recording_id','asset_id','stage','created_ms'],
+        'music_provider_hosted_v1'=>['site_id','recording_id','site_revision','asset_id','proof_json'],
         'music_provider_credentials_v1'=>['token_hash','site_id','issued_revision','expires_ms','created_ms'],
         'music_provider_management_receipts_v1'=>['workspace_id','actor_key','request_id','request_hash','site_id','receipt_json'],
     ];
@@ -487,6 +507,11 @@ require_once __DIR__.'/music-provider-report-v1.php';
 function music_provider_v1_backend_action(PDO $pdo,array $site,array $input,array $context=[]): array
 {
     music_provider_v1_require_schema($pdo);$now=music_provider_v1_now($context);$action=$input['action']??null;
+    if($action==='hosted.progress'){
+        require_once __DIR__.'/music-hosting-activity-v1.php';
+        return music_hosting_progress_v1($pdo,$site,$input);
+    }
+    if(in_array($action,MUSIC_PROVIDER_HOSTED_ACTIONS,true))return music_provider_hosted_action($pdo,$site,$input,$context);
     $fields=match($action){
         'catalog.read','import.manifest'=>['offset','limit','search'],
         'selection.update'=>['request_id','expected_selection_revision','recording_ids'],
@@ -497,11 +522,18 @@ function music_provider_v1_backend_action(PDO $pdo,array $site,array $input,arra
     music_provider_v1_management_fields($input,$fields);
     if(isset($input['site_id'])&&$input['site_id']!==$site['site_id'])music_provider_v1_error('unavailable',404,'This music site is unavailable.');
     if(isset($input['workspace_id'])&&$input['workspace_id']!==(int)$site['workspace_id'])music_provider_v1_error('unavailable',404,'This music workspace is unavailable.');
-    return music_provider_v1_atomic($pdo,function()use($pdo,$site,$input,$action,$now):array{
+    $result=music_provider_v1_atomic($pdo,function()use($pdo,$site,$input,$action,$now):array{
         $current=music_provider_v1_authorize_site($pdo,(string)$site['site_id'],$now,true);
         if((int)$current['revision']!==(int)$site['revision']||!hash_equals((string)$current['token_hash'],(string)$site['token_hash']))music_provider_v1_error('invalid_credential',401,'This music site credential changed.');
         if($action==='listening.report')return music_provider_v1_listening_report($pdo,$current,$input,$now);
         if(in_array($action,['selection.update','selection.patch'],true))return music_provider_v1_update_selection($pdo,$current,$input,hash('sha256','site:'.$current['site_id'].':'.$current['revision']),$now);
         return music_provider_v1_catalog($pdo,$current,$input,$action==='import.manifest');
     });
+    if(in_array($action,['selection.update','selection.patch'],true)&&!empty($result['recording_ids'])){
+        try{
+            require_once __DIR__.'/music-hosting-activity-v1.php';
+            music_hosting_write_v1($pdo,$site,$result['recording_ids'],'connected',[],$now);
+        }catch(Throwable){error_log('Music selection activity unavailable.');}
+    }
+    return $result;
 }

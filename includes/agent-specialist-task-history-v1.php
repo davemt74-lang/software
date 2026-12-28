@@ -390,13 +390,23 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
             vp3_history_fault_v8($faults,$id,$error);
         }
     }
-    $mergeSteps=static function(array $tasks)use($pdo,$owner,$agentId,$cid,$now,&$faults,$access,&$page):array{
+    $mergeSteps=static function(array $tasks)use($pdo,$user,$owner,$agentId,$cid,$now,&$faults,$access,&$page):array{
         try{
             if($page!==null&&$page['steps']===-1)return $tasks;
             $direct=vp3_specialist_direct_task_steps_v1($pdo,$owner,$agentId,$cid,$now,$page);
         }catch(Throwable $error){
             vp3_history_fault_v8($faults,'direct',$error);
             return $tasks;
+        }
+        if($page===null&&($access===null||!empty($access['media']['allowed']))){
+            require_once __DIR__.'/music-hosting-activity-v1.php';
+            foreach(array_slice(music_hosting_media_v1($pdo,$user,$agentId,$cid),0,5) as $event){
+                $when=intdiv($event['at'],1000);
+                $stage=['active'=>'Streaming from VP3','verified'=>'VP3 verified','uploaded'=>'Uploaded to VP3','connected'=>'Connected to Stoneward'][$event['stage']]??'Catalog update';
+                $direct['media'][]=['id'=>'hosting:'.substr(hash('sha256',json_encode($event)),0,20),'run_id'=>0,
+                    'title'=>$stage.' · '.$event['title'],'state'=>'step_completed','created_epoch'=>$when,'updated_epoch'=>$when,
+                    'last_engagement_epoch'=>null,'observed_epoch'=>$now,'phase'=>null];
+            }
         }
         foreach($direct as $id=>$steps){
             if($access!==null&&empty($access[$id]['allowed']))continue;

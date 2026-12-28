@@ -190,14 +190,17 @@ function music_provider_v1_open_asset(PDO $pdo,array $site,string $recordingId,s
 function music_provider_v1_playback_receipt(PDO $pdo,array $session,int $delta=0): array
 {
     $duration=$session['duration_ms']===null?null:(int)$session['duration_ms'];
+    $source=json_decode((string)$session['source_json'],true,16,JSON_THROW_ON_ERROR);
+    $mode=$source['hosted_mode']??null;
+    unset($source['hosted_mode'],$source['hosted_audience']);
     return ['ok'=>true,'protocol'=>'vp3_music_provider_v1','session_id'=>$session['session_id'],'play_id'=>$session['play_id'],
         'site_id'=>$session['site_id'],'site_revision'=>(int)$session['site_revision'],'selection_revision'=>(int)$session['selection_revision'],
         'recording_id'=>$session['recording_id'],'asset_id'=>$session['asset_id'],'state'=>$session['state'],
         'session_expires_ms'=>(int)$session['expires_ms'],'accepted_seq'=>(int)$session['last_seq'],'next_seq'=>(int)$session['last_seq']+1,
         'accepted_played_ms'=>(int)$session['accepted_played_ms'],'accepted_delta_ms'=>$delta,
         'started'=>$session['started_ms']!==null,'duration_ms'=>$duration,'metric_version'=>MUSIC_PROVIDER_V1_METRIC,
-        'qualified_play'=>(int)$session['accepted_played_ms']>=10000,
-        'completed'=>$duration===null?null:(int)$session['accepted_played_ms']>=$duration*0.8,
+        'qualified_play'=>$mode!=='preview'&&(int)$session['accepted_played_ms']>=10000,
+        'completed'=>$mode==='preview'||$duration===null?null:(int)$session['accepted_played_ms']>=$duration*0.8,
         'natural_ended'=>(bool)$session['natural_ended'],
         'position_progress_percent'=>$duration?min(100,round((int)$session['max_position_ms']/$duration*100,2)):null,
         'identity'=>['provider_id'=>music_provider_v1_setting($pdo)['installation_id'],'workspace_id'=>(int)$session['workspace_id'],
@@ -207,7 +210,7 @@ function music_provider_v1_playback_receipt(PDO $pdo,array $session,int $delta=0
             'duration'=>$session['duration_source'],'muted_observed'=>(bool)$session['muted_seen'],'loop_observed'=>(bool)$session['loop_seen'],
             'attention'=>'not_observed','listener_identity'=>'anonymous_session_only','listen_class'=>$session['listen_class'],
             'delivery'=>(int)$session['emitted_bytes']>0?'server_emitted_bytes':'not_observed'],
-        'source'=>json_decode((string)$session['source_json'],true,16,JSON_THROW_ON_ERROR)];
+        'source'=>$source]+($mode?['mode'=>$mode]:[]);
 }
 
 function music_provider_v1_playback_ticket(PDO $pdo,array $session,int $now): array
@@ -267,8 +270,9 @@ function music_provider_v1_playback_session(PDO $pdo,string $sessionId,int $now,
     if($now<(int)$session['created_ms']||$now>=(int)$session['expires_ms'])music_provider_v1_error('session_expired',410,'This playback session expired.');
     // Recheck public visibility and selection. This session already pins its own
     // immutable bytes, so there is no need to fetch a newer publication map.
-    music_provider_v1_public_recording($pdo,$site,(string)$session['recording_id'],true,[]);
-    return ['session'=>$session,'site'=>$site];
+    $public=music_provider_v1_public_recording($pdo,$site,(string)$session['recording_id'],true,[]);
+    $hosted=music_provider_hosted_session($pdo,$site,$public,$session,$context);
+    return ['session'=>$session,'site'=>$site,'hosted'=>$hosted];
 }
 
 /** Current lightweight authorization for media preflight, without metering/bytes. */
@@ -305,7 +309,7 @@ function music_provider_v1_playback_action(PDO $pdo,array $input,array $context=
     $sessionId=music_provider_v1_uuid($input['session_id']??null);$key=music_provider_v1_playback_key($context['playback_key']??null);
     return music_provider_v1_atomic($pdo,function()use($pdo,$sessionId,$key,$input,$context,$action,$now):array{
         $authorization=music_provider_v1_playback_session($pdo,$sessionId,$now,$key,true,$context);$session=$authorization['session'];
-        if($action==='playback.renew')return music_provider_v1_playback_renew($pdo,$session,$input,$now);
+        if($action==='playback.renew')return music_provider_v1_playback_renew($pdo,$session,$input,$now,$authorization['hosted']);
         return music_provider_v1_playback_event($pdo,$session,$input,$now);
     });
 }
@@ -316,7 +320,7 @@ function music_provider_v1_playback_begin(PDO $pdo,array $input,array $context,i
     // snapshot. New grants need their own boundary; event receipts still support
     // savepoints because they lock an existing session and recheck its state.
     if($pdo->inTransaction())music_provider_v1_error('transaction_boundary_required',409,'Start a new playback outside an existing database transaction.');
-    if(array_diff(array_keys($input),['protocol','action','site_id','recording_id','play_id','playback_key','source_url','source_surface','position_ms','playback_rate','muted','loop']))music_provider_v1_error('invalid_request',422,'This playback request contains unsupported fields.');
+    if(array_diff(array_keys($input),['protocol','action','site_id','recording_id','play_id','playback_key','source_url','source_surface','position_ms','playback_rate','muted','loop','hosted_grant']))music_provider_v1_error('invalid_request',422,'This playback request contains unsupported fields.');
     $siteId=music_provider_v1_uuid($input['site_id']??null);$recordingId=music_provider_v1_uuid($input['recording_id']??null);$playId=music_provider_v1_uuid($input['play_id']??null);
     $key=music_provider_v1_playback_key($input['playback_key']??null);
     $position=music_provider_v1_playback_number($input['position_ms']??0,MUSIC_PROVIDER_V1_SESSION_MS);$rate=music_provider_v1_playback_rate($input['playback_rate']??1);
@@ -333,6 +337,12 @@ function music_provider_v1_playback_begin(PDO $pdo,array $input,array $context,i
         $site=music_provider_v1_authorize_site($pdo,$siteId,$now,true);music_provider_v1_playback_origin($site,$context);
         if((int)$site['workspace_id']!==$workspaceId)music_provider_v1_error('connection_inactive',403,'This music connection changed.');
         $public=music_provider_v1_public_recording($pdo,$site,$recordingId,true);$source=music_provider_v1_playback_source($site,$input);
+        $hosted=music_provider_hosted_begin($pdo,$site,$public,$input,$context,$now);
+        if($hosted){
+            $source['hosted_mode']=$hosted['mode'];
+            $source['hosted_audience']=$hosted['audience'];
+            if($hosted['mode']==='preview'&&$position>=$hosted['asset']['duration_ms'])music_provider_hosted_unavailable();
+        }
         $beginIdentity=['recording_id'=>$recordingId,'position_ms'=>$position,'playback_rate'=>$rate,'muted'=>$input['muted']??false,'loop'=>$input['loop']??false,'source'=>$source];
         $hash=hash('sha256',music_provider_v1_json($beginIdentity));
         $query=$pdo->prepare('SELECT * FROM music_provider_sessions_v1 WHERE site_id=? AND play_id=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$query->execute([$siteId,$playId]);$existing=$query->fetch(PDO::FETCH_ASSOC);
@@ -364,14 +374,16 @@ function music_provider_v1_playback_begin(PDO $pdo,array $input,array $context,i
         if((int)$query->fetchColumn()>=500)music_provider_v1_error('site_concurrency_limit',429,'This site is temporarily at its active playback limit.',['retryable'=>true,'retry_after_seconds'=>30]);
         if(!is_string($public['asset_id']??null)||$public['asset_id']==='')music_provider_v1_error('unavailable',404,'This recording is unavailable.');
         $assetId=music_provider_v1_uuid($public['asset_id']);
-        $asset=music_provider_v1_open_asset($pdo,$site,$recordingId,$assetId,true);fclose($asset['handle']);
+        if($hosted)$asset=$hosted['asset'];
+        else{$asset=music_provider_v1_open_asset($pdo,$site,$recordingId,$assetId,true);fclose($asset['handle']);}
         $session=['session_id'=>music_song_metadata_v1_uuid(),'site_id'=>$siteId,'site_revision'=>(int)$site['revision'],
             'selection_revision'=>(int)$site['selection_revision'],'workspace_id'=>(int)$site['workspace_id'],
             'catalog_track_id'=>(int)$public['catalog_track_id'],'recording_id'=>$recordingId,'asset_id'=>$assetId,
             'metadata_revision'=>(int)$public['metadata_revision'],'play_id'=>$playId,'playback_key_hash'=>hash('sha256',$key),'begin_hash'=>$hash,
             'asset_sha256'=>$asset['sha256'],'asset_size'=>$asset['size'],'mime'=>$asset['mime'],
             'duration_ms'=>$asset['duration_ms'],'duration_source'=>$asset['duration_source'],'source_json'=>music_provider_v1_json($source),
-            'listen_class'=>($site['environment']??'production')==='staging'?'staging_test':'public_anonymous_unclassified',
+            'listen_class'=>($hosted['mode']??null)==='preview'?'hosted_preview':
+                (($site['environment']??'production')==='staging'?'staging_test':'public_anonymous_unclassified'),
             'state'=>'pending','created_ms'=>$now,'expires_ms'=>$now+MUSIC_PROVIDER_V1_SESSION_MS,'last_received_ms'=>$now,
             'started_ms'=>null,'segment_started_ms'=>null,'segment_elapsed_ms'=>0,'segment_accepted_ms'=>0,
             'elapsed_ms'=>0,'reported_played_ms'=>0,'accepted_played_ms'=>0,'position_ms'=>$position,'max_position_ms'=>$position,'playback_rate'=>$rate,
@@ -385,7 +397,7 @@ function music_provider_v1_playback_begin(PDO $pdo,array $input,array $context,i
     });
 }
 
-function music_provider_v1_playback_renew(PDO $pdo,array $session,array $input,int $now): array
+function music_provider_v1_playback_renew(PDO $pdo,array $session,array $input,int $now,?array $hosted=null): array
 {
     $id=music_provider_v1_uuid($input['request_id']??null);$hash=hash('sha256',music_provider_v1_json(['action'=>'playback.renew','request_id'=>$id]));
     $query=$pdo->prepare('SELECT * FROM music_provider_receipts_v1 WHERE session_id=? AND request_id=?');$query->execute([$session['session_id'],$id]);$saved=$query->fetch(PDO::FETCH_ASSOC);
@@ -397,9 +409,11 @@ function music_provider_v1_playback_renew(PDO $pdo,array $session,array $input,i
     $query=$pdo->prepare("SELECT COUNT(*) FROM music_provider_receipts_v1 WHERE session_id=? AND kind='renew'");$query->execute([$session['session_id']]);
     if((int)$query->fetchColumn()>=MUSIC_PROVIDER_V1_MAX_RENEWALS)music_provider_v1_error('session_limit',429,'This playback reached its renewal limit.',['retryable'=>false]);
     // Verify the retained pinned asset. A replacement is never substituted.
-    $site=music_provider_v1_authorize_site($pdo,(string)$session['site_id'],$now,true);
-    $asset=music_provider_v1_open_asset($pdo,$site,(string)$session['recording_id'],(string)$session['asset_id']);
-    try{music_provider_v1_playback_asset_match($session,$asset);}finally{fclose($asset['handle']);}
+    if(!$hosted){
+        $site=music_provider_v1_authorize_site($pdo,(string)$session['site_id'],$now,true);
+        $asset=music_provider_v1_open_asset($pdo,$site,(string)$session['recording_id'],(string)$session['asset_id']);
+        try{music_provider_v1_playback_asset_match($session,$asset);}finally{fclose($asset['handle']);}
+    }
     $reply=music_provider_v1_playback_receipt($pdo,$session)+['request_id'=>$id,'media'=>music_provider_v1_playback_ticket($pdo,$session,$now)];
     $pdo->prepare('INSERT INTO music_provider_receipts_v1 (session_id,request_id,kind,seq,request_hash,receipt_json) VALUES (?,?,?,NULL,?,?)')->execute([$session['session_id'],$id,'renew',$hash,music_provider_v1_json($reply)]);
     return $reply;
@@ -500,7 +514,12 @@ function music_provider_v1_media(PDO $pdo,string $ticket,array $context=[]): arr
             }
             if($claims['e']>(int)$session['expires_ms']||in_array($session['state'],['ended','stopped'],true))music_provider_v1_error('session_closed',410,'This playback session is closed.');
             if((int)$session['media_requests']>=MUSIC_PROVIDER_V1_MAX_MEDIA_REQUESTS)music_provider_v1_error('session_limit',429,'This playback reached its media request limit.',['retryable'=>false]);
-            $asset=music_provider_v1_open_asset($pdo,$site,(string)$session['recording_id'],(string)$session['asset_id']);music_provider_v1_playback_asset_match($session,$asset);
+            if($authorized['hosted']){
+                $asset=$authorized['hosted']+['path'=>music_provider_hosted_path($pdo,$site,$session)];
+            }else{
+                $asset=music_provider_v1_open_asset($pdo,$site,(string)$session['recording_id'],(string)$session['asset_id']);
+                music_provider_v1_playback_asset_match($session,$asset);
+            }
             $plan=music_provider_v1_media_range((int)$asset['size'],(string)$asset['etag'],$method,$range,$ifRange);
             $reserved=$method==='GET'&&in_array($plan['status'],[200,206],true)?$plan['length']:0;
             if((int)$session['reserved_bytes']+$reserved>MUSIC_PROVIDER_V1_MAX_RESERVED_BYTES)music_provider_v1_error('session_limit',429,'This playback reached its media transfer limit.',['retryable'=>false]);
@@ -509,6 +528,21 @@ function music_provider_v1_media(PDO $pdo,string $ticket,array $context=[]): arr
             $pdo->prepare('UPDATE music_provider_sessions_v1 SET media_requests=media_requests+1,reserved_bytes=reserved_bytes+? WHERE session_id=?')->execute([$reserved,$session['session_id']]);
             return $asset+['session_id'=>$session['session_id'],'site_id'=>$site['site_id'],'origin'=>$site['origin'],'delivery_id'=>$deliveryId,'range'=>$plan,'method'=>$method];
         });
+        if(isset($result['rendition'])){
+            // Release the site lock before copying verified blocks. Recheck
+            // authority after I/O so a concurrent withdrawal stops delivery.
+            try{
+                $asset['handle']=music_provider_rendition_snapshot($result);
+                $auth=music_provider_v1_ticket_context($pdo,$ticket,$context);
+                if(!$auth['hosted'])music_provider_hosted_unavailable();
+                $result['handle']=$asset['handle'];
+                unset($result['rendition'],$result['path'],$result['original_size']);
+            }catch(Throwable $failure){
+                try{music_provider_v1_delivery_record($pdo,$result,$method,$result['range']['status'],0);}
+                catch(Throwable){error_log('Hosted delivery acknowledgement unavailable.');}
+                throw $failure;
+            }
+        }
         $asset=null;return $result;
     }finally{if(is_array($asset)&&is_resource($asset['handle']??null))fclose($asset['handle']);}
 }

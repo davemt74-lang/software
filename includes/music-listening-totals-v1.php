@@ -162,6 +162,14 @@ function music_listening_totals_v1_source(PDO $pdo,array $f,string $channel,int 
         $coverage['unknown_duration_sessions']='CASE WHEN '.$known.' THEN 0 ELSE 1 END';
         $coverage['ongoing_sessions']="CASE WHEN s.state NOT IN ('ended','stopped','withdrawn','revoked') AND s.expires_ms>".$now.' THEN 1 ELSE 0 END';
         foreach(['preview_sessions'=>'owner_or_manager_preview','private_sessions'=>'authorized_private','staging_sessions'=>'staging_test'] as $key=>$class)$coverage[$key]="CASE WHEN s.listen_class='".$class."' THEN 1 ELSE 0 END";
+        if($channel==='provider'){
+            $guest="s.listen_class='hosted_preview'";
+            $coverage['hosted_preview_sessions']="CASE WHEN $guest THEN 1 ELSE 0 END";
+            $coverage['hosted_preview_starts']="CASE WHEN $guest AND s.started_ms IS NOT NULL THEN 1 ELSE 0 END";
+            $coverage['hosted_preview_ms']="CASE WHEN $guest THEN $played ELSE 0 END";
+            foreach(['starts','qualified_plays','listening_ms','completed_plays','completion_known_plays'] as $key)
+                $metrics[$key]="CASE WHEN $guest THEN 0 ELSE ".$metrics[$key].' END';
+        }
         $invalid='s.created_ms<1 OR s.accepted_played_ms IS NULL OR s.accepted_played_ms>'.MUSIC_LISTENING_TOTALS_V1_MAX_INTEGER.' OR s.duration_ms>'.MUSIC_LISTENING_TOTALS_V1_MAX_INTEGER;
         $integers=['created_ms','accepted_played_ms','expires_ms'];
         if($channel==='provider')foreach(['emitted_bytes','reserved_bytes','media_requests'] as $key){
@@ -199,7 +207,7 @@ function music_listening_totals_v1_gaps(PDO $pdo,array $f,string $channel,int $n
     $match='EXISTS (SELECT 1 FROM music_recordings_v1 m JOIN artist_catalog_tracks_v181 c ON c.id=m.catalog_track_id AND c.workspace_id=m.workspace_id
         JOIN artist_workspaces_v181 w ON w.id=m.workspace_id WHERE m.recording_id=s.recording_id AND m.workspace_id=s.workspace_id AND m.catalog_track_id=s.catalog_track_id)';
     if($channel==='provider')$match.=' AND EXISTS (SELECT 1 FROM music_provider_sites_v1 site_scope WHERE site_scope.site_id=s.site_id AND site_scope.workspace_id=s.workspace_id)';
-    $classes=$channel==='native'?"('audience','owner_or_manager_preview','authorized_private')":"('public_anonymous_unclassified','staging_test')";
+    $classes=$channel==='native'?"('audience','owner_or_manager_preview','authorized_private')":"('public_anonymous_unclassified','staging_test','hosted_preview')";
     $where=' WHERE s.created_ms<=?';$args=[$now];
     if($f['workspace_id']){$where.=' AND s.workspace_id=?';$args[]=$f['workspace_id'];}
     $row=music_listening_totals_v1_query($pdo,'SELECT '.music_listening_totals_v1_sum($pdo,'CASE WHEN '.$match.' THEN 0 ELSE 1 END').' AS unassociated,'
@@ -243,7 +251,7 @@ function music_listening_totals_v1_snapshot(PDO $pdo,array $f,int $now): array
     if(($f['channel']!=='all'&&$availability[$f['channel']]!=='available')||($availability['native']!=='available'&&$availability['provider']!=='available'))
         music_analytics_v1_error('source_unavailable',503,'The selected listening measurement sources are unavailable.');
     $coverage=['native_sessions'=>null,'provider_sessions'=>null,'legacy_sessions'=>null,'partial_sessions'=>0,'unknown_duration_sessions'=>0,
-        'ongoing_sessions'=>0,'muted_sessions'=>0,'loop_sessions'=>0,'preview_sessions'=>0,'private_sessions'=>0,'staging_sessions'=>0,
+        'ongoing_sessions'=>0,'muted_sessions'=>0,'loop_sessions'=>0,'preview_sessions'=>0,'hosted_preview_sessions'=>0,'hosted_preview_starts'=>0,'hosted_preview_ms'=>0,'private_sessions'=>0,'staging_sessions'=>0,
         'native_unassociated_sessions'=>null,'provider_unassociated_sessions'=>null,'native_unclassified_sessions'=>null,'provider_unclassified_sessions'=>null,
         'legacy_ambiguous_sessions'=>null,'legacy_unmapped_sessions'=>null,'native_backing_rows_excluded'=>null,
         'missing_sources'=>array_keys(array_filter($availability,static fn($status)=>$status==='unavailable')),'legacy_included'=>$availability['legacy']==='available',
@@ -278,6 +286,7 @@ function music_listening_totals_v1_snapshot(PDO $pdo,array $f,int $now): array
     if($f['traffic']==='audience')$coverage['notes'][]='Known owner previews, private listening, staging tests and legacy history without traffic classification are excluded.';
     if($f['traffic']==='tests')$coverage['notes'][]='This selection includes known owner previews, private listening and staging tests only.';
     if(($coverage['native_unclassified_sessions']??0)+($coverage['provider_unclassified_sessions']??0))$coverage['notes'][]='Some source sessions have an unknown traffic classification. They are included only when all traffic is selected.';
+    if($coverage['hosted_preview_sessions'])$coverage['notes'][]='Guest previews are counted separately from full-song starts, listening time and completions.';
     if($coverage['legacy_included'])$coverage['notes'][]='Legacy sessions and their listening time are separate historical evidence. They are never added to measured starts or qualified listens.';
     foreach($coverage['missing_sources'] as $channel)$coverage['notes'][]=ucfirst($channel).' evidence is unavailable; displayed totals cover the available sources only.';
     if(($coverage['native_unassociated_sessions']??0)+($coverage['provider_unassociated_sessions']??0))$coverage['notes'][]='Some retained sessions have missing or mismatched catalog or site associations and are excluded.';

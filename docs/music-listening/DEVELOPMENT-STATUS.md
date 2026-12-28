@@ -2,6 +2,11 @@
 
 ## Current state
 
+The hosted-streaming development build requires Database Upgrade on VP3 Cloud before
+the Stoneward update. Use the paired builds together. See
+[hosted playback](../../docs/VP3-HOSTED-PLAYBACK.txt) for activation, tests, recovery
+and private Media & Entertainment activity. Local audio files are retained.
+
 VP3 Connect 2.0 updates the artist approval flow on Cloud `789f8521b02f` and
 Stoneward `ac2be586328a`. Install Cloud first, run Database Upgrade and confirm
 `connection_v2_ready` in discovery. This adds request and binding tables and

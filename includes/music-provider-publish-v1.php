@@ -61,7 +61,7 @@ function music_publish_summary(PDO $pdo,array $site): array {
     $query->execute($scope);
     $published=(int)$query->fetchColumn();
     $q=$pdo->prepare("SELECT COUNT(*) AS starts,COALESCE(SUM(accepted_played_ms),0) AS played,MAX(last_received_ms) AS last_ms
-        FROM music_provider_sessions_v1 WHERE workspace_id=? AND site_id=? AND started_ms IS NOT NULL AND listen_class<>'staging_test'");
+        FROM music_provider_sessions_v1 WHERE workspace_id=? AND site_id=? AND started_ms IS NOT NULL AND listen_class='public_anonymous_unclassified'");
     $q->execute($scope);$row=$q->fetch(PDO::FETCH_ASSOC);
     $selected=music_provider_v1_selection($pdo,$site['site_id']);
     return ['published'=>$published,'selected'=>count($selected),'starts'=>(int)$row['starts'],
@@ -191,5 +191,7 @@ function music_provider_publish_action(PDO $pdo,string $bearer,array $body,array
     if($mode==='publish.attach')return $base+['published'=>music_publish_attach($pdo,$site,$body)];
     if(($body['confirmed']??false)!==true||!is_array($body['song']??null)||array_keys($files)!==['audio_file'])
         music_provider_v1_error('invalid_request',422,'Confirm this recording before publishing.');
-    return $base+['published'=>music_publish_upload($pdo,$site,$grant,$body['song'],$files['audio_file'])];
+    $published=music_publish_upload($pdo,$site,$grant,$body['song'],$files['audio_file']);
+    if($published['status']==='published')music_provider_hosted_activity($pdo,$site,$published['recording_id'],'uploaded');
+    return $base+['published'=>$published];
 }
