@@ -134,7 +134,7 @@ function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=2
             $binding=json_decode((string)($run['goal']??''),true)['binding']??null;
             if(is_array($binding)&&!empty($binding['conversation_id'])&&is_string($binding['revision']??null))
                 vp3_ddd_observe_v10((int)$user['id'],'jobs',(int)$binding['conversation_id'],(int)($binding['agent_id']??0),
-                    $binding['revision'],(int)round((hrtime(true)-$started)/1e6));
+                    $binding['revision'],(int)ceil((hrtime(true)-$started)/1e6),$run['action_capability_key']);
         }
         return $execution;
     }

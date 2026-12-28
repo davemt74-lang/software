@@ -40,7 +40,7 @@ try {
             catch(Throwable $error){if($own&&$pdo->inTransaction())$pdo->rollBack();throw $error;}
         }
     }
-    if($annotationRead)$state=vp3_agent_activity_hub_request_v1($pdo,$fresh,'GET',$_GET['agent_id']??'0',$_GET['conversation_id']??'0',$binding,'annotation','',$_GET['cursor']??'');
+    if($annotationRead)$state=vp3_agent_activity_hub_request_v1($pdo,$fresh,'GET',$_GET['agent_id']??'0',$_GET['conversation_id']??'0',$binding,'annotation',$_GET['collection']??'',$_GET['cursor']??'');
     echo json_encode(['ok'=>true, 'state'=>$state], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 } catch (Throwable $error) {
     $status = in_array($error->getCode(), [401,403,405,409,422,503], true) ? (int)$error->getCode() : 503;

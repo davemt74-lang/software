@@ -262,7 +262,9 @@ function music_provider_v1_playback_session(PDO $pdo,string $sessionId,int $now,
         if($since===false||(int)$since>(int)$session['created_ms'])music_provider_v1_error('unavailable',404,'This playback is unavailable.');
     }
     if($now<(int)$session['created_ms']||$now>=(int)$session['expires_ms'])music_provider_v1_error('session_expired',410,'This playback session expired.');
-    music_provider_v1_public_recording($pdo,$site,(string)$session['recording_id'],true);
+    // Recheck public visibility and selection. This session already pins its own
+    // immutable bytes, so there is no need to fetch a newer publication map.
+    music_provider_v1_public_recording($pdo,$site,(string)$session['recording_id'],true,[]);
     return ['session'=>$session,'site'=>$site];
 }
 

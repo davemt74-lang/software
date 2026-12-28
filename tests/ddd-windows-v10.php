@@ -68,6 +68,18 @@ foreach([30,35,40,45] as $minutes){
         &&$public['elapsed']===$minutes*60&&$public['worker_observed']&&$public['jobs']===1&&$public['loops']===1
         &&$public['worker_ms']===100,"A return at the exact end preserves all $minutes closed minutes and excludes the arming period");
 }
+$series=$begin('closed');
+$series['active']['interval']=900;
+foreach([[90,2000,'initiative.plan'],[301,1500,'initiative.prepare'],[305,50,'initiative.plan'],[1205,20,'initiative.prepare']] as [$offset,$ms,$kind])
+    vp3_ddd_tick_v10($series,$t+$offset,'jobs',170,17,$revision,$ms,$kind);
+vp3_ddd_tick_v10($series,$t+1400,'loops',170,17,$revision);
+$stats=vp3_ddd_public_v10($series,$t+1890,$settings)['active'];
+scope_check($stats['carry_in']===1&&$stats['series']['late_jobs']['count']===2&&$stats['series']['late_jobs']['regular'],
+    'Boundary-spanning jobs stay outside the later worker evidence');
+scope_check($stats['plan_jobs']===2&&$stats['prepare_jobs']===2&&$stats['series']['loops']['gap']===1310
+    &&$stats['series']['jobs']['gap']===900,'Cycle and job gaps include boundaries without sweep inflation');
+unset($series['active']['series']);
+scope_check(!isset(vp3_ddd_public_v10($series,$t+1890,$settings)['active']['series']),'Older samples never invent timing evidence');
 $gap=$begin('open');
 vp3_ddd_tick_v10($gap,$t+60,'beat',171,17);
 vp3_ddd_tick_v10($gap,$t+61,'hidden',170,18);

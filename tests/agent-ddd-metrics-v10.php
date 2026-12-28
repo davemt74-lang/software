@@ -79,6 +79,12 @@ $pdo->exec("INSERT INTO vp3_main_push_v1(installation,owner_user_id,session_hash
 $before=$pdo->query('SELECT total_changes()')->fetchColumn();
 $data=$read($start,$end);$team=$data['totals'];$tasks=$data['roles']['tasks'];
 scope_check(!$data['partial'],'All scoped sources available'.($data['issues']?' · '.implode(',',$data['issues']):''));
+foreach($data['roles'] as $role=>$row){
+    scope_check($row['ready_checks']+$row['queue_only']+$row['unconfigured']+$row['limited']===$row['inspections']
+        &&$row['plan_started']+$row['prepare_started']===$row['started']
+        &&$row['changed_handoffs']+$row['unchanged_handoffs']+$row['partial_handoffs']<=$row['resolved'],
+        "Scoped inspection, execution and handoff totals reconcile for $role");
+}
 scope_check($team['reviews']===29&&min(array_column($data['roles'],'reviews'))===1&&$team['inspections']>=28
     &&$team['acknowledgments']>=28,'One decision per role with actual inspections and separate OB1 acknowledgments');
 scope_check($tasks['posted']===1&&$tasks['replies']===1&&$tasks['feedback']===1&&$tasks['responses']===2,

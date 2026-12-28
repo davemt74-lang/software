@@ -2331,6 +2331,63 @@
       }copy.append(row);
     }
   }
+  function annotationInventory(current) {
+    const details = node('details','','vp3-agent-activity-detail');
+    const body = node('div');
+    body.setAttribute('aria-live','polite');
+    details.append(node('summary','Saved sources and privacy'),body);
+    let pending;
+    details.addEventListener('toggle',async () => {
+      pending?.abort();
+      body.replaceChildren();
+      const intent = generation;
+      const active = () => details.open && details.isConnected && visible() && intent === generation &&
+        signature(current) === signature(scope()) && family(selectedSpecialist) === 'annotation';
+      if (!active()) return;
+      const request = pending = new AbortController();
+      const timeout = setTimeout(() => request.abort(),10000);
+      body.textContent = 'Checking saved records for this Chat…';
+      try {
+        const response = await requestActivity(activityUrl(current,'annotation','inventory'),current,request);
+        const data = await response.json();
+        if (!active() || pending !== request) return;
+        if (!response.ok || data.ok !== true || !validState(data.state,current)) throw Error();
+        const report = data.state.annotation_inventory;
+        const count = value => Number.isSafeInteger(value) && value >= 0;
+        const rows = [];
+        for (const [key,label] of [['browser','Page readings'],['email','Gmail captures'],['note','Delivered notes']]) {
+          const source = report.sources[key];
+          if (!count(source.verified) || (source.count !== null && source.count !== source.verified)) throw Error();
+          let result = source.count === null ? (source.verified ? 'at least ' + source.verified : 'unavailable') : String(source.count);
+          if (source.verified) {
+            if (typeof source.first_at !== 'string' || !Number.isFinite(Date.parse(source.first_at))) throw Error();
+            result += ' · first verified ' + new Date(source.first_at).toLocaleDateString();
+          }
+          rows.push(node('p',label + ' · ' + result));
+        }
+        if (Object.values(report.sources).some(source => source.count === null))
+          rows.push(node('small','Partial totals reflect access limits, unavailable storage or the check limit of 32 pages, 8 Gmail captures and 32 notes.'));
+        const client = report.browser_companion;
+        let versions = 'Version information unavailable';
+        if (client !== null) {
+          const states = ['current','ahead','update_available','unknown'];
+          if (!count(client.active) || !states.every(key => count(client[key])) ||
+            states.reduce((total,key) => total + client[key],0) !== client.active) throw Error();
+          versions = client.active + ' active';
+          if (client.stable) versions += ' · stable version ' + String(client.stable).slice(0,64);
+          for (const [key,label] of [['current','current'],['ahead','newer'],['update_available','with an update'],['unknown','unverified']])
+            if (client[key]) versions += ' · ' + client[key] + ' ' + label;
+        }
+        body.replaceChildren(node('small','Verified saved records for this Chat. No page or mailbox is fetched.'),
+          ...rows,node('p','Browser Companion for this account · ' + versions));
+      } catch {
+        if (active() && pending === request) body.textContent = 'Saved sources could not be verified. Reopen this section to try again.';
+      } finally {
+        clearTimeout(timeout);
+      }
+    });
+    return details;
+  }
   async function prepareAnnotation(item,target,current,event){
     if(!event.isTrusted||!visible()||signature(current)!==signature(scope()))return;
     const request=new AbortController(),intent=generation;const timeout=setTimeout(()=>request.abort(),10000);
@@ -2498,6 +2555,8 @@
     const canvasSuggestions = source.id === 'canvas_suggestions';
     const states = media ? mediaEngagementStates : findingEngagementStates;
     if (source.id === 'annotations') {
+      if (workspace && current.cid && ['ready','limited'].includes(snapshot?.coverage?.annotations))
+        subsection.append(annotationInventory(current));
       const kept = new Set(source.items.filter(item => validAnnotationGmailCard(item,current)).map(item => signature(current)+':'+item.annotation.gmail_capture_card_v1.capture_id));
       for (const [key,value] of annotationGmailCards) if (!kept.has(key)) {
         window.VP3GmailCaptureChatV1?.dispose?.(value.host);annotationGmailCards.delete(key);

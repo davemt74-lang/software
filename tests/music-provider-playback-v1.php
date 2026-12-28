@@ -241,6 +241,24 @@ function provider_playback_test_run(): void
     $pdo->prepare('UPDATE artist_catalog_tracks_v181 SET audio_path=? WHERE id=10')->execute([$replacementPath]);
     $pdo->prepare('UPDATE tracks SET audio_path=? WHERE id=42')->execute([$replacementPath]);
     $pdo->prepare('UPDATE music_recordings_v1 SET current_asset_id=? WHERE catalog_track_id=10')->execute([$newAsset]);
+    // A returning site agreed to a particular upload. A valid replacement is
+    // still a different edition until the originating site verifies it.
+    $sourceKey=hash('sha256','local:10');
+    $pdo->prepare('INSERT INTO music_provider_publications_v1
+        (workspace_id,site_id,source_key,source_revision,audio_sha256,catalog_track_id,recording_id,asset_id,grant_id,created_ms)
+        VALUES(1,?,?,?,?,10,?,?,?,?)')->execute([$site['site_id'],$sourceKey,hash('sha256','original'),hash('sha256',$bytes),
+            $recordings[10],$pin['asset_id'],music_song_metadata_v1_uuid(),$clock]);
+    $authorized=music_provider_v1_authorize_site($pdo,$site['site_id'],$clock+1000);
+    $manifest=array_column(music_provider_v1_catalog($pdo,$authorized,[],true)['items'],null,'recording_id');
+    provider_playback_test_equal($manifest[$recordings[10]]['availability'],'temporarily_unavailable','Replacement appeared ready for return');
+    provider_playback_test_equal($manifest[$recordings[10]]['origin_sha256'],hash('sha256',$bytes),'Origin digest changed with new rendition');
+    provider_playback_test_equal(music_publish_streamable_ids($pdo,$site),[$recordings[11]],'Dashboard omitted changed publication only');
+    provider_playback_test_reject(static fn()=>provider_playback_test_call(provider_playback_test_begin($site,$recordings[10]),$clock+1000),404,'Fresh play rebound changed publication','unavailable');
+    provider_playback_test_equal(provider_playback_test_call($pinBegin,$clock+1000),$pin,'Original play acknowledgment changed');
+    $pdo->prepare('UPDATE music_provider_publications_v1 SET asset_id=? WHERE site_id=? AND source_key=?')->execute([$newAsset,$site['site_id'],$sourceKey]);
+    provider_playback_test_equal(music_publish_receipts($pdo,$site,[$sourceKey])[$sourceKey]['status'],'changed','Digest mismatch accepted as published');
+    provider_playback_test_equal(music_publish_streamable_ids($pdo,$site),[$recordings[11]],'Dashboard ignored publication digest');
+    provider_playback_test_reject(static fn()=>provider_playback_test_call(provider_playback_test_begin($site,$recordings[10]),$clock+1000),404,'Fresh play ignored publication digest','unavailable');
     $old=music_provider_v1_media($pdo,$pinTicket,['now_ms'=>$clock+1000]);provider_playback_test_equal(stream_get_contents($old['handle']),$bytes,'Replacement spliced active asset');fclose($old['handle']);music_provider_v1_delivery_record($pdo,$old,'GET',200,strlen($bytes),$clock+1000);
     $renew=['protocol'=>'vp3_music_provider_v1','action'=>'playback.renew','site_id'=>$site['site_id'],'session_id'=>$pin['session_id'],'request_id'=>music_song_metadata_v1_uuid()];
     $renewed=provider_playback_test_call($renew,$clock+300001,$pinBegin);
@@ -252,6 +270,7 @@ function provider_playback_test_run(): void
     provider_playback_test_equal(music_listening_test_snapshot(),$renewSnapshot,'Renewal retry wrote duplicate receipt');
     provider_playback_test_reject(static fn()=>music_provider_v1_media($pdo,$pinTicket,['now_ms'=>$clock+300001]),410,'Expired media ticket');
     $fresh=music_provider_v1_media($pdo,provider_playback_test_ticket($renewed),['now_ms'=>$clock+300002]);provider_playback_test_equal(stream_get_contents($fresh['handle']),$bytes,'Renewed pinned media changed bytes');fclose($fresh['handle']);music_provider_v1_delivery_record($pdo,$fresh,'GET',200,strlen($bytes),$clock+300002);
+    $pdo->prepare('DELETE FROM music_provider_publications_v1 WHERE site_id=? AND source_key=?')->execute([$site['site_id'],$sourceKey]);
     $newBegin=provider_playback_test_begin($site,$recordings[10]);$newPlay=provider_playback_test_call($newBegin,$clock+300002);provider_playback_test_equal($newPlay['asset_id'],$newAsset,'New playback ignored replacement');
     $newMedia=music_provider_v1_media($pdo,provider_playback_test_ticket($newPlay),['now_ms'=>$clock+300002]);provider_playback_test_equal(stream_get_contents($newMedia['handle']),$replacement,'New playback did not receive replacement bytes');fclose($newMedia['handle']);music_provider_v1_delivery_record($pdo,$newMedia,'GET',200,strlen($replacement),$clock+300002);
 

@@ -12,16 +12,27 @@ function music_connect_install(PDO $pdo): void {
         approved INTEGER NOT NULL,snapshot TEXT NOT NULL,updated_at BIGINT NOT NULL)'.$tail);
     foreach(music_provider_campaign_schema_statements($driver) as $sql)$pdo->exec($sql);
     music_edition_install($pdo);
+    if (!music_connect_ready($pdo))
+        music_provider_v1_error('schema_unavailable',503,'Connect tables need an integrity review. Existing data was preserved.');
 }
+
+// Include every field used by the API and every key that enforces a single
+// authorization, purchase or settlement. CREATE IF NOT EXISTS alone cannot
+// repair a partially restored table. Never infer or replay lost receipts.
 function music_connect_ready(PDO $pdo): bool {
+    $contracts=[
+        'music_provider_progress_v1'=>['progress_key,phase,observed_at,expires_at',['progress_key']],
+        'music_provider_artist_v1'=>['site_id,site_revision,version,approved,snapshot,updated_at',['site_id']],
+        'music_provider_units_v1'=>['unit_id,merchant,workspace_id,site_id,grant_revision,edition,amount,currency,unit_state,payment_ref,issue_ref,claim_generation,updated_at',['unit_id'],['issue_ref']],
+        'music_film_grants_v1'=>['grant_id,funding_ref,site_id,site_revision,workspace_id,partner_id,creative_revision,cap_cents,quote_cents,price_cents,held_cents,settled_cents,active,expires_at,created_at',['grant_id'],['funding_ref']],
+        'music_film_receipts_v1'=>['site_id,opportunity,grant_id,state,quote_cents,charged_cents,vendor_credits,tokens,created_at,updated_at',['site_id','opportunity']],
+    ];
     try {
-        foreach([
-            'music_provider_progress_v1'=>'progress_key,phase,observed_at,expires_at',
-            'music_provider_artist_v1'=>'site_id,site_revision,version,approved,snapshot,updated_at',
-            'music_provider_units_v1'=>'unit_id,edition,merchant,unit_state,claim_generation',
-            'music_film_grants_v1'=>'grant_id,held_cents,settled_cents',
-            'music_film_receipts_v1'=>'opportunity,state,charged_cents'
-        ] as $table=>$columns)if(!$pdo->query("SELECT $columns FROM $table WHERE 1=0"))return false;
+        foreach($contracts as $table=>$contract){
+            if(array_diff(explode(',',array_shift($contract)),music_provider_v1_columns($pdo,$table)))return false;
+            $keys=music_provider_v1_unique_keys($pdo,$table);
+            foreach($contract as $key)if(!in_array($key,$keys,true))return false;
+        }
         return true;
     } catch(Throwable){return false;}
 }

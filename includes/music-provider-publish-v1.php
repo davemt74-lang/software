@@ -16,16 +16,17 @@ function music_publish_receipts(PDO $pdo,array $site,array $keys): array {
     if(!array_is_list($keys)||count($keys)>250)music_provider_v1_error('invalid_request',422,'Use a page of up to 250 songs.');
     $keys=array_map('music_publish_digest',$keys);
     $in=implode(',',array_fill(0,count($keys),'?'));
-    $q=$pdo->prepare("SELECT p.*,r.current_asset_id,r.archived_at,t.is_published,t.visibility
+    $q=$pdo->prepare("SELECT p.*,r.current_asset_id,r.archived_at,t.is_published,t.visibility,a.sha256 AS current_sha256
         FROM music_provider_publications_v1 p
         LEFT JOIN music_recordings_v1 r ON r.workspace_id=p.workspace_id AND r.recording_id=p.recording_id
+        LEFT JOIN music_assets_v1 a ON a.workspace_id=p.workspace_id AND a.recording_id=p.recording_id AND a.asset_id=r.current_asset_id
         LEFT JOIN artist_catalog_tracks_v181 t ON t.workspace_id=p.workspace_id AND t.id=p.catalog_track_id
         WHERE p.workspace_id=? AND p.site_id=? AND p.source_key IN ($in)");
     $q->execute([$site['workspace_id'],$site['site_id'],...$keys]);
     $result=[];
     while($row=$q->fetch(PDO::FETCH_ASSOC)){
         $status=empty($row['is_published'])||$row['visibility']!=='public'||$row['archived_at']!==null||!$row['current_asset_id']
-            ?'unavailable':($row['current_asset_id']===$row['asset_id']?'published':'changed');
+            ?'unavailable':($row['current_asset_id']===$row['asset_id']&&$row['current_sha256']===$row['audio_sha256']?'published':'changed');
         $result[$row['source_key']]=['catalog_track_id'=>(int)$row['catalog_track_id'],'recording_id'=>$row['recording_id'],
             'asset_id'=>$row['asset_id'],'source_revision'=>$row['source_revision'],'status'=>$status,
             'published_at'=>gmdate('c',intdiv((int)$row['created_ms'],1000))];
@@ -35,23 +36,18 @@ function music_publish_receipts(PDO $pdo,array $site,array $keys): array {
 
 /** A single site-scoped readiness check. Playback still verifies each media ticket. */
 function music_publish_streamable_ids(PDO $pdo,array $site): array {
-    $root=realpath(STONEFELLOW_ROOT.'/uploads');
-    if(!$root)return [];
-    $q=$pdo->prepare("SELECT r.recording_id,a.byte_size,a.stored_path,t.audio_path FROM music_provider_selections_v1 s
+    $q=$pdo->prepare("SELECT r.recording_id,a.asset_id,a.sha256,a.byte_size,a.stored_path,t.audio_path,
+        p.asset_id AS origin_asset,p.audio_sha256 FROM music_provider_selections_v1 s
         JOIN music_recordings_v1 r ON r.recording_id=s.recording_id AND r.workspace_id=? AND r.archived_at IS NULL
         JOIN artist_catalog_tracks_v181 t ON t.id=r.catalog_track_id AND t.workspace_id=r.workspace_id
         JOIN tracks b ON b.id=t.source_track_id AND b.workspace_id=r.workspace_id
         JOIN music_assets_v1 a ON a.recording_id=r.recording_id AND a.workspace_id=r.workspace_id AND a.asset_id=r.current_asset_id
-        LEFT JOIN music_provider_publications_v1 p ON p.site_id=s.site_id AND p.recording_id=r.recording_id
-        WHERE s.site_id=? AND t.visibility='public' AND t.is_published=1 AND b.visibility='public' AND b.is_published=1
-        AND a.byte_size BETWEEN 1 AND 67108864 AND (p.asset_id IS NULL OR p.asset_id=a.asset_id)");
+        LEFT JOIN music_provider_publications_v1 p ON p.workspace_id=r.workspace_id AND p.site_id=s.site_id AND p.recording_id=r.recording_id
+        WHERE s.site_id=? AND t.visibility='public' AND t.is_published=1 AND b.visibility='public' AND b.is_published=1");
     $q->execute([$site['workspace_id'],$site['site_id']]);$ready=[];
     while($row=$q->fetch(PDO::FETCH_ASSOC)){
-        // Match playback's exact path check even when the legacy catalog uses a different collation.
-        if($row['stored_path']!==$row['audio_path'])continue;
-        $path=music_media_local_path($row['stored_path']);
-        if($path&&str_starts_with($path,$root.DIRECTORY_SEPARATOR)&&is_readable($path)&&filesize($path)===(int)$row['byte_size'])
-            $ready[]=$row['recording_id'];
+        $origin=$row['origin_asset']===null?null:['asset_id'=>$row['origin_asset'],'audio_sha256'=>$row['audio_sha256']];
+        if(music_provider_v1_asset_ready($row,(string)$row['audio_path'],$origin))$ready[]=$row['recording_id'];
     }
     return $ready;
 }

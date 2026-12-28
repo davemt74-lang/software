@@ -822,6 +822,12 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
 {
     $scope = vp3_agent_activity_scope_v1($pdo, $user, $agentId, $conversationId);
     $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    if ($view === 'annotation' && $collection === 'inventory') {
+        require_once __DIR__.'/agent-annotation-inventory-v1.php';
+        return ['contract'=>'vp3.agent.activity.v1', 'owner_user_id'=>(int)$scope['user']['id'], 'agent_id'=>$agentId,
+            'conversation_id'=>$conversationId, 'working_attention_binding'=>vp3_catch_up_page_binding_v1($scope['user']),
+            'observed_at'=>$now->format(DATE_ATOM), 'sections'=>[], 'annotation_inventory'=>vp3_annotation_inventory_v1($pdo, $scope)];
+    }
     if ($view === 'task_history') {
         // An expanded card must not depend on every Overview reader finishing.
         // One read covers the approved roles in this exact saved conversation.
@@ -1150,6 +1156,8 @@ function vp3_agent_activity_hub_request_v1(PDO $pdo, array $user, string $method
         }
     }
     if($view==='annotation'){
+        if($collection==='inventory' && $listId==='' && $cursor==='')
+            return vp3_agent_activity_hub_v1($pdo,$user,(int)$agentId,(int)$conversationId,$view,$collection);
         if($collection!==''||$listId!==''||!is_string($cursor))throw new RuntimeException('Choose an Annotation history page.',422);
         require_once __DIR__.'/agent-annotation-workspace-v1.php';vp3_annotation_cursor_v1($cursor);
         return vp3_agent_activity_hub_v1($pdo,$user,(int)$agentId,(int)$conversationId,$view,'',$cursor);

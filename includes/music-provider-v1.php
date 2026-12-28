@@ -72,7 +72,8 @@ function music_provider_v1_base_url(): string
 
 function music_provider_v1_columns(PDO $pdo, string $table): array
 {
-    if (!preg_match('/^music_provider_[a-z0-9_]+$/D',$table)) return [];
+    if (!preg_match('/^music_provider_[a-z0-9_]+$/D',$table)
+        && !in_array($table,['music_film_grants_v1','music_film_receipts_v1'],true)) return [];
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')
         return array_column($pdo->query('PRAGMA table_info('.$table.')')->fetchAll(PDO::FETCH_ASSOC),'name');
     $q=$pdo->prepare('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
@@ -81,7 +82,8 @@ function music_provider_v1_columns(PDO $pdo, string $table): array
 
 function music_provider_v1_unique_keys(PDO $pdo, string $table): array
 {
-    if (!preg_match('/^music_provider_[a-z0-9_]+$/D',$table)) return [];
+    if (!preg_match('/^music_provider_[a-z0-9_]+$/D',$table)
+        && !in_array($table,['music_film_grants_v1','music_film_receipts_v1'],true)) return [];
     $keys=[];
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') {
         $primary=[];

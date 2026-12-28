@@ -19,7 +19,7 @@ function vp3_ddd_metrics_v10(PDO $db,array $user,array $binding,int $start,int $
 
 final class Vp3DddMetricsV10
 {
-    private const COUNTS='inspections reviews acknowledgments assignments started completed failed retries held private superseded handoffs received resolved posted responses replies feedback events calls measured push_queued push_attempted push_accepted push_failed push_displayed push_opened proactive requested native unknown_origin findings limited decisions held_decisions private_decisions proposals outputs accepted declined useful unhelpful dismissed corrected snoozed performed positive prior_feedback';
+    private const COUNTS='inspections ready_checks queue_only unconfigured plan_started prepare_started changed_handoffs unchanged_handoffs partial_handoffs reviews acknowledgments assignments started completed failed retries held private superseded handoffs received resolved posted responses replies feedback events calls measured push_queued push_attempted push_accepted push_failed push_displayed push_opened proactive requested native unknown_origin findings limited decisions held_decisions private_decisions proposals outputs accepted declined useful unhelpful dismissed corrected snoozed performed positive prior_feedback';
     private const REVIEWS='validated no_assignment review_holds';
     private const FEEDBACK='accepted declined useful unhelpful dismissed corrected snoozed performed positive prior_feedback';
     private const ORIGINS='proactive requested native unknown_origin';
@@ -134,7 +134,8 @@ final class Vp3DddMetricsV10
             $at=(int)$row['observed_epoch'];
             if($row['kind']==='inspection'&&in_array($row['status'],['ready','limited','queue_only','unconfigured'],true)
                 &&$this->event($role,'inspections',$at)){
-                if($row['status']==='limited')++$this->roles[$role]['limited'];
+                $field=$row['status']==='ready'?'ready_checks':$row['status'];
+                ++$this->roles[$role][$field];
                 $this->status($role,$at,$row['status']);
             }
             if($row['kind']==='report'&&$row['status']==='verified')$this->event($role,'findings',$at);
@@ -169,13 +170,14 @@ final class Vp3DddMetricsV10
             if($e['kind']!=='handoff')continue;
             if($e['at']>=($edges[$id]['at']??0))$edges[$id]=$e;
         }
-        if(!$history&&!$loop){$this->issue('handoff_missing','handoffs received resolved');return;}
+        if(!$history&&!$loop){$this->issue('handoff_missing','handoffs received resolved changed_handoffs unchanged_handoffs partial_handoffs');return;}
         foreach($edges as $e){
             if(!isset($e['from'],$e['role'],$e['start'],$e['received'],$e['completed'])){$this->issue('handoff_data');continue;}
             $this->event($e['from'],'handoffs',$e['start']);
             $this->event($e['role'],'received',$e['received']);
             if($e['received']&&$e['completed']>=$e['received']&&!in_array($e['status'],['withdrawn','pending','unavailable'],true))
-                $this->event($e['role'],'resolved',$e['completed']);
+                if($this->event($e['role'],'resolved',$e['completed'])&&in_array($e['status'],['changed','unchanged','partial'],true))
+                    ++$this->roles[$e['role']][$e['status'].'_handoffs'];
         }
     }
 
@@ -252,7 +254,10 @@ final class Vp3DddMetricsV10
                 $accepted[$id]=$row+compact('role','origin');
                 $this->runs[$id]=$role;
                 $this->event($role,'assignments',$at);
-                if($this->event($role,'started',$started)&&$at>0&&$started>=$at)$this->pickups[$role][]=$started-$at;
+                if($this->event($role,'started',$started)){
+                    ++$this->roles[$role][$row['capability_key']==='initiative.plan'?'plan_started':'prepare_started'];
+                    if($at>0&&$started>=$at)$this->pickups[$role][]=$started-$at;
+                }
             }
             if($accepted)$this->receipts($accepted);
         }
@@ -561,6 +566,7 @@ final class Vp3DddMetricsV10
         $r['tokens_per_result']=$r['tokens']!==null&&$r['completed']?round($r['tokens']/$r['completed'],1):null;
         sort($times,SORT_NUMERIC);$n=count($times);
         $r['pickup_seconds']=$n?($times[intdiv($n-1,2)]+$times[intdiv($n,2)])/2:null;
+        $r['max_pickup_seconds']=$n?max($times):null;
         unset($r['priced'],$r['latency_sum'],$r['timed']);
         if(($r['eligible']??true)===false){
             foreach($r as $field=>$value)if($field!=='eligible'&&$field!=='label')$r[$field]=null;
@@ -570,11 +576,11 @@ final class Vp3DddMetricsV10
 
     public function read():array
     {
-        $this->collect('journal','inspections limited findings acknowledgments',fn()=>$this->journal());
-        $this->collect('handoff','handoffs received resolved',fn()=>$this->exchanges());
+        $this->collect('journal','inspections ready_checks queue_only unconfigured limited findings acknowledgments',fn()=>$this->journal());
+        $this->collect('handoff','handoffs received resolved changed_handoffs unchanged_handoffs partial_handoffs',fn()=>$this->exchanges());
         $this->collect('reply','responses replies',fn()=>$this->ownerReplies());
         $this->collect('push_link',self::PUSH,fn()=>$this->previousPostRuns());
-        $this->collect('workflow','reviews assignments started completed failed retries held private outputs superseded success_pct pickup_seconds '.
+        $this->collect('workflow','reviews assignments started plan_started prepare_started completed failed retries held private outputs superseded success_pct pickup_seconds max_pickup_seconds '.
             self::DIAGNOSTICS.' '.self::USAGE.' '.self::REVIEWS.' responses replies',fn()=>$this->workflows());
         $this->collect('native','native',fn()=>$this->native());
         $this->collect('owner','responses feedback decisions held_decisions private_decisions proposals '.self::FEEDBACK,fn()=>$this->ownerFeedback());

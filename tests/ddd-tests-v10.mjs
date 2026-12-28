@@ -80,12 +80,14 @@ function run(mode,minutes=30){
   const from=start+(closed?3600:0),end=from+minutes*60;
   return {id:ids[mode],mode,minutes,requested:from-(closed?90:1),start:from,end,
     last_chat:closed?from-90:end-5,beats:closed?0:30,hidden:0,max_gap:closed?0:61,
+    plan_jobs:2,prepare_jobs:20,carry_in:0,series:{jobs:{count:22,first:from+13,last:end-30,gap:600},
+      ...(closed?{late_jobs:{count:18,first:from+420,last:end-30,gap:600}}:{})},
     loops:4,sweeps:3,jobs:22,worker_ms:8500,first_worker:from+13,last_worker:end-30,
     longest_worker_gap:600,outcome:'complete',reason:'',settings_match:true,worker_observed:true,
     worker_progress:true,first_progress:from+21,last_progress:end-30,regular_progress:true,progress_gap:600,interval:900,
     elapsed:minutes*60,sampled:end,metrics:metrics(mode,from,end)};
 }
-const empty=()=>({now:start,active:null,runs:{},comparable:false,last_issue:null,grace:90});
+const empty=()=>({media_now:{consent:2,verified:2,playable:1,on_demand:1,unavailable:0,last_verified:start},now:start,active:null,runs:{},comparable:false,last_issue:null,grace:90});
 const pair=()=>({...empty(),now:start+5500,runs:{open:run('open'),closed:run('closed')},comparable:true});
 function begin(state,mode,minutes){
   const requested=state.now, from=requested+(mode==='closed'?90:1), end=from+minutes*60;
@@ -278,6 +280,9 @@ async function exercise(browser,width,height){
     assert.match(text,/Other assistant messages 4/);
     assert.match(text,/Positive decisions \| Marked useful/);
     assert.match(text,/Repeated progress verified/);
+    assert.match(text,/Timed plans 2/);
+    assert.match(text,/Jobs starting over 5 min after Chat · 18/);
+    assert.match(text,/Stoneward Media now · 2 sites with consent/);
     assert.match(text,/Quiet hours × 1/);
     assert.ok(text.includes('Total | 112 | 88 | 112 | 22 | 22 | 11'),'Closed totals include actual verified results');
     assert.match(text,/closed/i);

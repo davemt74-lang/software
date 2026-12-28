@@ -22,7 +22,10 @@ const fields={
   review_holds:'Hold or verify',decisions:'New decisions',held_decisions:'Held decisions',private_decisions:'Private decisions',
   proposals:'Pending decisions',outputs:'Drafts prepared',positive:'Positive decisions',useful:'Marked useful',
   accepted:'Owner accepted',performed:'Action taken',declined:'Declined',unhelpful:'Unhelpful',corrected:'Corrected',
-  dismissed:'Dismissed',snoozed:'Snoozed',prior_feedback:'Feedback on older work'
+  dismissed:'Dismissed',snoozed:'Snoozed',prior_feedback:'Feedback on older work',
+  ready_checks:'Ready checks',queue_only:'Queue only',unconfigured:'Unconfigured',
+  plan_started:'Plans started',prepare_started:'Preparations started',max_pickup_seconds:'Longest pickup (s)',
+  changed_handoffs:'Handoffs with changes',unchanged_handoffs:'Unchanged handoffs',partial_handoffs:'Partial handoffs'
 };
 const highlights=['findings','validated','outputs','proactive','requested','held_decisions','positive','declined'];
 const descriptions={
@@ -65,6 +68,10 @@ function warnings(r){
   if(r.mode==='closed'&&!r.worker_observed&&r.outcome==='complete')out.push('Unverified independent work. No server worker was observed.');
   if(r.mode==='closed'&&r.worker_observed&&r.worker_progress===false&&r.outcome==='complete')
     out.push('Visit only. No committed cycle or timed job was verified for this Main Feed.');
+  if(r.mode==='closed'&&r.worker_progress&&r.outcome==='complete'&&r.series?.late_jobs?.count===0)
+    out.push('No timed job was observed starting over five minutes after the last Chat signal. An earlier Chat wake could still have contributed.');
+  if(r.mode==='closed'&&r.series?.late_jobs?.count===1&&r.outcome==='complete')
+    out.push('One later job was observed. Repeated independent execution remains unverified.');
   if(r.regular_progress===false&&r.outcome==='complete')
     out.push('Repeated progress at the configured interval was unconfirmed. Check the gaps between cycles and jobs.');
   if(r.mode==='open'&&r.beats&&r.hidden===r.beats)out.push('All Chat signals were hidden. Foreground use is unverified.');
@@ -91,26 +98,44 @@ function proof(r){
       (r.regular_progress?' · Repeated progress verified':''));
     if(r.first_progress)facts.push('First cycle or job '+date(r.first_progress)+' · Last '+date(r.last_progress));
   }
+  if(r.series){
+    facts.push('Timed plans '+r.plan_jobs+' · Preparations '+r.prepare_jobs+' · Possibly started before window '+r.carry_in);
+    for(const [key,label] of [['loops','Cycles'],['jobs','Timed jobs'],['late_jobs','Jobs starting over 5 min after Chat']]){
+      const series=r.series[key];
+      if(!series)continue;
+      facts.push(label+' · '+series.count+(series.count?' · First finish '+date(series.first)+' · Last '+date(series.last)+
+        ' · Longest gap '+duration(series.gap)+(series.regular?' · Repeated at configured interval':''):''));
+    }
+  }
   return facts;
 }
 function activity(r){
   const m=r.metrics,t=m.totals;
   const roles=Object.values(m.roles).filter(x=>x.eligible);
   const count=k=>Number.isFinite(t[k])?roles.filter(x=>x[k]>0).length:'—';
-  return 'Roles with activity '+coverage(r)+' · With prepared drafts '+count('outputs')+
+  return 'Roles with activity '+coverage(r)+' · With ready checks '+count('ready_checks')+' · With jobs started '+count('started')+' · With prepared drafts '+count('outputs')+
     ' · With proactive posts '+count('proactive')+' · Other assistant messages '+val(m,'unlinked_assistant');
 }
-const guide='Proactive posts come from background jobs or verified independent findings. Requested posts include owner follow-ups. Other assistant messages have no verified team link and may include ordinary replies. Positive decisions count each item once if marked useful, accepted or acted on. Holds show the latest retained state recorded in the window. Job counts include assessments with no action.';
+const guide='Proactive posts come from background jobs or verified independent findings. Requested posts include owner follow-ups. Other assistant messages have no verified team link and may include ordinary replies. Positive decisions count each item once if marked useful, accepted or acted on. Holds show the latest retained state recorded in the window. Job counts include assessments with no action. A ready check can find no change. Handoff outcomes are subsets of resolved work. Gaps include window edges. Timing alone cannot identify a worker trigger.';
 const note='A closed test measures absence of Chat signals. It cannot verify browser shutdown. Push acceptance does not prove display. — means unavailable or inapplicable.';
+function mediaNow(data){
+  const m=data?.media_now;
+  if(!m)return '';
+  return 'Stoneward Media now · '+m.consent+' sites with consent · '+m.verified+' verified histories · '+m.playable+
+    ' playable repeat selections · '+m.on_demand+' on demand · '+m.unavailable+' unavailable · Last verified '+date(m.last_verified)+
+    '. Current saved evidence only. Site publishing has separate permissions.';
+}
 function comparison(data){
   const {open,closed}=data.runs;
   if(!open||!closed)return 'Complete one test in each mode to compare.';
   if(open.minutes!==closed.minutes)return 'Durations differ. Repeat one test with the same duration.';
   if(!data.comparable)return 'Limited comparison. Review missing evidence or changed settings below.';
-  return 'Matched '+open.minutes+' minute windows. Differences show closed minus open. Workload may vary.';
+  return 'Matched '+open.minutes+' minute windows. Differences show closed minus open. Workload may vary. '+
+    (data.execution_comparable?'Timed jobs were observed in both windows, including after the five-minute wake period.':'Timed execution in both windows remains unverified.');
 }
 function summary(data){
   const lines=['DDD · Engagement tests',comparison(data),guide,note];
+  if(mediaNow(data))lines.push(mediaNow(data));
   if(reasons[data.last_issue])lines.push(reasons[data.last_issue]);
   for(const r of [data.active,data.runs.open,data.runs.closed].filter(Boolean)){
     lines.push('',modes[r.mode]+' · '+r.outcome+' · '+r.minutes+' min · '+date(r.start)+' – '+date(r.end),
@@ -214,6 +239,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
       d.ontoggle=fill;fill();return d;
     };
     const block=document.createDocumentFragment();
+    if(mediaNow(data))block.append(el('p','ddt-info',mediaNow(data)));
     if(compare)block.append(el('p',data.comparable?'ddt-info':'ddt-warn',comparison(data)));
     for(const r of runs){
       block.append(el('h3','',modes[r.mode]+' · '+r.minutes+' min · '+r.outcome),

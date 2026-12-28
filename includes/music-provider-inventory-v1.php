@@ -30,7 +30,7 @@ function music_publish_inventory(PDO $db,array $site,array $body,?array $grant):
     foreach(array_slice($ids,$offset,100) as $recording){
         $p=$own[$recording]??null;$r=$public[$recording]??null;
         $visible=null;
-        if($r)try{$visible=music_provider_v1_public_recording($db,$site,$recording,false);}
+        if($r)try{$visible=music_provider_v1_public_recording($db,$site,$recording,false,$own);}
         catch(MusicProviderV1Exception $e){if($e->publicCode!=='unavailable')throw $e;}
         $changed=$p&&$visible&&($p['asset_id']!==$visible['asset_id']||$p['audio_sha256']!==$r['sha256']);
         $items[]=['id'=>$recording,'selected'=>isset($selected[$recording]),'title'=>$visible['metadata']['title']??'',

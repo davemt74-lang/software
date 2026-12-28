@@ -15,6 +15,14 @@ await page.route(origin+'/**',async route=>{
  const old=!!url.searchParams.get('cursor'),cid=Number(url.searchParams.get('conversation_id'));
  const items=denySource?[]:old?[capture(4)]:[capture(1),capture(2,'email'),capture(3,'note'),manualEmail()];
  const state={contract:'vp3.agent.activity.v1',owner_user_id:wrongOwner?2:1,agent_id:7,conversation_id:cid,working_attention_binding:'annotation-binding',observed_at:new Date().toISOString(),sections:[{id:'annotations',label:'Saved annotations',items}],coverage:{annotations:denySource?'limited':'ready'},pages:{annotations:{next_cursor:old?null:'1795953600000000:browser:'+String(3).padStart(32,'0')}},specialists:[{id:'annotation',state:'ready',detail:'Saved readings ready for review.',progress:null}],annotation_targets:{curiosity:!denyTarget,research:true,calendar:true,knowledge:true}};
+ if(url.searchParams.get('collection')==='inventory'){
+   state.sections=[];
+   state.annotation_inventory={sources:{
+     browser:{count:null,verified:32,first_at:'2026-11-01T08:00:00Z'},
+     email:{count:null,verified:0,first_at:null},
+     note:{count:0,verified:0,first_at:null}},
+     browser_companion:{active:3,stable:'22.26.0',current:1,ahead:1,update_available:1,unknown:0}};
+ }
  if(gate){const g=gate;gate=null;g.started();await g.release;}
  try{await route.fulfill({json:{ok:true,state}});}catch{}
 });
@@ -26,6 +34,26 @@ try{
  const open=async()=>{await page.evaluate(()=>VP3AgentActivityHub.openSpecialist('annotation',null,{label:'Page Scout',fullReport:true}));await page.getByText('Saved browser 1',{exact:true}).waitFor();};
  const panel=page.locator('#vp3ChatSpecialistActivity');
  await check('One workspace presents browser readings, email selections and manual notes without touching the Chat draft',async()=>{await page.getByLabel('Chat draft').fill('Unsent draft kept.');await open();assert.equal(await panel.getByText('Captured source and evidence',{exact:true}).count(),4);assert.equal(await page.getByLabel('Chat draft').inputValue(),'Unsent draft kept.');assert.match(await panel.textContent(),/Historical capture/);});
+ const privacy=panel.getByText('Saved sources and privacy',{exact:true});
+ const report=privacy.locator('..');
+ await check('Private counts load on demand, separate unavailable sources from zero, and distinguish newer clients',async()=>{
+   assert.equal(requests.some(s=>new URL(s).searchParams.has('collection')),false);
+   await privacy.click();
+   await report.getByText(/Page readings · at least 32 · first verified/).waitFor();
+   assert.match(await report.innerText(),/Gmail captures · unavailable/);
+   assert.match(await report.innerText(),/Delivered notes · 0/);
+   assert.match(await report.innerText(),/1 current · 1 newer · 1 with an update/);
+   assert.equal(requests.filter(s=>new URL(s).searchParams.get('collection')==='inventory').length,1);
+   await privacy.click();
+ });
+ await check('An inventory for a mismatched account is discarded',async()=>{
+   wrongOwner=true;
+   await privacy.click();
+   await report.getByText(/could not be verified/).waitFor();
+   assert.doesNotMatch(await report.innerText(),/32|newer/);
+   await privacy.click();
+   wrongOwner=false;
+ });
  await check('A manually saved Gmail annotation retains its note and reviewed actions in specialist history',async()=>{const item=panel.locator('.vp3-agent-activity-copy').filter({hasText:'Saved email 5'});await item.getByText('Captured source and evidence',{exact:true}).click();assert.match(await item.innerText(),/Your note: Compare this camera later/);assert.match(await item.innerText(),/email · saved/);assert.equal(await item.locator('img').count(),0);assert.equal(await page.evaluate(()=>window.manualNoteInjected),undefined);assert.equal(await item.getByRole('button',{name:'Prepare Knowledge note'}).isEnabled(),true);assert.equal(await page.getByLabel('Chat draft').inputValue(),'Unsent draft kept.');});
  await check('Captured evidence and model text never execute markup',async()=>{await panel.getByText('Captured source and evidence',{exact:true}).first().click();assert.equal(await panel.locator('img').count(),0);assert.equal(await page.evaluate(()=>window.injected),undefined);assert.equal(await panel.locator('blockquote').first().textContent(),'Literal source quote.');const link=panel.getByRole('link',{name:'Open captured page'}).first();assert.equal(await link.getAttribute('href'),'https://example.test/article');assert.match(await link.getAttribute('rel'),/noopener/);});
  await check('Preparing an action preserves an existing typed Chat draft',async()=>{await panel.getByRole('button',{name:'Prepare Curiosity question'}).first().click();await panel.getByRole('status').filter({hasText:/existing Chat draft is kept/}).waitFor();assert.equal(await page.getByLabel('Chat draft').inputValue(),'Unsent draft kept.');assert.equal(await page.evaluate(()=>stages.length),0);});

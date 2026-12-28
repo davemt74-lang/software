@@ -208,6 +208,10 @@ jobs:
           node --check assets/js/music-provider-sites-v1.js
           php -d allow_url_fopen=0 tests/music-provider-origin-v1.php
           php -d allow_url_fopen=0 tests/music-site-connect-v1.php
+          php -d allow_url_fopen=0 tests/music-connect-schema.php
+          php -d allow_url_fopen=0 tests/music-connect-tools.php
+          php -d allow_url_fopen=0 tests/music-provider-continuity.php
+          php -d allow_url_fopen=0 tests/music-provider-campaigns-v1.php
           php -d allow_url_fopen=0 tests/music-provider-publishing-grant-v1.php
           php -d allow_url_fopen=0 tests/music-provider-publish-v1.php
           php -d allow_url_fopen=0 tests/music-provider-playback-v1.php
