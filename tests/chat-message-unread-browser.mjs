@@ -480,7 +480,13 @@ try {
     document.getElementById('readingOverlay').hidden = true;
   });
   await streamed.locator('#chatThread').focus();
+  // A restored Chat can start at an earlier unread post. Position the voice
+  // reply without a gesture, then require the key to acknowledge its exact ID.
+  await streamedMessage.scrollIntoViewIfNeeded();
+  assert.ok(!read.has(streamedId));
+  const streamedAck = streamed.waitForResponse(response => acknowledges(response.request(),streamedId));
   await streamed.keyboard.press('PageDown');
+  assert.equal((await streamedAck).status(),200);
   await streamedMessage.locator('[data-chat-message-new]').waitFor({state:'detached'});
   assert.ok(read.has(streamedId));
   assert.equal(await streamed.evaluate(() => window.speechCalls),speechBeforeRead);

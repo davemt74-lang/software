@@ -47,7 +47,7 @@ assert.match(notifications, /\?string \$createdAt = null/, 'carrier rows must pr
 
 assert.match(activityApi, /function chat_notifications_v240_brain_operations/, 'Activity Center API must expose Agent Brain operational rows');
 assert.match(activityApi, /notification_agent_brain_activity_after\(\$user, 0, \$limit, \$agentId\)/, 'Activity Center must read the canonical Brain operational feed for the selected Agent');
-assert.match(activityApi, /'operations'=>\$brainAllowed \? chat_notifications_v240_brain_operations/, 'Agent Brain state payload must include operational activity');
+assert.match(activityApi, /'operations'=>\$brainAllowed \? \$read\('operations',static fn\(\)=>chat_notifications_v240_brain_operations\(\$user, 60\)\) : \[\]/, 'Agent Brain state payload must include operational activity');
 assert.match(activityApi, /if \(!notification_requires_attention\(\$notification\)\)/, 'present_attention must recheck the canonical attention boundary server-side');
 assert.doesNotMatch(activityApi, /Open Stem Editor|Open Transcription|Open My Knowledge/, 'operational source-specific actions must no longer be implemented in Agent Chat attention');
 

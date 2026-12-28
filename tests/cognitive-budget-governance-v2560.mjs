@@ -104,8 +104,9 @@ const checks=[
    &&/request_budget_approval/.test(replan)
    &&/!\$budgetHardHold/.test(replan)],
  ['Phase 19 reads id and status then applies v25.60 before actual claim',
-   /SELECT id,status FROM agent_workflow_runs/.test(claimWindow)
-   &&filterCandidates>claimWindow.indexOf('SELECT id,status FROM agent_workflow_runs')
+   claimWindow.includes('SELECT id,status$flag FROM agent_workflow_runs')
+   &&claimWindow.indexOf('$rows=$s->fetchAll()')>claimWindow.indexOf('SELECT id,status$flag FROM agent_workflow_runs')
+   &&filterCandidates>claimWindow.indexOf('$rows=$s->fetchAll()')
    &&filterCandidates<claimWindow.search(/foreach\(\$rows as \$r\)\{\s*\$claim=agent_job_claim_run_v1900\(/)],
  ['already-executing multi-step runs pass through budget claim guard',
    /\$row\['status'\].*==='executing'/.test(budget)

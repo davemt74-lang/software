@@ -49,6 +49,9 @@ eval(substr($videoExportDdl,$videoExportStart,$videoExportEnd-$videoExportStart)
 $deviceTables=['vp3_connected_devices_v1','vp3_device_pairings_v1','vp3_device_limits_v1','vp3_device_events_v1','vp3_device_commands_v1','vp3_product_profiles_v5','vp3_product_codes_v5','vp3_product_history_v5'];
 $newTables=array_merge($newTables,$deviceTables,['vp3_desk_tasks_v1','vp3_desk_task_history_v1','vp3_desk_video_deliveries_v1','vp3_desk_video_reviews_v1','vp3_desk_video_revision_tasks_v1','vp3_desk_video_revision_signals_v1','vp3_desk_video_review_work_v1','vp3_desk_video_review_signals_v1']);
 $partialSpeech=[
+    'partial-phone-worker-scan'=>['vp3_phone_agent_ingestion_v1','scan_positions'],
+    'partial-main-delivery-code'=>['vp3_main_receipts_v2','delivery_code'],
+    'partial-main-receipt-source'=>['vp3_main_receipts_v2','source_ref'],
     'partial-trip-stop-queue'=>['vp3_phone_trip_stops_v1','queue_json'],
     'partial-production-task-state'=>['vp3_desk_tasks_v1','progress_state'],
     'partial-production-task-note'=>['vp3_desk_tasks_v1','progress_note'],
@@ -316,6 +319,8 @@ function upgrade_fixture_call_returns(PDO $pdo):void{
     vp3_phone_return_settings_install_v1($pdo,'');
 }
 function vp3_phone_workspace_ensure_schema_v1(PDO $connection):void{vp3_call_review_install_v1($connection);vp3_operator_decision_install_v1($connection);vp3_phone_test_install_v1($connection);vp3_phone_browser_settings_install_v1($connection);upgrade_fixture_call_returns($connection);vp3_video_rough_cut_schema_v1($connection,'');$GLOBALS['calls'][]=__FUNCTION__;}
+require_once dirname(__DIR__).'/includes/main-feed-v1.php';
+require_once dirname(__DIR__).'/includes/phone-agent-workspace-schema-v1.php';
 require_once dirname(__DIR__).'/includes/production-desk-schema-v1.php';
 require_once dirname(__DIR__).'/includes/production-story-shots-v1.php';
 require_once dirname(__DIR__).'/includes/phone-trip-guest-v1.php';
@@ -332,6 +337,8 @@ function vp3_phone_schema_v1(PDO $connection): void
     vp3_phone_trip_guest_install_v1($connection,'');
     vp3_phone_trip_stop_install_v1($connection,'');
     vp3_phone_trip_stop_history_install_v1($connection,'');
+    vp3_phone_agent_workspace_install_v1($connection);
+    vp3_phone_agent_workspace_worker_install_v1($connection);
     $GLOBALS['calls'][]=__FUNCTION__;
 }
 
@@ -417,6 +424,7 @@ if($modern && !in_array($mode,['owner-phone-old-get','owner-phone-old-post'],tru
 if($modern){vp3_task_phone_shares_schema_v3($fixture);vp3_video_export_install_v1($fixture);vp3_video_rough_cut_schema_v1($fixture,'');vp3_task_ft_schema_v4($fixture);vp3_phone_test_install_v1($fixture);vp3_motion_training_schema_v1($fixture);tv_schema_v1($fixture);reminder_schema_v1($fixture);if($mode!=='participants-only'){vp3_task_lists_schema_v1($fixture);vp3_task_place_list_schema_v1($fixture);}if($mode!=='lists-only')vp3_participant_updates_schema_v1($fixture);vp3_profile_handoff_ensure_schema_pa3($fixture);vp3_profile_call_ensure_schema_pa3c($fixture);vp3_profile_call_activity_ensure_schema_pa3c($fixture);vp3_profile_speech_ensure_schema_pa4a($fixture);profile_agent_ensure_schema($fixture);vp3_profile_attention_ensure_schema_pa4b($fixture);vp3_profile_projection_ensure_schema_pa4b($fixture);vp3_profile_event_clock_install_v1($fixture);}
 if($modern){
     vp3_phone_schema_v1($fixture);
+    vp3_main_feed_install_v1($fixture);
     vp3_call_review_install_v1($fixture);
     vp3_operator_decision_install_v1($fixture);
     vp3_github_escalations_install_v1($fixture);
@@ -552,8 +560,15 @@ $musicRowsBefore=[];
 if($music)foreach($musicTables as $table=>$column){
     try{$musicRowsBefore[$table]=$fixture->query('SELECT * FROM '.$table)->fetchAll(PDO::FETCH_ASSOC);}catch(PDOException){}
 }
+$schemaVersionBefore=(int)$fixture->query('PRAGMA schema_version')->fetchColumn();
+$changesBefore=(int)$fixture->query('SELECT total_changes()')->fetchColumn();
 ob_start(); eval(preg_replace('/^<\?php\s*/', '', $source)); $html = ob_get_clean();
 function check(bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); }
+if($mode==='complete-get'||isset($partialSpeech[$mode])){
+    check((int)$fixture->query('PRAGMA schema_version')->fetchColumn()===$schemaVersionBefore
+        &&(int)$fixture->query('SELECT total_changes()')->fetchColumn()===$changesBefore,
+        'Schema readiness GET must not change any database structure or records');
+}
 if($music){
     $ready=$mode==='music-ready-get'||$_SERVER['REQUEST_METHOD']==='POST';
     check($complete===$ready,'Music schema readiness did not match actual installed storage: '.$mode);

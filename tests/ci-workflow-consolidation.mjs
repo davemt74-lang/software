@@ -6,7 +6,16 @@ const root=process.cwd();
 const workflowDir=path.join(root,'.github','workflows');
 const archiveDir=path.join(root,'.github','workflow-archive');
 
+// Supplemental specialist rehearsals never replace a main release gate.
+// Keep each separately pinned to the integration branch and its own evidence.
+const rehearsals=new Map([
+  ['specialist-contention.yml','tests/cloud-session-recovery-v1.mjs --phase2'],
+  ['specialist-phase7.yml','tests/phase7/paired-v8.py'],
+  ['specialist-remediation.yml','tests/agent-finding-proof-v9.php --chat-open'],
+  ['vp3-engagement-regressions.yml','tests/ob1-engagement-regression-v1.php --chat-open'],
+]);
 const activeExpected=[
+  ...rehearsals.keys(),
   "agent-event-infrastructure-v1920.yml",
   "authority-section14.yml",
   "browser-capture-routing-r4.yml",
@@ -229,12 +238,20 @@ assert.doesNotMatch(hardware,/continue-on-error:\s*true/,'Hardware failures rema
 
 const policy=JSON.parse(fs.readFileSync(path.join(root,'VP3_RELEASE_POLICY.json'),'utf8'));
 const paired="homeserver-runtime-journey.yml";
-const acceptance=active.filter(file=>file!==paired && '.github/workflows/'+file!==policy.packager_workflow);
+const acceptance=active.filter(file=>!rehearsals.has(file) && file!==paired && '.github/workflows/'+file!==policy.packager_workflow);
 assert.deepEqual([...policy.required_workflows].sort(),acceptance.map(file=>'.github/workflows/'+file).sort(),
   'release approval must require every acceptance suite on the merged revision');
 for(const file of active){
   const source=fs.readFileSync(path.join(workflowDir,file),'utf8');
   const push=source.match(/^  push:[^\n]*\n((?:    [^\n]*(?:\n|$))*)/m)?.[1] || '';
+  if(rehearsals.has(file)){
+    assert.match(push,/^    branches: \[vp3-specialist-remediation\]$/m);
+    assert.equal(push.match(/^    branches(?:-ignore)?:/gm)?.length,1);
+    assert.match(source,/^permissions:\n  contents: read\njobs:/m);
+    assert.doesNotMatch(source,/continue-on-error:\s*true/);
+    assert.ok(source.includes(rehearsals.get(file)),file+' must retain its specialist checks');
+    continue;
+  }
   assert.match(push,/\bmain\b/,file+' must verify the main release');
   if(file===paired){
     assert.match(push,/paths:/);

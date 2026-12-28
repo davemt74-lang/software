@@ -1006,6 +1006,11 @@ try{
     await element.waitFor({timeout:45000});
     return {state:snapshot,run,receipt,result,message,context,element};
   };
+  const readCasualPrerequisites=async()=>{
+    const response=await page.request.get(base+'/fixture-casual-prerequisites');
+    assert.ok(response.ok(),await response.text());
+    return response.json();
+  };
   const settleCasualPrerequisites=async(label)=>{
     // Starters legitimately interleave with regular invitations. Finish their
     // real current-bound work before the next fresh owner turn, while keeping
@@ -1015,12 +1020,7 @@ try{
       &&window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()===17);
     await page.evaluate(()=>window.StonefellowAgentActivity.refreshCoreContext());
     await activityMatches(17,false);
-    const read=async()=>{
-      const response=await page.request.get(base+'/fixture-casual-prerequisites');
-      assert.ok(response.ok(),await response.text());
-      return response.json();
-    };
-    let prerequisites=await read(),snapshot=await state();
+    let prerequisites=await readCasualPrerequisites(),snapshot=await state();
     const policy=prerequisites.policy,starters=prerequisites.starters;
     assert.deepEqual([policy.enabled,policy.owner_user_id,policy.agent_id,policy.conversation_id],[true,1,7,17]);
     // A heartbeat may already be in flight when refreshCoreContext is called.
@@ -1090,7 +1090,7 @@ try{
       await fixturePost('/fixture-coordination-wake?elapsed=starters');
       const {result:tick,revision}=await initiativeTick(17);
       assert.equal(revision,policy.revision);assert.equal(tick.reason,'completed',JSON.stringify(tick));
-      snapshot=await state();prerequisites=await read();
+      snapshot=await state();prerequisites=await readCasualPrerequisites();
       assert.deepEqual(regular(snapshot),originalRegular,'Prerequisite ticks cannot admit or change a regular invitation.');
       for(const old of before.runs){
         const saved=snapshot.runs.find(row=>row.id===old.id);assert.ok(saved);
@@ -1130,7 +1130,16 @@ try{
   await fixturePost('/fixture-media-arm-casual');
   await page.goto(base+'/?conversation_id=17',{waitUntil:'domcontentloaded'});
   await activityMatches(17,false);
-  const beforeStarter=await state();
+  const beforeStarter=await state(),initial=await readCasualPrerequisites();
+  // Image precedes Mission. Chat 16 can deliver Image or complete another review,
+  // and the owner's delivered examples carry over to the next private Chat.
+  const priorImage=initial.offered['starter-image'];
+  const imagePosts=beforeStarter.messages.filter(row=>row.role==='assistant'&&row.message===initial.starters['casual:starter-image']);
+  assert.deepEqual(imagePosts.map(row=>row.id),priorImage===undefined?[]:[priorImage]);
+  const expectedKind=priorImage===undefined?'starter-image':'starter-mission';
+  const expectedRef='casual:'+expectedKind;
+  assert.equal(Object.keys(initial.eligible)[0],expectedRef);
+  assert.equal(initial.offered[expectedKind],undefined);
   const {result:starterTick,revision:casualRevision}=await initiativeTick(17);
   assert.equal((await casualRuns()).length,0,'Casual check-ins are opt-in.');
   const starterState=await state();
@@ -1138,7 +1147,10 @@ try{
     &&JSON.parse(row.goal).binding?.conversation_id===17&&JSON.parse(row.goal).primary?.startsWith('casual:starter-'));
   assert.equal(starterRuns.length,1,'This Chat selects one new specialist example independently of the earlier Chat.');
   const selectedStarter=starterRuns[0],starterGoal=JSON.parse(selectedStarter.goal);
-  assert.equal(starterGoal.primary,'casual:starter-mission');
+  assert.equal(starterGoal.primary,expectedRef);
+  assert.deepEqual(starterGoal.binding,initial.policy);
+  assert.deepEqual(starterGoal.sources,{[expectedRef]:initial.eligible[expectedRef]});
+  assert.deepEqual(starterGoal.coordination_route,{specialist:'casual',trigger:expectedKind,action:'ask'});
   assert.deepEqual([selectedStarter.owner_user_id,selectedStarter.agent_id,starterGoal.binding.conversation_id],[1,7,17]);
   assert.equal(starterGoal.binding.revision,casualRevision);
   assert.equal(selectedStarter.status,'approved');
@@ -1178,11 +1190,13 @@ try{
   assert.equal(emptyTick.step,'preparation');
   assert.equal(emptyTick.run_id,selectedStarter.id);
   const emptyState=await state();
-  const starter=verifiedIndependentPost(beforeEmptyCatalog,emptyState,emptyTick,17,emptyRevision,['casual:starter-mission']);
+  const starter=verifiedIndependentPost(beforeEmptyCatalog,emptyState,emptyTick,17,emptyRevision,[expectedRef]);
   assert.equal(starter.run.goal,selectedStarter.goal);
   const starterMessage=starter.post.id;
+  assert.equal(starter.post.message,initial.starters[expectedRef]);
+  assert.equal((await readCasualPrerequisites()).offered[expectedKind],starterMessage);
   assert.equal(await quietMediaDiagnostic({allowInvalidated:true}),null,
-    'The completed Mission example invalidates the same tick’s public scan projection.');
+    'The delivered specialist example invalidates the same tick’s public scan projection.');
   const emptyMediaScan=completedMediaScan(beforeEmptyCatalog,emptyState,emptyTick,17,emptyRevision);
   assert.equal(emptyMediaScan.coverage,'ready');
   assert.equal(emptyMediaScan.found,0);

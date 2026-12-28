@@ -8,7 +8,7 @@ try { require __DIR__.'/agent-initiative-scope-v1.php'; }
 finally { ob_end_clean(); }
 require_once dirname(__DIR__).'/includes/agent-initiative-canvas-policy-v1.php';
 
-function personal_knowledge_available(?array $user = null): bool { return !empty($GLOBALS['initiativeScreenAccess']); }
+require_once dirname(__DIR__).'/includes/knowledge.php';
 function canvas_setting_check(bool $ok, string $label): void
 {
     if (!$ok) throw new RuntimeException($label);
@@ -26,7 +26,7 @@ $GLOBALS['imageDenied'] = false;
 unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);
 if (!table_exists('settings')) $pdo->exec('CREATE TABLE settings(setting_key TEXT PRIMARY KEY,setting_value TEXT)');
 $pdo->exec('CREATE TABLE IF NOT EXISTS artist_transcript_folders_v177(id INTEGER PRIMARY KEY,created_by_user_id INTEGER,folder_name TEXT,sort_order INTEGER);
-    CREATE TABLE IF NOT EXISTS knowledge_items(id INTEGER PRIMARY KEY,created_by_user_id INTEGER,folder_id INTEGER);
+    CREATE TABLE IF NOT EXISTS knowledge_items(id INTEGER PRIMARY KEY,created_by_user_id INTEGER,folder_id INTEGER,knowledge_scope TEXT);
     CREATE TABLE IF NOT EXISTS ai_execution_ledger(id INTEGER PRIMARY KEY,user_id INTEGER,created_at TEXT)');
 vp3_coding_canvas_schema_v1($pdo);
 vp3_ai_service_usage_ensure_schema_v1($pdo);

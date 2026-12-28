@@ -45,7 +45,13 @@ try{
     image_handoff_check(!$item['delivery_needed']&&$item['presentation_needed']&&!$item['read']&&!$saved['read'],'persisting the native card leaves the image unread until visible acknowledgment');
     image_handoff_check($saved['presentation_needed']&&count(vp3_profile_image_owner_notice_pending_turns_v1($pdo,1))===1,'lost delivery response remains discoverable through pending completion attention');
     $marker=json_decode((string)$pdo->query('SELECT context_json FROM chat_messages WHERE id='.(int)$delivery['chat_message_id'])->fetchColumn(),true);
-    image_handoff_check(array_keys($marker)===['sources','profile_handoff']&&!str_contains(json_encode($marker),'prompt')&&!str_contains(json_encode($marker),'image_uses'),'durable Chat message stores only the neutral native card marker');
+    // No Main Feed is configured in this fixture. Only the neutral card
+    // identity and its closed delivery diagnostic may persist in Chat.
+    image_handoff_check($marker===[
+        'sources'=>[],
+        'profile_handoff'=>['contract'=>'vp3.profile-handoff.v1','turn_id'=>(int)$turn['id'],'revision'=>(int)$turn['version'],'conversation_id'=>$cid],
+        'profile_alert_v1'=>'feed_missing',
+    ],'durable Chat message stores only the native card identity and missing-feed diagnostic');
     $again=image_handoff_deliver($turn);image_handoff_presence('d');$other=image_handoff_deliver($turn,'d');
     image_handoff_check($again['delivery_id']===$delivery['delivery_id']&&$other['chat_message_id']===$delivery['chat_message_id']&&pa3_count('chat_messages',"role='assistant'")===1,'retries and another owner tab reuse the single native conversation card');
     vp3_profile_handoff_presence_pa3($pdo,pa3_owner(),['tab_id'=>str_repeat('e',32),'chat_conversation_id'=>12,'chat_agent_id'=>8,'visible'=>true,'presence_sequence'=>1]);

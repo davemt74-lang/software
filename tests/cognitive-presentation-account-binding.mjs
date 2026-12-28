@@ -90,6 +90,14 @@ function vp3_initiative_runtime_assessments_v1($pdo,$owner,$agent,$policy,$now){
 function agent_worker_health_read_v1(){return ['state'=>'stale','last_success_at'=>'2026-12-21T10:00:00Z'];}
 function vp3_minute_status_v1($now){return ['state'=>'never_seen'];}
 `);
+  writeFileSync(join(temp,'includes','agent-loop-v1.php'),`<?php
+function vp3_agent_loop_diagnostics_v1($pdo,$user,$agent,$cid,$now){
+    return ['owner'=>$user['id'],'agent'=>$agent,'conversation'=>$cid];
+}`);
+  writeFileSync(join(temp,'includes','agent-work-protocol-v1.php'),`<?php
+function vp3_agent_protocol_checkpoint_v1($pdo,$user,$policy,$timeline,$now){
+    return ['revision'=>$policy['revision']];
+}`);
   writeFileSync(join(temp,'includes','agent-initiative-wake-v1.php'),`<?php
 function vp3_initiative_wake_status_v1($owner,$agent,$cid,$revision){
     global $trace;$trace[]=['wake_status',$owner,$agent,$cid,$revision];return ['state'=>'queued'];
@@ -178,6 +186,7 @@ function vp3_initiative_wake_request_v1($pdo,$user,$agent,$cid,$revision,$privat
   const {observed_at,...facts}=receipt.response.checkpoint;
   assert.ok(Number.isFinite(Date.parse(observed_at)));
   assert.deepEqual(facts,{agent_id:7,conversation_id:43,state:'executing',run_at:'2026-12-21T10:15:00Z',
+    loop:{owner:1,agent:7,conversation:43},work_protocol:{revision:policyFixture.revision},
     run_id:101,verified_run_id:99,worker:'stale',last_sweep:'2026-12-21T10:00:00Z',minute:'never_seen',wake:'queued',revision:policyFixture.revision});
   assertRejected(request({query:scoped,binding:null,policy:policyFixture}));
   assert.equal(request({query:{...scoped,conversation_id:'44'},policy:policyFixture}).status,404);

@@ -139,7 +139,7 @@ Object.assign(context,{AbortController,generation:0,controller:null,timer:0,spec
   connectedSitesView:null,profileView:null,productionView:null,host:{dataset:{}},specialistMode:true,selectedSpecialist:'profile',officeAllLoaded:false,
   accessRejected:false,status:new Element('p'),verified:new Element('small'),renders:0,open:true,
   family:key=>key.split(':')[0],visible:()=>context.open,officeWorkspace:()=>false,
-  setTimeout:()=>1,clearTimeout:()=>{},leaseCurrent:()=>true,
+  taskRead:null,taskFallbackTimer:0,setTimeout:()=>1,clearTimeout:()=>{},leaseCurrent:()=>true,
   activityUrl:(current,view)=>{check(view==='profile','Profile uses the narrow activity view');return String(current.cid);},
   render:()=>{context.renders++;vm.runInContext('renderProfileWorkspace(current)',context);},
   renderWorkspaceSources:()=>vm.runInContext('renderProfileWorkspace(current)',context),

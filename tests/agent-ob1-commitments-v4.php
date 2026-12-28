@@ -198,7 +198,8 @@ try{
     canvas_pipeline_check(vp3_specialist_post_diagnostic_v1($pdo,$owner,7,11,$post)['display']==='retired'
         &&vp3_coordination_chat_history_v1($pdo,$owner,7,11,[$post],true)[0]===$archivedPost,
         'authorized OB1 advice remains historical after a settings change');
-    $pdo->exec("ROLLBACK TO policy_change; RELEASE policy_change");
+    $pdo->exec("ROLLBACK TO SAVEPOINT policy_change");
+    $pdo->exec("RELEASE SAVEPOINT policy_change");
     $wrongGrant=$copy;
     $wrongGrant['role_revision']=str_repeat('0',64);
     $oldContext=array_replace($savedContext,['specialist_copy_v1'=>vp3_specialist_save_copy_v1($pastEvent,$wrongGrant)]);

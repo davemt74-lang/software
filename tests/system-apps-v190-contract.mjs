@@ -37,8 +37,10 @@ assert.match(css,/chat-system-app-action-card/);
 assert.match(css,/chat-system-app-action-button\.primary/);
 const controlsBuild=shell.match(/\$controlBuild\s*=\s*'([^']+)'/);
 assert.ok(controlsBuild&&controlsBuild[1].length>0,'Canonical Chat assets require a nonempty build version');
-assert.match(shell,/str_replace\('chat\.js\?v=101', 'chat\.js\?v=' \. \$controlBuild/);
-assert.match(shell,/str_replace\('chat\.css\?v=206-source-light-20260905', 'chat\.css\?v=' \. \$controlBuild/);
+assert.ok(shell.includes("$chatScriptVersion = substr(hash_file('sha256', __DIR__.'/chat.js'),0,16);"));
+assert.ok(shell.includes("$chatStyleVersion = substr(hash_file('sha256', __DIR__.'/chat.css'),0,16);"));
+assert.match(shell,/str_replace\('chat\.js\?v=101', 'chat\.js\?v=' \. \$chatScriptVersion/);
+assert.match(shell,/str_replace\('chat\.css\?v=206-source-light-20260905', 'chat\.css\?v=' \. \$chatStyleVersion/);
 assert.match(shell,/chat\.css\?v=206-source-light-20260905/);
 assert.match(bootstrap,/system-apps-v190\.php/);
 
