@@ -251,12 +251,15 @@ function music_provider_v1_playback_session(PDO $pdo,string $sessionId,int $now,
         $query=$pdo->prepare('SELECT site_id FROM music_provider_sessions_v1 WHERE session_id=?');$query->execute([$sessionId]);$siteId=$query->fetchColumn();
         if(!is_string($siteId))music_provider_v1_error('unavailable',404,'This playback is unavailable.');
     }
-    // Lock the explicit site before any consistent transaction read. Under
-    // MySQL REPEATABLE READ, a pre-lock session lookup would retain an old
-    // receipt snapshot after waiting for an identical request to commit.
-    $site=music_provider_v1_authorize_site($pdo,$siteId,$now,$lock);
+    // Site revocations and grant allocation retain exclusive locks. Existing
+    // listeners share the site and binding locks, serializing only on their
+    // own session. Take both locks before any consistent read so an identical
+    // retry cannot hold an old REPEATABLE READ snapshot of its receipt.
+    $site=music_provider_v1_site($pdo,$siteId,$lock,true);
+    $query=$pdo->prepare('SELECT * FROM music_provider_sessions_v1 WHERE session_id=? AND site_id=?'.($lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+    $query->execute([$sessionId,$siteId]);$session=$query->fetch(PDO::FETCH_ASSOC);
+    $site=music_provider_v1_validate_site($pdo,$site,$now,$lock,true);
     music_provider_v1_playback_origin($site,$context);
-    $query=$pdo->prepare('SELECT * FROM music_provider_sessions_v1 WHERE session_id=?'.($lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$query->execute([$sessionId]);$session=$query->fetch(PDO::FETCH_ASSOC);
     if(!$session||$session['site_id']!==$siteId||($key!==null&&!hash_equals((string)$session['playback_key_hash'],hash('sha256',$key))))music_provider_v1_error('unavailable',404,'This playback is unavailable.');
     if((int)$session['site_revision']!==(int)$site['revision']||$session['state']==='revoked')music_provider_v1_error('unavailable',404,'This playback is unavailable.');
     if((int)$session['selection_revision']!==(int)$site['selection_revision']){
@@ -270,7 +273,7 @@ function music_provider_v1_playback_session(PDO $pdo,string $sessionId,int $now,
     if($now<(int)$session['created_ms']||$now>=(int)$session['expires_ms'])music_provider_v1_error('session_expired',410,'This playback session expired.');
     // Recheck public visibility and selection. This session already pins its own
     // immutable bytes, so there is no need to fetch a newer publication map.
-    $public=music_provider_v1_public_recording($pdo,$site,(string)$session['recording_id'],true,[]);
+    $public=music_provider_v1_public_recording($pdo,$site,(string)$session['recording_id'],true,[],true);
     $hosted=music_provider_hosted_session($pdo,$site,$public,$session,$context);
     return ['session'=>$session,'site'=>$site,'hosted'=>$hosted];
 }
@@ -383,7 +386,7 @@ function music_provider_v1_playback_begin(PDO $pdo,array $input,array $context,i
             'asset_sha256'=>$asset['sha256'],'asset_size'=>$asset['size'],'mime'=>$asset['mime'],
             'duration_ms'=>$asset['duration_ms'],'duration_source'=>$asset['duration_source'],'source_json'=>music_provider_v1_json($source),
             'listen_class'=>($hosted['mode']??null)==='preview'?'hosted_preview':
-                (($site['environment']??'production')==='staging'?'staging_test':'public_anonymous_unclassified'),
+                (!empty($hosted['site_test'])?'site_test':(($site['environment']??'production')==='staging'?'staging_test':'public_anonymous_unclassified')),
             'state'=>'pending','created_ms'=>$now,'expires_ms'=>$now+MUSIC_PROVIDER_V1_SESSION_MS,'last_received_ms'=>$now,
             'started_ms'=>null,'segment_started_ms'=>null,'segment_elapsed_ms'=>0,'segment_accepted_ms'=>0,
             'elapsed_ms'=>0,'reported_played_ms'=>0,'accepted_played_ms'=>0,'position_ms'=>$position,'max_position_ms'=>$position,'playback_rate'=>$rate,

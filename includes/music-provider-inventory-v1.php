@@ -29,7 +29,9 @@ function music_publish_inventory(PDO $db,array $site,array $body,?array $grant):
         GROUP BY recording_id");
     $q->execute([$id,$wid]);$streams=$q->fetchAll(PDO::FETCH_KEY_PAIR);
     $items=[];
-    foreach(array_slice($ids,$offset,100) as $recording){
+    $page=array_slice($ids,$offset,100);
+    $receipts=music_publish_receipts($db,$site,array_column(array_intersect_key($own,array_flip($page)),'source_key'));
+    foreach($page as $recording){
         $p=$own[$recording]??null;$r=$public[$recording]??null;
         $visible=null;
         if($r)try{$visible=music_provider_v1_public_recording($db,$site,$recording,false,$own);}
@@ -40,6 +42,7 @@ function music_publish_inventory(PDO $db,array $site,array $body,?array $grant):
             'album_release_date'=>$visible['album_release_date']??'','track_number'=>$visible['track_number']??0,
             'artist'=>$visible['metadata']['performers'][0]['name']??'','duration_hint_seconds'=>$visible['duration_hint_seconds']??null,
             'artwork_source'=>$visible['artwork_source']??'none',
+            'metadata_state'=>$receipts[$p['source_key']??'']['metadata_state']??null,
             'key'=>$p['source_key']??null,'revision'=>$p['source_revision']??null,'isrc'=>$visible['metadata']['isrc']??'',
             'sha'=>$visible&&($grant||$p)?$r['sha256']:null,'last'=>isset($streams[$recording])?(int)$streams[$recording]:null,
             'status'=>$changed?'changed':($visible['availability']??'unavailable')];

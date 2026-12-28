@@ -45,20 +45,21 @@ function music_connect_v2_lock(PDO $pdo, bool $lock): string
     return $lock && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql' ? ' FOR UPDATE' : '';
 }
 
-function music_connect_v2_binding(PDO $pdo, array $site, bool $lock=false): ?array
+function music_connect_v2_binding(PDO $pdo, array $site, bool $lock=false, bool $shared=false): ?array
 {
-    $q=$pdo->prepare('SELECT * FROM music_provider_bindings_v2 WHERE site_id=? AND site_revision=? AND origin=?'.music_connect_v2_lock($pdo,$lock));
+    $suffix=music_connect_v2_lock($pdo,$lock);
+    $q=$pdo->prepare('SELECT * FROM music_provider_bindings_v2 WHERE site_id=? AND site_revision=? AND origin=?'.($shared&&$suffix!==''?' LOCK IN SHARE MODE':$suffix));
     $q->execute([$site['site_id'],$site['revision'],$site['origin']]);
     $row=$q->fetch(PDO::FETCH_ASSOC);
     return $row ?: null;
 }
 
-function music_connect_v2_active(PDO $pdo, array $site, bool $lock=false): bool
+function music_connect_v2_active(PDO $pdo, array $site, bool $lock=false, bool $shared=false): bool
 {
     // Existing verified sites retain their v1 contract without a lookup.
     if ($site['verified_ms']!==null) return true;
     if ($site['status']!=='active' || $site['environment']!=='production') return false;
-    $binding=music_connect_v2_binding($pdo,$site,$lock);
+    $binding=music_connect_v2_binding($pdo,$site,$lock,$shared);
     return ($binding['security']??null)==='standard' && hash_equals($binding['challenge'],$site['challenge']);
 }
 

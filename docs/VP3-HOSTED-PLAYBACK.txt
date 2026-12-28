@@ -7,6 +7,30 @@ in its site root. Existing connections stay in place. There is no Stoneward
 database migration. Catalog mapping on Cloud requires the new mapping table.
 The upgrade also adds a nullable pending preview on the private activity card.
 
+Database Upgrade adds ordered import receipts and optional album genre and
+release type fields. Refresh existing imported selections to bring older
+album mappings up to date. A recording can have one primary release in VP3.
+Choose it in the review if Stoneward lists the song on several releases.
+Repair a missing image or explicitly switch to an available album cover.
+
+If publishing stops, refresh songs. The saved review is private to the
+administrator and the connection. VP3 receipts exclude completed songs from
+the remaining selection. Review changed songs separately. Confirm to resume.
+Publishing an album can make individual songs public before it finishes.
+
+Confirming a hosting switch pauses that song until verified. For a pending
+switch or a renewed connection to the same site and workspace, open
+VP3 Music > Publish to VP3 > Streaming host and choose Re-verify on VP3.
+Keep the original media in place. A different workspace requires a new
+review. Playback never falls back to a retained local copy after cutover.
+
+Use the owner's Main Feed card to choose an import or the whole site.
+A single song gets one player. A mixed import follows its reviewed order.
+Starting a song inside an album queues only that album in track order.
+Activity history separates the latest event from current hosting status.
+Publication alone never counts as listening. Authenticated administrator
+test streams are excluded from audience totals. Guest previews remain separate.
+
 Open Stoneward Admin > VP3 Music > Publish to VP3. Use Songs for individual
 recordings and Albums for a release. Selection follows the recording between
 views. In Albums, review the cover and track order and select the release or

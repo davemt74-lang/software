@@ -59,7 +59,9 @@ function hosted_test_run(array $fx):void
     $pending=music_hosting_cards_v1($pdo,music_provider_v1_manager($pdo,1,11),0,2)[0]['preview'];
     $check($pending['album'],'Preview album','Live album');
     $check($pending['thumbnail'],'data:image/png;base64,'.$preview['thumbnail'],'Live cover');
-    $published=provider_publish_test_post($fx,$create+['song'=>$song],$path)['published'];
+    $batch=['id'=>music_song_metadata_v1_uuid(),'position'=>1,'count'=>1];
+    provider_publish_test_post($fx,$create+['song'=>$song,'batch'=>['position'=>2]+$batch],$path,422,'invalid_request');
+    $published=provider_publish_test_post($fx,$create+['song'=>$song,'batch'=>$batch],$path)['published'];
     $check($pdo->query('SELECT pending_title FROM music_hosting_cards_v1')->fetchColumn(),null,'Uploaded song still pending');
     $rid=$published['recording_id'];
     $pin=['recording_id'=>$rid,'asset_id'=>$published['asset_id'],'sha256'=>$sha]+$base;
@@ -76,6 +78,8 @@ function hosted_test_run(array $fx):void
     $backend($grant,404,'hosted_unavailable');
     foreach([['sha256'=>str_repeat('a',64)],['origin'=>'https://other.example.com'],['installation_id'=>music_song_metadata_v1_uuid()],
         ['source_key'=>str_repeat('a',64)],['asset_id'=>music_song_metadata_v1_uuid()]] as $invalid)$backend($invalid+$verify,404,'hosted_unavailable');
+    foreach(['expected_workspace_id','expected_site_revision','expected_selection_revision'] as $field)
+        $backend([$field=>999999]+$verify,409,'connection_conflict');
     $unrestricted=provider_playback_test_begin($site,$rid);
     $old=$visitor($unrestricted);
     $q=$pdo->prepare('SELECT stored_path FROM music_assets_v1 WHERE asset_id=?');$q->execute([$pin['asset_id']]);
@@ -118,6 +122,22 @@ function hosted_test_run(array $fx):void
         'album'=>'','release_date'=>'','track_number'=>0,'duration_seconds'=>91,'artist'=>'Test artist','genre'=>'Test','isrc'=>'',
         'song_photo'=>0,'album_photo'=>0,'artwork'=>'none','stage'=>'active','latest'=>'active'],'Current recorded status');
     $check(count($card[0]['events']),4,'Event history');
+    $check($card[0]['batches'][0]['tracks'],[(int)$published['catalog_track_id']],'Batch receipt references native track');
+    $check($card[0]['batches'][0]['id'],$batch['id'],'Reviewed batch identity');
+    $version=null;
+    $check(count(music_hosting_cards_v1($pdo,$owner,0,2,false,'',$version)),1,'Initial poll');
+    $check(music_hosting_cards_v1($pdo,$owner,0,2,false,$version),[],'Unchanged poll');
+    $pdo->beginTransaction();
+    try{
+        $pdo->exec("UPDATE music_hosting_events_v1 SET created_ms=created_ms+100000,stage='synced' WHERE stage='uploaded'");
+        $pdo->exec('DELETE FROM chat_messages');
+        $check(music_hosting_cards_v1($pdo,$owner,0,2),[],'Feed access requires message');
+        $evidence=music_hosting_brain_v1($pdo,$owner,0,2,'Is Hosted fixture connected?')[0]['text']??'';
+        $check(str_contains($evidence,'"current":"active"')&&str_contains($evidence,'"last_event":"synced"'),true,'Latest sync is not a hosting downgrade');
+        $check(str_contains($evidence,'"total":1'),true,'Owner catalog counts survive missing message');
+        $pdo->exec('DELETE FROM music_provider_publications_v1');
+        $check(count(music_hosting_cards_v1($pdo,$owner,0,2,true)[0]['songs']),1,'Native selection without publication');
+    }finally{$pdo->rollBack();}
     // The Main Feed player uses the native artist audio route. Confirm the
     // catalog ID resolves the exact exported bytes and listening identity.
     $cardTrack=(int)$card[0]['songs'][0]['track_id'];
@@ -187,6 +207,21 @@ function hosted_test_run(array $fx):void
             $check($report['summary'][$metric],0,'Preview counted in '.$metric);
     }
     $check($lifetime['coverage']['provider_unclassified_sessions'],0,'Guest marked as unknown');
+    $backend(['site_test'=>true,'mode'=>'preview']+$grant,404,'hosted_unavailable');
+    $adminTest=$freeze($backend(['site_test'=>true]+$grant));
+    $adminReceipt=$visitor($adminTest);
+    $check($adminReceipt['coverage']['listen_class'],'site_test','Server-marked test must remain outside audience traffic');
+    $visitor(provider_playback_test_event($adminTest,$adminReceipt,1),200,null,$adminTest['playback_key']);
+    $check(provider_publish_test_post($fx,['action'=>'connect.status']+$base)['stats']['starts'],0,'Admin test counted as full listen');
+    foreach(['audience'=>0,'tests'=>1] as $traffic=>$expected){
+        $period=music_analytics_v1_report($pdo,['id'=>11],['traffic'=>$traffic,'protocol'=>MUSIC_ANALYTICS_V1_PROTOCOL,'period'=>'30d','timezone'=>'UTC']+$filter);
+        $lifetime=music_listening_totals_v1_report($pdo,['id'=>11],['traffic'=>$traffic,'protocol'=>MUSIC_LISTENING_TOTALS_V1_PROTOCOL]+$filter);
+        foreach([$period,$lifetime] as $report){
+            $check($report['coverage']['site_test_sessions'],$expected,'Admin test traffic filtering');
+            $check($report['coverage']['test_starts'],$expected,'Admin test starts');
+            $check($report['summary']['starts'],$expected,'Admin starts mixed with public traffic');
+        }
+    }
     $chat=$freeze($backend(['audience'=>'chat']+$grant));
     $visitor($chat,404,'hosted_unavailable');
     $chatContext=['hosted_audience'=>'chat'];

@@ -55,3 +55,11 @@
 .vp3-host-card .vh-playback-error:not([hidden]){display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px;color:#ffc897}
 .vp3-host-card .vh-player [hidden]{display:none!important}
 .vp3-host-card li .vh-record{min-width:0}
+
+.vp3-host-card .vh-batch{display:flex;align-items:center;gap:.6rem;min-width:0;margin:.7rem 0}
+.vp3-host-card .vh-batch select{flex:1;min-width:0;max-width:100%;font:inherit;font-size:16px;background:#101d32;color:#ecf7ff;border:1px solid #54718a;border-radius:8px;padding:.5rem;text-overflow:ellipsis}
+.vp3-host-card .vh-history button{border:0;background:transparent;padding:.45rem 0;color:inherit;cursor:pointer;text-decoration:underline}
+.vp3-host-card .vh-history button:disabled{opacity:.45}
+.vp3-host-card .vh-history li{display:grid;overflow-wrap:anywhere;padding:.45rem 0}
+.vp3-host-card .vh-history span{font-size:.85em;opacity:.85}
+.vp3-host-card .vh-history>div:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:.5rem}

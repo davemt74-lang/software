@@ -147,6 +147,9 @@ function catalog_sync_run(array $fx):void
     $a['cover_sha256']='';$a['revision']=hash('sha256','use album');
     $a['album']['cover_sha256']=hash_file('sha256',$new=catalog_sync_pixel(199));
     $sync=['song'=>$a,'expected_revision'=>$updated['source_revision']]+$sync;
+    $send($sync,null,['album_cover_file'=>$new],422,'invalid_artwork');
+    catalog_sync_read($fx,$public($one)['artwork'],$direct);
+    $sync['song']['artwork_action']='inherit';
     $refreshed=$send($sync,null,['album_cover_file'=>$new])['published'];
     $check($refreshed['artwork_source'],'album','Could not restore inheritance');
     catalog_sync_read($fx,$public($one)['artwork'],$new);
@@ -182,10 +185,39 @@ function catalog_sync_run(array $fx):void
     $later=$send(['song'=>['album'=>$empty,'release'=>$empty['title']]+$song(8)]+$create,provider_publish_test_wav(18),$covers)['published'];
     $check($initial['album_id'],$later['album_id'],'Cover addition created an album duplicate');
     $check($public($initial)['artwork_source'],'album','Initial track did not inherit the new cover');
+    // Same title, distinct stable keys and album metadata, without an audio duplicate.
+    $other=$song(9);
+    $other['album']=['source_key'=>hash('sha256','distinct release'),'genre'=>'Blues','type'=>'EP']+$album;
+    $other['metadata']+=['music_by'=>'Composer','explicit'=>'yes','iswc'=>'T1234567890','work_title'=>'Original work'];
+    $separate=$send(['song'=>$other]+$create,provider_publish_test_wav(19),$covers)['published'];
+    $copy=$public($separate);
+    $check($separate['album_id']!==$one['album_id'],true,'Same title collapsed two managed album IDs');
+    $check([$copy['album_type'],$copy['album_genre'],$copy['genre'],$copy['description']],['EP','Blues','Folk','A song'],
+        'Album classification leaked into track metadata');
+    $check([$copy['metadata']['iswc'],$copy['metadata']['work_title'],$copy['metadata']['explicit_content'],
+        array_column($copy['metadata']['writers'],'role')],['T1234567890','Original work','yes',['Lyrics','Music']],
+        'Independent songwriting roles, ISWC or explicit status did not round-trip');
+    $repair=$other;
+    $repair['revision']=hash('sha256','lost album art');
+    $repair['album']['cover_sha256']='';
+    $send(['song'=>$repair,'recording_id'=>$separate['recording_id'],'expected_revision'=>$other['revision']]+$sync,
+        null,[],422,'invalid_artwork');
+    catalog_sync_read($fx,$public($separate)['album_artwork'],$cover,200,$bearer);
+    $repair=$other;
+    $repair['revision']=hash('sha256','rename');
+    $repair['album']['title']=$repair['release']='Retitled release';
+    $renamed=$send(['song'=>$repair,'recording_id'=>$separate['recording_id'],'expected_revision'=>$other['revision']]+$sync,
+        null,$covers)['published'];
+    $check([$renamed['album_id'],$renamed['album']],[$separate['album_id'],'Retitled release'],'Rename duplicated the release');
     $db->prepare("UPDATE artist_catalog_tracks_v181 SET title='Native edit' WHERE id=?")->execute([$one['catalog_track_id']]);
     $send($sync,null,['album_cover_file'=>$new],409,'publication_conflict');
     $db->prepare("UPDATE artist_catalog_albums_v181 SET title='Native album edit' WHERE id=?")->execute([$one['album_id']]);
     $send(['song'=>$song(5)]+$create,provider_publish_test_wav(15),$covers,409,'album_conflict');
+    $keys=[$a['source_key'],$b['source_key']];
+    $state=$send(['action'=>'publish.status','keys'=>$keys]+$base,null)['publications'];
+    $check([$state[$keys[0]]['status'],$state[$keys[0]]['metadata_state'],$state[$keys[0]]['can_sync'],
+        $state[$keys[1]]['metadata_state'],$state[$keys[1]]['can_sync']],
+        ['published','native_changed',false,'album_changed',false],'Status did not surface a native edit before an attempted write');
 }
 
 $process=null;

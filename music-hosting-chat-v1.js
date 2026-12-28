@@ -3,6 +3,7 @@
   // Keep catalog activity on the approved Main Feed. Playback is user-initiated and uses the native catalog route.
   window.VP3HostingChatV1 = ({scope,thread,append}) => {
     let busy=false, last=0, version='', binding='', timer=0, fast=false, queued=false, fastUntil=0;
+    let denied='', waitUntil=0, failures=0;
     const node=(tag,txt,parent,cls='')=>{
       const el=document.createElement(tag);el.className=cls;el.textContent=txt;parent.append(el);return el;
     };
@@ -133,15 +134,6 @@
         get current(){return currentId;},
         start(id){choose(tracks.findIndex(song=>song.track_id===id),true,!!audio.error);},
         update(items){
-          if(currentId&&tracks.some(t=>t.track_id===currentId)){
-            // New confirmations enter the end of an active playlist.
-            const pending=new Map(items.map(t=>[t.track_id,t]));
-            const keep=[];
-            for(const song of tracks)if(pending.has(song.track_id)){
-              keep.push(pending.get(song.track_id));pending.delete(song.track_id);
-            }
-            items=[...keep,...pending.values()];
-          }
           tracks=items;
           queue.hidden=items.length<2;
           const options=items.map((song,i)=>{
@@ -175,15 +167,69 @@
     new MutationObserver(()=>{
       for(const panel of players.keys())if(!thread.contains(panel))dispose(panel);
     }).observe(thread,{childList:true,subtree:true});
+    function historyView(section,card){
+      const wrap=node('div','',section,'vh-history');
+      const toggle=node('button','Activity history',wrap);
+      const list=node('ol','',wrap),controls=node('div','',wrap);
+      const prev=node('button','Newer',controls),info=node('span','',controls),next=node('button','Older',controls);
+      for(const button of [toggle,prev,next])button.type='button';
+      list.hidden=controls.hidden=true;
+      toggle.setAttribute('aria-expanded','false');
+      info.setAttribute('role','status');
+      let page=0;
+      const load=async number=>{
+        const s=scope();
+        if(!s?.csrf_token||!wrap.isConnected)return;
+        prev.disabled=next.disabled=toggle.disabled=true;
+        list.replaceChildren();info.textContent='Checking activity…';
+        const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);
+        try{
+          if(Date.now()<waitUntil)throw new Error();
+          const res=await fetch(new URL('api/music-hosting-activity-v1.php',location.href),{
+            method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,
+            body:new URLSearchParams({...s,history_card:card.message_id,history_page:number})});
+          if(!wrap.isConnected||key(scope())!==key(s)||scope()?.csrf_token!==s.csrf_token)return;
+          if(blocked(res,s)){info.textContent='History paused. Try again later.';return;}
+          if(!res.ok)throw new Error();
+          const reply=await res.json();
+          if(!wrap.isConnected||key(scope())!==key(s)||scope()?.csrf_token!==s.csrf_token)return;
+          if(!reply.ok||!Array.isArray(reply.events))throw new Error();
+          for(const event of reply.events){
+            const row=node('li','',list);
+            node('strong',event.title,row);
+            node('span',join([event.stage,new Date(event.at).toLocaleString(),'Now '+(labels[event.current]||'under review')]),row);
+          }
+          page=number;
+          info.textContent=reply.total?'Page '+page+' of '+Math.ceil(reply.total/20):'No activity yet';
+          prev.disabled=page<=1;next.disabled=page*20>=reply.total;
+        }catch(_){info.textContent='History unavailable. Try again later.';}
+        finally{toggle.disabled=false;clearTimeout(timeout);}
+      };
+      toggle.onclick=()=>{
+        list.hidden=controls.hidden=!list.hidden;
+        toggle.setAttribute('aria-expanded',String(!list.hidden));
+        if(!list.hidden)void load(1);
+      };
+      prev.onclick=()=>void load(page-1);next.onclick=()=>void load(page+1);
+    }
     function paint(el,card) {
       const body=el.querySelector('.message-body');
       if(!body)return;
       const old=body.querySelector('.vp3-host-card');
+      const signature=JSON.stringify(card);
+      if(old&&old._vhSignature===signature)return;
       const expanded=old?.querySelector('details')?.open??false;
       const filter=old?.querySelector('input')?.value||'';
       const focus=old?.contains(document.activeElement)?document.activeElement:null;
       const opened=new Set(Array.from(old?.querySelectorAll('[data-album][open]')||[],n=>n.dataset.album));
-      const songs=card.songs, total=songs.length;
+      const all=card.songs, byId=new Map(all.map(song=>[song.track_id,song]));
+      const batches=(Array.isArray(card.batches)?card.batches:[]).filter(b=>b.tracks?.some(id=>byId.has(id)));
+      let selected=batches.find(b=>b.id===old?.dataset.batch);
+      if(old?.dataset.batch!=='all'&&(!selected||
+        (old?.dataset.pinned!=='1'&&players.get(old)?.audio.paused!==false)))selected=batches[0];
+      const songs=selected?selected.tracks.map(id=>byId.get(id)).filter(Boolean):all;
+      const total=songs.length;
+      const trackOrder=(a,b)=>((a.track_number||1e9)-(b.track_number||1e9))||a.title.localeCompare(b.title);
       const groups=new Map();
       for(const s of songs){
         if(!positive(s.album_id)||!s.album)continue;
@@ -194,7 +240,10 @@
       const active=songs.filter(s=>s.stage==='active').length;
       const linked=songs.filter(s=>s.stage!=='uploaded').length;
       const section=old||document.createElement('section');
-      section.className='vp3-host-card';
+      section.className='vp3-host-card';section._vhSignature=signature;
+      const batchId=selected?.id||(batches.length?'all':'');
+      if(section.dataset.batch!==batchId)delete section.dataset.albumQueue;
+      section.dataset.batch=batchId;
       const available=new Map();
       for(const song of songs)if(positive(song.track_id)&&Object.hasOwn(labels,song.stage))
         available.set(song.track_id,song);
@@ -214,6 +263,24 @@
         current.setAttribute('role','status');
         songLine(current,{...card.preview,title:card.uploading},syncing?'Updating catalog':'Sending to VP3');
       }
+      if(batches.length){
+        const label=node('label','View ',header,'vh-batch');
+        const select=node('select','',label);
+        select.setAttribute('aria-label','Import batch or site catalog');
+        for(const b of batches){
+          const first=byId.get(b.tracks.find(id=>byId.has(id)));
+          const title=b.tracks.length===1?first.title:first.album&&b.tracks.every(id=>byId.get(id)?.album_id===first.album_id)?first.album:'Mixed selection';
+          const date=new Date(b.at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+          const option=node('option',join([b.stage==='synced'?'Sync':'Import',title,b.tracks.length+' of '+b.count,date]),select);
+          option.value=b.id;
+        }
+        node('option','All site songs ('+all.length+')',select).value='all';
+        select.value=batchId;
+        select.onchange=()=>{
+          section.dataset.batch=select.value;section.dataset.pinned='1';delete section.dataset.albumQueue;
+          section._vhSignature='';paint(el,card);section.querySelector('.vh-batch select')?.focus({preventScroll:true});
+        };
+      }
       const counts=node('div','',header,'vh-counts');
       for(const [number,label] of [[total,'In VP3'],[linked,'Connected'],[active,'VP3 only']]){
         const item=node('div','',counts);node('strong',String(number),item);node('span',label,item);
@@ -221,7 +288,9 @@
       section.prepend(header);
       if(available.size){
         player=player||makePlayer(section);
-        player.update(Array.from(available.values()));
+        const ordered=groups.get(Number(section.dataset.albumQueue));
+        if(!ordered)delete section.dataset.albumQueue;
+        player.update(ordered?[...ordered].sort(trackOrder).filter(t=>available.has(t.track_id)):Array.from(available.values()));
       }
       if(total){
         const details=node('details','',section);details.open=expanded;
@@ -253,7 +322,13 @@
                 play.type='button';play.dataset.vhTrack=String(song.track_id);
                 play.setAttribute('aria-label','Play '+song.title);
                 play.setAttribute('aria-current',String(player.current===song.track_id));
-                play.onclick=()=>player.start(song.track_id);
+                play.onclick=()=>{
+                  if(albums)section.dataset.albumQueue=String(song.album_id);
+                  else delete section.dataset.albumQueue;
+                  const order=albums?[...groups.get(song.album_id)].sort(trackOrder):songs;
+                  player.update(order.filter(t=>available.has(t.track_id)));
+                  player.start(song.track_id);
+                };
               }
             }
           };
@@ -272,7 +347,7 @@
             node('span',join([album.release_date,tracks.length+(tracks.length===1?' song':' songs'),album.album_photo?'':'No album cover']),text);
             group.open=opened.has(key)||!!q;
             const render=()=>{
-              if(group.open&&!group.querySelector('ol'))rows(matched.sort((a,b)=>((a.track_number||1e9)-(b.track_number||1e9))||a.title.localeCompare(b.title)),group);
+              if(group.open&&!group.querySelector('ol'))rows(matched.sort(trackOrder),group);
             };
             render();
             group.ontoggle=()=>{if(group.open)opened.add(key);else opened.delete(key);render();};
@@ -291,6 +366,7 @@
         };
         update();toggle.onclick=event=>{event.preventDefault();details.open=!details.open;update();};
       }
+      if(total)historyView(section,card);
       const footer=node('footer','',section);
       node('time',new Date(card.updated_ms).toLocaleString(),footer);
       if(positive(card.workspace_id)){
@@ -308,6 +384,21 @@
       }
     }
     const key=v=>v&&[v.owner,v.agent,v.conversation,v.revision].join('/');
+    function blocked(res,s){
+        if([401,403].includes(res.status)){
+          denied=s.owner+'/'+s.csrf_token;
+          clearTimeout(timer);
+          thread.querySelectorAll('.vp3-host-card').forEach(removeCard);
+          version='';fast=false;return true;
+        }
+        const retry=res.headers?.get?.('Retry-After');
+        if(res.status===429||(!res.ok&&retry)){
+          const deadline=retry&&/^\d+$/.test(retry)?Date.now()+1000*Number(retry):Date.parse(retry||'');
+          waitUntil=Number.isFinite(deadline)&&deadline>Date.now()?deadline:Date.now()+60000;
+          fast=false;return true;
+        }
+      return false;
+    }
     async function refresh(force=false){
       const s=scope();
       if(binding&&(!s||key(s)!==binding)){
@@ -316,6 +407,13 @@
       }
       if(busy){queued=queued||force;return;}
       if(!s?.conversation||!s.owner||!s.csrf_token||document.hidden||navigator.onLine===false)return;
+      const identity=s.owner+'/'+s.csrf_token;
+      if(denied===identity)return;
+      if(Date.now()<waitUntil){
+        clearTimeout(timer);
+        timer=setTimeout(()=>void refresh(true),Math.min(2147483647,waitUntil-Date.now()));
+        return;
+      }
       if(binding!==key(s)){binding=key(s);version='';last=0;fast=false;}
       if(Date.now()>=fastUntil)fast=false;
       const elapsed=Date.now()-last;
@@ -327,15 +425,14 @@
           method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,
           body:new URLSearchParams({...s,version:force?'':version})});
         const live=scope();
-        if([401,403].includes(res.status)&&key(live)===key(s)){
-          thread.querySelectorAll('.vp3-host-card').forEach(removeCard);
-          version='';fast=false;return;
-        }
+        if(!live||key(live)!==key(s)||live.csrf_token!==s.csrf_token)return;
+        if(blocked(res,s))return;
         const reply=await res.json();
         if(key(scope())!==key(s)||s.csrf_token!==scope()?.csrf_token)return;
         if(!res.ok||!reply.ok){
-          version='';fast=false;return;
+          throw new Error('Activity unavailable');
         }
+        failures=0;
         if(reply.cards===null)return;
         const ids=new Set();fast=false;
         for(const card of reply.cards){
@@ -344,7 +441,7 @@
           const recent=Date.now()-card.updated_ms<120000;
           fast=fast||recent||!!card.uploading;
           if(fast)fastUntil=Date.now()+120000;
-          const el=thread.querySelector('[data-chat-message-id="'+id+'"]')||(recent?append(id):null);
+          const el=thread.querySelector('[data-chat-message-id="'+id+'"]')||append(id);
           if(!el)continue;
           ids.add(String(id));paint(el,card);
         }
@@ -352,14 +449,19 @@
           if(!ids.has(n.closest('[data-chat-message-id]')?.dataset.chatMessageId))removeCard(n);
         });
         version=reply.version;
-      }catch(_){fast=false;}
+      }catch(_){
+        fast=false;
+        waitUntil=Date.now()+Math.min(120000,5000*(2**Math.min(failures++,5)));
+      }
       finally{
         clearTimeout(timeout);busy=false;
         const forceNext=queued;queued=false;
-        timer=setTimeout(()=>void refresh(forceNext),forceNext?100:fast?3000:20000);
+        if(denied!==identity||forceNext)
+          timer=setTimeout(()=>void refresh(forceNext),Math.min(2147483647,Math.max(waitUntil-Date.now(),forceNext?100:fast?3000:20000)));
       }
     }
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh(true);});
+    window.addEventListener('online',()=>void refresh(true));
     window.addEventListener('pageshow',()=>void refresh(true));
     return {refresh};
   };

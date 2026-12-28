@@ -111,7 +111,7 @@ try {
       const name=url.pathname;
       // Reproduce the stalled deployment. All of these requests are held
       // until the page is complete. The shell must require none of them.
-      if(['/chat.js','/chat.css','/agent-ui-v034.css','/chat-modules-v1.php'].includes(name)){
+      if(['/chat.js','/chat.css','/agent-ui-v034.css','/chat-modules-v1.php','/music-hosting-chat-v1.js','/music-hosting-chat-v1.css'].includes(name)){
         blocked.push(name);await barrier;return route.abort().catch(()=>{});
       }
       if(name==='/api/specialist-management-v1.php'&&request.method()==='GET'){

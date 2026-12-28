@@ -207,6 +207,20 @@ function provider_playback_test_run(): void
     provider_playback_test_reject(static fn()=>provider_playback_test_call(provider_playback_test_event($begin,$start,8),$clock+74300,$begin),410,'Closed play resumed');
     provider_playback_test_reject(static fn()=>music_provider_v1_media($pdo,$ticket,['now_ms'=>$clock+74300]),410,'Closed session media');
 
+    // Stoneward checkpoints the last measured position before a seek. Neither
+    // the jump itself nor a retried receipt can add time to this one play.
+    $jumpBegin=provider_playback_test_begin($site,$recordings[10]);
+    $jump=provider_playback_test_call($jumpBegin,$clock);
+    foreach([['resume','playing',0,0],['heartbeat','playing',8000,8000],['seek','seeking',60000,8000],
+        ['resume','playing',60000,8000],['stop','stopped',64000,12000]] as $i=>[$type,$state,$at,$heard]){
+        $input=provider_playback_test_event($jumpBegin,$jump,$i+1,['event_type'=>$type,'state'=>$state,
+            'position_ms'=>$at,'elapsed_ms'=>$heard,'cumulative_played_ms'=>$heard]);
+        $reply=provider_playback_test_call($input,$clock+$heard,$jumpBegin);
+        provider_playback_test_equal($reply['accepted_played_ms'],$heard,'Pre-seek credit at '.$type);
+        provider_playback_test_equal(provider_playback_test_call($input,$clock+$heard,$jumpBegin),$reply,'Exact retry at '.$type);
+    }
+    provider_playback_test_equal($reply['qualified_play'],true,'Eight plus four heard seconds should qualify');
+
     // A delayed resume cannot credit the elapsed pause as a preceding segment.
     $lateBegin=provider_playback_test_begin($site,$recordings[10]);$late=provider_playback_test_call($lateBegin,$clock);
     provider_playback_test_call(provider_playback_test_event($lateBegin,$late,1),$clock,$lateBegin);

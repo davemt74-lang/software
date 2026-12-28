@@ -178,9 +178,12 @@
         target.append(node('p', 'Separate legacy history: ' + quantity(data.summary.legacy_sessions, 'session') + ', ' + time(data.summary.legacy_listening_ms) + ' historical listening.'));
       }
       for (const note of Array.isArray(data.coverage?.notes) ? data.coverage.notes : []) target.append(node('p', note));
+      const coverage = data.coverage || {};
+      if (safeCount(coverage.hosted_preview_sessions) && coverage.hosted_preview_sessions > 0) target.append(node('p', 'Guest previews · ' + integer(coverage.hosted_preview_starts) + ' starts · ' + time(coverage.hosted_preview_ms) + ' heard'));
+      if (safeCount(coverage.test_starts) && coverage.test_starts > 0) target.append(node('p', 'Tests and private listening · ' + integer(coverage.test_starts) + ' starts · ' + integer(coverage.test_qualified) + ' qualified plays'));
       const observations = [
         ['Partial observations','partial_sessions'],['Unknown duration','unknown_duration_sessions'],['Ongoing sessions','ongoing_sessions'],
-        ['Known previews','preview_sessions'],['Authorized private sessions','private_sessions'],['Staging sessions','staging_sessions'],
+        ['Owner previews','preview_sessions'],['Authorized private sessions','private_sessions'],['Site admin tests','site_test_sessions'],['Staging sessions','staging_sessions'],
         ['Native sessions without a safe catalog association','native_unassociated_sessions'],['Connected sessions without a safe catalog association','provider_unassociated_sessions'],
         ['Native sessions with unknown classification','native_unclassified_sessions'],['Connected sessions with unknown classification','provider_unclassified_sessions'],
         ['Catalog songs without recording records','catalog_tracks_without_recordings'],['Recording records without a safe catalog association','orphan_recordings'],

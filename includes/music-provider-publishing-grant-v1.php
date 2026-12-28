@@ -21,6 +21,12 @@ function music_provider_publish_install(PDO $pdo): void
         native_revision CHAR(64) NOT NULL, payload_hash CHAR(64) NOT NULL, cover_sha256 CHAR(64) NOT NULL,
         PRIMARY KEY(site_id,kind,source_key), UNIQUE(workspace_id,kind,catalog_id)
     ){$tail}");
+    // Older releases have no album classification. Leave every existing value
+    // and revision untouched until that release is deliberately synchronized.
+    $columns=music_provider_v1_columns($pdo,'artist_catalog_albums_v181');
+    foreach(['genre'=>120,'release_type'=>60] as $name=>$width){
+        if(!in_array($name,$columns,true))$pdo->exec("ALTER TABLE artist_catalog_albums_v181 ADD COLUMN $name VARCHAR($width) NULL");
+    }
     music_provider_publish_require_schema($pdo);
     if(!music_provider_catalog_sync_ready($pdo))music_provider_v1_error('schema_unavailable',503,'Check the catalog mapping upgrade.');
 }
@@ -30,6 +36,7 @@ function music_provider_catalog_sync_ready(PDO $pdo): bool
 {
     $table='music_provider_catalog_map_v1';
     try{
+        if(array_diff(['genre','release_type'],music_provider_v1_columns($pdo,'artist_catalog_albums_v181')))return false;
         if(array_diff(['workspace_id','site_id','kind','source_key','catalog_id','managed','native_revision','payload_hash','cover_sha256'],
             music_provider_v1_columns($pdo,$table)))return false;
         $keys=music_provider_v1_unique_keys($pdo,$table);

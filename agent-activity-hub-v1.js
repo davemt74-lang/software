@@ -2737,6 +2737,14 @@
     for (const source of youtubeActivitySources(limit,searchLimit)) {
       if (source.items.length) output.push(renderSource(current,source,true));
     }
+    const catalog=snapshot?.media_report?.catalog_history;
+    if(Array.isArray(catalog)&&catalog.length){
+      const items=catalog.slice(0,limit).filter(event=>typeof event?.title==='string').map((event,i)=>({
+        id:'catalog:'+i,title:shortText(event.title,190),
+        detail:[event.site,event.album,event.stage,'Now '+event.current,new Date(event.at).toLocaleString()].filter(Boolean).join(' · '),actions:[]
+      }));
+      if(items.length)output.push(renderSource(current,{id:'catalog_history',label:'Catalog activity',items},true));
+    }
     const listening = recentListeningItems(limit);
     if (listening.length) output.push(renderSource(current,{id:'recent_listening',label:'Recent listening',items:listening},true));
     return output;

@@ -58,7 +58,7 @@ function vp3_chat_fast_open_v1(string $html):string
 {
     // Preserve the parser position of Chat and its two initial styles. No
     // separate download may hold the composer, header and rail behind it.
-    $scripts=['chat.js','member-agent-voice-menu.js','agent-image-concept-controls.js','assets/js/music-listening-v1.js','phone-chat-owner-reply-v1.js',
+    $scripts=['chat.js','music-hosting-chat-v1.js','member-agent-voice-menu.js','agent-image-concept-controls.js','assets/js/music-listening-v1.js','phone-chat-owner-reply-v1.js',
         'phone-media-review-owner-v1.js','ad-offer-chat.js','page-navigation-v1.js',
         'chat-connection-diagnostics-v1.js','chat-startup-requests-v1.js','chat-voice-diagnostics-v1.js'];
     $styles=['chat-media-v86.css','chat-media-v91.css','chat-media-v93.css','agent-proactive-v93.css',
@@ -102,7 +102,7 @@ function vp3_chat_fast_open_v1(string $html):string
         $last[$path]=strrpos($html,'href="'.url('/'.$file).'?');
     }
     $critical=[];
-    foreach(['chat.css','agent-ui-v034.css','chat-sidebar-unread-v1.css','agent-composer-v1.css','chat-rail-controls-v132.css',
+    foreach(['chat.css','music-hosting-chat-v1.css','agent-ui-v034.css','chat-sidebar-unread-v1.css','agent-composer-v1.css','chat-rail-controls-v132.css',
         'chat-message-unread-v1.css','chat-browser-context-v2130.css','profile-owner-reply-status-v1.css',
         'phone-camera-chat-preview-v1.css','chat-browser-research-v1.css','call-image-followups-v1.css'] as $file){
         $critical[parse_url(url('/'.$file),PHP_URL_PATH)]=$file;

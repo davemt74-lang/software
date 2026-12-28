@@ -13,7 +13,15 @@ try{
     }
     $cid=(int)($_POST['conversation']??0);$agent=(int)($_POST['agent']??0);
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-    $cards=music_hosting_cards_v1(db(),$user,$agent,$cid);
-    $etag=hash('sha256',json_encode($cards,JSON_THROW_ON_ERROR));
+    if(isset($_POST['history_page'])){
+        $page=max(1,min(100000,(int)$_POST['history_page']));
+        $message=(int)($_POST['history_card']??0);
+        $events=array_values(array_filter(music_hosting_media_v1(db(),$user,$agent,$cid),
+            static fn($event)=>$message>0&&$event['message_id']===$message));
+        echo json_encode(['ok'=>true,'page'=>$page,'total'=>count($events),'events'=>array_slice($events,($page-1)*20,20)],JSON_THROW_ON_ERROR);
+        exit;
+    }
+    $etag=null;
+    $cards=music_hosting_cards_v1(db(),$user,$agent,$cid,false,is_string($_POST['version']??null)?$_POST['version']:'',$etag);
     echo json_encode(['ok'=>true,'version'=>$etag,'cards'=>$etag===($_POST['version']??'')?null:$cards],JSON_THROW_ON_ERROR);
 }catch(Throwable){http_response_code(503);echo '{"ok":false}';}

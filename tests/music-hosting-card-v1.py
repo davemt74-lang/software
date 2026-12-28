@@ -73,8 +73,53 @@ with sync_playwright() as pw:
         assert '3:22' in page.locator('.vh-latest').inner_text()
         assert page.evaluate('document.body.scrollWidth<=innerWidth')
         if os.environ.get('CARD_CAPTURE'):page.locator('.vp3-host-card').screenshot(path=os.environ['CARD_CAPTURE']+str(width)+'.png')
+        # A stale, absent feed message rehydrates once without autoplay. Keep the site view separate.
+        record.update(updated_ms=int(time.time()*1000)-310000,batches=[
+            dict(id="one",tracks=[42],stage="uploaded",count=1,at=130000),
+            dict(id="mixed",tracks=[1,43,41],stage="uploaded",count=3,at=100000)])
+        page.locator('main').evaluate('e=>e.replaceChildren()')
+        page.evaluate('controller.refresh(true)')
+        assert page.locator('audio').evaluate('a=>a.paused&&a.src.endsWith("track=42")')
+        assert page.locator('.vh-queue').is_hidden()
+        page.locator('.vh-batch select').select_option('mixed')
+        ids=lambda:page.locator('.vh-queue option').evaluate_all('items=>items.map(x=>Number(x.value))')
+        assert ids()==[1,43,41],ids()
+        page.locator('details>summary').first.click()
+        page.get_by_role('button',name='Albums (2)').click()
+        page.locator('.vh-group>summary').first.click()
+        page.locator('.vh-group .vh-pick').first.click()
+        assert ids()==[41,1],ids()
+        page.evaluate('controller.refresh(true)')
+        assert ids()==[41,1] and page.locator('.vp3-host-card').count()==1
+        page.locator('.vh-batch select').select_option('all')
+        assert len(ids())==43 and page.evaluate('document.body.scrollWidth<=innerWidth')
+        print('PASS',width,'old card, one song, mixed batch order, isolated album queue and full catalog')
+        def history(r):
+            if 'history_page=' not in r.request.post_data:
+                return r.fallback()
+            n=2 if 'history_page=2' in r.request.post_data else 1
+            r.fulfill(json=dict(ok=True,total=21,events=[dict(stage="synced",title="Page "+str(n),at=10000,current="active")]))
+        page.route('**/api/music-hosting-activity-v1.php',history)
+        page.get_by_role('button',name='Activity history').click()
+        page.get_by_role('button',name='Older').click()
+        page.wait_for_function("document.querySelector('.vh-history li strong')?.textContent==='Page 2'")
+        assert page.locator('.vh-history li').inner_text().endswith('Now VP3 only')
         record.clear()
         page.evaluate('controller.refresh(true)')
         assert not page.locator('.vp3-host-card').count() and not errors,errors
+        requests=[]
+        def fail(r):
+            requests.append(1)
+            r.fulfill(status=429,headers={'Retry-After':'60'},body='Wait')
+        page.route('**/api/music-hosting-activity-v1.php',fail)
+        page.evaluate('controller.refresh(true)')
+        page.evaluate('controller.refresh(true)')
+        assert len(requests)==1
+        page.evaluate('Date.now=()=>new Date().getTime()+65000')
+        page.route('**/api/music-hosting-activity-v1.php',lambda r: (requests.append(1),r.fulfill(status=403,body='Forbidden'))[-1])
+        page.evaluate('controller.refresh(true)')
+        page.evaluate('controller.refresh(true)')
+        assert len(requests)==2
+        print('PASS',width,'Retry-After and HTML access denial')
         print('PASS',width,'live transfer, 43 titles, counts, escaping, search, sync, albums, cover fallback, order, selection retention, removal')
         browser.close()

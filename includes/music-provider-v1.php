@@ -72,7 +72,7 @@ function music_provider_v1_base_url(): string
 
 function music_provider_v1_columns(PDO $pdo, string $table): array
 {
-    if (!preg_match('/^music_provider_[a-z0-9_]+$/D',$table)
+    if ($table!=='artist_catalog_albums_v181' && !preg_match('/^music_provider_[a-z0-9_]+$/D',$table)
         && !in_array($table,['music_film_grants_v1','music_film_receipts_v1','music_hosting_cards_v1','music_hosting_events_v1'],true)) return [];
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')
         return array_column($pdo->query('PRAGMA table_info('.$table.')')->fetchAll(PDO::FETCH_ASSOC),'name');
@@ -212,6 +212,8 @@ function music_provider_v1_install(PDO $pdo): array
     // Preview metadata is optional on the previous schema. Keep hosted playback usable during rollout.
     if(!in_array('pending_catalog_json',music_provider_v1_columns($pdo,'music_hosting_cards_v1'),true))
         $pdo->exec('ALTER TABLE music_hosting_cards_v1 ADD COLUMN pending_catalog_json TEXT NULL');
+    require_once __DIR__.'/music-hosting-batches-v1.php';
+    music_hosting_batches_install($pdo);
     music_provider_publish_install($pdo);
     music_connect_install($pdo);
     $insert=$driver==='sqlite'?'INSERT OR IGNORE INTO music_provider_settings_v1(id,installation_id,signing_key,created_ms) VALUES(1,?,?,?)'

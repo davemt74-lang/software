@@ -26,7 +26,11 @@ function music_provider_http_v1_failure(Throwable $error): never
 {
     if ($error instanceof MusicProviderV1Exception) {
         $retryable=(bool)($error->details['retryable']??in_array($error->httpStatus,[429,502,503],true));
-        if ($error->httpStatus===429) header('Retry-After: 60');
+        if ($retryable && $error->httpStatus===429) {
+            $delay=$error->details['retry_after_seconds']??60;
+            header('Retry-After: '.(is_int($delay)&&$delay>0?$delay:60));
+            header('Access-Control-Expose-Headers: Retry-After',false);
+        }
         music_provider_http_v1_reply(['ok'=>false,'code'=>$error->publicCode,'message'=>$error->getMessage(),
             'retryable'=>$retryable,'details'=>$error->details],$error->httpStatus);
     }

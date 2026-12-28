@@ -44,6 +44,7 @@ function music_provider_hosted_record(PDO $pdo,array $site,string $recording): ?
 function music_provider_hosted_current(PDO $pdo,array $site,array $public,array $proof): void
 {
     if($proof['site_revision']!==(int)$site['revision']||$proof['asset_id']!==$public['asset_id']||
+        ($proof['origin']??$site['origin'])!==$site['origin']||
         $public['availability']!=='ready'||$proof['installation_id']!==music_provider_v1_installation($pdo)['installation_id'])
         music_provider_hosted_unavailable();
     $q=$pdo->prepare('SELECT p.asset_id,p.source_key,p.audio_sha256,a.byte_size,a.sha256
@@ -69,24 +70,30 @@ function music_provider_hosted_action(PDO $pdo,array $site,array $input,array $c
     $action=$input['action'];$grant=$action==='hosted.grant';
     if($pdo->inTransaction())music_provider_v1_error('transaction_boundary_required',409,'Start hosting outside an existing transaction.');
     music_provider_v1_management_fields($input,['installation_id','origin','recording_id','asset_id','sha256',
-        ...($grant?['mode','audience']:['source_key'])]);
+        ...($grant?['mode','audience','site_test']:['source_key']), 'expected_site_revision','expected_workspace_id','expected_selection_revision']);
     $settings=music_provider_v1_installation($pdo);
     if(array_intersect(['workspace_id','csrf_token'],array_keys($input))||$site['environment']!=='production'||
         ($input['site_id']??null)!==$site['site_id']||($input['installation_id']??null)!==$settings['installation_id']||
         ($input['origin']??null)!==$site['origin'])music_provider_hosted_unavailable();
+    // A reconnect may keep the same site UUID. Never apply a review to a newer binding or selection.
+    foreach(['site_revision'=>'revision','workspace_id'=>'workspace_id','selection_revision'=>'selection_revision'] as $field=>$name)
+        if(array_key_exists('expected_'.$field,$input)&&$input['expected_'.$field]!== (int)$site[$name])
+            music_provider_v1_error('connection_conflict',409,'Refresh this site and review the selected recording again.');
     $rid=music_provider_v1_uuid($input['recording_id']??null);
     $asset=music_provider_v1_uuid($input['asset_id']??null);
     $sha=$input['sha256']??null;
     if(!is_string($sha)||!preg_match('/^[0-9a-f]{64}$/D',$sha))music_provider_hosted_unavailable();
     if($grant&&(!in_array($input['mode']??null,['preview','full'],true)||
         !in_array($input['audience']??'site',['site','chat'],true)))music_provider_hosted_unavailable();
+    if(array_key_exists('site_test',$input)&&($input['site_test']!==true||$input['mode']!=='full'||
+        ($input['audience']??'site')!=='site'))music_provider_hosted_unavailable();
     if(!$grant&&(!is_string($input['source_key']??null)||!preg_match('/^[0-9a-f]{64}$/D',$input['source_key'])))music_provider_hosted_unavailable();
     $verified=null;
     if($action==='hosted.verify'){
         // No catalog or site lock while reading and hashing the full file.
         $identity=['recording_id'=>$rid,'asset_id'=>$asset,'sha256'=>$sha,'source_key'=>$input['source_key'],
             'site_revision'=>(int)$site['revision'],'site_id'=>$site['site_id'],'installation_id'=>$settings['installation_id'],
-            'workspace_id'=>(int)$site['workspace_id']];
+            'workspace_id'=>(int)$site['workspace_id'],'origin'=>$site['origin']];
         $public=music_provider_v1_public_recording($pdo,$site,$rid);
         music_provider_hosted_current($pdo,$site,$public,$identity);
         $file=music_provider_v1_open_asset($pdo,$site,$rid,$asset,true);
@@ -105,15 +112,22 @@ function music_provider_hosted_action(PDO $pdo,array $site,array $input,array $c
         $now=music_provider_v1_now($context);
         $current=music_provider_v1_authorize_site($pdo,$site['site_id'],$now,true);
         if((int)$site['revision']!==(int)$current['revision']||$site['origin']!==$current['origin']||
+            (int)$site['workspace_id']!==(int)$current['workspace_id']||
+            (isset($input['expected_selection_revision'])&&$input['expected_selection_revision']!==(int)$current['selection_revision'])||
             !hash_equals($site['token_hash'],$current['token_hash']))music_provider_hosted_unavailable();
         $public=music_provider_v1_public_recording($pdo,$current,$rid);
         $prior=music_provider_hosted_record($pdo,$current,$rid);
+        if($verified&&$prior){
+            foreach(['installation_id','workspace_id','site_id','recording_id','source_key','asset_id','sha256'] as $field)
+                if(($prior[$field]??null)!==$verified[$field])music_provider_hosted_unavailable();
+            if(($prior['origin']??$current['origin'])!==$current['origin'])music_provider_hosted_unavailable();
+        }
         $proof=$verified??$prior;
         if(!$proof||$proof['asset_id']!==$asset||$proof['sha256']!==$sha||
             (!$grant&&$proof['source_key']!==$input['source_key']))music_provider_hosted_unavailable();
         music_provider_hosted_current($pdo,$current,$public,$proof);
         $base=['ok'=>true,'installation_id'=>$settings['installation_id'],'site'=>music_provider_v1_site_projection($current)];
-        if($grant)return $base+music_provider_hosted_grant($settings,$current,$proof,$input['mode'],$input['audience']??'site',$now);
+        if($grant)return $base+music_provider_hosted_grant($settings,$current,$proof,$input['mode'],$input['audience']??'site',$now,$input['site_test']??false);
         if($verified){
             $same=$prior&&$prior['site_revision']===$proof['site_revision']&&$prior['asset_id']===$asset&&
                 $prior['sha256']===$sha&&$prior['source_key']===$proof['source_key'];
@@ -139,13 +153,14 @@ function music_provider_hosted_action(PDO $pdo,array $site,array $input,array $c
 }
 
 /** A single play ID makes each short-lived grant idempotent without a replay table. */
-function music_provider_hosted_grant(array $settings,array $site,array $proof,string $mode,string $audience,int $now): array
+function music_provider_hosted_grant(array $settings,array $site,array $proof,string $mode,string $audience,int $now,bool $siteTest=false): array
 {
     $rendition=$proof['renditions'][$mode];$play=music_song_metadata_v1_uuid();
     $expires=min((int)$site['credential_expires_ms'],$now+MUSIC_PROVIDER_HOSTED_GRANT_MS);
     $claims=['i'=>$settings['installation_id'],'s'=>$site['site_id'],'r'=>$proof['recording_id'],'a'=>$proof['asset_id'],
         'p'=>$play,'v'=>(int)$site['revision'],'q'=>(int)$site['selection_revision'],'h'=>$rendition['sha256'],
         'm'=>$mode,'u'=>$audience,'n'=>$now,'e'=>$expires];
+    if($siteTest)$claims['test']=true;
     $payload=rtrim(strtr(base64_encode(music_provider_v1_json($claims)),'+/','-_'),'=');
     $token='mhg1.'.$payload.'.'.hash_hmac('sha256','mhg1.'.$payload,$settings['signing_key']);
     return ['recording_id'=>$proof['recording_id'],'asset_id'=>$proof['asset_id'],'mode'=>$mode,'play_id'=>$play,
@@ -167,7 +182,7 @@ function music_provider_hosted_begin(PDO $pdo,array $site,array $public,array $i
         $c['u']!==($context['hosted_audience']??'site')||$c['h']!==($proof['renditions'][$c['m']]['sha256']??null))
         music_provider_hosted_unavailable();
     music_provider_hosted_current($pdo,$site,$public,$proof);
-    return ['mode'=>$c['m'],'audience'=>$c['u'],'asset'=>music_provider_hosted_asset($proof,$c['m'])];
+    return ['mode'=>$c['m'],'audience'=>$c['u'],'site_test'=>($c['test']??false)===true,'asset'=>music_provider_hosted_asset($proof,$c['m'])];
 }
 
 function music_provider_hosted_asset(array $proof,string $mode): array

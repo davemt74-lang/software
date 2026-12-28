@@ -261,7 +261,7 @@ function music_analytics_v1_snapshot(PDO $pdo,array $f,int $now): array
     $timezone=new DateTimeZone($f['timezone']);$day=music_analytics_v1_date($f['start_date'],new DateTimeZone('UTC'));$last=music_analytics_v1_date($f['end_date'],new DateTimeZone('UTC'));
     for(;$day<=$last;$day=$day->modify('+1 day'))$daily[$day->format('Y-m-d')]=['date'=>$day->format('Y-m-d')]+music_analytics_v1_metrics();
     $coverage=['native_sessions'=>0,'provider_sessions'=>0,'legacy_sessions'=>0,'partial_sessions'=>0,'unknown_duration_sessions'=>0,
-        'preview_sessions'=>0,'hosted_preview_sessions'=>0,'hosted_preview_starts'=>0,'hosted_preview_ms'=>0,'private_sessions'=>0,'staging_sessions'=>0,'unknown_page_sessions'=>0,'ongoing_sessions'=>0,
+        'preview_sessions'=>0,'site_test_sessions'=>0,'test_starts'=>0,'test_qualified'=>0,'hosted_preview_sessions'=>0,'hosted_preview_starts'=>0,'hosted_preview_ms'=>0,'private_sessions'=>0,'staging_sessions'=>0,'unknown_page_sessions'=>0,'ongoing_sessions'=>0,
         'muted_sessions'=>0,'loop_sessions'=>0,'unfinished_delivery_requests'=>$availability['delivery']==='available'?0:null,
         'listener_identity'=>'not_available','notes'=>[]];
     $baseJoin=' JOIN music_recordings_v1 m ON m.recording_id=s.recording_id AND m.workspace_id=s.workspace_id AND m.catalog_track_id=s.catalog_track_id
@@ -284,7 +284,7 @@ function music_analytics_v1_snapshot(PDO $pdo,array $f,int $now): array
             $select=$projection.',s.started_at,s.listened_seconds';
         }else{
             $where.=' AND s.created_ms>=? AND s.created_ms<?';$args[]=$f['start_ms'];$args[]=min($f['end_exclusive_ms'],$now+1);
-            $testClasses=$channel==='native'?"('owner_or_manager_preview','authorized_private')":"('staging_test')";
+            $testClasses=$channel==='native'?"('owner_or_manager_preview','authorized_private')":"('staging_test','site_test')";
             if($f['traffic']==='tests')$where.=' AND s.listen_class IN '.$testClasses;
             if($f['traffic']==='audience')$where.=$channel==='native'?" AND s.listen_class='audience'":" AND s.listen_class='public_anonymous_unclassified'";
             $select=$projection.',s.created_ms,s.accepted_played_ms,s.duration_ms,s.state,s.expires_ms,s.clipped,s.muted_seen,s.loop_seen,s.listen_class';
@@ -313,6 +313,11 @@ function music_analytics_v1_snapshot(PDO $pdo,array $f,int $now): array
                 $duration=$row['duration_ms']!==null&&(int)$row['duration_ms']>0?(int)$row['duration_ms']:null;
                 $metrics['playback_requests']=1;$metrics['starts']=$started?1:0;$metrics['listening_ms']=$played;$metrics['qualified_plays']=$played>=10000?1:0;
                 $metrics['completion_known_plays']=$started&&$duration!==null?1:0;$metrics['completed_plays']=$started&&$duration!==null&&$played>=$duration*0.8?1:0;
+                if(in_array($class,['owner_or_manager_preview','authorized_private','staging_test','site_test'],true)){
+                    $coverage['site_test_sessions']+=(int)($class==='site_test');
+                    $coverage['test_starts']+=$metrics['starts'];
+                    $coverage['test_qualified']+=$metrics['qualified_plays'];
+                }
                 if($channel==='provider'&&$class==='hosted_preview'){
                     // Retain request and delivery accounting, with guest time separate from full-song listens.
                     $coverage['hosted_preview_sessions']++;
@@ -358,7 +363,7 @@ function music_analytics_v1_snapshot(PDO $pdo,array $f,int $now): array
     $coverage['notes'][]='Emitted bytes are acknowledged server delivery accounting, not bytes heard or received by a listener. Reservations can remain consumed after interruption.';
     if($coverage['hosted_preview_sessions'])$coverage['notes'][]='Guest previews are counted separately from full-song starts, listening time and completions.';
     if($coverage['unfinished_delivery_requests'])$coverage['notes'][]='Some delivery requests have unfinished accounting; emitted-byte totals are incomplete.';
-    if($f['traffic']==='audience')$coverage['notes'][]='Known previews, private sessions, staging tests and unclassified legacy history are excluded.';
+    if($f['traffic']==='audience')$coverage['notes'][]='Known previews, private sessions, site admin tests, staging tests and unclassified legacy history are excluded.';
     if($coverage['ongoing_sessions'])$coverage['notes'][]='Active-session totals remain provisional and can change when later events are acknowledged.';
     if(!$catalog['readiness_complete'])$coverage['notes'][]='Catalog playback readiness checks cover the first 100 songs; open the library to review the remainder.';
     $pagination=[];$groups=[];
