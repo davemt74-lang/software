@@ -2,6 +2,11 @@
 
 ## Current state
 
+The [Phase 1 ownership agreement](VP3-OWNERSHIP-PHASE-1.md) covers both
+VP3 and Stoneward. Practice profiles and authenticated status checks are
+available. Sales, manufacturing and paid issuance remain disabled. Run the
+paired regression suite there before changing either ownership policy.
+
 The OB1 leadership development candidate uses scoped album metadata and aggregate
 sessions. The comparison ends at the previous UTC midnight with one full day
 for settlement. Keyset progress can cross that cutoff, while counts and sales

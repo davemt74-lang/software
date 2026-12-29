@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-commerce-recovery-pa2.php';
+require_once __DIR__.'/commerce-edition-guard-v1.php';
 require_once __DIR__.'/profile-promotion-attribution-v1.php';
 
 function agent_commerce_dispatch_fulfillment_v800(PDO $pdo,array $order,string $event): void
@@ -56,6 +57,9 @@ function agent_commerce_mark_paid_v800(PDO $pdo,int $orderId,string $provider,st
             }
             if(($evidence['external_payment_id']??null)!==$externalPaymentId||($evidence['amount_cents']??null)!==$amountCents||($evidence['currency']??null)!==$currency)throw new RuntimeException('Payment provider evidence is unavailable.',409);
         }
+        // An already-open provider session can settle after checkout was disabled.
+        // Retain the financial receipt, but never auto-fulfill an edition as generic goods.
+        $protected=commerce_edition_requires_review_v1(['items'=>agent_commerce_order_items_v800($pdo,$orderId)]+$order);
         $seen=$pdo->prepare('SELECT * FROM agent_commerce_payments_v800 WHERE provider=? AND external_payment_id=? LIMIT 1');$seen->execute([$provider,$externalPaymentId]);$payment=$seen->fetch(PDO::FETCH_ASSOC);
         if($payment){
             if(!hash_equals((string)$payment['provider'],$provider)||!hash_equals((string)$payment['external_payment_id'],$externalPaymentId)
@@ -64,14 +68,14 @@ function agent_commerce_mark_paid_v800(PDO $pdo,int $orderId,string $provider,st
                 ||(string)$payment['status']!=='completed'||!hash_equals((string)$a['external_payment_id'],$externalPaymentId))throw new RuntimeException('Payment replay does not match the original receipt.',409);
             $first=$pdo->prepare('SELECT MIN(id) FROM agent_commerce_payments_v800 WHERE order_id=?');$first->execute([$orderId]);
             $event=(int)$first->fetchColumn()===(int)$payment['id']?'paid':((int)$order['amount_due_cents']===0?'paid_in_full':'payment_updated');
-            agent_commerce_fulfillment_enqueue_pa2($pdo,$order,$event,(int)$payment['id'],(string)$order['order_status']==='payment_review');
+            agent_commerce_fulfillment_enqueue_pa2($pdo,$order,$event,(int)$payment['id'],$protected||(string)$order['order_status']==='payment_review');
             return $order;
         }
         if((string)$a['external_payment_id']!==''&&!hash_equals((string)$a['external_payment_id'],$externalPaymentId))throw new RuntimeException('Checkout already has a different verified payment.',409);
         $from=(string)$order['payment_status'];$priorOrder=(string)$order['order_status'];
         if(in_array($from,['refunded','partially_refunded'],true))throw new RuntimeException('Payment requires reconciliation with the existing refund.',409);
         $elapsed=agent_commerce_date_pa2($order['hold_expires_at']??null)>0&&agent_commerce_date_pa2($order['hold_expires_at'])<=time();
-        $review=$elapsed||!in_array($from,['awaiting_payment','partially_paid'],true)||in_array($priorOrder,['cancelled','expired','payment_review'],true)||$amountCents>(int)$order['amount_due_cents'];
+        $review=$protected||$elapsed||!in_array($from,['awaiting_payment','partially_paid'],true)||in_array($priorOrder,['cancelled','expired','payment_review'],true)||$amountCents>(int)$order['amount_due_cents'];
         $newPaid=(int)$order['amount_paid_cents']+$amountCents;if($newPaid>2147483647)throw new RuntimeException('Payment amount exceeds the supported ledger range.',409);
         $remaining=max(0,(int)$order['total_cents']-$newPaid);$to=$remaining>0?'partially_paid':'paid';
         $orderStatus=$review?'payment_review':($remaining>0?'confirmed':'paid');$now=agent_commerce_time_pa2();
@@ -80,7 +84,8 @@ function agent_commerce_mark_paid_v800(PDO $pdo,int $orderId,string $provider,st
         $pdo->prepare('UPDATE agent_commerce_orders_v800 SET amount_paid_cents=?,amount_due_cents=?,payment_status=?,order_status=?,paid_at=COALESCE(paid_at,?),hold_expires_at=NULL,updated_at=? WHERE id=?')->execute([$newPaid,$remaining,$to,$orderStatus,$now,$now,$orderId]);
         if($review){
             $raw=(string)($order['metadata_json']??'');$metadata=$raw===''?[]:agent_commerce_recovery_json_pa2($raw,1048576);
-            $metadata['payment_recovery']=['status'=>'review_required','reason'=>$elapsed||in_array($from,['expired','cancelled'],true)?'late_payment':'additional_payment','prior_order_status'=>$priorOrder,'recorded_at'=>$now];
+            $reason=$protected?'protected_edition':($elapsed||in_array($from,['expired','cancelled'],true)?'late_payment':'additional_payment');
+            $metadata['payment_recovery']=['status'=>'review_required','reason'=>$reason,'prior_order_status'=>$priorOrder,'recorded_at'=>$now];
             $pdo->prepare('UPDATE agent_commerce_orders_v800 SET metadata_json=? WHERE id=?')->execute([json_encode($metadata,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),$orderId]);
             $pdo->prepare("UPDATE agent_commerce_order_items_v800 SET fulfillment_status='review_required',updated_at=? WHERE order_id=? AND fulfillment_status<>'fulfilled'")->execute([$now,$orderId]);
         }

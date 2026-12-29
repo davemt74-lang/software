@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/commerce-edition-guard-v1.php';
 
 require_once __DIR__.'/profile-promotion-attribution-v1.php';
 require_once __DIR__.'/commerce-checkout-open-clock-v1.php';
@@ -122,6 +123,7 @@ function agent_commerce_create_checkout_v800(PDO $pdo,array $order,int $connecti
     $claim=agent_commerce_atomic_pa2($pdo,function()use($pdo,$order,$connectionId,$returnUrl,$cancelUrl,$reviewedMerchant):array{
         $s=$pdo->prepare('SELECT * FROM agent_commerce_orders_v800 WHERE id=?'.agent_commerce_lock_pa2($pdo));$s->execute([(int)$order['id']]);$live=$s->fetch(PDO::FETCH_ASSOC);
         if(!$live||!in_array((string)$live['payment_status'],['awaiting_payment','partially_paid'],true)||(int)$live['amount_due_cents']<1)throw new RuntimeException('This order is not awaiting payment.',409);
+        commerce_require_legacy_v1($live,...agent_commerce_order_items_v800($pdo,(int)$live['id']));
         if(!empty($live['hold_expires_at'])&&agent_commerce_date_pa2($live['hold_expires_at'])<=time())throw new RuntimeException('This payment hold has expired.',409);
         $connection=null;foreach(agent_commerce_available_connections_v800($pdo,$live) as $candidate)if((int)$candidate['id']===$connectionId){$connection=$candidate;break;}
         if($reviewedMerchant!==null){

@@ -198,7 +198,7 @@ function music_provider_publish_action(PDO $pdo,string $bearer,array $body,array
     $site=music_provider_v1_authenticate($pdo,$bearer,music_provider_v1_now());
     $mode=$body['action']??'';
     if(!in_array($mode,['connect.status','publish.status','publish.create','publish.sync','publish.inventory','publish.attach'],true))music_provider_v1_error('unsupported_action',403,'Unsupported action.');
-    if($mode!=='connect.status'&&($body['site_id']??null)!==$site['site_id'])music_provider_v1_error('connection_inactive',403,'Check the site connection.');
+    if(($mode!=='connect.status'||array_key_exists('site_id',$body))&&($body['site_id']??null)!==$site['site_id'])music_provider_v1_error('connection_inactive',403,'Check the site connection.');
     $installation=music_provider_v1_installation($pdo)['installation_id'];
     if(($body['installation_id']??null)!==$installation||($body['origin']??null)!==$site['origin'])
         music_provider_v1_error('connection_inactive',403,'The origin or installation changed.');
@@ -210,7 +210,13 @@ function music_provider_publish_action(PDO $pdo,string $bearer,array $body,array
         music_provider_v1_error('invalid_request',422,'Invalid site request.');
     $base=['ok'=>true,'installation_id'=>$installation,'site'=>music_provider_v1_site_projection($site)];
     music_provider_publish_require_schema($pdo);
-    $grant=music_provider_publish_grant($pdo,$site);
+    if($mode==='connect.status'){
+        $context=music_edition_context_v1($pdo,$site);
+        $base['edition_policy']=$context['policy'];
+        $grant=$context['grant'];
+    }else{
+        $grant=music_provider_publish_grant($pdo,$site);
+    }
     $base+=['catalog_sync'=>(int)music_provider_catalog_sync_ready($pdo),'enabled'=>$grant!==null,'grant_id'=>$grant['grant_id']??null];
     if($mode==='publish.inventory')return $base+music_publish_inventory($pdo,$site,$body,$grant);
     if($mode==='connect.status'){

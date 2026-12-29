@@ -35,6 +35,7 @@ function profile_commerce_delivery_url_valid_v1120(string $url): bool
 
 function profile_commerce_delivery_review_required_v1120(array $order): bool
 {
+    if(commerce_edition_requires_review_v1($order))return true;
     if(($order['order_status']??'')==='payment_review')return true;
     foreach((array)($order['items']??[]) as $item){
         if(is_array($item)&&($item['fulfillment_status']??'')==='review_required')return true;

@@ -120,6 +120,9 @@ function music_connect_v2_test(PDO $pdo, bool $mysql): int
     $report = $status($token);
     $check($report['security']==='standard' && $report['ttl_days']===90 && $report['enabled']
         && !$report['site']['domain_verified'], 'Standard status projection');
+    $check($report['edition_policy']===\VP3\Ownership\Policy::availability()+[
+        'draft_enabled'=>true,'domain_verified'=>false,'publishing_enabled'=>true,'rehearsal_enabled'=>false,
+    ],'Standard publishing is distinct from verified rehearsal or a sale');
     $storage = serialize([$prepared,$form,$result,music_listening_test_snapshot()]);
     foreach ([$nonce,$token,$base['control']] as $secret) $check(!str_contains($storage,$secret), 'Plaintext secret retained');
     $reject(fn()=>$review($request), 409, 'request_conflict', 'Repeated launch');
@@ -200,6 +203,10 @@ function music_connect_v2_test(PDO $pdo, bool $mysql): int
     $report = $status($verified);
     $check($report['security']==='https' && $report['ttl_days']===30 && !$report['enabled']
         && $report['site']['domain_verified'], 'Enhanced status projection');
+    $check($report['edition_policy']===\VP3\Ownership\Policy::availability()+[
+        'draft_enabled'=>true,'domain_verified'=>true,'publishing_enabled'=>false,'rehearsal_enabled'=>false,
+    ],'Reconnected artist inherited a grant');
+    $reject(fn()=>music_edition_policy_v1($pdo,$site),403,'connection_inactive','Former registration retained access');
     $check(music_provider_campaign_action($pdo,$verified,$campaign)['ok'], 'Enhanced campaign unavailable');
     $check(music_provider_v1_playback_source($current,['source_url'=>$origin.'/music'])['verified_origin']===$origin, 'Verified attribution');
     $downgrade = $random();
