@@ -1,0 +1,35 @@
+name: Deliver verified OB1 intelligence ZIP
+on:
+  push:
+    branches: [downloads/ob1-intelligence-44ef50b8de1b]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/software' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: davemt74-lang/software
+      SOURCE: 44ef50b8de1b542f2a0d5860618528385dec452b
+      PACKAGE: VP3-Cloud-Full-Deploy-OB1-Intelligence-44ef50b8de1b.zip
+      DIGEST: 139c982f15b180ff0ef10f48dd97c3ba71d120700ff7af69597c05a956c47460
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Restore the tested development archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          gh auth setup-git
+          git fetch --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          for n in {1..8}; do
+            git show "FETCH_HEAD:archive-$n.part" >> "$PACKAGE"
+          done
+          echo "$DIGEST  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish full development ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create vp3-cloud-ob1-intelligence-44ef50b8de1b "$PACKAGE" --repo "$GH_REPO" --prerelease --target "$SOURCE" --title "VP3 Cloud · OB1 intelligence · 44ef50b8de1b" --notes "Full development ZIP from fix/connect-artist-verification. Back up both sites and databases. Extract VP3 44ef50b8de1b first at the VP3 root, then Stoneward abd1c73e0877 at the artist site root. No wrapper folder. No database upgrade from the preceding follow-through pair. Retain existing worker and permission settings. Five comparisons need trusted evidence. Controlled acceptance only. Live judgment, provider access and hosting performance remain unverified. SHA-256 139c982f15b180ff0ef10f48dd97c3ba71d120700ff7af69597c05a956c47460."
