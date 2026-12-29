@@ -168,6 +168,13 @@ function agent_workflow_public_json_v1400(string $json,bool $storeInitiativeDraf
             }
             continue;
         }
+        if($key==='ob1_leadership_v14'){
+            if($storeInitiativeDraft&&is_array($value)){
+                require_once __DIR__.'/agent-ob1-leadership-v14.php';
+                if($index=vp3_leadership_safe_v14($value))$safe[$key]=$index;
+            }
+            continue;
+        }
         if($key==='ob1_strategy_v13'){
             if($storeInitiativeDraft&&is_array($value)){
                 require_once __DIR__.'/agent-ob1-strategy-v13.php';

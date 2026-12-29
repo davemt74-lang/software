@@ -138,7 +138,7 @@ function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=2
                     $binding['revision'],(int)ceil((hrtime(true)-$started)/1e6),$run['action_capability_key'],[
                         'origin'=>defined('VP3_TIMER_PASS_V1')&&VP3_TIMER_PASS_V1?'timer':(defined('VP3_SCHEDULE_SECONDS_V1')?'cron':'cloud'),
                         'ok'=>($execution['ok']??false)===true,
-                    ]+vp3_ddd_attempt_v13($claim,$execution,$beganAt,$poll['claimed_at'],$servedRole));
+                    ]+vp3_ddd_attempt_v13($claim,$execution,$beganAt,$poll['claimed_at'],$servedRole,$run));
         }
         return $execution;
     }

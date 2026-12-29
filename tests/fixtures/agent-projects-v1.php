@@ -192,7 +192,24 @@ $reopened=$request11();$uncertain=$act11('preview',$reopened,['spec'=>['mode'=>'
 $check($learn,$reopened['missing']===1&&!$uncertain['ready']&&$uncertain['requireChoice'],'Withhold automatic selection after losing completion evidence');
 $number=$items();$empty11=$act11('forget',$reopened);
 $check($learn,!$empty11['history']&&!$empty11['missing']&&!$read11()['history']&&$items()===$number,'Forget project evidence without deleting native tasks');
-ppd_check(count($counts)===6&&array_unique(array_values($counts))===[10],'Exactly ten checks per project feature');
+// Parallel preparation and explicit serial execution are distinct assertions.
+$expected11=array_fill_keys([$plan,$assign,$risk,$replan,$feed,$learn],10);
+$expected11[$assign]=11;
+ppd_check($counts==$expected11,'All 61 project checks across six features');
+// Reopen and re-complete a real task. A changed prerequisite must not
+// revive its dependent approvals. Explicit reconfirmation preserves cost.
+$refresh11=$act11('preview',$empty11,compact('spec'))['preview'];
+$running11=$act11('approve',$empty11,['spec'=>$spec,'token'=>$refresh11['token']]);
+foreach([0,1] as $i)$running11=$act11('accept',$running11,['step'=>$i,'cost'=>15,'used'=>true,'revised'=>false]);
+$reopenId11=$running11['projects'][0]['steps'][0]['task'];
+ppd_check((bool)agent_task_v123_update($owner,$reopenId11,'open')&&$request11()['projects'][0]['next']===[],'Reopening a prerequisite stops serial work');
+ppd_check((bool)agent_task_v123_update($owner,$reopenId11,'completed'),'Native task can be completed again');
+$needs11=$request11();
+ppd_check($needs11['projects'][0]['steps'][0]['can_reconfirm']&&$needs11['projects'][0]['next']===[],'Do not revive either old approval');
+$renew11=$act11('reconfirm',$needs11,['step'=>0,'used'=>true]);
+ppd_check($renew11['projects'][0]['steps'][1]['can_reconfirm']&&!$renew11['projects'][0]['next'],'Confirming the parent keeps old children on hold');
+$renew11=$act11('reconfirm',$renew11,['step'=>1,'used'=>false]);
+ppd_check($renew11['projects'][0]['next']===[2]&&$renew11['projects'][0]['spent']===30,'Resume once without double counting the accepted cost');
 if(in_array('--samples',$argv,true))echo 'PLAN_SAMPLE='.json_encode(compact('result','stats','line11'),JSON_THROW_ON_ERROR)."\n";
 echo 'PLAN_CRITERIA='.json_encode($scores,JSON_THROW_ON_ERROR)."\n";
 echo 'PASS Autonomous project planning '.array_sum($counts).' criteria on '.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)."\n";

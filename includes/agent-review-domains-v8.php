@@ -68,7 +68,7 @@ function vp3_review_depth_v8(string $id,array $review,?array $source,int $now):a
             ||in_array($observed,['failure','component_conflict','simulation_fault','stage_needs_revalidation','step_failed'],true)
             ||($source['failed_checks']??0)>0||($source['capture_state']??'')==='type_mismatch'
             ||!empty($source['affected_cuts'])||!empty($source['disputed']))$gap='conflict';
-        elseif($gap!=='conflict'&&(!empty($source['limited'])||!empty($source['partial'])
+        elseif($gap!=='conflict'&&(vp3_review_proof_missing_v14($id,$source)||!empty($source['limited'])||!empty($source['partial'])
             ||($source['verified']??true)===false||!empty($source['requires_verification'])
             ||($source['pending_checks']??0)>0||($source['independently_verified']??true)===false
             ||in_array($kind,['refund_reconciliation','camera_context','saved_visual_reference','saved_trip','listening_pattern'],true)
@@ -134,5 +134,26 @@ function vp3_review_domain_stop_v8(string $role,array $s):bool
         'eyes'=>$no('camera_authorized')||$no('capture_requested'),
         'ob1'=>$yes('unresolved_conflict'),
         default=>true,
+    };
+}
+
+/** Require the corroborating measurement only for its corresponding claim.
+ * Ordinary discovery can still look for an original, transaction or test. */
+function vp3_review_proof_missing_v14(string $role,array $source):bool
+{
+    $s=$source;
+    $missing=static fn(string $key):bool=>($s[$key]??null)!==true;
+    return match($role){
+        'research'=>(isset($s['edition'])||isset($s['current_edition'])||!empty($s['original_claim']))
+            &&($missing('original_verified')||isset($s['edition'])!==isset($s['current_edition'])),
+        'commerce'=>(!empty($s['refund_requested'])||!empty($s['settlement_claim']))&&$missing('transaction_verified'),
+        'transcripts'=>isset($s['speaker_verified'])!==isset($s['range_verified']),
+        'image-generator'=>isset($s['requested_use'])&&(!isset($s['approved_use'])||$missing('likeness_consent')),
+        'video'=>isset($s['clip_revision'])&&(!isset($s['current_revision'])||$missing('range_verified')),
+        'hardware'=>!empty($s['physical_claim'])&&empty($s['measurement']),
+        'development'=>isset($s['reproduced'])&&$missing('admin_scope'),
+        'github'=>isset($s['tested_head'])&&(!isset($s['head'])||$missing('job_verified')),
+        'annotation'=>isset($s['document_revision'])&&!isset($s['range_ref'])&&(!isset($s['current_revision'])||$missing('range_verified')),
+        default=>false,
     };
 }

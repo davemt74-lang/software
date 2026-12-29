@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/agent-review-peers-v8.php';
 
 /**
- * One short-lived, typed attestation per source adapter in this private Chat.
+ * Short-lived typed attestations per source adapter and case in this private Chat.
  * The native readers do not, for example, know a setup margin or whether a
  * completed call contained an offer. Never infer those fields from a title,
  * visit, scan, recording, successful call, saved draft or uploaded clip.
@@ -46,11 +46,37 @@ function vp3_peer_native_fields_v13(string $role,array $fields):bool
 
 /** Compare-and-swap protects a withdrawal from an in-flight or replayed write.
  * A null record is a tombstone. The revision is never reset. */
-function vp3_peer_publish_v13(PDO $db,array $user,array $binding,string $role,int $version,?array $record):int
+function vp3_peer_case_v14(string $role,array $f):string
+{
+    return match($role){
+        'planning'=>$f['occurrence'],'production'=>$f['shot'],'commerce'=>$f['order'],'transcripts'=>$f['event'],
+        'hardware'=>vp3_role_hash_v3([$f['measurement']['device'],$f['clip'],$f['in_ms'],$f['out_ms']]),
+    };
+}
+
+function vp3_peer_slot_v14(array $scope,string $role,string $case):string
+{
+    return 'peer14_'.substr(vp3_role_hash_v3([$scope,$role,$case]),0,40);
+}
+
+function vp3_peer_publish_v13(PDO $db,array $user,array $binding,string $role,int $version,?array $record,?string $case=null):int
 {
     if(!$db->inTransaction()||!isset(VP3_NATIVE_PEERS_V13[$role])||$version<0)throw new LogicException('Invalid comparison request.');
     $scope=vp3_role_scope_v3($user,$binding);
     $body=[];
+    $slot='peer_evidence_v13'; // Legacy slot never addresses an individually keyed case.
+    if($case!==null){
+        if(!preg_match('/^[a-f0-9]{64}$/D',$case))throw new InvalidArgumentException('Invalid case.');
+        $slot=vp3_peer_slot_v14($scope,$role,$case);
+        if(!$version){
+            // Writers serialize on the owner lock. Bound simultaneous slots per adapter.
+            $q=$db->prepare("SELECT COUNT(*) FROM agent_personal_settings_v1
+                WHERE owner_user_id=? AND agent_id=? AND specialist=? AND setting_name LIKE 'peer14_%'
+                  AND body_json<>'[]'");
+            $q->execute([$scope[0],$scope[1],$role]);
+            if((int)$q->fetchColumn()>=32)throw new RuntimeException('Withdraw old cases before publishing.',409);
+        }
+    }
     if($record!==null){
         $now=time();
         if(count($record)!==5||!is_array($record['fields']??null)||!vp3_peer_native_fields_v13($role,$record['fields'])
@@ -65,9 +91,13 @@ function vp3_peer_publish_v13(PDO $db,array $user,array $binding,string $role,in
             if(empty($access['allowed'])||($access['activity_mode']??null)!=='proactive')throw new RuntimeException('Review unavailable.',403);
             $authority[]=vp3_role_epoch_v3($user,$id,$access);
         }
-        $body=['scope'=>vp3_role_hash_v3($authority),'record'=>$record];
+        $body=['scope'=>vp3_role_hash_v3($authority),'record'=>$record,'received'=>$now];
+        if($case!==null){
+            if($case!==vp3_peer_case_v14($role,$record['fields']))throw new InvalidArgumentException('Case mismatch.');
+            $body['case']=$case;
+        }
     }
-    $args=[$version+1,json_encode($body,JSON_THROW_ON_ERROR),$scope[0],$scope[1],$role,'peer_evidence_v13'];
+    $args=[$version+1,json_encode($body,JSON_THROW_ON_ERROR),$scope[0],$scope[1],$role,$slot];
     if(!$version){
         $stmt=$db->prepare('INSERT INTO agent_personal_settings_v1 (revision,body_json,owner_user_id,agent_id,specialist,setting_name) VALUES(?,?,?,?,?,?)');
     }else{
@@ -213,17 +243,25 @@ function vp3_peer_primary_v13(PDO $db,array $scope,string $role,string $ref,arra
 /** Rebuild all five optional joins from current server input. A failed or
  * unavailable reader cannot add any advice. A later invalidation causes the
  * assessment to be retried before its jobs or comparison credits commit. */
-function vp3_peer_native_v13(PDO $db,array $user,array $binding,array $epochs,array $catalog,array $evidence,array $reports,int $now):array
+function vp3_peer_native_v13(PDO $db,array $user,array $binding,array $epochs,array $catalog,array $evidence,array $reports,int $now,?array &$matrix=null):array
 {
+    $matrix=[];
+    foreach(VP3_NATIVE_PEERS_V13 as $role=>$peer){
+        $allowed=isset($epochs[$role],$epochs[$peer])&&($catalog[$role]['review_access']['review']??null)==='eligible'
+            &&($catalog[$peer]['review_access']['review']??null)==='eligible';
+        $matrix[$role]=['state'=>$allowed?'not_checked':'restricted','count'=>0,'observed'=>0,'received'=>0];
+    }
     if(!$epochs||(!$reports&&!$evidence)||!schema_metadata_table_exists($db,'agent_personal_settings_v1')
         ||!schema_metadata_column_exists($db,'agent_personal_settings_v1','revision')
         ||(function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null))return [];
     $scope=vp3_role_scope_v3($user,$binding);
-    $q=$db->prepare("SELECT specialist,revision,body_json FROM agent_personal_settings_v1
-        WHERE owner_user_id=? AND agent_id=? AND setting_name='peer_evidence_v13'
-        AND specialist IN ('planning','transcripts','production','commerce','hardware') ORDER BY specialist");
+    $q=$db->prepare("SELECT specialist,setting_name,revision,body_json FROM agent_personal_settings_v1
+        WHERE owner_user_id=? AND agent_id=? AND (setting_name='peer_evidence_v13'
+          OR (setting_name LIKE 'peer14_%' AND body_json<>'[]'))
+        AND specialist IN ('planning','transcripts','production','commerce','hardware') ORDER BY specialist,setting_name");
     $q->execute([$scope[0],$scope[1]]);
     $records=$q->fetchAll(PDO::FETCH_ASSOC);
+    foreach($matrix as $role=>$cell)if($cell['state']==='not_checked')$matrix[$role]['state']='not_supplied';
     if(!$records)return [];
     $items=vp3_review_observations_v8(['evidence'=>$evidence,'specialist_reports'=>$reports],$now);
     $out=[];
@@ -233,11 +271,26 @@ function vp3_peer_native_v13(PDO $db,array $user,array $binding,array $epochs,ar
             ||($catalog[$peer]['review_access']['review']??null)!=='eligible'||strlen($row['body_json'])>4096)continue;
         $body=json_decode($row['body_json'],true,8);
         $r=$body['record']??null;
+        if(is_array($r)&&($body['scope']??null)===vp3_role_hash_v3([$scope,$epochs[$role],$epochs[$peer]])
+            &&!$matrix[$role]['count']){
+            $matrix[$role]['state']=is_int($r['expires']??null)&&$r['expires']<=$now?'expired':'unmatched';
+        }
         if(!is_array($r)||($body['scope']??null)!==vp3_role_hash_v3([$scope,$epochs[$role],$epochs[$peer]])
             ||!is_int($r['observed']??null)||$r['observed']>$now||!is_int($r['expires']??null)
             ||$r['expires']<=$now||$r['expires']>$r['observed']+86400||!is_array($r['fields']??null)
             ||!vp3_peer_native_fields_v13($role,$r['fields'])||!is_string($r['advisor']??null)
             ||!is_string($r['primary']??null)||$r['advisor']===$r['primary'])continue;
+        $case=vp3_peer_case_v14($role,$r['fields']);
+        $key=$role;
+        if($row['setting_name']!=='peer_evidence_v13'){
+            if(($body['case']??null)!==$case||$row['setting_name']!==vp3_peer_slot_v14($scope,$role,$case))continue;
+            $key=$role.':'.$case;
+        }else{
+            // Migration cannot revive legacy support when a replacement is withdrawn.
+            $exists=$db->prepare('SELECT 1 FROM agent_personal_settings_v1 WHERE owner_user_id=? AND agent_id=? AND specialist=? AND setting_name=?');
+            $exists->execute([$scope[0],$scope[1],$role,vp3_peer_slot_v14($scope,$role,$case)]);
+            if($exists->fetchColumn())continue;
+        }
         foreach($items as $ref=>$a){
             $isReport=str_starts_with((string)$ref,'@report:');
             if(($a['source_revision']??$a['revision']??null)!==$r['primary']
@@ -254,7 +307,11 @@ function vp3_peer_native_v13(PDO $db,array $user,array $binding,array $epochs,ar
             [$left,$right]=$join;
             $effect=vp3_peer_relation_v8($role,$peer,$a+$left,$right);
             if($effect==='unlinked')continue;
-            $out[$role]=['revision'=>(int)$row['revision'],'source'=>$ref,'primary'=>$r['primary'],'left'=>$left,'right'=>$right,
+            $cell=$matrix[$role];
+            $matrix[$role]=['state'=>'available','count'=>$cell['count']+1,
+                'observed'=>max($cell['observed'],$r['observed']),
+                'received'=>max($cell['received'],(int)($body['received']??0))];
+            $out[$key]=['case'=>$case,'observed'=>$r['observed'],'revision'=>(int)$row['revision'],'source'=>$ref,'primary'=>$r['primary'],'left'=>$left,'right'=>$right,
                 'report'=>['specialist'=>$peer,'state'=>'ready','source_kind'=>'native_peer_review','observed'=>$effect,
                     'expires_epoch'=>$r['expires'],'source_revision'=>$r['advisor'],'comparison_only'=>true]];
             break;
@@ -286,6 +343,11 @@ function vp3_peer_command_v13(string $operation,string $json):array
     $input=json_decode($json,true,8,JSON_THROW_ON_ERROR);
     $expected=['owner','agent','chat','policy','role','version'];
     if($operation==='--publish')$expected[]='record';
+    if(is_array($input)&&array_key_exists('case',$input)){
+        if(!is_string($input['case'])||!preg_match('/^[a-f0-9]{64}$/D',$input['case']))
+            throw new InvalidArgumentException('Invalid case.');
+        $expected[]='case';
+    }
     if(!is_array($input)||count($input)!==count($expected)||array_diff($expected,array_keys($input))
         ||!is_string($input['role'])||!isset(VP3_NATIVE_PEERS_V13[$input['role']])
         ||!is_string($input['policy'])||!preg_match('/^[a-f0-9]{32}$/D',$input['policy'])
@@ -309,7 +371,7 @@ function vp3_peer_import_v13(PDO $db,string $operation,string $json):int
                 ||vp3_initiative_binding_agent_v1($binding)!==$input['agent'])throw new RuntimeException('Scope changed.',403);
             $scope=vp3_initiative_checked_access_v1($db,$user,$binding);
             $role=$input['role'];$record=$input['record']??null;
-            $version=vp3_peer_publish_v13($db,$scope['user'],$binding,$role,$input['version'],$record);
+            $version=vp3_peer_publish_v13($db,$scope['user'],$binding,$role,$input['version'],$record,$input['case']??null);
             if($record!==null&&vp3_peer_advisor_v13($db,$scope,$binding,$role,$record['fields'],time())!==$record['advisor'])
                 throw new RuntimeException('Advisor version changed.',409);
             $db->commit();

@@ -86,6 +86,9 @@ function run(mode,minutes=30){
     loops:4,sweeps:3,jobs:22,worker_ms:8500,first_worker:from+13,last_worker:end-30,
     longest_worker_gap:600,outcome:'complete',reason:'',settings_match:true,worker_observed:true,
     worker_progress:true,first_progress:from+21,last_progress:end-30,regular_progress:true,progress_gap:600,interval:900,
+    leadership:{due:28,full:27,events:35,served:34,waiting:{planning:20},coordinator_pending:1,coordinator:4,
+      verified_sites:2,sites:3,window_seconds:minutes*60-210,matched_commits:2,matched_passes:2,early:1,inherited:2,
+      requested:2,routine:0,unknown_origin:0,leadership:{reports:1,acknowledged:0,pending:1}},
     elapsed:minutes*60,sampled:end,metrics:metrics(mode,from,end)};
 }
 const empty=()=>({media_now:{consent:2,verified:2,playable:1,on_demand:1,unavailable:0,last_verified:start},now:start,active:null,runs:{},comparable:false,last_issue:null,grace:90});
@@ -279,6 +282,9 @@ async function exercise(browser,width,height){
       await modal.getByRole('tabpanel').evaluate(el=>el.scrollTop=0);
     }
     const text=await copy();
+    assert.match(text,/27 of 28 due specialists fully checked/);
+    assert.match(text,/2 results in 2 passes/);
+    assert.match(text,/1 pending of 4 incoming handoffs/);
     assert.equal(text,await report(),'Copied evidence and main DDD results agree');
     assert.match(text,/Attempts \| Accepted \| Shown \| Opened \| Push failures/);
     assert.match(text,/Proactive posts \| Requested posts \| Other native posts \| Origin unknown/);

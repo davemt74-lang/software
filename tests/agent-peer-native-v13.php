@@ -145,6 +145,45 @@ scope_check(count($read())===5&&!$read($now+300),'All five current links expire 
 $denied=$epochs;$denied['video']=str_repeat('e',64);
 scope_check(!isset(vp3_peer_native_v13($pdo,$one,$binding,$denied,$catalog,$evidence,$primaryReports,$now)['hardware']),
     'Changed authority removes the previous evidence');
+$scopeCases=$catalog;
+$scopeCases['production']['review_access']['review']='on_request_only';
+$scopeCases['video']['review_access']['review']='on_request_only';
+vp3_peer_native_v13($pdo,$one,$binding,$epochs,$scopeCases,$evidence,$primaryReports,$now,$matrix);
+scope_check($matrix['production']['state']==='restricted'&&$matrix['hardware']['state']==='restricted'
+    &&$matrix['commerce']['state']==='available'&&$matrix['commerce']['received']>0,
+    'On-request defaults restrict two paths without invalidating a supplied observation');
+vp3_peer_native_v13($pdo,$one,$binding,$epochs,$catalog,$evidence,$primaryReports,$now+300,$matrix);
+scope_check(count(array_filter($matrix,static fn($cell)=>$cell['state']==='expired'))===5,
+    'Corresponding expiration is reported independently for the five suppliers');
+// A case-aware producer may replace its legacy observation once. A subsequent
+// withdrawal must not reactivate the old row, erase B, or permit an old write.
+$caseA=$order['case_key'];$caseB=hash('sha256','separate-order-b');
+$reportB=['case_key'=>$caseB,'source_revision'=>hash('sha256','revision-b')]+$order;
+$recordB=$records['commerce'];
+$recordB['primary']=$recordB['fields']['order_revision']=$reportB['source_revision'];
+$recordB['fields']['order']=$caseB;
+$publishCase=static function(string $case,int $version,?array $record)use($base,$pdo):int{
+    $req=$base+['role'=>'commerce','case'=>$case,'version'=>$version];
+    if($record!==null)$req['record']=$record;
+    return vp3_peer_import_v13($pdo,$record===null?'--withdraw':'--publish',json_encode($req,JSON_THROW_ON_ERROR));
+};
+$reverse=($argv[1]==='--closed');
+$publishCase($reverse?$caseB:$caseA,0,$reverse?$recordB:$records['commerce']);
+$publishCase($reverse?$caseA:$caseB,0,$reverse?$records['commerce']:$recordB);
+$cases=static fn()=>vp3_peer_native_v13($pdo,$one,$binding,$epochs,$catalog,$evidence,
+    $reverse?[$reportB,...$primaryReports]:[...$primaryReports,$reportB],$now);
+$current=$cases();
+scope_check(isset($current['commerce:'.$caseA],$current['commerce:'.$caseB])&&!isset($current['commerce']),
+    'Two distinct orders coexist without a legacy duplicate');
+$publishCase($caseA,1,null);
+$withdrawn=$cases();
+scope_check(!isset($withdrawn['commerce:'.$caseA])&&!isset($withdrawn['commerce'])&&isset($withdrawn['commerce:'.$caseB]),
+    'Withdrawal targets A only even after reversing the read order');
+foreach([[$caseA,1,null],[$caseA,1,$records['commerce']],[$caseB,1,$records['commerce']]] as $attempt){
+    $rejected=false;
+    try{$publishCase(...$attempt);}catch(RuntimeException|InvalidArgumentException $error){$rejected=true;}
+    scope_check($rejected&&$cases()===$withdrawn,'A stale replacement, replay or wrong case cannot affect B');
+}
 $pdo->exec("UPDATE vp3_phone_devices_v1 SET allow_location=0 WHERE owner_user_id=1;
     UPDATE phone_browser_calls_v1 SET state='cancelled' WHERE public_id='$call';
     UPDATE user_media_assets SET file_size=file_size+1 WHERE id=80243;

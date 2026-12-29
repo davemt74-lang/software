@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/ddd-leadership-v14.php';
 
 /** Run-local proof. DDD must never start a worker, change access or transmit
  * user material. Only short opaque identifiers and aggregate counts leave here. */
@@ -31,14 +32,11 @@ function vp3_ddd_expected_v13(PDO $db,array $live,array $policy,int $now):array
         $prior=vp3_loop_load_v1($db,$scope,$epochs);
         $rows=vp3_loop_observations_v1($db,$scope,$grants,$epochs);
         $jobs=vp3_specialist_task_activity_v1($db,$scope[0],$scope[1],$grants,$policy,true);
-        $targets=vp3_loop_targets_v1($prior,$rows,$epochs,$jobs,$now);
-        $expected=['ob1'=>['state'=>'coordinator']];
-        foreach(vp3_specialist_catalog_v1() as $role=>$spec){
-            $next=(int)($rows[$role]['next_review_epoch']??0);
-            $expected[$role]=['state'=>$off[$role]??(isset($targets[$role])?'due':(isset($rows[$role])?'scheduled':'unknown')),
-                'next'=>$next?:null];
+        if(isset($rows['connected-sites'])){
+            $sites=vp3_site_loop_views_v1($db,$fresh,$scope);
+            vp3_site_case_routes_v1($rows,$sites);
         }
-        return $expected;
+        return vp3_ddd_roster_v14($rows,vp3_loop_targets_v1($prior,$rows,$epochs,$jobs,$now),$off);
     }catch(Throwable){return [];}
 }
 
@@ -59,12 +57,17 @@ function vp3_ddd_site_versions_v13(PDO $db,int $owner):array
 }
 
 /** A process can serve multiple jobs. Its jobs are not distinct worker passes. */
-function vp3_ddd_attempt_v13(array $claim,array $result,float $began,float $claimed,?string $role):array
+function vp3_ddd_attempt_v13(array $claim,array $result,float $began,float $claimed,?string $role,array $run=[]):array
 {
     static $process;
     $process??=bin2hex(random_bytes(8));
     $receipt=$result['receipt']??null;
-    return ['pass'=>$process,'job'=>(int)($claim['run_id']??0),
+    $goal=json_decode((string)($run['goal']??''),true);
+    $cause=!is_array($goal)?'unknown':(isset($goal['owner_canvas_start'])||isset($goal['owner_continuation'])
+        ||isset($goal['followup'])||isset($goal['followthrough'])?'requested':
+        (($run['action_capability_key']??$run['capability_key']??'')==='initiative.plan'?'routine':'background'));
+    $created=$run['created_epoch']??(!empty($run['created_at'])?strtotime($run['created_at'].' UTC'):0);
+    return ['pass'=>$process,'cause'=>$cause,'created'=>(int)$created,'job'=>(int)($claim['run_id']??0),
         'attempt'=>(int)($claim['action']['attempt_count']??0),
         'role'=>$role,'claimed'=>$claimed,'began'=>$began,'committed'=>!empty($result['ok'])
             &&!empty($receipt['receipt_id'])&&empty($receipt['duplicate'])
@@ -74,7 +77,7 @@ function vp3_ddd_attempt_v13(array $claim,array $result,float $began,float $clai
 function vp3_ddd_attempt_record_v13(array &$r,int $now,array $d,string $origin):void
 {
     $job=$d['job']??0;$attempt=$d['attempt']??0;$start=$d['began']??0;$claim=$d['claimed']??0;
-    if(!in_array($origin,['timer','cron','cloud','foreground'],true)
+    if(!in_array($origin,['timer','cron','cloud','foreground','wake','continuation'],true)
         ||!is_int($job)||$job<1||!is_int($attempt)||$attempt<1||!is_numeric($start)
         ||!is_numeric($claim)||$claim<=0||$start<$claim||$start>=$now+1
         ||!preg_match('/^[a-f0-9]{16}$/D',$d['pass']??'')){
@@ -84,10 +87,15 @@ function vp3_ddd_attempt_record_v13(array &$r,int $now,array $d,string $origin):
     $id=substr(hash('sha256',$r['id'].'|'.$job),0,16);
     $key=$id.'.'.$attempt;
     if(isset($proof['attempts'][$key]))return;
-    if(count($proof['attempts']??[])>=96){$r['proof_gap']=true;return;}
+    if(count($proof['attempts']??[])>=384){$r['proof_gap']=true;return;}
     $role=$d['role']??'';
     if(!is_string($role)||($role!=='ob1'&&(!function_exists('vp3_specialist_catalog_v1')||!isset(vp3_specialist_catalog_v1()[$role]))))$role='unknown';
-    $proof['attempts'][$key]=[$d['pass'],$origin,$role,(int)floor($claim*1000),(int)floor($start*1000),$now,!empty($d['committed'])];
+    $created=max(0,(int)($d['created']??0));
+    $cause=in_array($d['cause']??'',['routine','background','requested'],true)?$d['cause']:'unknown';
+    $unique=!empty($d['committed'])&&!empty($d['ok'])&&!isset($proof['commits'][$id]);
+    $proof['attempts'][$key]=[$d['pass'],$origin,$role,(int)floor($claim*1000),(int)floor($start*1000),
+        $now,!empty($d['committed']),$created<=$claim?$created:0,$cause,$unique?$id:null,
+        min($claim,$start)>$r['start']+VP3_DDD_WAKE_V10-VP3_DDD_QUIET_V10];
     if(empty($d['committed'])||empty($d['ok'])||$claim<$r['start']||$start<$r['start']||$now>=$r['end']
         ||isset($proof['commits'][$id]))return;
     $proof['commits'][$id]=true;

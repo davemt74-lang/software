@@ -74,6 +74,12 @@ function sw_ops_decide(PDO $db,int $owner,array $in):void {
         $db->prepare("UPDATE music_provider_ops_v1 SET live_pending=?,retry_at=NULL,access_state='active',approved=COALESCE(approved,?),schedule_json=?,next_due=? WHERE site_id=? AND grant_id=?")
            ->execute([$live,time(),music_provider_v1_json($s),$next,$sid,$g]);
     });
+    // A rapid revoke and regrant must invalidate the baseline even if the
+    // next poll sees exactly the previous settings. No site data is stored.
+    if(defined('STONEFELLOW_ROOT')&&is_file(__DIR__.'/ddd-windows-v10.php')){
+        require_once __DIR__.'/ddd-windows-v10.php';
+        vp3_ddd_observe_v10($owner,'grant_change');
+    }
 }
 // Share one indexed, grant-scoped aggregation across the visible reporting periods.
 // Periods may overlap (daily and weekly) and each has its own correction boundary.
@@ -215,7 +221,7 @@ function sw_ops_views(PDO $db,int $owner,bool $details=false,?int $feedId=null,b
         if($status==='pending'){$out[]=$item;continue;}
         $cases=sw_ops_current_cases($db,$row,$snap,$ctl,$now);
         if(in_array('music',sw_ops_scopes($row['scopes']),true)&&isset($ctl['trend'])){
-            $item['album_coverage']=array_intersect_key($ctl['trend'],array_flip(['until','examined','rejected','deferred','verified','rotated','complete','available']));
+            $item['album_coverage']=array_intersect_key($ctl['trend'],array_flip(['until','settlement_end','prior_start','recent_start','approved_from','examined','rejected','deferred','verified','rotated','complete','available']));
         }
         $item['source_build']=in_array('health',sw_ops_scopes($row['scopes']),true)&&isset($snap['metrics']['build'])
             &&$snap['metrics']['build']>0&&$snap['metrics']['build']<=281474976710655?sprintf('%012x',$snap['metrics']['build']):null;
@@ -227,7 +233,7 @@ function sw_ops_views(PDO $db,int $owner,bool $details=false,?int $feedId=null,b
             $item['uncertain']=array_column(array_filter($cases+($ctl['cases']??[]),static fn($c)=>!empty($c['uncertain'])),'key');
             $out[]=$item;continue;
         }
-        foreach($item['cases'] as &$signal)unset($signal['block_set'],$signal['intent'],$signal['evidence'],$signal['album_hold'],$signal['album_claims'],$signal['album_title']);
+        foreach($item['cases'] as &$signal)unset($signal['block_set'],$signal['intent'],$signal['evidence'],$signal['album_hold'],$signal['album_claims'],$signal['album_title'],$signal['album_artist'],$signal['decision_intent']);
         unset($signal);
         if($details)$item['previous']=array_intersect_key($ctl['last_complete']??[],array_flip($item['incomplete']));
         if(!$row['scopes']){$out[]=$item;continue;}

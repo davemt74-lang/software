@@ -14,7 +14,7 @@ function vp3_plan_preview_v1(array $input,array $roles,array $facts,int $now):ar
     $prior=vp3_pref_rank_v1($prior,$facts['priority']??null,$spec,$now);
     $selected=$spec['mode']==='auto'?$prior['suggested']:$spec['mode'];
     $steps=[];$load=$facts['load'];$ok=!$prior['requireChoice']||$spec['mode']!=='auto';
-    foreach(vp3_plan_graph_v1($spec['kind'],$spec['extra']) as $i=>$node){
+    foreach(vp3_plan_nodes_v2($spec) as $i=>$node){
         $rank=vp3_plan_rank_v1($node,$roles,$load,$prior['records'],$i,$spec['roles'][$i]??'');
         if(!$rank['role'])$ok=false;
         else $load[$rank['role']]=1+($load[$rank['role']]??0);
@@ -37,25 +37,43 @@ function vp3_plan_preview_v1(array $input,array $roles,array $facts,int $now):ar
 
 function vp3_plan_view_v1(string $id,array $p,array $facts,array $roles,int $now):array
 {
-    $spec=$p['spec'];$nodes=vp3_plan_graph_v1($spec['kind'],$spec['extra']);
+    $spec=$p['spec'];$nodes=vp3_plan_nodes_v2($spec);
     $past=vp3_plan_history_v1($facts['history'],vp3_plan_cohort_v1($spec));
     $steps=[];$proof=true;$count=0;$risks=[];$spend=0;
     foreach($p['steps'] as $i=>$s){
         $t=$facts['tasks'][$s['task']]??null;$owner=$roles[$s['role']]??null;
         $ok=$t&&vp3_plan_task_key_v1($t)===$s['key']&&(!$s['done']||$t['status']==='completed');
+        $sameGrant=$s['stamp']===($owner['stamp']??$facts['accepted_stamps'][$s['role']]??null);
+        $renew=$ok&&$s['done']&&isset($s['completion'])&&($t['completion']??null)!==$s['completion'];
+        if($renew||($s['done']&&$s['used']&&!$sameGrant))$ok=false;
         if(!$ok)$proof=false;
         $available=$owner&&!$owner['busy']&&$s['stamp']===$owner['stamp'];
         $bad=count(array_filter($past['records'],static fn($h)=>empty($h['clean'][$i])));
         $spend+=$s['cost'];$count+=(int)(bool)$s['done'];
         $steps[]=$s+$nodes[$i]+['native'=>$ok?$t['status']:'unavailable','available'=>$available,
-            'name'=>$owner['name']??'Unavailable specialist','setbacks'=>$bad];
+            'name'=>$owner['name']??'Unavailable specialist','setbacks'=>$bad,
+            'can_reconfirm'=>$renew&&$available];
     }
-    $schedule=vp3_plan_schedule_v1($steps,$p['mode'],$now,$p['due']);
+    // Rebuild the entire dependency chain from current native receipts.
+    // A reopened accepted step and its descendants stay on hold even when
+    // another independent branch has work ready for the owner.
+    $scheduleSteps=$steps;$invalid=[];
+    foreach($scheduleSteps as $i=>&$node){
+        $blocked=$node['native']==='unavailable'||array_intersect($node['needs'],array_keys($invalid))
+            ||($p['mode']==='sequence'&&$invalid);
+        if(!$blocked)continue;
+        $invalid[$i]=true;
+        if($node['done'])$count--;
+        $node['done']=0;
+    }
+    unset($node);
+    $schedule=vp3_plan_schedule_v1($scheduleSteps,$p['mode'],$now,$p['due']);
     $next=[];$reassign=false;
     foreach($steps as $i=>&$s){
         $wait=$schedule['deps'][$i]??[];$s['wait']=$wait;
         $state=match(true){
             $s['native']==='unavailable'=>'missing',
+            isset($invalid[$i])=>'waiting',
             (bool)$s['done']=>'accepted',
             !$s['available']=>'access',
             $s['native']==='cancelled'=>'cancelled',
@@ -65,11 +83,12 @@ function vp3_plan_view_v1(string $id,array $p,array $facts,array $roles,int $now
             $s['native']==='waiting'=>'waiting_task',
             default=>'ready'
         };
+        if($wait||$p['paused'])$s['can_reconfirm']=false;
         $s['state']=$state;
         if($state==='accepted')continue;
         if(in_array($state,['ready','review'],true))$next[]=$i;
         $problem=match($state){
-            'missing'=>'Task changed, reopened or is no longer accessible. Restore the original evidence.',
+            'missing'=>$s['can_reconfirm']?'Task completed again. Review the updated result.':'Task changed, reopened or is no longer accessible. Restore the original evidence.',
             'access'=>'Specialist unavailable. Review a replacement.',
             'blocked'=>VP3_PLAN_BLOCKS_V1[$s['issue']].'. Resolve the blocker before continuing.',
             'cancelled'=>'Task cancelled. Replace it or end the project.',
@@ -89,14 +108,33 @@ function vp3_plan_view_v1(string $id,array $p,array $facts,array $roles,int $now
     if($cap!==null&&$spend>$cap)array_unshift($risks,'Recorded spending exceeds the project budget.');
     elseif($cap!==null&&$avg!==null&&$avg>$cap)$risks[]='Average cost of comparable work exceeds this budget.';
     if($count<$total&&$schedule['finish']>$p['due'])array_unshift($risks,'Remaining work is forecast to miss the deadline.');
+    $release=$spec['release_ref']??null;
+    if($release!==null&&!isset($facts['releases'][$release])){
+        $proof=false;$next=[];
+        foreach($steps as $index=>$step)$steps[$index]['can_reconfirm']=false;
+        array_unshift($risks,'Release facts or permissions changed. Confirm a current review before resuming.');
+    }
     $status=match(true){
-        !$proof=>'suspended',$p['paused']=>'paused',$reassign=>'reassign',!$next=>'blocked',$risks!==[]=>'risk',default=>'active'
+        $p['paused']=>'paused',!$proof&&!$next=>'suspended',$reassign=>'reassign',!$next=>'blocked',$risks!==[]=>'risk',default=>'active'
     };
     $res=['id'=>$id,'goal'=>$spec['goal'],'kind'=>$spec['kind'],'list'=>$p['list'],'mode'=>$p['mode'],'due'=>$p['due'],
         'total'=>$total,'accepted'=>$count,'spent'=>$spend,'budget'=>$cap,'changes'=>$p['changes'],'paused'=>$p['paused'],
         'status'=>$status,'risks'=>$risks,'next'=>$next,'steps'=>$steps,'undo'=>$p['undo']!==null,'comparison'=>$past['comparison']];
+    $res['graph_version']=$spec['graph_version']??1;
+    $res['forecast_due']=$spec['due'];
+    $res['evidence_missing']=!$proof;
+    foreach($res['steps'] as $i=>&$step){
+        $step['receipt']=vp3_strategy_hash_v1([$id,$step['step_id'],$step['task'],$step['key'],$step['native'],$step['done'],
+            $facts['tasks'][$step['task']]['completion']??null]);
+        $step['outcome']=match(true){
+            isset($invalid[$i])=>'unverified',
+            $step['state']==='accepted'=>$step['used']?'owner_confirmed_contribution':'owner_completed',
+            default=>'pending'
+        };
+    }
+    unset($step);
     $res['token']=vp3_strategy_hash_v1([$id,$p,$res]);
-    foreach($res['steps'] as &$s)unset($s['key'],$s['stamp'],$s['roles']);
+    foreach($res['steps'] as &$s)unset($s['key'],$s['stamp'],$s['roles'],$s['completion']);
     return $res+['finish'=>$schedule['finish']];
 }
 
@@ -107,7 +145,7 @@ function vp3_plan_rework_v1(array $p,array $view,array $roles,array $facts,?int 
     vp3_plan_require_v1($deadline===null||($deadline>$now&&$deadline<=$now+366*86400),422);
     $history=vp3_plan_history_v1($facts['history'],vp3_plan_cohort_v1($spec));
     if(!empty($facts['missing'][vp3_plan_cohort_v1($spec)]))$history['records']=[];
-    $nodes=vp3_plan_graph_v1($spec['kind'],$spec['extra']);$steps=[];$changes=[];$load=$facts['load'];
+    $nodes=vp3_plan_nodes_v2($spec);$steps=[];$changes=[];$load=$facts['load'];
     $mode=$p['mode'];
     if($mode==='sequence'&&!$history['comparison']['parallel']['veto']&&($view['risks']||$view['finish']>$due)){
         $mode='parallel';$changes[]='Let independent steps run together. Keep every prerequisite.';
@@ -133,6 +171,7 @@ function vp3_plan_rework_v1(array $p,array $view,array $roles,array $facts,?int 
         $assignments[]=[$s['role'],$s['stamp'],$target];
     }
     $plan=compact('mode','due','assignments');
+    if(isset($spec['graph_version']))$plan['step_ids']=array_column($nodes,'step_id');
     $labels=[];
     foreach($assignments as $i=>[$role,,$target])$labels[]=['name'=>$roles[$role]['name']??'Previously accepted','due'=>$target];
     $review=['changes'=>$changes,'mode'=>$mode,'due'=>$due,'plan'=>$labels,'risk'=>$schedule['finish']>$due];
@@ -142,6 +181,10 @@ function vp3_plan_rework_v1(array $p,array $view,array $roles,array $facts,?int 
 function vp3_plan_apply_v1(array &$p,array $next,array $roles,bool $undo):void
 {
     $backup=['mode'=>$p['mode'],'due'=>$p['due'],'assignments'=>[]];
+    if(isset($p['spec']['graph_version'])){
+        $backup['step_ids']=array_column($p['steps'],'step_id');
+        vp3_plan_require_v1($backup['step_ids']===($next['step_ids']??null));
+    }
     foreach($p['steps'] as $i=>&$s){
         $backup['assignments'][]=[$s['role'],$s['stamp'],$s['due']];
         if($s['done'])continue;

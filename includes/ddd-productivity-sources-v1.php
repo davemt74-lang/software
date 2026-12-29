@@ -231,6 +231,12 @@ function vp3_prod_work_events_v1(PDO $db,array $live,array $scope,array $runs,ar
         };
         $base=['run'=>$run,'role'=>$row['role'],'start'=>$row['start'],'at'=>$row['at']]+$row['context'];
         $events[$id]=['id'=>$id,'kind'=>'assignment','status'=>$status,'attempts'=>$row['attempts']??0]+$base;
+        $goal=$row['goal']??[];
+        if(($goal['tool']??null)==='work.prepare_private'&&isset($goal['ob1_assessment_run_id'])
+            &&is_string($goal['focus']??null)&&($goal['report']??null)===false&&isset($base['source'])){
+            require_once __DIR__.'/agent-idea-intent-v8.php';
+            $events[$id]['objective']=vp3_prod_id_v1($scope,'retry',$base['source'],vp3_idea_intent_v8($goal['focus'])['key']);
+        }
         if(isset($admissions[$run]))$events[$id]['assessment']=$row['parent'];
         if($status==='completed'&&!$row['plan']){
             $delivery=$row['result']['initiative_delivery']??null;

@@ -72,6 +72,10 @@ function vp3_initiative_followthrough_attach_v1(PDO $pdo,array $user,int $agent,
         $root=vp3_initiative_followthrough_job_current_v1($pdo,$user,$decoded);
         if($root!==null)$context['initiative_followthrough']=vp3_initiative_followthrough_outcome_v1($root);
     }
+    if(($decoded['tool']??null)==='coordination.review'&&($context['initiative_output']['state']??null)==='needs_owner'){
+        require_once __DIR__.'/agent-coordination-work-v1.php';
+        $context['initiative_work']['question_v14']=vp3_coordination_identity_v14($decoded,$context['initiative_output']);
+    }
     $ref=vp3_initiative_followthrough_ref_v1((int)$user['id'],$agent,$cid,$run,$message,$text,$context,$hash);
     $state=['version'=>1,'reply_ref'=>$ref,'revision'=>1,'state'=>'open','goal_hash'=>$hash,
         'last_reply_message_id'=>0,'last_reply_hash'=>'','last_reply_explicit'=>false,'last_intent'=>'','focus'=>'','continuation_run_id'=>0,
@@ -666,7 +670,7 @@ function vp3_initiative_followthrough_current_v1(PDO $pdo,array $user,array $pri
             &&!isset($loaded['state']['canvas_improvement_requested'])
             &&!array_key_exists('interest_confirmed',$loaded['state'])&&!isset($loaded['meeting_research'])?'initiative_paused_or_not_current':'',
         'deferred_without_schedule'=>$current['state']==='deferred'&&$followupStatus===null,
-        'superseded_private_work'=>!empty($loaded['state']['instruction_chain_v13'])&&$current['state']==='stale',
+        'superseded_private_work'=>(!empty($loaded['state']['instruction_chain_v13'])||!empty($loaded['state']['instruction_review_v14']))&&$current['state']==='stale',
         'focus'=>$loaded['state']['focus'],'private_work_only'=>$domainAction===null||$domainAction['result']===null,'requires_domain_review'=>$domainAction===null||$domainAction['run']['status']==='approval_pending',
         'verified_private_completion'=>$loaded['continuation_result']!==null,'owner_reported_resolution'=>$current['state']==='owner_resolved']
         +(array_key_exists('interest_confirmed',$loaded['state'])?['interest_feedback'=>[
@@ -1349,6 +1353,12 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
         try{$decision=vp3_tool_json_object_v1($answer,['intent','focus','action','action_decision','clarification','interest_confirmed','prepare_gmail_reply','prepare_canvas_improvement'],16000);}
         catch(InvalidArgumentException|JsonException $error){throw new Vp3InitiativeModelDiagnosticV1('invalid_response',null,$error);}
     }
+    // A scoped restriction can stop work, never authorize it. Do not
+    // re-interpret a compound request as a permanent setting.
+    if($explicit&&($restriction=vp3_ob1_repeat_rule_v14($query,'UTC',time()))
+        &&in_array($restriction['intent'],$prompt['allowed_intents'],true)){
+        $decision=['intent'=>$restriction['intent'],'focus'=>''];
+    }
     if(in_array('correct',$prompt['allowed_intents'],true)
         &&($explicit||($decision['intent']??'none')!=='none')
         &&vp3_ob1_revision_v13($query,$decision,($loaded['state']['continuation_run_id']??0)>0)){
@@ -1453,12 +1463,43 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
                 $state['instruction_chain_v13']=$chain;
             }
         }
+        if($explicit&&in_array($intent,['defer','decline'],true)){
+            require_once __DIR__.'/agent-owner-decisions-v6.php';
+            $zone='';
+            if(vp3_owner_ready_v6($pdo)&&!empty($loaded['goal']['binding']['revision']))
+                $zone=vp3_owner_quiet_v6($pdo,vp3_role_scope_v3($loaded['user'],$loaded['goal']['binding']),time())['timezone'];
+            if(!$zone&&function_exists('user_calendar_default_timezone_v1300'))$zone=user_calendar_default_timezone_v1300($pdo,$loaded['user']);
+            if($restriction=vp3_ob1_repeat_rule_v14($query,$zone?:'UTC',time()))$state['repeat_rule_v14']=$restriction;
+        }
+        $needsReview=!empty($loaded['state']['instruction_review_v14']);
+        if(!$needsReview&&(!empty($state['instruction_chain_v13'])||$intent==='advance')){
+            $probe=$state;
+            $probe['continuation_reply_message_id']=$userMessageId+($state['state']==='stale'?1:0);
+            try{vp3_ob1_instructions_v13($pdo,(int)$user['id'],$cid,$probe,$state['state']==='stale'?'':$query);}
+            catch(RuntimeException $error){
+                if($error instanceof PDOException||$error->getCode()!==409)throw $error;
+                $needsReview=true;
+            }
+        }
+        if($needsReview){
+            // Retire the old proposal permanently. Ask on the first affected
+            // owner turn only, never prompt autonomously or infer approval.
+            if(empty($loaded['state']['instruction_review_v14']))
+                $state['followup_clarification']='Please restate the current instructions in a new request. I could not verify the earlier corrections.';
+            $state['instruction_review_v14']=true;
+            $state['state']='stale';
+            unset($state['instruction_chain_v13']);
+            $repeat=true;$actionDecision='cancel';$rawAction=null;
+        }
         $blocked='';
         $activeSlot=$loaded['state']['active_review_slot']??'action_run_id';
         $domainAction=$activeSlot==='followup_run_id'?($loaded['followup_action']??null):($loaded['domain_action']??null);$handledAction=false;
         $followupRequest=$rawAction!==null&&str_starts_with($rawAction['adapter'],'proposal.revisit.');
         $actionBinding['review_slot']=$followupRequest?'followup_run_id':'action_run_id';
-        if($domainAction!==null&&$domainAction['run']['status']==='approval_pending'){
+        if($needsReview){
+            $handledAction=true;
+            if(($domainAction['run']['status']??'')==='approval_pending')vp3_initiative_action_cancel_v1($pdo,$loaded,$domainAction);
+        }elseif($domainAction!==null&&$domainAction['run']['status']==='approval_pending'){
             $handledAction=true;
             if(!in_array($intent,['decline','resolve','defer','correct'],true))$state['state']='discussed';
             if($actionDecision==='revise'){

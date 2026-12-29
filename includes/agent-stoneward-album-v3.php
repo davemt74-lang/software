@@ -8,6 +8,8 @@ const VP3_ALBUM_LATER_V3=['research','image-generator','planning'];
 function vp3_album_proof_v3(string $key,array $case,string $id):string {
     $version=isset($case['evidence'][$id])
         ?[$case['episode']??'',$case['evidence'][$id]]:$case['revision'];
+    if($id==='research'&&isset($case['research_request'])&&!isset($case['evidence'][$id]))
+        $version=[$case['episode']??'',$case['research_request']];
     return vp3_role_hash_v3([$key,$case['state'],$version]);
 }
 
@@ -19,9 +21,20 @@ function vp3_album_verified_v3(array $case,array $completed,string $id):bool {
 
 function vp3_album_completed_v3(array $state,int $now):array {
     $proof=[];
+    // The exchange history is a diagnostic ring. An independently verified
+    // receipt is current for one day under the same role authorities only.
+    foreach($state['site_seen']??[] as $entry){
+        $peer=$entry['peer'];$when=(int)($entry['verified_at']??0);
+        if(!$when||$when<=$now-86400||$when>$now||!isset($state['roles']['connected-sites'],$state['roles'][$peer]))continue;
+        $fence=vp3_role_hash_v3([$state['roles']['connected-sites']['authority'],$state['roles'][$peer]['authority']]);
+        if($entry['fence']===$fence)$proof[$peer][$entry['proof']]=true;
+    }
     foreach($state['exchanges']??[] as $x){
         if(!isset($x['site_proof'])||$x['from']!=='ob1'||$x['completed']<=$now-86400||$x['completed']>$now
             ||!in_array($x['outcome'],['changed','unchanged'],true))continue;
+        // Only migrate older receipts if their dispatch still exists.
+        if(isset($x['site_key'])&&array_key_exists('site_seen',$state)
+            &&($state['site_seen'][$x['site_key']]['proof']??null)!==$x['site_proof'])continue;
         $proof[$x['to']][$x['site_proof']]=true;
     }
     return $proof;
@@ -29,8 +42,15 @@ function vp3_album_completed_v3(array $state,int $now):array {
 
 /** A dated public lead must be present in a current verified excerpt for this
  * exact title. Never repurpose a related artist, search result, or model draft. */
-function vp3_album_opportunity_v3(array $fact,string $title,int $now):?array {
+function vp3_album_opportunity_v3(array $fact,string $title,int $now,?string $artist=null):?array {
     $quote=$fact['quote']??'';$url=$fact['source_url']??'';
+    // Production cases use the exact current artist identity as well as
+    // the release. An ambiguous workspace cannot establish a public lead.
+    if($artist!==null){
+        if($artist===''||mb_strtolower($artist)===mb_strtolower($title))return null;
+        $text=preg_replace('/(?<![\pL\pN])'.preg_quote($title,'/').'(?![\pL\pN])/iu',' ',$quote);
+        if(!preg_match('/(?<![\pL\pN])'.preg_quote($artist,'/').'(?![\pL\pN])/iu',$text??''))return null;
+    }
     $host=parse_url($url,PHP_URL_HOST);
     if(!is_string($host)||!preg_match('/^[a-z0-9.-]{1,90}$/iD',$host)||!str_starts_with($url,'https://')
         ||mb_strlen($title)<4||!preg_match('/(?<![\pL\pN])'.preg_quote($title,'/').'(?![\pL\pN])/iu',$quote)
@@ -85,13 +105,13 @@ function vp3_album_candidates_v3(array $case,array $inputs,int $now):array {
     $out=[];
     foreach($inputs['research']??[] as $fact){
         if(isset($fact['checked'])&&($fact['checked']<=$now-86400||$fact['checked']>$now))continue;
-        $opportunity=vp3_album_opportunity_v3($fact,$case['album_title']??'',$now);
+        $opportunity=vp3_album_opportunity_v3($fact,$case['album_title']??'',$now,$case['album_artist']??null);
         if($opportunity){$out['research']=$opportunity;break;}
     }
     // Only the owner's private image-concept permission covers this brief.
     // It uses an original abstract motif and requests no artist assets or likeness.
     if(!empty($inputs['image-generator'])){
-        $up=count(array_filter($case['tracks'],static fn($r)=>$r[2]>$r[1]));
+        $up=$case['rising_tracks']??count(array_filter($case['tracks'],static fn($r)=>$r[2]>$r[1]));
         if($up)$out['image-generator']=['note'=>'Private concept · '.$up.' rising bands on a plain field. No existing artwork or likeness.',
             'terms'=>['private_abstract',$up],'revision'=>vp3_role_hash_v3([$up,$inputs['image-generator']])];
     }
@@ -100,16 +120,28 @@ function vp3_album_candidates_v3(array $case,array $inputs,int $now):array {
 }
 
 function vp3_album_project_v3(array &$case,array $completed,array $inputs,int $now):void {
+    // Preserve owner choice identity across optional reviewer updates. A
+    // materially different action, release, hold or episode is a new choice.
+    $case['decision_intent']??=$case['intent'];
     $later=[];
     if(!empty($case['album_hold']))$case['hold_question']=true;
     if(vp3_album_verified_v3($case,$completed,'media')){
         $later=vp3_album_candidates_v3($case,$inputs,$now);
+        if(empty($case['album_hold'])&&!empty($case['album_artist'])&&isset($inputs['research'])&&!isset($later['research'])){
+            // Request one scoped private source check. An empty result cannot
+            // authorize an external query or count as independent evidence.
+            $case['research_request']=vp3_role_hash_v3(['check',$case['evidence']['media'],$case['album_artist']]);
+        }
         foreach($later as $id=>$record)
             $case['evidence'][$id]=vp3_role_hash_v3([$case['evidence']['media'],$id,$record]);
     }
     $terms=[];$confirmed=[];
     foreach(array_keys($case['evidence']) as $id){
         if(!vp3_album_verified_v3($case,$completed,$id))continue;
+        if(in_array($id,['marketing','commerce'],true)&&array_key_exists('album_claims',$case)){
+            $fields=$id==='marketing'?['audience','association']:['store','vinyl','sales'];
+            if(!array_intersect_key($case['album_claims'],array_flip($fields)))continue;
+        }
         $confirmed[]=$id;
         if(isset($later[$id])){
             $case['summary'].=' '.$later[$id]['note'];
@@ -118,7 +150,19 @@ function vp3_album_project_v3(array &$case,array $completed,array $inputs,int $n
     }
     // Never turn a request into evidence or give authorisation to execute.
     $case['album_results']=$confirmed;
-    $case['revision']=vp3_role_hash_v3([$case['revision'],$case['evidence'],$confirmed]);
+    if(!in_array('media',$confirmed,true)){
+        // A settled source can support a factual track inquiry under Ask.
+        // Withhold optional advice until the fresh specialist check arrives.
+        $case['summary'].=' Waiting for a current Media check before proposing campaign work.';
+    }elseif(!empty($case['album_hold'])){
+        $case['summary'].=' Recheck the hold before proposing campaign work.';
+    }else{
+        $case['summary'].=isset($case['research_request'])?' Research still needs a matching dated source.':'';
+        $case['summary'].=in_array('commerce',$confirmed,true)&&in_array('marketing',$confirmed,true)
+            ?' Review the track gains first. A campaign brief needs a separate decision.'
+            :' Review the track gains first. Wait for stronger commercial evidence before preparing a campaign.';
+    }
+    $case['revision']=vp3_role_hash_v3([$case['revision'],$case['evidence'],$confirmed,$case['research_request']??null]);
     $case['intent']=vp3_role_hash_v3([$case['intent'],$terms]);
 }
 

@@ -126,7 +126,7 @@ function vp3_site_case_sources_v1(array $sites,?array $refs,string &$coverage):a
                 $case['state'],$resolved?'normal':$priority,[$case['kind'],$case['state'],$case['revision'],$episode,$held])
                 +['trigger'=>'stoneward_activity','history_only'=>$resolved,'site_case'=>true,'site_episode'=>$episode,
                     'hold_question'=>$held,'case_ref'=>$origins[$case['kind']],'site_kind'=>$case['kind'],
-                    'site_intent'=>hash('sha256',json_encode([$episode,$case['intent']??$case['revision'],$held,$question,$check],JSON_THROW_ON_ERROR))];
+                    'site_intent'=>hash('sha256',json_encode([$episode,$case['decision_intent']??$case['intent']??$case['revision'],$held,$question,$check],JSON_THROW_ON_ERROR))];
         }
     }
     return $items;
@@ -142,7 +142,8 @@ function vp3_site_reviewers_v2(array $site,string $kind,array $case=[]):array
         if(in_array('audience',$allowed,true))$peers[]='marketing';
         if(array_intersect(['store','vinyl'],$allowed))$peers[]='commerce';
         if(!empty($case['evidence'])&&empty($case['album_hold']))
-            foreach(VP3_ALBUM_LATER_V3 as $id)if(isset($case['evidence'][$id]))$peers[]=$id;
+            foreach(VP3_ALBUM_LATER_V3 as $id)if(isset($case['evidence'][$id])
+                ||($id==='research'&&isset($case['research_request'])))$peers[]=$id;
     }
     return $peers;
 }
@@ -155,7 +156,7 @@ function vp3_site_case_groups_v1(array $sites,string $role):array
     foreach($sites as $site)foreach(vp3_site_cases_v1($site) as $key=>$case){
         $kind=$case['kind'];
         if($role!=='connected-sites'&&!in_array($role,vp3_site_reviewers_v2($site,$kind,$case),true))continue;
-        $groups[$kind][$key]=[$case['state'],isset($case['evidence'][$role])
+        $groups[$kind][$key]=[$case['state'],isset($case['evidence'][$role])||($role==='research'&&isset($case['research_request']))
             ?vp3_album_proof_v3($key,$case,$role):$case['revision']];
     }
     ksort($groups);
@@ -184,7 +185,7 @@ function vp3_site_case_reports_v1(array $sites,string $role):array
         if($kind==='album_trend'&&$open)$record['next_check']=match($role){
             'marketing'=>'Look for an authorized audience change over the same period. Do not assume attribution.',
             'commerce'=>'Check current paid holds and verified order evidence. Do not treat plays as purchases.',
-            'research'=>'Verify the dated opportunity against a current quotation for this release.',
+            'research'=>'Check a current authorized source for this release and artist. Hold any external investigation until its topic is approved.',
             'image-generator'=>'Check private concept permission. Exclude existing artwork, likenesses and rendering.',
             'planning'=>'Recheck the tentative window against the current calendar. Leave the slot unbooked.',
             default=>$record['next_check'],
@@ -301,6 +302,16 @@ function vp3_site_case_routes_v1(array &$rows,?array $sites):void
             $kind=substr($report['source_kind'],strlen('stoneward_'));
             $checked[$role][$kind]=isset($keys[$digest]);
         }
+        // Mixed pages combine role-native and site keys. Only a change to
+        // native keys can justify waking general peers. A stale or incomplete
+        // page does not certify the withdrawal of a native record.
+        if(($reports||$keys)&&!array_diff_key($reports,$keys)){
+            $native=array_keys(array_diff_key($keys,$reports));
+            sort($native);
+            $rows[$role]['native_page_proof']=vp3_role_hash_v3($native);
+            $rows[$role]['native_page_count']=count($native);
+        }
+        if($reports&&array_diff_key($reports,$keys))$rows[$role]['native_page_pending']=true;
         if(!$reports)continue;
         if($role==='connected-sites'&&array_diff_key($reports,$keys))$hub['site_due']=true;
         if(!array_diff_key($reports,$keys)&&!array_diff_key($keys,$reports)
@@ -336,6 +347,7 @@ function vp3_site_case_routes_v1(array &$rows,?array $sites):void
                 $proof=vp3_album_proof_v3($routeKey,$case,$target);
                 $hub['site_routes'][$routeKey]=['peer'=>$target,'proof'=>$proof,'scope'=>$ids[$case['scope']],
                     'covered'=>$covered,'verified'=>$covered&&($target==='ob1'||!empty($checked[$target][$kind])||isset($partial[$target][$key])),
+                    'album_review'=>$kind==='album_trend'&&$case['state']==='open'&&isset($case['evidence'][$target]),
                     'resolved'=>$case['state']==='resolved','urgent'=>$priority==='high'&&$case['state']==='open'];
             }
         }
@@ -373,7 +385,7 @@ function vp3_site_case_dispatch_v1(array &$state,array $rows,int $now):void
             $revised[$key]=true;unset($known[$key]);
         }
     }
-    $pending=0;
+    $pending=0;$inFlight=[];
     foreach($state['exchanges'] as &$x){
         if(!isset($x['site_proof'])||$x['completed'])continue;
         $key=$x['site_key']??'';
@@ -384,6 +396,7 @@ function vp3_site_case_dispatch_v1(array &$state,array $rows,int $now):void
             unset($x['held_since']);
             continue;
         }
+        $inFlight[$key]=true;
         $reader=$rows[$x['to']]??null;
         if(!$reader||($reader['coverage']??'')==='unavailable'||vp3_site_case_hold_v1($hub,$key,$known[$key]['scope'])){
             $x['held_since']??=$now;
@@ -405,9 +418,16 @@ function vp3_site_case_dispatch_v1(array &$state,array $rows,int $now):void
     $routes=$hub['site_routes']??[];
     uasort($routes,static fn($a,$b)=>$b['urgent']<=>$a['urgent']);
     $state['site_deferred']=0;
+    $completed=vp3_album_completed_v3($state,$now);
     foreach($routes as $key=>$route){
         $peer=$route['peer'];
-        if(isset($known[$key]))continue;
+        $refresh=isset($known[$key]);
+        if($refresh){
+            if(empty($route['album_review'])||isset($inFlight[$key])||isset($completed[$peer][$route['proof']]))continue;
+            // At most one revalidation per proof. Retain the seen marker
+            // while full so subsequent visits can retry without duplicating.
+            if(!empty($known[$key]['refreshed'])){++$state['site_deferred'];continue;}
+        }
         if(!$route['covered']||!isset($roles[$peer])||($peer!=='ob1'&&!isset($rows[$peer]))||($peer!=='ob1'&&$pending>=40)){
             ++$state['site_deferred'];continue;
         }
@@ -420,6 +440,7 @@ function vp3_site_case_dispatch_v1(array &$state,array $rows,int $now):void
             'site_resolved'=>$route['resolved'],'site_delta'=>$route['resolved']?'resolved':(isset($revised[$key])?'revised':'first')];
         $known[$key]=['proof'=>$route['proof'],'scope'=>$route['scope'],'peer'=>$peer,
             'fence'=>vp3_role_hash_v3([$roles['connected-sites']['authority'],$roles[$peer]['authority']])];
+        if($refresh)$known[$key]['refreshed']=true;
         if($peer!=='ob1')++$pending;
     }
     $state['site_seen']=$known;

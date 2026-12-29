@@ -38,7 +38,12 @@ function vp3_agent_protocol_hold_v1(array $result):?array
     $hold=$result['initiative_question_hold']??null;
     if(!in_array($hold['reason']??null,['quiet','composing','voice_playback','voice_turn','voice_preview','chat_request','question_spacing'],true)
         ||!is_int($hold['next']??null)||$hold['next']<1||$hold['next']>4102444800)return null;
-    return ['reason'=>$hold['reason'],'next'=>$hold['next']];
+    $safe=['reason'=>$hold['reason'],'next'=>$hold['next']];
+    foreach(['quiet','composing','voice_playback','voice_turn','voice_preview','chat_request','question_spacing'] as $reason){
+        $at=$hold['active'][$reason]??null;
+        if(is_int($at)&&$at>0&&$at<=$hold['next'])$safe['active'][$reason]=$at;
+    }
+    return $safe;
 }
 
 function vp3_agent_protocol_hold_next_v1(array $result):int

@@ -75,17 +75,31 @@ function sw_album_key_v3(array $row,string $source):string {
  * omitted, remapped or withdrawn case solely because it is absent. */
 function sw_album_scan_v3(PDO $db,array $row,int $until,array $last):array {
     $prior=($last['until']??0)===$until?$last:[];
-    $scan=['until'=>$until,'items'=>[],'cursor'=>'','examined'=>0,'rejected'=>0,'deferred'=>0,'verified'=>0,
+    $scan=['until'=>$until,'settlement_end'=>$until+86400,'prior_start'=>$until-1209600,
+        'recent_start'=>$until-604800,'approved_from'=>(int)($row['approved']??0),'items'=>[],'cursor'=>'','examined'=>0,'rejected'=>0,'deferred'=>0,'verified'=>0,
         'complete'=>false,'below'=>[],'available'=>false];
     if(!sw_album_allowed_v3($db,$row,$until))return $scan;
     $scan['available']=true;
-    $cursor=$prior['cursor']??'';
-    if($cursor!=='')foreach(['examined','rejected','verified'] as $k)$scan[$k]=(int)($prior[$k]??0);
+    // A period change carries only progress, never yesterday's evidence.
+    // Continue after the last key and wrap exactly once to recheck the head.
+    $cursor=$last['cursor']??'';
+    $pivot=$prior?($prior['pivot']??''):$cursor;
+    if($pivot!=='')$scan['pivot']=$pivot;
+    if($cursor!==''&&$prior)foreach(['examined','rejected','verified'] as $k)$scan[$k]=(int)($prior[$k]??0);
     $keep=array_column($prior['items']??[],null,'source');
-    $q=$db->prepare("SELECT source_key FROM music_provider_catalog_map_v1
-        WHERE site_id=? AND workspace_id=? AND kind='album' AND source_key>? ORDER BY source_key LIMIT 129");
-    $q->execute([$row['site_id'],$row['workspace_id'],$cursor]);
-    $page=$q->fetchAll(PDO::FETCH_COLUMN);
+    $where=" FROM music_provider_catalog_map_v1 WHERE site_id=? AND workspace_id=? AND kind='album'";
+    $read=static function(string $after,string $through,int $limit=129)use($db,$row,$where):array {
+        $sql="SELECT source_key".$where." AND source_key>?";
+        $args=[$row['site_id'],$row['workspace_id'],$after];
+        if($through!==''){$sql.=' AND source_key<=?';$args[]=$through;}
+        $q=$db->prepare($sql." ORDER BY source_key LIMIT ".$limit);
+        $q->execute($args);
+        return $q->fetchAll(PDO::FETCH_COLUMN);
+    };
+    $wrapped=$pivot!==''&&strcmp($cursor,$pivot)<=0&&!empty($prior['wrapped']);
+    $page=$read($cursor,$wrapped?$pivot:'');
+    if($pivot!==''&&!$wrapped&&count($page)<129)
+        $page=array_merge($page,$read('',$pivot,129-count($page)));
     $keys=array_slice($page,0,128);
     $counts=sw_album_counts_v3($db,$row,$until,$keys);
     $valid=sw_ops_verified_albums($db,$row,['album_trends'=>array_values($counts)]);
@@ -98,7 +112,8 @@ function sw_album_scan_v3(PDO $db,array $row,int $until,array $last):array {
         ++$advanced;++$scan['examined'];$scan['cursor']=$key;
         if(!$qualifies){
             ++$scan['rejected'];
-            if($current)$scan['below'][sw_album_key_v3($row,$key)]=true;
+            if($current)$scan['below'][sw_album_key_v3($row,$key)]=
+                array_intersect_key($t,array_flip(['source','stamp','until','breakdown']))+compact('binding');
             unset($keep[$key]);
             continue;
         }
@@ -107,10 +122,18 @@ function sw_album_scan_v3(PDO $db,array $row,int $until,array $last):array {
     }
     if($advanced===count($page)){
         $scan['complete']=true;$scan['cursor']='';
+        unset($scan['pivot']);
     }else{
-        $n=$db->prepare("SELECT COUNT(*) FROM music_provider_catalog_map_v1
-            WHERE site_id=? AND workspace_id=? AND kind='album' AND source_key>?");
-        $n->execute([$row['site_id'],$row['workspace_id'],$scan['cursor']]);
+        $args=[$row['site_id'],$row['workspace_id'],$scan['cursor']];
+        $filter=" AND source_key>?";
+        if($pivot!==''){
+            $wrapped=strcmp($scan['cursor'],$pivot)<=0;
+            $scan['wrapped']=$wrapped;
+            $filter=$wrapped?" AND source_key>? AND source_key<=?":" AND (source_key>? OR source_key<=?)";
+            $args[]=$pivot;
+        }
+        $n=$db->prepare("SELECT COUNT(*)".$where.$filter);
+        $n->execute($args);
         $scan['deferred']=(int)$n->fetchColumn();
     }
     // Rotation limits active storage, never the set of eligible sources scanned.
@@ -169,20 +192,33 @@ function sw_album_insight_v3(array $row,array $snap,array $t):array {
         $b=$facts['store'];$claims['store']=$b;
         $details[]='Sitewide purchases '.$b['prior']['purchase'].' → '.$b['recent']['purchase'].'.';
     }
+    $saleState='not_authorized';
     if($can('vinyl')){
-        foreach($snap['releases']??[] as $g)if(($g['album_source']??null)===$source){
+        $localized=0;
+        foreach($snap['releases']??[] as $g){
+            if(isset($g['album_source']))$localized+=(int)$g['blocked'];
+            if(($g['album_source']??null)!==$source)continue;
             $claims['vinyl']=array_intersect_key($g,array_flip(['open','paid','blocked','block_set']));
             $details[]=$g['open'].' open pressing requests, '.$g['blocked'].' blocked lines.';
         }
-        if(!empty($snap['metrics']['paid_blocked'])||!empty($claims['vinyl']['blocked']))$holds[]='paid pressing';
-    }
+        $blocked=(int)($snap['metrics']['paid_blocked']??$localized);
+        if(!empty($claims['vinyl']['blocked']))$holds[]='paid pressing';
+        elseif($blocked!==$localized)$holds[]='unattributed pressing issue';
+        elseif(!empty($snap['metrics']['releases_omitted'])&&$blocked)$holds[]='incomplete pressing coverage';
+    }elseif(in_array('vinyl',sw_ops_scopes($row['scopes']),true))$holds[]='incomplete pressing coverage';
+    if(!empty($snap['fulfillment_hold']))$holds[]='shared fulfillment';
     if($can('store')&&$can('vinyl')){
+        $saleState=$extra?($snap['sales_status'][$source]??($extra['sales_page']['omitted'][$source]??'not_on_page')):'unavailable';
         foreach($extra['sales']??[] as $entry){
             if($entry['source']!==$source)continue;
-            $claims['sales'][]=$entry;
-            $details[]=$entry['currency'].' · '.$entry['gross'].' gross pressing units, '.($entry['net']===null?'retained units unknown':$entry['net'].' retained').'.';
+            $claims['sales'][]=$entry;$saleState='complete';
+            $details[]=$entry['currency'].' · '.$entry['gross'].' gross archive pressing units, '.($entry['net']===null?'retained units unknown':$entry['net'].' retained').'.';
         }
     }
+    if($saleState==='zero'&&isset($claims['vinyl'])&&$claims['vinyl']['paid']===0)
+        $details[]='Verified archive · no paid pressing units.';
+    elseif(!in_array($saleState,['complete','not_authorized'],true))
+        $details[]='Release sales coverage unavailable. No demand change inferred.';
     if($can('store')&&$can('audience')&&isset($extra['attribution'])){
         $a=$extra['attribution'];
         foreach($a['albums'] as $record)if($record['source']===$source){
@@ -191,14 +227,17 @@ function sw_album_insight_v3(array $row,array $snap,array $t):array {
         }
     }
     if(!empty($snap['playback_hold']))$holds[]='playback';
-    if($can('audience'))$proofs['marketing']=$proof('audience',array_intersect_key($claims,['audience'=>1,'association'=>1]));
-    if($can('vinyl')||$can('store'))$proofs['commerce']=$proof('commerce',[
-        (int)$can('store'),(int)$can('vinyl'),array_intersect_key($claims,['store'=>1,'vinyl'=>1,'sales'=>1])]);
+    $marketing=array_intersect_key($claims,['audience'=>1,'association'=>1]);
+    $commerce=array_intersect_key($claims,['store'=>1,'vinyl'=>1,'sales'=>1]);
+    if($marketing)$proofs['marketing']=$proof('audience',$marketing);
+    if($commerce)$proofs['commerce']=$proof('commerce',[(int)$can('store'),(int)$can('vinyl'),$commerce]);
     $hold=implode(' and ',$holds);
     $details[]=$hold!==''?'Review '.$hold.' before committing.':'Consider a private review of the gaining tracks.';
     $terms=hash('sha256',music_provider_v1_json([$source,$t['binding'],$hold,array_keys($claims),
         array_map(static fn($line)=>[$line['currency'],$line['net']===null?'unallocated':($line['net']?'retained':'refunded')],$claims['sales']??[])]));
-    return ['evidence'=>$proofs,'terms'=>$terms,'claims'=>$claims,'notes'=>implode(' ',$details),'hold'=>$hold];
+    $decision=hash('sha256',music_provider_v1_json(['track_review',$source,$t['binding'],$hold]));
+    return ['evidence'=>$proofs,'terms'=>$terms,'decision'=>$decision,'claims'=>$claims,
+        'sales_status'=>$saleState,'notes'=>implode(' ',$details),'hold'=>$hold];
 }
 
 /** Positive allowlist for the negotiated aggregate extension. Reject all extra
@@ -208,7 +247,7 @@ function sw_album_validate_v3(array $body,array $scopes):void {
     $usable=array_diff($scopes,sw_ops_uncertain($body,$scopes));
     if(!is_array($v)||($v['version']??null)!==1||($v['until']??null)!==$until||$until<=0
         ||array_diff(['music','store'],$usable)||!empty($body['pending'])||isset($body['requested_scopes'])
-        ||count($v)<3||array_diff(array_keys($v),['version','until','sales','attribution'])
+        ||count($v)<3||array_diff(array_keys($v),['version','until','sales','attribution','sales_page'])
         ||strlen(music_provider_v1_json($v))>11500)sw_ops_bad();
     $valid=static fn($key)=>is_string($key)&&preg_match('/^[a-f0-9]{64}$/D',$key);
     $number=static fn($n)=>is_int($n)&&$n>=0&&$n<=2147483647;
@@ -226,6 +265,19 @@ function sw_album_validate_v3(array $body,array $scopes):void {
             $seen[$source][$currency]=true;$sum[$source]=($sum[$source]??0)+$entry['gross'];
         }
         foreach($sum as $key=>$n)if(($known[$key]??null)!==$n)sw_ops_bad();
+    }
+    if(array_key_exists('sales_page',$v)){
+        $page=$v['sales_page'];
+        if(!in_array('vinyl',$usable,true)||!is_array($page)||count($page)!==2
+            ||!$valid($page['manifest']??null)||!is_array($page['omitted']??null))sw_ops_bad();
+        $missing=[];
+        foreach($body['releases']??[] as $row)if(isset($row['album_source'])&&$row['paid']&&!isset($sum[$row['album_source']]))
+            $missing[$row['album_source']]=true;
+        foreach($page['omitted'] as $source=>$reason){
+            if(!isset($missing[$source])||!in_array($reason,['unverified','limit','oversize'],true))sw_ops_bad();
+            unset($missing[$source]);
+        }
+        if($missing)sw_ops_bad();
     }
     if(!array_key_exists('attribution',$v))return;
     $a=$v['attribution'];
@@ -246,4 +298,31 @@ function sw_album_validate_v3(array $body,array $scopes):void {
         foreach(['totals','matched','unmatched'] as $f)if(!$number($a[$f][$k]??null))sw_ops_bad();
         if($sum[$k]!==$a['matched'][$k]||$a['totals'][$k]!==$sum[$k]+$a['unmatched'][$k])sw_ops_bad();
     }
+}
+
+/** Join only pages from the same grant, cutoff, release inventory and
+ * archive proof. Legacy pages are useful individually, never as a cache.
+ * Each release is present as a complete group or explicitly unavailable. */
+function sw_album_sales_inventory_v1(array &$control,array $snap,array $row,int $until):void {
+    $extension=$snap['album_v3']??[];
+    $page=$extension['sales_page']??null;
+    if(!$page||$extension['until']!==$until||array_diff(['music','store','vinyl'],sw_ops_scopes($row['scopes']))
+        ||array_intersect(['music','store','vinyl'],sw_ops_uncertain($snap,sw_ops_scopes($row['scopes'])))){
+        unset($control['sale_pages']);return;
+    }
+    $version=hash('sha256',music_provider_v1_json([$row['site_id'],$row['grant_id'],$row['site_revision'],$until,
+        $page['manifest'],$snap['release_set']??$snap['releases']??[]]));
+    $cache=$control['sale_pages']??[];
+    if(($cache['version']??null)!==$version)$cache=['version'=>$version,'manifest'=>$page['manifest'],'until'=>$until,'rows'=>[]];
+    $sales=[];
+    foreach($extension['sales']??[] as $sale)$sales[$sale['source']][]=$sale;
+    foreach($snap['releases']??[] as $group){
+        $id=$group['album_source']??null;
+        if(!$id)continue;
+        $reason=$page['omitted'][$id]??'';
+        if($reason==='limit'&&isset($cache['rows'][$id]['sales']))continue;
+        $cache['rows'][$id]=isset($sales[$id])?['sales'=>$sales[$id]]:['status'=>$group['paid']?($reason?:'unverified'):'zero'];
+    }
+    $cache['rows']=array_slice($cache['rows'],-512,null,true);
+    $control['sale_pages']=$cache;
 }

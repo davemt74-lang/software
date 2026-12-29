@@ -163,7 +163,7 @@ function vp3_mgmt_controls_v1(array $state,array $loop,array $index,int $now):ar
         $role=$r['role'];$action=$r['action'];$peer=$r['peer']??null;
         if(in_array($action,['break_cycle','limit_retry'],true)){
             if(in_array($r['status'],['active','verified'],true)&&!empty($r['source']))
-                $controls['guards'][$id]=array_intersect_key($r,array_flip(['role','peer','source','action','until']));
+                $controls['guards'][$id]=array_intersect_key($r,array_flip(['role','peer','source','objective','action','until']));
             continue;
         }
         if($r['status']!=='active')continue;
@@ -228,7 +228,8 @@ function vp3_mgmt_apply_v1(PDO $db,array &$loop,array $state,array $plans,array 
         // A moving reporting window, polling again or a replayed proof is
         // never a fresh request. Only a different task/revision can restart it.
         $key=match($action){
-            'break_cycle','limit_retry','consult'=>$e['source']??$target,
+            'limit_retry'=>$e['objective']??$e['source']??$target,
+            'break_cycle','consult'=>$e['source']??$target,
             default=>$target,
         };
         // Earlier builds keyed a consultation solely by revision. Keep their
@@ -258,7 +259,7 @@ function vp3_mgmt_apply_v1(PDO $db,array &$loop,array $state,array $plans,array 
                 if($other!==null&&$other!==$role)$contributors[$other]=true;
         }
         $entry=$plan+compact('id')+['discovered'=>min($now,$e['start']??$e['at']),'at'=>$now,'until'=>$now+$duration,'status'=>$observe?'held':'active',
-            'contributors'=>array_keys($contributors)]+array_intersect_key($e,array_flip(['source','project','run']));
+            'contributors'=>array_keys($contributors)]+array_intersect_key($e,array_flip(['source','project','run','objective']));
         if(in_array($action,['inspect','recover','assign','consult'],true))vp3_mgmt_dispatch_v1($loop,$entry,$rows);
         if($entry['status']==='held'){
             // An in-flight request is temporary. Its eventual completion
@@ -454,11 +455,12 @@ function vp3_mgmt_focus_v1(PDO $db,array $live,array $scope,array $epochs,array 
 function vp3_mgmt_gate_v1(PDO $db,array $user,array $scope,array $epochs,array $jobs,array $sources,int $plan,int $now):array
 {
     if(!$db->inTransaction()||!$jobs||!$epochs||$plan<1)return $jobs;
+    require_once __DIR__.'/agent-idea-intent-v8.php';
     $candidates=[];
     foreach($jobs as $offset=>$job){
         $ref=$job['primary']??null;
         if(($job['report']??null)!==false||($job['tool']??null)!=='work.prepare_private'||!is_string($ref)
-            ||($job['refs']??[])!==[$ref]||!is_string($sources[$ref]??null))continue;
+            ||!in_array($ref,$job['refs']??[],true)||!is_string($sources[$ref]??null))continue;
         $candidates[$offset]=[vp3_initiative_goal_specialist_v1($job)??'ob1',
             vp3_prod_id_v1($scope,'source',vp3_role_hash_v3([$scope,$ref,$sources[$ref]]))];
     }
@@ -469,6 +471,11 @@ function vp3_mgmt_gate_v1(PDO $db,array $user,array $scope,array $epochs,array $
         if($g['action']!=='limit_retry'||$g['until']<=$now)continue;
         foreach($candidates as $offset=>[$role,$source]){
             if(!isset($next[$offset])||$role!==$g['role']||$source!==$g['source'])continue;
+            $job=$jobs[$offset];
+            if(isset($g['objective'])){
+                $intent=vp3_idea_intent_v8($job['focus']??'')['key'];
+                if(vp3_prod_id_v1($scope,'retry',$source,$intent)!==$g['objective'])continue;
+            }elseif(count($job['refs'])!==1)continue; // Legacy source-only restriction.
             vp3_mgmt_prevent_v1($saved,$id,$role,$now,'assessment:'.$plan.':'.$offset);
             unset($next[$offset]);
         }

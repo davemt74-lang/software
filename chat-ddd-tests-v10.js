@@ -101,6 +101,24 @@ function proof(r){
     r.loops+' worker cycles · '+r.sweeps+' sweep visits · '+r.jobs+' timed jobs · '+r.worker_ms+' ms total',
     'First worker '+date(first)+' · Last '+date(last)+' · Longest silence '+gap
   ];
+  if(r.leadership){
+    const c=r.leadership,l=c.leadership||{},q=r.metrics?.observer_queries;
+    facts.push('Service · '+c.full+' of '+c.due+' due specialists fully checked · '+c.served+'/'+c.events+' due checks');
+    const late=Object.entries(c.waiting||{}).map(([k,v])=>(r.metrics?.roles?.[k]?.label||k)+' '+duration(v));
+    if(late.length)facts.push('Still due · '+late.join(', '));
+    facts.push('OB1 · '+c.coordinator_pending+' pending of '+c.coordinator+' incoming handoffs · '+c.verified_sites+'/'+c.sites+' site proofs verified');
+    facts.push('Matched workers · final '+duration(c.window_seconds)+' · '+c.matched_commits+' results in '+c.matched_passes+
+      ' passes · '+c.early+' early attempts excluded');
+    facts.push('Job origins · '+c.inherited+' queued earlier · '+c.requested+' owner requests · '+c.routine+' routine assessments · '+c.unknown_origin+' unknown enqueue times');
+    if(l.reports!=null)facts.push('New verified reports · '+l.reports+' · '+l.acknowledged+' reviewed by OB1 · '+l.pending+' pending · opportunity recall needs an independent reference');
+    if(l.receipts)facts.push('OB1 assessments · '+l.cases+' case decisions · '+l.omitted+' input omissions · '+l.held+' held · '+l.deferred+' deferred · '+l.risks+' at risk · '+l.expired+' elapsed');
+    if(l.receipts)facts.push('Peer reviews · '+l.verified+' verified · '+l.unanswered+' unanswered · '+l.supplied+' available supplier observations · '+l.unindexed+' cases above the receipt limit');
+    if(l.unverified)facts.push('Incomplete decision history · '+l.unverified+' unverified records');
+    if(c.confidence==='competing_session')facts.push('Another Chat session was active. Repeat with one device.');
+    if(c.confidence==='exit_unconfirmed')facts.push('Exit unconfirmed. DDD can observe silence only. Confirm a complete exit before comparing.');
+    if(c.confidence==='missing_signals')facts.push('Missing or out-of-order Chat signals. Repeat this window.');
+    if(q)facts.push('DDD reads · '+q.queries+' bounded queries · '+q.rows+' rows · '+(q.sql_us/1000).toFixed(1)+' ms SQL setup and execution · '+c.observer_ms+' ms total sampling');
+  }
   if(r.evidence){
     const e=r.evidence;
     facts.push('Run '+r.id+' · pair '+(r.pair||'legacy')+' · VP3 '+(r.build||'unknown')+
@@ -215,6 +233,7 @@ function comparison(data){
   if(data.current_pair===false&&data.comparable)return 'Historical or incomplete pair. Check the run IDs, builds, visibility and settings before comparing.';
   if(!data.comparable)return 'Limited comparison. Review missing evidence or changed settings below.';
   return 'Matched '+open.minutes+' minute windows. Differences show closed minus open. Workload may vary. '+
+    (data.matched_workers===false?'A matched worker sample is missing. ':'')+
     (data.execution_comparable?'Timed jobs were observed in both windows, including after the five-minute wake period.':'Timed execution in both windows remains unverified.');
 }
 function summary(data){
@@ -440,7 +459,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     start.disabled=cancel.disabled=refreshButton.disabled=true;status.textContent='Reading…';
     try{
       const res=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',body,
-        signal:controller.signal,headers:{'X-VP3-Working-Attention':binding,Accept:'application/json'}});
+        signal:controller.signal,headers:{'X-VP3-Working-Attention':binding,...(action==='start'&&window.VP3DddDocumentV14?.()?{'X-VP3-DDD-Tab':window.VP3DddDocumentV14()}:{}),Accept:'application/json'}});
       if(!res.ok)throw res.status;
       const result=await res.json();
       if(!valid()||request!==controller)return;

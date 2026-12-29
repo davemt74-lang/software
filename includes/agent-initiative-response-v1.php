@@ -88,8 +88,16 @@ function vp3_response_execute_v1(PDO $pdo,array $user,int $agent,int $cid,string
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
         $claim=agent_job_claim_run_v1900($pdo,$live,$runId,'cloud',agent_worker_cloud_worker_id_v1910($owner),180);
         if(!$claim)return ['ok'=>true,'reason'=>'already_running'];
+        $claimedAt=microtime(true);
         if($dueRole!==null)vp3_initiative_fair_claim_v1($owner,(string)($claim['action']['capability_key']??''),$dueRole);
+        $beganAt=microtime(true);
         $result=vp3_initiative_execute_v1($pdo,$live,$claim,allowDelivery:$deliver);
+        if(is_file(__DIR__.'/ddd-windows-v10.php')){
+            require_once __DIR__.'/ddd-windows-v10.php';
+            vp3_ddd_observe_v10($owner,'jobs',$cid,$agent,$revision,(int)((microtime(true)-$beganAt)*1000),
+                $claim['action']['capability_key']??'',['ok'=>!empty($result['ok']),'origin'=>'continuation','cause'=>'requested']+
+                vp3_ddd_attempt_v13($claim,$result,$beganAt,$claimedAt,$dueRole??'ob1'));
+        }
         $step=($claim['action']['capability_key']??'')==='initiative.plan'?'assessment':'preparation';
         return ['ok'=>!empty($result['ok']),'reason'=>$result['reason']??'failed','step'=>$step,'run_id'=>$runId]
             +array_intersect_key($result['receipt']??[],['replacement_run_id'=>true]);
@@ -467,6 +475,10 @@ function vp3_response_timeline_v1(PDO $pdo,int $owner,int $agent,int $cid,array 
             $entry['finished_at']=$date($end);
             if($start>0)$entry['elapsed_seconds']=$end-$start;
             $data=json_decode((string)$action['result_json'],true);
+            if($state==='completed'&&$entry['kind']==='assessment'&&isset($data['ob1_leadership_v14'])){
+                require_once __DIR__.'/agent-ob1-leadership-v14.php';
+                $entry['leadership']=vp3_leadership_summary_v14($data['ob1_leadership_v14']);
+            }
             if($state==='completed'&&$entry['kind']==='assessment'&&is_array($data['ob1_strategy_v13']??null)
                 &&($strategy=vp3_strategy_safe_v13($data['ob1_strategy_v13'])))
                 $entry['strategy']=array_diff_key($strategy,['case'=>true,'version'=>true]);

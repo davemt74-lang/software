@@ -59,9 +59,15 @@ export function mountPlanner({body,modal,node,button,row,hint,board,send,returnT
     const due=input(grid,'Deadline','datetime-local',local(spec.due||Date.now()/1000+7*86400));due.required=true;
     const cap=input(grid,'Budget in USD (optional)','number',spec.budget==null?'':(spec.budget/100).toFixed(2));
     const kind=select(grid,'Project type',{auto:'Detect from goal',...board.kinds},spec.kind);
+    const releases=board.releases||{};
+    const link=Object.keys(releases).length?select(c,'Link a verified release (optional)',{'':'Standalone project',...releases},spec.release_ref):null;
+    if(link)link.onchange=()=>{
+      if(link.value){kind.value='release';due.value='';}
+    };
     const context=select(grid,'Familiarity',{routine:'Routine',unfamiliar:'Unfamiliar'},spec.context);
     const mode=select(c,'Workflow',{auto:'Suggest from history',...board.modes},spec.mode);
     const details=fold(c,'Add custom milestones',!!spec.extra?.length);
+    details.append(hint('To suggest an eligible specialist, begin a milestone with its full name and a colon. Review every assignment in the preview.'));
     const labels=Array.from({length:3},(_,i)=>{
       const el=input(details,'Milestone '+(i+1),'text',spec.extra?.[i]);el.maxLength=84;return el;
     });
@@ -74,6 +80,7 @@ export function mountPlanner({body,modal,node,button,row,hint,board,send,returnT
         error.hidden=false;error.textContent='Enter a goal of at least four characters, a deadline within a year and distinct milestones.';return;
       }
       const spec={goal:goal.value.trim(),kind:kind.value,extra,due:seconds,budget:cap.value===''?null:amount(cap),mode:mode.value,context:context.value};
+      if(link?.value){spec.release_ref=link.value;spec.kind='release';}
       call('preview',null,{spec},v=>preview(v.preview));
     }),button('Cancel',home)));
   }
@@ -81,6 +88,7 @@ export function mountPlanner({body,modal,node,button,row,hint,board,send,returnT
     const spec=v.spec;
     const [root,h]=screen(spec.goal,board.kinds[spec.kind]+' · '+board.modes[v.mode]+' · '+v.steps.length+' tasks');
     h.append(node('strong','Target · '+stamp(spec.due)),hint('Estimated finish · '+stamp(v.finish)+(spec.budget==null?'':' · Budget '+money(spec.budget))),hint((v.requireChoice?'':'Suggested · '+board.modes[v.suggested]+'. ')+v.reason));
+    if(v.release)h.append(hint('Verified release · '+v.release+'. Approval creates a separate private project. Nothing is published or booked.'));
     if(v.risk)h.append(warn('The estimated work extends past your deadline.'));
     if(v.costRisk)h.append(warn('Comparable projects averaged more than this budget.'));
     if(!v.ready)h.append(warn(v.requireChoice&&spec.mode==='auto'?'Edit the plan and select a workflow.':'One or more specialists are unavailable. Check their access and trials.'));
@@ -124,6 +132,14 @@ export function mountPlanner({body,modal,node,button,row,hint,board,send,returnT
     const d=fold(where,(i+1)+'. '+s.label+' · '+states[s.state],!p.paused&&p.next[0]===i);
     d.dataset.step=i;
     d.append(node('strong',s.name),hint('Target · '+stamp(s.due)+' · '+s.hours+' h'+(s.wait.length?' · After '+s.wait.map(k=>k+1).join(', '):'')));
+    if(s.done&&s.outcome==='unverified'){
+      d.append(warn('Previous acceptance is on hold. Verify this task and all prerequisites.'));
+      if(s.can_reconfirm){
+        const used=flag(d,'I used the specialist’s advice for this revised result');
+        d.append(row(primary('Confirm revised result',ask('Confirm this completed task again and keep the previously recorded cost?',()=>call('reconfirm',p,{step:i,used:used.checked})))));
+      }
+      return;
+    }
     if(s.done){d.append(hint('Accepted '+stamp(s.done)+' · '+money(s.cost)+(s.revised?' · Revised':'')));return;}
     if(p.paused||p.status==='suspended')return;
     if(s.state==='blocked')d.append(warn(board.blocks[s.issue]),row(button('Resolve blocker',()=>call('resolve',p,{step:i}))));
@@ -157,9 +173,9 @@ export function mountPlanner({body,modal,node,button,row,hint,board,send,returnT
       }
     }
     const actions=row(button('Open task list',()=>openList(p.list)),button(p.paused?'Resume project':'Pause project',()=>call(p.paused?'resume':'pause',p)));
-    if(p.undo&&!p.paused&&p.status!=='suspended')actions.append(button('Undo replan',()=>call('undo',p)));
+    if(!p.evidence_missing&&p.undo&&!p.paused&&p.status!=='suspended')actions.append(button('Undo replan',()=>call('undo',p)));
     c.append(actions);
-    if(!p.paused&&p.status!=='suspended'){
+    if(!p.evidence_missing&&!p.paused&&p.status!=='suspended'){
       const r=fold(c,'Replan unfinished work');
       const due=input(r,'New deadline (optional)','datetime-local');
       r.append(hint('Keep the original date by leaving this blank. Completed steps stay in place. You can undo a replan until the next change to a step.'),

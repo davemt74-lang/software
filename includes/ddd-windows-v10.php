@@ -96,6 +96,26 @@ function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat
         if(!$closed)$r['max_gap']=max($r['max_gap'],$r['end']-$r['last_chat']);
         return;
     }
+    if($event==='grant_change'){
+        $r['settings_changed']=true;
+        $r['grant_changes']=1+($r['grant_changes']??0);
+        return;
+    }
+    if($signal&&$event!=='visit'&&($closed||($chat===$r['chat']&&$agent===$r['agent']))){
+        vp3_ddd_signal_v14($r,$event,$detail);
+        if(!$closed&&($event==='hidden'||$event==='depart')&&$now<=$r['last_chat'])$r['hidden']++;
+    }
+    if($event==='expect'||$event==='loops'){
+        if($chat===$r['chat']&&$agent===$r['agent']&&$revision===$r['revision']){
+            if(isset($detail['access'])&&$detail['access']!==$state['access']){$r['settings_changed']=true;return;}
+            if($event==='loops'&&isset($detail['cycle'])){
+                if(($r['last_cycle']??0)>=$detail['cycle'])return;
+                $r['last_cycle']=$detail['cycle'];
+            }
+            vp3_ddd_cycle_record_v14($r,$now,$event,$detail);
+        }
+        if($event==='expect')return;
+    }
     if($signal&&$closed){
         if($now>=$r['start']){$stop('chat_returned',$now);return;}
         if($now-$r['requested']>=VP3_DDD_ARM_V10){$stop('chat_still_open',$r['start']);return;}
@@ -105,10 +125,10 @@ function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat
         return;
     }
     if($signal&&!$closed&&$chat===$r['chat']&&($agent<0||$agent===$r['agent'])
-        &&in_array($event,['beat','hidden'],true)&&$now>$r['last_chat']){
+        &&in_array($event,['beat','hidden','depart'],true)&&$now>$r['last_chat']){
         $r['max_gap']=max($r['max_gap'],$now-$r['last_chat']);
         $r['last_chat']=$now;$r['beats']++;
-        if($event==='hidden')$r['hidden']++;
+        if($event!=='beat')$r['hidden']++;
     }
     if($event==='foreground'&&$now>=$r['start']&&$chat===$r['chat']&&$agent===$r['agent']&&$revision===$r['revision']){
         if($closed){$stop('chat_returned',$now);return;}
@@ -130,7 +150,7 @@ function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat
     // Only committed passes can supply observations. Keep versioned counts,
     // never message text, source identifiers or unbounded event lists.
     $origin=$detail['origin']??'';
-    if(in_array($origin,['timer','cron','cloud'],true)){
+    if(in_array($origin,['timer','cron','cloud','wake','continuation'],true)){
         if($event==='jobs'&&is_bool($detail['ok']??null)){
             $r['execution'][$origin]??=['ok'=>0,'unsuccessful'=>0,'late_ok'=>0,'started_inside_ok'=>0];
             $outcome=$detail['ok']?'ok':'unsuccessful';
@@ -205,7 +225,10 @@ function vp3_ddd_public_v10(array $state,int $now,string $settings):array
 {
     $public=static function(array $r)use($now,$settings):array{
         $r['evidence']=vp3_ddd_proof_summary_v13($r);
-        unset($r['proof'],$r['expected']);
+        if(!empty($r['signal_gap'])||!empty($r['competing_session'])||
+            (!empty($r['tracked'])&&$r['mode']==='closed'&&empty($r['departed'])))$r['evidence']['repeated']=false;
+        $r['leadership']=vp3_ddd_compare_v14($r,$now);
+        unset($r['last_cycle'],$r['proof'],$r['expected'],$r['document'],$r['sequence'],$r['sites'],$r['coverage'],$r['obligations'],$r['prior_holds']);
         $r['settings_match']=hash_equals($r['settings'],$settings);
         unset($r['agent'],$r['chat'],$r['revision'],$r['settings']);
         if($r['mode']==='closed'&&$r['outcome']==='running'&&$now<$r['start'])$r['outcome']='armed';
@@ -243,10 +266,13 @@ function vp3_ddd_public_v10(array $state,int $now,string $settings):array
     // generation, partial evidence or changed settings as the new comparison.
     $current=$comparable&&empty($state['invalidated'])&&!$active&&empty($state['last_issue'])&&!empty($runs['open']['pair'])
         &&$runs['open']['pair']===($runs['closed']['pair']??null);
-    foreach($runs as $r)if(!empty($r['proof_gap'])||!empty($r['settings_changed'])
+    foreach($runs as $r)if(!empty($r['proof_gap'])||!empty($r['settings_changed'])||!empty($r['signal_gap'])||!empty($r['competing_session'])
+        ||(!empty($r['tracked'])&&$r['mode']==='closed'&&empty($r['departed']))
         ||empty($r['build'])||$r['build']!==vp3_ddd_build_v13()||!empty($r['hidden']))$current=false;
+    $matched=$current&&$runs['open']['leadership']['matched_commits']>0
+        &&$runs['closed']['leadership']['matched_commits']>0;
     $execution=$current&&$runs['open']['evidence']['commits']>0&&$runs['closed']['evidence']['independent']>0;
-    return ['current_pair'=>$current,'repeated_independent'=>$execution&&$runs['closed']['evidence']['repeated'],
+    return ['matched_workers'=>$matched,'current_pair'=>$current,'repeated_independent'=>$execution&&$runs['closed']['evidence']['repeated'],
         'execution_comparable'=>$execution,'now'=>$now,'active'=>$active,'runs'=>(object)$runs,'comparable'=>$comparable,
         'last_issue'=>$state['last_issue']??null,'grace'=>VP3_DDD_QUIET_V10];
 }
@@ -303,7 +329,7 @@ function vp3_ddd_tests_v10(PDO $db,array $user,int $agent,int $chat,string $acti
     [$live,$policy,$scope,$access,$settings,$interval,$media,$versions]=vp3_ddd_test_scope_v10($db,$user,$agent,$chat);
     $owner=(int)$user['id'];
     $now=time();
-    $expected=$action==='start'?vp3_ddd_expected_v13($db,$live,$policy,$now):[];
+    $expected=$action==='start'?vp3_ddd_expected_v13($db,$live,$policy,$now+($mode==='open'?1:VP3_DDD_QUIET_V10)):[];
     $gap=(int)@filemtime(vp3_ddd_path_v10($owner).'.gap');
     $state=vp3_ddd_store_v10($owner,static function(array &$s)use($access,$scope,$settings,$now,$mode,$minutes,$id,$action,$interval,$expected,$versions,$gap){
         foreach(['active','open','closed'] as $modeKey){
@@ -344,6 +370,11 @@ function vp3_ddd_tests_v10(PDO $db,array $user,int $agent,int $chat,string $acti
             if(($s['runs'][$mode]['id']??'')!==$id)throw new RuntimeException('Test changed.',409);
             vp3_ddd_begin_v10($s,$scope,$access,$settings,$mode,$minutes,$now,$interval);
             $s['active']['expected']=$expected;
+            $tab=$_SERVER['HTTP_X_VP3_DDD_TAB']??'';
+            if(is_string($tab)&&preg_match('/^[0-9a-f]{32}$/D',$tab)){
+                $s['active']['tracked']=true;
+                $s['active']['document']=vp3_ddd_key_v14($s['active'],'document',$tab);
+            }
             $s['active']['stoneward']=$versions;
             if(!$expected||array_intersect(['unknown','incomplete'],$versions))$s['active']['proof_gap']=true;
             unset($s['last_issue']);
@@ -356,18 +387,19 @@ function vp3_ddd_tests_v10(PDO $db,array $user,int $agent,int $chat,string $acti
         // Freeze completed windows on the first read. All sources are filtered
         // using the original exclusive end, even if the owner returns much later.
         $end=min($row['end'],$now);
-        $metrics=null;
+        $metrics=null;$began=hrtime(true);
         if($row['outcome']!=='interrupted'&&$end>$row['start']){
             require_once __DIR__.'/agent-ddd-metrics-v10.php';
-            $metrics=vp3_ddd_metrics_v10($db,$live,$policy,$row['start'],$end);
+            $metrics=vp3_ddd_metrics_v10($db,$live,$policy,$row['start'],$end,$row);
         }
         [, ,,$check,$rules]=vp3_ddd_test_scope_v10($db,$user,$agent,$chat);
         if($check!==$access||$rules!==$settings)throw new RuntimeException('Test scope changed.',409);
-        $state=vp3_ddd_store_v10($owner,static function(array &$s)use($access,$row,$now,$metrics){
+        $state=vp3_ddd_store_v10($owner,static function(array &$s)use($access,$row,$now,$metrics,$began){
             if(($s['access']??null)!==$access)throw new RuntimeException('Test scope changed.',409);
             if(($s['active']['id']??'')!==$row['id'])return $s;
             if($s['active']['end']!==$row['end']||$s['active']['outcome']!==$row['outcome']
                 ||($s['active']['sampled']??0)>$now)return $s;
+            $s['active']['observer_ms']=($s['active']['observer_ms']??0)+(int)ceil((hrtime(true)-$began)/1e6);
             $s['active']['sampled']=$now;
             $s['active']['metrics']=$metrics;
             if($row['outcome']!=='running'){

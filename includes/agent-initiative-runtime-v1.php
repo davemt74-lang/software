@@ -68,6 +68,18 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
         $sql="JSON_EXTRACT(CASE WHEN JSON_VALID(r.goal) THEN r.goal ELSE '{}' END,'$path')";
         return $sqlite?$sql:"JSON_UNQUOTE($sql)";
     };
+    // The common empty pass needs no fairness window or schema inventory.
+    // The presence test only short-circuits. All positive paths still pass
+    // through the full due, lease, owner, scope and policy checks below.
+    if($pending&&$claimableOnly&&$exactRun<1){
+        $exists=$pdo->prepare("SELECT 1 FROM agent_workflow_runs r
+            WHERE r.owner_user_id=? AND r.status IN ('approved','executing')
+            AND r.source_kind='agent_initiative' AND r.execution_target='cloud'
+            AND r.capability_key IN ('initiative.plan','initiative.prepare') LIMIT 1");
+        $exists->execute([$uid]);
+        if(!$exists->fetchColumn())return [];
+        $exists->closeCursor();
+    }
     $states=$executingOnly?" AND r.status='executing'":($pending?" AND r.status IN ('approved','executing')":"");
     if($claimableOnly){
         require_once __DIR__.'/agent-coordination-schedule-v1.php';
@@ -164,7 +176,7 @@ function vp3_initiative_runtime_job_phase_v1(array $run): string
 
 /** Retain the exact action and its current attempt, independent of newer preparations. */
 function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agentId,array $policy,bool $completedOnly,bool $hasPausedAt,
-    ?string $opportunityLane=null,int $exactRun=0,bool $assignmentsOnly=false,bool $ideasOnly=false): array
+    ?string $opportunityLane=null,int $exactRun=0,bool $assignmentsOnly=false,bool $ideasOnly=false,int $before=0,bool $leadershipOnly=false,?int $afterParent=null): array
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $value=static function(string $key)use($sqlite):string{
@@ -181,6 +193,9 @@ function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agen
     $filter=$completedOnly?" AND r.status='completed' AND a.status='completed'
         AND a.completed_at IS NOT NULL AND a.completed_at<=UTC_TIMESTAMP()":'';
     if($exactRun>0)$filter.=' AND r.id=?';
+    if($before>0)$filter.=' AND r.id<?';
+    if($leadershipOnly)$filter.=" AND JSON_EXTRACT(CASE WHEN JSON_VALID(a.result_json) THEN a.result_json ELSE '{}' END,
+        '$.ob1_leadership_v14.format')=14";
     // Unrelated idle turns cannot evict a pending opportunity after restart.
     // Include both admitted and unassigned objectives to suppress replays.
     if($ideasOnly)$filter.=" AND JSON_EXTRACT(CASE WHEN JSON_VALID(a.result_json) THEN a.result_json ELSE '{}' END,
@@ -197,24 +212,39 @@ function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agen
             WHEN 'paused' THEN $paused WHEN 'cancelled' THEN r.cancelled_at
             WHEN 'approved' THEN CASE WHEN r.last_error_class<>'' THEN COALESCE(a.updated_at,r.next_attempt_at) END
             END,r.created_at) DESC,r.id DESC";
+    if($ideasOnly)$order='r.id DESC';
+    $assignments=$projection='';
     if($assignmentsOnly){
-        // Prioritize unfinished children before applying the history bound.
-        // Select IDs once per owner; the caller still verifies all receipts,
-        // child links and exact policy before trusting an assignment.
+        // Rank active, scoped children before limiting their parent page.
+        // Preserve newest-first ordering when only finished work remains.
         $parent=str_replace('r.goal','child.goal',$value('ob1_assessment_run_id'));
-        $order="CASE WHEN CAST(r.id AS CHAR) IN (
-            SELECT CAST($parent AS CHAR) FROM agent_workflow_runs child
+        $deadline=str_replace('r.goal','child.goal',$value('_deadline_v9'));
+        $childCid=str_replace('r.goal','child.goal',$cid);
+        $childPolicy=str_replace('r.goal','child.goal',$revision);
+        $assignments=" LEFT JOIN (
+            SELECT CAST($parent AS CHAR) AS plan_id,MIN(NULLIF(CAST($deadline AS SIGNED),0)) AS next_due,COUNT(*) OVER() AS open_total
+            FROM agent_workflow_runs child
             WHERE child.owner_user_id=? AND CAST(COALESCE(child.agent_id,0) AS CHAR)=?
+                AND CAST($childCid AS CHAR)=? AND $childPolicy=?
                 AND child.source_kind='agent_initiative' AND child.execution_target='cloud'
                 AND child.capability_key='initiative.prepare' AND child.workflow_type='initiative'
-                AND child.status IN ('approved','queued','executing','failed','paused','approval_pending')
-        ) THEN 0 ELSE 1 END, ".$order;
+                AND child.status IN ('approved','queued','executing','failed','paused','approval_pending') AND $parent IS NOT NULL
+            GROUP BY CAST($parent AS CHAR)
+        ) live_work ON live_work.plan_id=CAST(r.id AS CHAR) ";
+        $projection=', live_work.plan_id AS active_parent,live_work.next_due AS active_deadline,live_work.open_total';
+        $order="CASE WHEN live_work.plan_id IS NOT NULL THEN 0 ELSE 1 END,
+            COALESCE(live_work.next_due,NULLIF(CAST(".$value('_deadline_v9')." AS SIGNED),0),99999999999),
+            CASE WHEN live_work.plan_id IS NOT NULL THEN r.id ELSE NULL END ASC, ".$order;
+        if($afterParent!==null){
+            $order='r.id ASC';
+            $filter.=' AND live_work.plan_id IS NOT NULL AND r.id>?';
+        }
     }
     $query=$pdo->prepare("SELECT r.id,r.goal,r.status,r.last_error_class,r.current_action_id,r.next_attempt_at,
         r.lease_expires_at,r.lease_token,r.lease_owner,$paused AS paused_at,r.cancelled_at,$created AS created_epoch,
         a.id AS action_id,a.status AS action_status,a.attempt_count,a.started_at,a.heartbeat_at,a.completed_at,a.result_json,a.error_class,
-        p.result_json AS receipt_json,$receiptTime AS receipt_epoch
-        FROM agent_workflow_runs r LEFT JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
+        p.result_json AS receipt_json,$receiptTime AS receipt_epoch $projection
+        FROM agent_workflow_runs r $assignments LEFT JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
             AND a.sequence_no=1 AND a.capability_key='initiative.plan' AND a.execution_target='cloud'
             AND (r.status<>'executing' OR a.id=r.current_action_id)
         LEFT JOIN agent_workflow_receipts p ON p.id=(SELECT c.id FROM agent_workflow_receipts c WHERE c.run_id=r.id AND c.action_id=a.id
@@ -222,11 +252,13 @@ function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agen
             AND c.error_class=a.error_class AND c.attempt_no=a.attempt_count AND c.executor='cloud' ORDER BY c.id DESC LIMIT 1)
         WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
         AND r.source_kind='agent_initiative' AND r.execution_target='cloud' AND r.capability_key='initiative.plan'
-        AND CAST($cid AS CHAR)=? AND $revision=? AND $laneFilter $filter ORDER BY $order LIMIT 25");
+        AND CAST($cid AS CHAR)=? AND $revision=? AND $laneFilter $filter ORDER BY $order LIMIT ".($leadershipOnly?1:25));
     $params=[$owner,(string)$agentId,(string)$policy['conversation_id'],$policy['revision']];
     if($opportunityLane!==null)$params[]=$opportunityLane;
     if($exactRun>0)$params[]=$exactRun;
-    if($assignmentsOnly)array_push($params,(int)$owner,(string)$agentId);
+    if($before>0)$params[]=$before;
+    if($assignmentsOnly&&$afterParent!==null)$params[]=$afterParent;
+    if($assignmentsOnly)array_unshift($params,$owner,(string)$agentId,(string)$policy['conversation_id'],$policy['revision']);
     $query->execute($params);
     return array_values(array_filter($query->fetchAll(PDO::FETCH_ASSOC),static function(array $row)use($policy):bool{
         $goal=json_decode((string)$row['goal'],true);
@@ -999,10 +1031,10 @@ function vp3_initiative_pump_once_v1(PDO $pdo,array $user,int $agentId,int $cid,
                     vp3_initiative_fair_claim_v1((int)$live['id'],(string)$run['capability_key'],vp3_initiative_fair_role_v1($run));
                 $beganAt=microtime(true);
                 $result=vp3_initiative_execute_v1($pdo,$live,$claim,$model,allowDelivery:$allowDelivery);
-                if(PHP_SAPI!=='cli'&&is_file(__DIR__.'/ddd-windows-v10.php')){
+                if(is_file(__DIR__.'/ddd-windows-v10.php')){
                     require_once __DIR__.'/ddd-windows-v10.php';
-                    vp3_ddd_observe_v10((int)$live['id'],'foreground',$cid,$agentId,$policy['revision'],0,$run['capability_key'],
-                        ['ok'=>!empty($result['ok'])]+vp3_ddd_attempt_v13($claim,$result,$beganAt,$claimedAt,vp3_initiative_fair_role_v1($run)));
+                    vp3_ddd_observe_v10((int)$live['id'],PHP_SAPI==='cli'?'jobs':'foreground',$cid,$agentId,$policy['revision'],0,$run['capability_key'],
+                        ['ok'=>!empty($result['ok']),'origin'=>'wake']+vp3_ddd_attempt_v13($claim,$result,$beganAt,$claimedAt,vp3_initiative_fair_role_v1($run),$run));
                 }
                 return ['ok'=>!empty($result['ok']),'reason'=>(string)($result['reason']??'failed'),
                     'step'=>$run['capability_key']==='initiative.plan'?'assessment':'preparation','run_id'=>(int)$run['id'],

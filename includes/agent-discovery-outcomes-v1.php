@@ -72,7 +72,7 @@ function vp3_outcome_receipt_v1(mixed $raw): ?array
 
 /** Recheck both the current owner and the Tasks specialist on every read.
  * Only the picker needs task titles. Archived, reassigned, or foreign items disappear. */
-function vp3_outcome_tasks_v1(PDO $pdo,array $user,int $aid,int $cid,?array $ids=null): array
+function vp3_outcome_tasks_v1(PDO $pdo,array $user,int $aid,int $cid,?array $ids=null,bool $projectProof=false): array
 {
     if($ids===[])return [];
     try{
@@ -104,6 +104,9 @@ function vp3_outcome_tasks_v1(PDO $pdo,array $user,int $aid,int $cid,?array $ids
             $key=hash('sha256',json_encode([$uid,$aid,$cid,$id,$row['first_seen_at'],$row['memory_type'],
                 vp3_specialist_runtime_stamp_v1($access)],JSON_THROW_ON_ERROR));
             $out[$id]=['id'=>$id,'key'=>$key,'status'=>$status,'title'=>mb_substr(trim((string)$row['subject']),0,90)?:'Task #'.$id];
+            // Only the planner needs to distinguish completion from reopening
+            // and later re-completion. Never send task history to specialists.
+            if($projectProof)$out[$id]['completion']=hash('sha256',json_encode([$m['status_history']??[],$m['closed_at']??null],JSON_THROW_ON_ERROR));
             if($ids===null&&count($out)>=20)break;
         }
         return $out;

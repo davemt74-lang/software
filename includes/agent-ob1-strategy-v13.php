@@ -51,7 +51,10 @@ function vp3_strategy_work_key_v13(array $binding,array $job,array $selected):st
 {
     $key=[$binding,$job['tool'],$job['primary'],$selected];
     if($job['tool']==='work.prepare_private'){
-        ksort($key[3]);
+        // The primary revision and the normalized objective identify a
+        // retry. The entire dependency map stays in the private goal and
+        // must be re-verified on every use, including any supporting facts.
+        $key[3]=array_intersect_key($selected,[$job['primary']=>true]);
         $key[]=vp3_idea_intent_v8($job['focus'])['key'];
     }
     return hash('sha256',json_encode($key,JSON_THROW_ON_ERROR));
@@ -99,8 +102,9 @@ function vp3_strategy_safe_v13(array $value):?array
  * the same owner/Chat binding, role grant, exact current revisions, a matching
  * completed Cloud receipt and today's source/tool parser. Never restore a
  * rationale as an instruction. A new assessment must select any child. */
-function vp3_strategy_pending_v13(array $rows,array $payload,array $evidence,array $tools,array $feedback):array
+function vp3_strategy_pending_v13(array $rows,array $payload,array $evidence,array $tools,array $feedback,?callable $eligible=null):array
 {
+    require_once __DIR__.'/agent-ob1-leadership-v14.php';
     $guard=$payload['_role_guard_v3']['digest']??null;
     if(!$guard||empty($tools['work.prepare_private']['ready']))return [];
     $seen=$out=[];
@@ -112,15 +116,16 @@ function vp3_strategy_pending_v13(array $rows,array $payload,array $evidence,arr
         $result=$stored['initiative_tool_result']??null;
         if(!is_array($result)||!($result=vp3_initiative_brainstorm_tool_result_v1($result)))continue;
         foreach($result['output']['opportunities']??[] as $idea){
-            $id=$idea['id'];
-            if(isset($seen[$id]))continue;
-            $seen[$id]=true;
-            if($idea['status']!=='considered'||$idea['tool']!=='work.prepare_private')continue;
+            $id=vp3_leadership_objective_v14($idea);
+            if(isset($seen[$id])||$idea['tool']!=='work.prepare_private')continue;
             foreach($idea['source_revisions'] as $ref=>$rev)
                 if(($evidence[$ref]['revision']??null)!==$rev||($old['sources'][$ref]??null)!==$rev)continue 2;
+            $seen[$id]=true;
+            if($idea['status']!=='considered')continue;
             $entry=array_intersect_key($idea,array_flip(['tool','primary','refs','objective','rationale']));
             $checked=vp3_initiative_brainstorm_opportunity_v1((object)$entry,$evidence,['work.prepare_private'],$tools);
             if(!$checked||!vp3_creative_feedback_allows_v1($checked,$feedback,$evidence))continue;
+            if($eligible&&!$eligible($checked,$row,$idea))continue;
             unset($checked['rationale']);
             $out[]=$checked;
             if(count($out)===3)return $out;

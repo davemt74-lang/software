@@ -131,7 +131,8 @@ function vp3_review_offers_v13(array $packet):array
     $contract=$packet['review_contract']??[];
     foreach($contract['optional_comparisons']['pairs']??[] as $pair){
         $to=$pair['to']??'';$from=$pair['from']??'';
-        if(isset($contract['roles'][$to],$contract['roles'][$from]))$offers[$to]=['advisor'=>$from,'handoff'=>true];
+        if(isset($contract['roles'][$to],$contract['roles'][$from]))$offers[$to]=['advisor'=>$from,'handoff'=>true]
+            +(isset($pair['source'],$pair['peer_source'])?['left'=>$pair['source'],'right'=>$pair['peer_source']]:[]);
     }
     foreach($contract['next_steps']['compare']??[] as $pair){
         $to=$pair['reviewer']??'';$from=$pair['peer']??'';

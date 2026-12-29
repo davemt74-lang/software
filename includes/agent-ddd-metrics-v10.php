@@ -10,11 +10,11 @@ require_once __DIR__.'/agent-work-protocol-v1.php';
 
 /** Read the authorized worker's durable facts. Never run the worker or invoke
  * a notification, delivery, model, schema installer or source adapter here. */
-function vp3_ddd_metrics_v10(PDO $db,array $user,array $binding,int $start,int $end):array
+function vp3_ddd_metrics_v10(PDO $db,array $user,array $binding,int $start,int $end,array $window=[]):array
 {
     if($start<1||$end<=$start||$end-$start>86400)throw new InvalidArgumentException('Invalid measurement window.',422);
     [$live,$scope,$grants,$epochs]=vp3_loop_scope_v1($db,$user,$binding,$unavailable);
-    $metrics=(new Vp3DddMetricsV10($db,$live,$binding,$scope,$grants,$epochs,$start,$end,$unavailable))->read();
+    $metrics=(new Vp3DddMetricsV10($db,$live,$binding,$scope,$grants,$epochs,$start,$end,$unavailable,$window))->read();
     if(vp3_loop_scope_v1($db,$user,$binding)[3]!=$epochs)throw new RuntimeException('Measurement scope changed.',409);
     return $metrics;
 }
@@ -40,10 +40,12 @@ final class Vp3DddMetricsV10
     private ?array $siteHandoffs=null;
     private ?array $routing=null;
     private array $fresh=[];
+    private array $leadership=['reports'=>0,'acknowledged'=>0,'pending'=>0,'receipts'=>0,'unverified'=>0];
+    private array $diagnosticCost=['queries'=>0,'rows'=>0,'sql_us'=>0];
     private array $requestedResults=[];
 
     public function __construct(private PDO $db,private array $live,private array $binding,private array $scope,
-        private array $grants,private array $epochs,private int $start,private int $end,private array $unavailable=[])
+        private array $grants,private array $epochs,private int $start,private int $end,private array $unavailable=[],private array $window=[])
     {
         $this->sqlite=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
         foreach(vp3_prod_roles_v1() as $role=>$label){
@@ -73,10 +75,14 @@ final class Vp3DddMetricsV10
      * Read one extra row to distinguish an exact result from a lower bound. */
     private function rows(string $name,int $cap,string $sql,array $args):Generator
     {
+        $began=hrtime(true);
+        ++$this->diagnosticCost['queries'];
         $q=$this->db->prepare($sql.' LIMIT '.($cap+1));
         $q->execute($args);
+        $this->diagnosticCost['sql_us']+=(int)((hrtime(true)-$began)/1000);
         try{
             while($row=$q->fetch(PDO::FETCH_ASSOC)){
+                ++$this->diagnosticCost['rows'];
                 if($cap--===0){$this->issue($name.'_limit');break;}
                 yield $row;
             }
@@ -150,7 +156,12 @@ final class Vp3DddMetricsV10
                 $this->status($role,$at,$row['status']);
                 $this->fresh[$role]=max($this->fresh[$role]??0,$at);
             }
-            if($row['kind']==='report'&&$row['status']==='verified')$this->event($role,'findings',$at);
+            if($row['kind']==='report'&&$row['status']==='verified'&&$this->event($role,'findings',$at)){
+                ++$this->leadership['reports'];
+                $seen=(int)$row['ob1_epoch'];
+                $ack=(int)$row['run_id']>0&&$seen>=$at&&$this->in($seen);
+                ++$this->leadership[$ack?'acknowledged':'pending'];
+            }
             if((int)$row['run_id']>0&&(int)$row['ob1_epoch']>=(int)$row['observed_epoch'])
                 $this->event($role,'acknowledgments',(int)$row['ob1_epoch']);
         }
@@ -402,6 +413,15 @@ final class Vp3DddMetricsV10
             }
             $in=$this->event($role,'completed',$at);
             if($in)$this->resultIds[$id]=$role;
+            if($in&&$role==='ob1'&&$run['capability_key']==='initiative.plan'&&isset($result['ob1_leadership_v14'])){
+                require_once __DIR__.'/agent-ob1-leadership-v14.php';
+                $summary=vp3_leadership_summary_v14($result['ob1_leadership_v14']);
+                if(!empty($summary['unverified']))++$this->leadership['unverified'];
+                else{
+                    ++$this->leadership['receipts'];
+                    foreach($summary as $name=>$value)$this->leadership[$name]=($this->leadership[$name]??0)+(int)$value;
+                }
+            }
             if($in&&$role==='ob1'&&is_array($result['ob1_strategy_v13']??null)){
                 $decision=$result['ob1_strategy_v13'];
                 ++$this->roles[$role]['strategy_decisions'];
@@ -478,7 +498,7 @@ final class Vp3DddMetricsV10
     private function ownerFeedback():void
     {
         $eligible=[];
-        $rows=vp3_owner_rows_v6($this->db,$this->scope,time(),limit:513);
+        $rows=vp3_owner_rows_v6($this->db,$this->scope,min(time(),$this->end-1),limit:513);
         if(count($rows)>512){
             $boundary=array_pop($rows);
             if((int)$boundary['changed_epoch']>=$this->start-3600)$this->issue('decision_limit');
@@ -497,6 +517,13 @@ final class Vp3DddMetricsV10
             // It is separate from workflow holds and a post is still verified
             // against the exact assistant row in the linked conversation.
             $reviewed=(int)$row['attention_reviewed'];
+            if($report&&$reviewed>=$this->end&&isset($this->window['id'])){
+                $prior=$this->window['prior_holds'][vp3_ddd_key_v14($this->window,'hold',$key)]??null;
+                if($prior){
+                    $reviewed=$prior[0];$row['attention']=$prior[1]?'held':'historical';
+                    $row['attention_reason']='other_hold';
+                }else ++$this->leadership['unverified'];
+            }
             // A deadline can stay pending while the delivery check records
             // a new hold. Its check time belongs to the event, not the first
             // review. Do not infer a hold from a future reminder alone.
@@ -783,6 +810,7 @@ final class Vp3DddMetricsV10
             ];
         }
         return ['start'=>$this->start,'end'=>$this->end,'roles'=>$this->roles,'totals'=>$this->finish($totals,$times,array_merge([],...array_values($this->handoffTimes))),
+            'leadership'=>$this->leadership,'observer_queries'=>$this->window?$this->diagnosticCost:null,
             'routing'=>$this->routing,'site_handoffs'=>$this->siteHandoffs,'unlinked_assistant'=>$this->unlinked,'partial'=>(bool)$this->issues,'issues'=>array_keys($this->issues)];
     }
 }

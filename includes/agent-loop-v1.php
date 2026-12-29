@@ -280,6 +280,20 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
         $proof=$row['evidence']??'';
         $ready=$coverage==='ready'&&$proof!==''&&$checked>$now-VP3_LOOP_WINDOW_V1;
         $changed=$ready&&$proof!==($r['proof']??'')&&($found>0||isset($r['proof']));
+        // Site assignments are dispatched independently below. Comparing
+        // the composite digest here would turn album-only changes into native
+        // requests for unrelated peers on a mixed page.
+        $nativeCount=$found;
+        if($ready&&!empty($row['native_page_pending'])){
+            // A previous mixed receipt cannot identify which source just
+            // changed. Preserve the last native baseline until reinspection.
+            $changed=false;
+        }elseif($ready&&isset($row['native_page_proof'])){
+            $nativeCount=(int)$row['native_page_count'];
+            $changed=$row['native_page_proof']!==($r['native_page_proof']??'')
+                &&($nativeCount>0||isset($r['native_page_proof']));
+            $r['native_page_proof']=$row['native_page_proof'];
+        }elseif($ready)unset($r['native_page_proof']);
         $changedSources[$id]=$changed;
         $due=isset($rows[$id])&&max($row['next_review_epoch'],$row['retry_epoch']??0,$row['lease_until']??0)<=$now;
         $facts=$counts+compact('id','coverage','found','reports','changed','finished','due')+
@@ -293,11 +307,11 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
         if($changed||$newReport){
             $r['changes']++;$r['last_change']=$now;
             $kind=$newReport?'report':'finding';
-            $why=$newReport?'new_report':($found?'changed_source':'cleared_source');
+            $why=$newReport?'new_report':($nativeCount?'changed_source':'cleared_source');
             // A → B → A is a real transition. Identical consecutive A checks
             // keep their sequence number and cannot produce another request.
             $version=$newReport?'report:'.$latest:'source:'.$proof.':'.$r['changes'];
-            if($changed&&!$found){
+            if($changed&&!$nativeCount){
                 foreach($state['exchanges'] as &$shared){
                     if(!isset($shared['site_proof'])&&$shared['from']===$id&&$shared['kind']==='finding'&&!$shared['completed']){
                         $shared['completed']=$now;$shared['outcome']='withdrawn';
@@ -305,7 +319,7 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
                 }
                 unset($shared);
             }
-            $count=$newReport?1:$found;
+            $count=$newReport?1:$nativeCount;
             if(empty($row['site_only'])||$newReport)vp3_loop_send_v1($state,$id,'ob1',$kind,$why,$now,$count,$version);
             // A site-only inspection has its own scoped route. Do not fan out into unrelated default peers.
             foreach(!empty($row['site_only'])&&!$newReport?[]:$decision['peers'] as $peer){
@@ -376,6 +390,9 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
             };
             $x['completed']=$now;
             if(isset($x['site_proof'])){
+                if(!empty($rows['connected-sites']['site_routes'][$x['site_key']]['album_review'])
+                    &&($state['site_seen'][$x['site_key']]['proof']??null)===$x['site_proof'])
+                    $state['site_seen'][$x['site_key']]['verified_at']=$now;
                 $x['decision_at']=$now;
                 $x['decision']=!empty($x['site_resolved'])?'verify':'compare';
                 $x['decision_reason']=!empty($x['site_resolved'])?'cleared_source':'peer_input';
@@ -465,6 +482,11 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
         vp3_site_case_routes_v1($rows,$sites);
     }
     $targets=vp3_loop_targets_v1($prior,$rows,$epochs,$jobs,$now);
+    if(defined('STONEFELLOW_ROOT')&&is_file(__DIR__.'/ddd-windows-v10.php')){
+        require_once __DIR__.'/ddd-windows-v10.php';
+        try{vp3_ddd_cycle_v14($scope,$epochs,$rows,$targets,$prior);}
+        catch(Throwable){vp3_ddd_observe_v10($scope[0],'save_failed',$scope[2],$scope[1]);}
+    }
     $dueAt=[];
     foreach($targets as $id=>$target){
         $due=(int)($rows[$id]['next_review_epoch']??0);
@@ -485,7 +507,7 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
     if($claimed){
         $rows=vp3_loop_observations_v1($db,$scope,$grants,$epochs);
         // The inspection can span a scope withdrawal or new site revision.
-        if(isset($rows['connected-sites'])&&array_intersect(array_keys($claimed),['connected-sites','commerce','media','marketing']))
+        if(isset($rows['connected-sites'])&&array_intersect(array_keys($claimed),['connected-sites','commerce','media','marketing',...VP3_ALBUM_LATER_V3]))
             $sites=vp3_site_loop_views_v1($db,$live,$scope);
         vp3_site_case_routes_v1($rows,$sites);
     }
@@ -534,7 +556,7 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
                 }
                 $observations[$id]=[$status,max(0,$now-$due)];
             }
-            vp3_ddd_observe_v10($scope[0],'loops',$scope[2],$scope[1],$scope[3],0,'',compact('origin','observations'));
+            vp3_ddd_observe_v10($scope[0],'loops',$scope[2],$scope[1],$scope[3],0,'',compact('origin','observations','rows')+['cycle'=>$next['cycles'],'exchanges'=>$next['exchanges']??[]]);
         }
         try{
             require_once __DIR__.'/ddd-productivity-v1.php';

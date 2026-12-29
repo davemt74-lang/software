@@ -2,6 +2,21 @@
 
 ## Current state
 
+The OB1 leadership development candidate uses scoped album metadata and aggregate
+sessions. The comparison ends at the previous UTC midnight with one full day
+for settlement. Keyset progress can cross that cutoff, while counts and sales
+pages stay tied to one period and one authorized grant. Stoneward waits for
+Cloud to advertise `album_pages` before sending its archive digest and explicit
+omissions. Upgrade Cloud first. A mismatched or incomplete page cannot establish
+a sales change. The two applications continue to support earlier album reports.
+
+The paired controller tests in `tests/agent-stoneward-leadership-v1.php` and
+`tests/stoneward-leadership-v1.php` exercise current Media proof, ordinary
+specialist work, album routing, permission loss, retry and closure. Stoneward's
+`tests/vp3-album-pages-v1.php --emit-pages` supplies synthetic rotation pages
+for the second test's `--pages` input. Live supplier and host behavior require
+separate confirmation.
+
 The catalog sync development build maps Stoneward releases, track order, direct
 song art and inherited album covers into the native VP3 catalog. See the
 [paired deployment instructions](../VP3-HOSTED-PLAYBACK.txt). Upgrade Cloud

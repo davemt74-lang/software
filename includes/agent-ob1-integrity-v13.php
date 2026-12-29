@@ -64,3 +64,18 @@ function vp3_ob1_delivery_at_v13(array $result,int $end):array
     }
     return $result;
 }
+
+// Match an entire owner reply only, scoped to the verified primary case.
+function vp3_ob1_repeat_rule_v14(string $reply,string $zone,int $now):?array
+{
+    $value=mb_strtolower(trim(str_replace('’',"'",$reply)," \t\n\r.!"));
+    if(in_array($value,['skip today','skip this today','not today'],true)){
+        $local=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($zone));
+        return ['type'=>'today','intent'=>'defer','until'=>$local->modify('tomorrow midnight')->getTimestamp()];
+    }
+    if(in_array($value,['do not suggest this again',"don't suggest this again",'never suggest this again'],true))
+        return ['type'=>'standing','intent'=>'decline'];
+    if(in_array($value,['ask when the evidence changes','ask again when the evidence changes'],true))
+        return ['type'=>'changed','intent'=>'defer'];
+    return null;
+}

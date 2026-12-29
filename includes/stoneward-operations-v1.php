@@ -152,7 +152,7 @@ function sw_ops_receive(PDO $db,array $auth,array $body):array {
            ($body['expected_workspace_id']??null)!==(int)$site['workspace_id']||$site['origin']!==($body['origin']??null))
            music_provider_v1_error('connection_conflict',409,'Refresh the artist connection.');
         $owner=sw_ops_owner($db,$site);
-        $base=['ops_version'=>2,'album_contract'=>1,'album_keys'=>true,'quality_progress'=>true,'decision_evidence'=>true,'ok'=>true,'installation_id'=>$installation,'site'=>music_provider_v1_site_projection($site),'grant'=>$grant];
+        $base=['ops_version'=>2,'album_contract'=>1,'album_pages'=>true,'album_keys'=>true,'quality_progress'=>true,'decision_evidence'=>true,'ok'=>true,'installation_id'=>$installation,'site'=>music_provider_v1_site_projection($site),'grant'=>$grant];
         $row=sw_ops_row($db,$sid,$grant);
         if(!$row){
             if($body['events']||$body['metrics']||isset($body['requested_scopes'])||($body['enabled']&&!$scopes))sw_ops_bad();

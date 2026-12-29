@@ -170,6 +170,20 @@ $quiet=$read($start,$end)['roles']['commerce'];
 scope_check($quiet['held_decisions']===1&&$quiet['held']===0&&$quiet['hold_reasons']===['quiet'=>1]
     &&$quiet['findings']>0,'A deferred Commerce report identifies quiet hours independently of pending drafts');
 scope_check($read($start,$at+2)['roles']['commerce']['held_decisions']===0,'A later hold cannot rewrite an earlier window');
+// Delayed result reads preserve a verified hold at the exclusive cutoff.
+require_once dirname(__DIR__).'/includes/ddd-windows-v10.php';
+$history=['id'=>bin2hex(random_bytes(12)),'start'=>$start,'end'=>$end,
+    'chat'=>170,'agent'=>17,'revision'=>$scope[3],'outcome'=>'complete'];
+vp3_ddd_store_v10(1,static function(&$state)use($history){$state=['active'=>$history];},true);
+vp3_ddd_prior_hold_v14($scope,$decision,['reviewed_epoch'=>$at+2,'disposition'=>'held']);
+$history=vp3_ddd_store_v10(1,static fn(&$state)=>$state['active']);
+$pdo->exec('SAVEPOINT after_end');
+$pdo->prepare("UPDATE vp3_report_attention_v8 SET disposition='private',reviewed_epoch=? WHERE decision_id=?")->execute([$end+1,$decision]);
+$historical=vp3_ddd_metrics_v10($pdo,$one,$binding,$start,$end,$history);
+scope_check($historical['roles']['commerce']['held_decisions']===1&&
+    !str_contains(json_encode($historical),$decision),'A post-cutoff replacement preserves only the authorized pre-cutoff disposition');
+$pdo->exec('ROLLBACK TO after_end; RELEASE after_end');
+vp3_ddd_store_v10(1,static function(&$state){$state=[];});
 $pdo->prepare("UPDATE vp3_report_attention_v8 SET basis=? WHERE decision_id=?")->execute([$secret,$decision]);
 $sample=$read($start,$end);
 scope_check(!str_contains(json_encode($sample),$secret)&&$sample['roles']['commerce']['hold_reasons']===['other_hold'=>1],

@@ -182,7 +182,7 @@ final class Vp3ManagementRulesV1
                 ||$job['run']!==($usage['run']??null)||isset($this->guards[$job['id']])
                 ||!in_array($job['status']??'',['failed','no_action','interrupted','queued','completed'],true)
                 ||!self::valid($job['source']??null))continue;
-            $key=$job['source'];
+            $key=$job['objective']??$job['source'];
             $groups[$key]['ids'][]=$id;
             $groups[$key]['calls']=($groups[$key]['calls']??0)+(int)($usage['count']??1);
             if(($groups[$key]['job']['at']??0)<$job['at'])$groups[$key]['job']=$job;

@@ -50,7 +50,8 @@ try{
   if($surface==='chat'&&$pageBinding!==''&&is_file(dirname(__DIR__).'/includes/ddd-windows-v10.php')){
     require_once dirname(__DIR__).'/includes/ddd-windows-v10.php';
     vp3_ddd_observe_v10((int)$user['id'],($input['reason']??'')==='pagehide'?'depart':(!empty($context['visible'])?'beat':'hidden'),
-      (int)($context['conversation_id']??0),(int)($context['agent_id']??-1));
+      (int)($context['conversation_id']??0),(int)($context['agent_id']??-1),'',0,'',
+      ['tab'=>$context['activity_tab']??'','seq'=>$context['activity_sequence']??null]);
   }
   $record=static fn()=>agent_activity_v94_record($user,$surface,$state,$context,(string)($input['reason']??'heartbeat'));
   try{$activity=$pdo instanceof PDO?request_performance_poll_transaction_v1($pdo,$record):$record();}

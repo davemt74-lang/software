@@ -25,7 +25,7 @@ function vp3_ob1_urgency_v12(array $item,int $due,int $now):int
  * sent to this model, plus the server's source proofs. A suggestion cannot add
  * a tool, start an assignment, count as a review or acknowledge a handoff.
  */
-function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$vetoes=null,bool $compareOnly=false):array
+function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$vetoes=null,bool $compareOnly=false,?array $progress=null):array
 {
     $limit=min(8,$packet['budget']['max_jobs']??0);
     $vetoes=[];
@@ -76,7 +76,7 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$
     // Detect conflicts before allocating comparison slots. A second projection
     // cannot evade a restriction, and the same role may still have other work.
     $blocked=[];
-    $pairs=vp3_ob1_peer_options_v10($observations,$packet['review_contract']['optional_comparisons']['pairs']??[],$blocked,$now);
+    $pairs=vp3_ob1_peer_options_v10($observations,$progress===null?($packet['review_contract']['optional_comparisons']['pairs']??[]):[],$blocked,$now,$progress);
     if($blocked)foreach($items as $ref=>$item){
         if(str_starts_with((string)$ref,'@report:'))continue;
         if(!array_intersect_key($blocked,array_flip(vp3_peer_origins_v8((string)$ref,$item))))continue;
@@ -97,7 +97,7 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$
         $extra=[];
         foreach($ranked as $ref=>[$tier,,,,$role,$origins]){
             if(count($picks)+count($extra)>=$limit||$tier>1)break;
-            if($role!=='connected-sites'||array_intersect_key($occupied,array_flip($origins)))continue;
+            if(array_intersect_key($occupied,array_flip($origins)))continue;
             $extra[]=$ref;
             foreach($origins as $key)$occupied[$key]=true;
         }
@@ -114,7 +114,7 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$
 /** Only suggest pairs the existing two-source validator can actually check.
  * Historical handoff offers retain their slots. Each role participates
  * in at most one comparison as reviewer or advisor. */
-function vp3_ob1_peer_options_v10(array $observations,array $existing,?array &$blocked=null,?int $now=null):array
+function vp3_ob1_peer_options_v10(array $observations,array $existing,?array &$blocked=null,?int $now=null,?array $progress=null):array
 {
     $left=VP3_PEER_LIMIT_V8-count($existing);
     $blocked=$busy=$ranked=$pairs=[];
@@ -141,16 +141,22 @@ function vp3_ob1_peer_options_v10(array $observations,array $existing,?array &$b
             if($rank===0||in_array($relation,['setup_margin','replacement_choice','verify_resolution'],true))
                 $blocked+=array_fill_keys([...$origin,...$proof],true);
             if($left<1||isset($busy[$to])||isset($busy[$from]))continue;
-            // Only the strongest example per direction can use a slot.
+            // Keep each distinct version pair until fair selection. Commit
+            // history outranks wall-clock modulo in the live planner.
             $key=$to.'/'.$from;
-            $row=[$rank,$to,$from,$ref,$other,$relation];
+            $served=0;
+            if($progress!==null){
+                $key=vp3_leadership_pair_v14($to,$from,$a,$b);
+                $served=$progress[$key]??0;
+            }
+            $row=[$rank,$served,$to,$from,$ref,$other,$relation];
             if(!isset($ranked[$key])||$row<$ranked[$key])$ranked[$key]=$row;
         }
     }
     sort($ranked);
     // Rebuild from the authorized current set on every pass. Rotate only
     // equal priorities so the third pair cannot starve behind two repeats.
-    if($now!==null&&count($ranked)>$left){
+    if($progress===null&&$now!==null&&count($ranked)>$left){
         $groups=[];
         foreach($ranked as $candidate)$groups[$candidate[0]][]=$candidate;
         $ranked=[];
@@ -159,7 +165,7 @@ function vp3_ob1_peer_options_v10(array $observations,array $existing,?array &$b
             array_push($ranked,...array_slice($group,$start),...array_slice($group,0,$start));
         }
     }
-    foreach($ranked as [,$to,$from,$ref,$other,$relation]){
+    foreach($ranked as [,,$to,$from,$ref,$other,$relation]){
         if(isset($busy[$to])||isset($busy[$from]))continue;
         $busy[$to]=$busy[$from]=true;
         $pairs[]=['reviewer'=>$to,'source'=>$ref,'peer'=>$from,'peer_source'=>$other,'check'=>$relation];

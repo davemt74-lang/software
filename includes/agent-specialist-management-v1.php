@@ -564,6 +564,11 @@ function vp3_specialist_management_update_v1(PDO $pdo, array $user, string $spec
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $error;
     }
+    if(($old['enabled']!==$next['enabled']||$old['activity_mode']!==$next['activity_mode'])
+        &&defined('STONEFELLOW_ROOT')&&is_file(__DIR__.'/ddd-windows-v10.php')){
+        require_once __DIR__.'/ddd-windows-v10.php';
+        vp3_ddd_observe_v10((int)$live['id'],'grant_change');
+    }
     return vp3_specialist_management_state_v1($pdo, $live);
 }
 

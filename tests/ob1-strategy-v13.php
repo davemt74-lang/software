@@ -82,6 +82,31 @@ scope_check(count($pending([$open],$payload,$native))===2&&count($remaining)===1
     &&!$pending([$restarted],$payload,$changed)&&!$pending([$restarted],['binding'=>[]]+$payload,$native)
     &&!$pending([['receipt_json'=>'{}']+$open],$payload,$native),
     '2.05 Replay recovers only the unassigned objective on matching receipt, grant, Chat and evidence');
+// A bounded page may contain only vetoed ideas. Keep scanning after filters,
+// then advance the committed cursor before the next oldest active page.
+$assessments=[];
+foreach(['Compare desks','Compare tablets','Compare chairs','Compare seats'] as $text){
+    $fresh=vp3_initiative_brainstorm_opportunities_v1([$idea($text)],$native,array_keys($tools),$tools);
+    $assessments[]=$historyRow(vp3_initiative_brainstorm_result_v1($fresh,$native));
+}
+$fourth=vp3_strategy_pending_v13($assessments,$payload,$native,$tools,[],static fn($value)=>$value['objective']==='Compare seats');
+scope_check(count($fourth)===1&&$fourth[0]['objective']==='Compare seats','A fourth valid idea gets through three prior vetoes');
+$oldest=null;
+for($i=0;$i<26;$i++){
+    $goal=['binding'=>$binding,'sources'=>[$ref=>$native[$ref]['revision']]];
+    $ok=vp3_initiative_enqueue_v1($pdo,$one,'initiative.plan',$goal,hash('sha256','page-v14-'.$i),$parent14);
+    if(!$ok)throw new RuntimeException('Unable to populate history');
+    $oldest??=$parent14;
+    $current=scope_claim($one,$parent14);
+    $fresh=vp3_initiative_brainstorm_opportunities_v1([$idea('Compare option '.($i+1))],$native,array_keys($tools),$tools);
+    $result=vp3_initiative_brainstorm_result_v1($fresh,$native);
+    $ok=agent_worker_cloud_result_v1910($pdo,$one,$current,true,'Test bounded history',
+        ['effect_state'=>'idle','jobs'=>0,'initiative_tool_result'=>$result]);
+    if(!$ok['receipt_id'])throw new RuntimeException('Unable to save history');
+}
+$onePage=vp3_initiative_runtime_assessment_rows_v1($pdo,1,17,$binding,true,false,ideasOnly:true);
+$twoPage=vp3_initiative_runtime_assessment_rows_v1($pdo,1,17,$binding,true,false,ideasOnly:true,before:(int)end($onePage)['id']);
+scope_check(count($onePage)===25&&(int)$twoPage[0]['id']===$oldest,'The 26th actual saved idea returns on the second page');
 foreach(['planning',''] as $role){
     $steps=array_fill(0,7,['done'=>false,'role'=>$role,'hours'=>1,'needs'=>[]]);
     $steps[0]['hours']=48;
