@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-bundles.php';
 
 /**
  * Private Phase 4 order register. The authenticated seller operates a test
@@ -9,6 +10,8 @@ declare(strict_types=1);
  */
 final class Vp3Orders
 {
+    use Vp3Bundles;
+
     public static function install(PDO $db): void
     {
         $db->exec(<<<'SQL'
@@ -41,6 +44,7 @@ final class Vp3Orders
             );
             CREATE INDEX IF NOT EXISTS test_stock ON units(store,edition,state,register_id,kind);
         SQL);
+        self::installBundles($db);
     }
 
     private function __construct(private Vp3Dispatch $d) {}
@@ -51,6 +55,10 @@ final class Vp3Orders
         // Never accept proof, prices, checkout status or charge identity from a browser.
         $fields = match ($op) {
             'list' => ['page'],
+            'define' => ['sku','title','medium','amount','limit','previous','product','approved'],
+            'goods' => ['order','unit','method','parcel'],
+            'credits' => ['order','unit'],
+            'correct' => ['order','unit','statement','decision','range','credit','request','approved','count'],
             'reserve' => ['request','lines','register','free','confirmFree','delayed'],
             'simulate' => ['order','result','event','delayed'],
             'register' => ['register','units'],
@@ -66,7 +74,11 @@ final class Vp3Orders
         vp3d_check(!array_diff(array_keys($b),['id','edition','action',...$fields]),
             'Check this request. Only the private merchant simulator may supply payment details.');
         if (isset($b['edition'])) vp3d_check($b['edition']===$d->edition,'Edition changed.',409);
+        if (in_array($op,['credits','correct'],true)) $service->order($b['order']??null);
         return ['test'=>true] + match ($op) {
+            'define' => $service->defineSku($b),
+            'goods' => $service->goods($b),
+            'credits','correct' => $d->correction($op,$b),
             'list' => $service->overview($b['page']??0),
             'reserve' => $service->reserve($b),
             'register','reconcile' => $service->counter($op,$b),
@@ -118,14 +130,17 @@ final class Vp3Orders
 
     private function view(array $row): array
     {
-        $order = array_intersect_key($row,array_flip(['id','request','edition','currency','total','status','created']));
+        $snapshot=json_decode($row['offer'],true,24,JSON_THROW_ON_ERROR);
+        $order=array_intersect_key($snapshot,array_flip(['quality','includedExtras','kind']));
+        $order += array_intersect_key($row,array_flip(['id','request','edition','currency','total','status','created']));
         $order += ['free'=>(bool)$row['free'],'settled'=>$row['settled']!==null,
             'register'=>$row['register_id']??'','refunded'=>0,
-            'item_type'=>'vp3_edition','units'=>[]];
+            'item_type'=>'vp3_edition','included'=>$snapshot['included']??[],'units'=>[]];
         foreach ($this->items($row['id']) as $p) {
             $item = ['id'=>$p['unit'],'recipient'=>$p['recipient_role'],'hold'=>$p['hold']??'',
                 'refund'=>$p['refund']!==null,'method'=>$p['method']??'','parcel'=>$p['parcel']??''];
             $item += array_intersect_key($p,array_flip(['line','ordinal','price','kind','state','run','slot']));
+            $item += $this->packageView($row['id'],$p['unit'],$snapshot['terms'][(int)$p['line']-1]??[]);
             if ($item['refund']) $order['refunded'] += (int)$item['price'];
             if ($p['kind']==='digital' && $p['state']==='delivered' && $p['listener']===null &&
                 !$item['refund'] && !$item['hold'] && $row['settled']!==null) {
@@ -165,7 +180,7 @@ final class Vp3Orders
         $count = 0;
         $basket = [];
         foreach ($lines as $line) {
-            vp3d_check(is_array($line) && !array_diff(array_keys($line),['kind','quantity','units','price','recipient']),
+            vp3d_check(is_array($line) && !array_diff(array_keys($line),['kind','quantity','units','price','recipient','sku','previousUnit','accepted']),
                 'Only protected .vp3 lines are accepted here.');
             $kind = $line['kind']??null;
             $quantity = $line['quantity']??null;
@@ -175,7 +190,14 @@ final class Vp3Orders
                 in_array($recipient,['guest','gift'],true) && is_int($quantity) && $quantity>0 &&
                 ($count+=$quantity)<=100 && (!$units || count($units)===$quantity) &&
                 ($kind!=='digital' || (!$units && $register==='')),'Check stock, recipient and quantity.');
-            $basket[] = compact('kind','quantity','recipient','units')+['price'=>$line['price']??null];
+            $entry=compact('kind','quantity','recipient','units')+['price'=>$line['price']??null];
+            if (array_key_exists('sku',$line)) {
+                $entry['sku']=self::code($line['sku']);
+                $entry['accepted']=$line['accepted']??false;
+                vp3d_check(is_bool($entry['accepted']),'Check upgrade acceptance.');
+                if (isset($line['previousUnit'])) $entry['previousUnit']=vp3b_hex($line['previousUnit']);
+            } else vp3d_check(!isset($line['previousUnit']) && !isset($line['accepted']),'Select an upgrade SKU.');
+            $basket[]=$entry;
         }
         return ['lines'=>$basket,'register'=>$register===''?null:$register,'free'=>$free];
     }
@@ -229,6 +251,9 @@ final class Vp3Orders
         $delayed = $this->checkDelay($basket['lines'],$b);
         vp3d_check($d->current(),'Review the current recording evidence before reserving this offer.',409);
         $offer = $d->offer;
+        $offer['included']=$this->occurrences();
+        $offer['terms']=[];
+        $used=$packages=[];
         $price = $basket['free'] ? 0 : $offer['amount'];
         vp3d_check(in_array($offer['kind'],['single','ep','album'],true) &&
             is_int($price) && $price>=($basket['free']?0:1) && $price<=100000000 &&
@@ -239,6 +264,9 @@ final class Vp3Orders
         $total = 0;
         $positions = [];
         foreach ($basket['lines'] as $index=>$l) {
+            $terms=$this->packageTerms($l,$used,$basket['free']);
+            $offer['terms'][]=$terms;
+            $price=$terms['amount'];
             vp3d_check($l['price']===null || $l['price']===$price,'Price changed. Review the approved offer.',409);
             $kind = $l['kind'];
             $line = (string)($index+1);
@@ -253,6 +281,7 @@ final class Vp3Orders
                 $this->query('INSERT INTO test_positions(order_id,line,ordinal,kind,unit,run,slot,price,recipient_role)
                     VALUES (?,?,?,?,?,?,?,?,?)',[$order,$line,$ordinal,$kind,$unit,$u['run'],$u['slot'],$price,$l['recipient']]);
                 $positions[] = [$line,$ordinal,$unit,$kind,$u['generation'],$price,$l['recipient']];
+                if (isset($l['sku'])) $packages[]=[$order,$unit,$l['sku'],$l['previousUnit']??null];
                 $total += $price;
             }
         }
@@ -261,6 +290,9 @@ final class Vp3Orders
             total,free,register_id,status,created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'reserved',?)",
             [$order,...$this->scope(),$request,$key,vp3b_encode($offer),$snapshot,$offer['merchant'],
              $offer['currency'],$total,(int)$basket['free'],$register,time()]);
+        foreach ($packages as $values) {
+            $this->query('INSERT INTO edition_packages(order_id,unit,sku,previous_unit) VALUES (?,?,?,?)',$values);
+        }
         $d->audit('order.reserved',$order,['snapshot'=>$snapshot,'units'=>count($positions),'free'=>$basket['free'],'delayed'=>$delayed]);
         return $this->view($this->order($order));
     }
@@ -282,6 +314,9 @@ final class Vp3Orders
             in_array($result,['cleared','free','pending','partial','review'],true) &&
             $this->checkDelay($this->items($order['id']),$b)) {
             $this->d->audit('order.delay_accepted',$order['id']);
+        }
+        if (!$order['settled'] && $order['status']!=='cancelled' && in_array($result,['partial','cleared'],true)) {
+            $this->checkUpgrades($order);
         }
         $event = $this->record($order,$result,$id);
         return $this->settle($order,$event,$this->d->token('test-merchant',vp3b_encode($event)));
@@ -582,6 +617,6 @@ final class Vp3Orders
             COUNT(CASE WHEN u.state IN ('held','refunded') THEN 1 END) held
             FROM test_counters c LEFT JOIN units u ON u.register_id=c.name AND u.store=c.store AND u.edition=c.edition
             WHERE c.store=? AND c.edition=? GROUP BY c.name ORDER BY c.opened DESC,c.name",$params)->fetchAll(PDO::FETCH_ASSOC);
-        return compact('orders','stock','registers','page','more');
+        return compact('orders','stock','registers','page','more')+$this->packages();
     }
 }

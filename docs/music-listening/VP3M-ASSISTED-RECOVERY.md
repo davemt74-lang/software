@@ -32,11 +32,6 @@ The register preserves the original order, listener, master factory bytes, signe
 
 A shared private register enables credential reuse across storefronts. Independent issuers cannot infer that relationship. Online assistance cannot work after issuer shutdown or recover a listener with no remaining proof. It cannot recall offline copies. Test keys, manual operator assurance and local storage are unsuitable for production use.
 
-The issuer covers the original sealed VP3M 1.0 MP3 edition only. It stops replacement on extra files in the unit or personal archives, including update and witness sidecars, or explicit update references in the archive indexes. Preserve the complete inventory for review. There is no approved-update writer, automatic resealing, incident authority or independent witness issuance in this test register. A proof for an earlier file cannot be transferred to different bytes. Material stored only on a listener device or outside the register cannot be detected. Retain it separately with its matching original. See [offline trust and signed history](VP3M-RECOVERY-TRUST.md).
+The issuer preserves the original sealed edition, including a signed issue when present, and every approved recording correction in its [private register](VP3-BUNDLES-PHASE-8.md). Save each optional update again after credential replacement. Encrypted files change for a new recipient while the original signatures and earlier owner envelopes remain intact.
 
-Run from the VP3 checkout with a sibling Stoneward checkout. The tests use disposable orders, synthetic audio and fresh local browser profiles.
-
-```sh
-node tests/vp3-fulfillment-races.mjs ../stoneward
-python3 -B tests/vp3-dispatch-pair.py ../stoneward
-```
+Loose updates, witness files, unknown sidecars or unsupported references in the unit archives stop replacement until an operator can reconcile them. Exact-file proof for older bytes cannot transfer to a new delivery. This register offers no independent witness or incident authority. Keep any material saved outside the issuer with the original matching file and credential. See [offline trust and signed history](VP3M-RECOVERY-TRUST.md).

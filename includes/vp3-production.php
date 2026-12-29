@@ -41,6 +41,7 @@ SQL);
         return match ($op) {
             'runs' => $service->runs(),
             'create' => $service->create($b),
+            'close-press' => $service->closePress($b),
             'get', 'report' => $service->snapshot($service->run($b['run'] ?? null), $op === 'report'),
             'start', 'print', 'reprint' => $service->begin($op, $b),
             'resume', 'verify', 'finish', 'confirm', 'abort' => $service->decide($op, $b),
@@ -117,7 +118,7 @@ SQL);
         }
         vp3d_check(array_sum($counts) === (int)$run['quantity'], 'Stop and reconcile the missing positions.', 409);
         return ['id'=>$run['id'],'kind'=>$run['kind'],'quantity'=>(int)$run['quantity'],
-            'created'=>(int)$run['created'],'current'=>$this->matches($run),'counts'=>$counts];
+            'certificate'=>$this->d->press($run['id']),'created'=>(int)$run['created'],'current'=>$this->matches($run),'counts'=>$counts];
     }
 
     private function runs(): array
@@ -150,9 +151,19 @@ SQL);
         return $result;
     }
 
+    private function closePress(array $b): array
+    {
+        $run=$this->run($b['run']??null);
+        vp3d_check($this->matches($run) && ($b['approved']??false)===true,'Confirm the final count first.',409);
+        $this->d->closePress($run);
+        return $this->snapshot($run);
+    }
+
     private function create(array $b): array
     {
         $request = vp3b_hex($b['request'] ?? null);
+        $numbered=$b['numbered']??false;
+        vp3d_check(is_bool($numbered),'Confirm numbered issues explicitly.');
         $type = $b['kind'] ?? null;
         $quantity = $b['quantity'] ?? null;
         vp3d_check(in_array($type,['qr','usb','collector'],true) && is_int($quantity) && $quantity>=1 && $quantity<=100,
@@ -163,15 +174,22 @@ SQL);
         $existing = $this->query('SELECT * FROM production_runs WHERE store=? AND edition=? AND request=?',
             [$d->store,$d->edition,$request])->fetch(PDO::FETCH_ASSOC);
         if ($existing) {
-            vp3d_check($existing['kind']===$type && (int)$existing['quantity']===$quantity,
+            vp3d_check($existing['kind']===$type && (int)$existing['quantity']===$quantity &&
+                (bool)$d->press($existing['id'])===$numbered,
                 'The earlier request already reserved a different run.',409);
             return $this->snapshot($existing);
         }
         $d->requireCap('manufacture');
+        if ($numbered) {
+            $d->requireCap('publish');
+            vp3d_check($d->current() && $d->offer['bytes']+4096<=268435456,
+                'Reserve room for the numbered certificate before manufacturing.',409);
+        }
         $id = vp3b_id();
         $this->query('INSERT INTO production_runs(id,store,edition,request,kind,quantity,digest,revision,created)
             VALUES(?,?,?,?,?,?,?,?,?)',
             [$id,$d->store,$d->edition,$request,$type,$quantity,$d->offer['digest'],$d->offer['revision'],time()]);
+        if ($numbered) $this->query('INSERT INTO test_presses(run) VALUES(?)',[$id]);
         for ($i=1; $i<=$quantity; $i++) {
             $unit = $d->allocate($type,$id,$i);
             $this->query('INSERT INTO production_cells(unit) VALUES(?)', [$unit]);

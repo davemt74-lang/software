@@ -376,6 +376,27 @@ function claimPanel(root,api,collector,initial,done) {
             delivery.querySelector('.buttons').append(a);
         }
         if(!collector) {
+            if(result.updatesUnavailable) {
+                const warning=document.createElement('p')
+                warning.textContent='Signed recording updates need repair. Keep earlier copies and contact the issuer. You can still save your album.'
+                delivery.append(warning)
+            }
+            if(result.updates?.length) {
+                const details=document.createElement('section')
+                const summary=document.createElement('p')
+                summary.textContent='Optional signed recording corrections · '+result.updates.length+
+                    ' files. Save all alongside this edition and open them in the retained player. Keep earlier files with their original backup.'
+                details.append(summary)
+                for(const {name,bytes} of result.updates) {
+                    const linkEl=document.createElement('a')
+                    linkEl.className='download'
+                    linkEl.href=link(result.unit,name)
+                    linkEl.download=name
+                    linkEl.textContent='Save '+name+' · '+bytes.toLocaleString()+' bytes'
+                    details.append(linkEl)
+                }
+                delivery.append(details)
+            }
             const note=document.createElement('p');
             note.textContent=(replaced?'Keep the earlier offline kit until you have tested this replacement. ':'')+
                 'Save your private receipt separately. It can help an operator verify a future replacement. Offline playback never requires it.';

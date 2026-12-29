@@ -11,6 +11,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url'
 import {crc32,deflateSync} from 'node:zlib'
 import {readAlbum} from '../assets/vp3m/reader.mjs'
 import {ascii,big,hex,join as cat} from '../assets/vp3m/wire.mjs'
+import {testVideo} from './vp3-extra-fixture.mjs'
 import {originFor} from '../tools/vp3m/edition-origins.mjs'
 
 const peer=await import(pathToFileURL(resolve(process.argv[2],'assets/vp3m/reader.mjs')))
@@ -164,6 +165,26 @@ try {
         tracks:[a,b,a].map((source,i)=>({id:id(),source,title:'Position '+i,lyrics:'<script>text only</script> '+i,notes:'QA'})),
         sources:{[a]:source,[b]:{origin:'unknown',parts:[],credit:''}}}
     const job={environment:'test',draft,files,evidence:{[a]:receipt}}
+    const videoId=id(),video=await original(testVideo())
+    const {result}=await run('prepare',{...video,video:true})
+    const withVideo=structuredClone(job)
+    withVideo.files[videoId]={...video,approved:result.digest,detail:result.detail}
+    withVideo.draft.videos=[{source:videoId,title:'Signal',alt:'Teal',language:'en',captions:'00:00.000 --> 00:00.900\nSignal'}]
+    for(const [failure,mutate] of [
+        ['invalid_link',j=>j.draft.link='https://private.local'],
+        ['invalid_translation',j=>Object.assign(j.draft.tracks[0],{language:'en',translations:[{language:'EN',text:'Duplicate'}]})],
+        ['invalid_cues',j=>j.draft.tracks[0].lyricCues='00:01.000 --> 00:09.000\nToo late'],
+        ['invalid_cues',j=>j.draft.videos[0].captions+='\n\n00:00.500 --> 00:00.800\nOverlap'],
+        ['invalid_cues',j=>j.draft.videos[0].language=''],
+        ['invalid_cues',j=>j.draft.videos[0].captions='WEBVTT\n\nSTYLE\n::cue {}'],
+        ['approval_required',j=>j.files[videoId].approved=sum('replaced clip')],
+        ['approval_required',j=>j.files[videoId].detail[2]++]
+    ]) {
+        const input=structuredClone(withVideo)
+        mutate(input)
+        await run('build',input,failure)
+    }
+    console.log('PASS invalid translations, links, cues, changed video approval and no partial builds')
     const build=await run('build',job)
     const options=await inspect(build,job,20)
     const second=structuredClone(job)

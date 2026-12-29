@@ -1,7 +1,9 @@
+import {recordPanel,editionPanel,loadHistory,applyCorrections,practiceHistory} from './edition.mjs'
+import {theme,albumNotes,showFilm,stopFilm} from './extras.mjs'
 import {openRecovery,recoveryPanel,restoreOptions,records} from './recovery.mjs'
 import {headerOf} from '../vp3m/reader.mjs'
 import {rangeSource} from '../vp3m/range-source.mjs'
-import {hex} from '../vp3m/wire.mjs'
+import {hex,equal} from '../vp3m/wire.mjs'
 import {streamHash} from '../vp3m/stream-hash.mjs'
 import {digest} from '../vp3m/trust.mjs'
 import {PrivateAudio} from './audio.mjs'
@@ -22,6 +24,10 @@ const create=(parent,type,value='')=>{
 const messages={
     history_required:'Keep the file. This signer needs independent proof for this exact copy from before the incident. Use the original player or request reissue.',
     trust_history:'The signed update omits earlier trust history. Retain your verified reader.',
+    incomplete_history:'Keep these files. Earlier changes are missing or this history conflicts. Check the album separately.',
+    history_changed:'The saved history changed. Reopen the library and check your latest export.',
+    invalid_update:'Check the protected corrections and matching owner backup.',
+    one_copy:'Choose one personal album when testing protected updates.',
     phrase:'Use a local passphrase of at least 12 characters. Enter it twice and keep it separate from your recovery secret.',
     holder:'This library belongs to another listener. Use your own local passphrase.',
     duplicate:'This copy is already saved. Open My music to listen. Your first copy is unchanged.',
@@ -90,6 +96,7 @@ function revoke(urls) {
 }
 const recovery=recoveryPanel(proofs,fullHash,message)
 function mask(hide) {
+    if(hide) session?.film?.pause()
     document.body.classList.toggle('masked',hide)
     $('conceal').setAttribute('aria-pressed',String(hide))
     $('conceal').textContent=hide?'Show details':'Hide details'
@@ -98,6 +105,10 @@ function mask(hide) {
 $('conceal').onclick=()=>mask(!document.body.classList.contains('masked'))
 function clearSession() {
     recovery.reset()
+    $('open-changes').value=''
+    $('status-files').open=false
+    $('status-files').hidden=false
+    delete document.body.dataset.albumTheme
     mask(false)
     $('conceal').hidden=true
     $('practice').hidden=false
@@ -122,6 +133,7 @@ function clearSession() {
         gesture=null
         save(old,true)
         old.controller.abort()
+        stopFilm(old)
         old.engine?.close()
         old.intersection?.disconnect()
         revoke(old.photos)
@@ -209,7 +221,7 @@ async function select(file,unit=null) {
         if(!persist) $('intro').textContent='Use once · Keep the original file and backup. Use a private browser with local storage to keep an album.'
         if(s.factory) {
             $('intro').textContent='Activation needed'
-            $('updates').hidden=$('credentials').hidden=$('trust').hidden=true
+            $('status-files').hidden=$('updates').hidden=$('credentials').hidden=$('trust').hidden=true
             $('claim').hidden=!online
             $('explain').textContent='Keep the encrypted factory file pending a claim, or activate online with its original insert. The issuer and album contents must still be verified at activation.'
             $('remember').checked=persist
@@ -298,6 +310,7 @@ async function unlock(s) {
     s.opening=true
     $('open').disabled=true
     say('Checking your copy…')
+    const changes=[...$('open-changes').files]
     const backup=$('backup').files[0],secret=$('secret').value.trim(),files=[...$('proof').files]
     $('secret').value=''
     try {
@@ -346,13 +359,14 @@ async function unlock(s) {
         s.album=result
         s.edition=result.content.edition
         s.release=s.edition[5]
+        theme(s.edition)
         s.tracks=s.edition[6]
         s.assets=new Map(s.edition[8].map(row=>[hex(row[0]),row]))
         s.writer=hex(crypto.getRandomValues(new Uint8Array(16)))
         s.engine=new PrivateAudio()
         s.engine.volume=Number($('volume').value)
         const position=s.copy?.position
-        $('backup').value=$('proof').value=''
+        $('open-changes').value=$('backup').value=$('proof').value=''
         $('welcome').hidden=$('download').hidden=true
         recovery.reset()
         $('conceal').hidden=false
@@ -374,7 +388,8 @@ async function unlock(s) {
         load(s,s.tracks[i]?i:0,false,s.tracks[i]?position[1]:0)
         scrollTo(0,0)
         s.ready=performance.now()
-        if(s.copy || (!s.unit && s.file.size<=16*1048576)) verify(s)
+        if(changes.length) verify(s,changes,backup,secret)
+        else if(s.copy || (!s.unit && s.file.size<=16*1048576)) verify(s)
     } catch(err) {
         if(!live(s)) return
         if(s.engine || s.copy) clearSession()
@@ -386,7 +401,7 @@ async function unlock(s) {
     }
 }
 
-async function verify(s) {
+async function verify(s,changes=[],backup=null,secret='') {
     if(!live(s)||s.checking||s.full) return
     s.checking=true
     $('verify').disabled=true
@@ -401,11 +416,17 @@ async function verify(s) {
         return
     }
     s.full=result
+    await loadHistory(s)
+    if(!live(s)) return
+    if(changes.length && s.history) await applyCorrections(s,changes,backup,secret)
+    if(!live(s)) return
     s.checking=false
     $('verify').hidden=true
     const ok=result.info.status==='usable'
     const missing=result.info.evidenceUnavailable.length
     $('verification').textContent=ok?(missing?'Audio verified · Some evidence unavailable':'All tracks and pages verified'):'Incomplete copy · Damaged items are unavailable'
+    if(result.info.issueInvalid) $('verification').textContent+=' · Issue unverified'
+    if(s.updateNote) $('verification').textContent+=' · '+s.updateNote
     if(!ok && damaged(s,s.index)) {
         s.engine.clear()
         $('output').textContent='Track damaged'
@@ -460,6 +481,7 @@ function load(s,i,autoplay,seconds=0) {
 }
 function play(s) {
     if(!live(s)||!s.engine?.occurrence) return
+    s.film?.pause()
     try { if(navigator.audioSession) navigator.audioSession.type='playback' } catch {}
     save(s,true,true)
     s.engine.play()
@@ -570,30 +592,27 @@ function pairs(parent,list) {
 function render(s) {
     if(!live(s)) return
     const track=s.tracks[s.index]
-    const content=s.full?.content||s.album.content
     const options=[['music','Music']]
-    const names=new Set()
     function sections(rows,scope) {
         for(const [kind,label,lang,value] of rows) {
             const key=kind+'|'+(lang||'')+'|'+label
-            if(scope==='album' && (kind==='lyrics'||kind==='notes') && names.has(kind+'|'+(lang||''))) continue
-            names.add(kind+'|'+(lang||''))
-            options.push([scope+'|'+key+'|'+options.length,label+(lang?' · '+lang:''),kind,value])
+            options.push([scope+'|'+key+'|'+options.length,label+(lang&&!label.endsWith(' · '+lang)?' · '+lang:''),kind,value,lang])
         }
     }
     sections(track[8],'song')
     if(s.release[7]) options.push(['liner','Liner notes','notes',s.release[7]])
     sections(s.edition[7],'album')
     if(s.edition[9].length || s.edition[10].length) options.push(['recording','Recording'])
-    options.push(['details','Details'])
+    options.push(['edition','Edition'],['details','Details'])
     const tabs=$('tabs')
     tabs.replaceChildren()
-    function display([key,label,type,value]) {
+    function display([key,label,type,value,lang]) {
         const version=++s.tab
         s.page=key
         const valid=()=>live(s)&&s.tab===version
         for(const btn of tabs.children) btn.setAttribute('aria-pressed',String(btn.dataset.key===key))
         const panel=$('panel')
+        stopFilm(s)
         panel.replaceChildren()
         s.cues=s.currentCue=null
         s.intersection?.disconnect()
@@ -613,24 +632,16 @@ function render(s) {
             return
         }
         create(panel,'h2',label)
-        if(key==='recording') {
-            const origin=s.edition[9].find(o=>hex(o[3])===hex(track[7]))
-            create(panel,'p','Recording history describes the supplied evidence. It does not prove a human performance.')
-            if(origin) create(panel,'p','Declared origin · '+origin[4])
-            if(!s.full) return void create(panel,'p','Choose Verify all to check signed statements.')
-            let count=0
-            for(const fact of content.facts) {
-                if(![4,5,6].every((n,i)=>hex(fact[n])===hex(track[[1,2,7][i]]))) continue
-                count++
-                create(panel,'h3',[fact[12],fact[13]].filter(Boolean).join(' · '))
-                create(panel,'p',[fact[11],fact[14],...fact[17]].join(' · '))
-                const part=fact[8]&&origin?.[6].find(p=>hex(p[0])===hex(fact[8]))
-                if(part?.[9]?.length) create(panel,'p',part[9].join(' · '))
-            }
-            if(!count) create(panel,'p','No verified statements for this recording.')
-            if(s.full.info.evidenceUnavailable.length) create(panel,'p','Some edition evidence is unavailable.')
-            return
-        }
+        if(key==='recording') return recordPanel(s,panel,track)
+        if(key==='edition') return editionPanel(s,panel,valid,()=>{
+            if(!live(s)) return
+            if(s.copy && s.history?.revision) channel?.postMessage({history:s.copy.id})
+            if(s.copy && !s.copy.backed)
+                $('verification').textContent=$('verification').textContent.replace('Backup verified','Backup unchecked')
+            render(s)
+        })
+        if(type==='video') return void showFilm(s,panel,value,valid,lang)
+        if(type==='custom'&&label==='Album notes') return albumNotes(s,panel,value,valid)
         if(key==='details') {
             const info=s.album.track(s.album.info.order[s.index])
             pairs(panel,[['Listening copy','MP3 · '+info.rate/1000+' kHz · '+(info.channels===1?'Mono':'Stereo')],
@@ -756,8 +767,13 @@ function toolsFor(b,card,copy) {
             if(copy.unit) {
                 saveLink(b,links,copy.root,'publisher-root.bin','Save root')
                 saveLink(b,links,copy.snapshot,'snapshot.vp3t','Save snapshot')
+                const history=await library.readHistory(b.vault,copy)
+                if(browse!==b) return
+                if(history.revision!==copy.revision) throw Error('history_changed')
+                for(const [i,file] of history.files.entries())
+                    saveLink(b,links,file,'Update-'+(i+1)+'.vp3u','Save update '+(i+1))
             }
-            status.textContent=copy.unit?'Save all three items. Keep the original listener backup and its secret separately.':'Activation needed. Keep the matching insert.'
+            status.textContent=copy.unit?(copy.revision?'Save the album, public records and every update.':'Save all three items. Keep the original listener backup and its secret separately.'):'Activation needed. Keep the matching insert.'
         } catch(err) {status.textContent=message(err);prepare.disabled=false}
     })
     if(!copy.unit) return
@@ -767,6 +783,7 @@ function toolsFor(b,card,copy) {
     const album=fileInput(panel,'Personal .vp3')
     const proof=fileInput(panel,'Publisher root and snapshot',true)
     const backup=fileInput(panel,'Listener backup')
+    const updates=copy.revision?fileInput(panel,'All matching .vp3u files',true):null
     const secret=create(create(panel,'label','Recovery secret'),'input','')
     secret.type='password'
     secret.autocomplete='off'
@@ -785,6 +802,13 @@ function toolsFor(b,card,copy) {
             if(!reader.verify) throw Error(reader.info.status)
             const result=await reader.verify()
             if(result.info.status!=='usable'||result.info.unit!==copy.unit) throw Error('invalid')
+            if(updates) {
+                const history=await library.readHistory(b.vault,copy)
+                const checked=await practiceHistory(result,[...updates.files],new Uint8Array(await key.arrayBuffer()),pass)
+                if(checked.records.length!==history.records.length ||
+                    !checked.records.every(x=>history.records.some(y=>equal(x,y)))) throw Error('invalid_update')
+                updates.value=''
+            }
             if(browse!==b) return
             await library.verifiedBackup(copy)
             status.textContent='Backup verified · Keep a second copy elsewhere.'
@@ -817,6 +841,7 @@ async function displayLibrary(b) {
             create(card,'p',copy.artist+' · '+sizeLabel(copy.size))
             create(card,'small',copy.unit?'Copy '+copy.unit.slice(-8)+' · Verified at import':
                 'Pending · Unverified factory copy')
+            if(copy.unit) create(card,'small','Credential v'+copy.device.version+(copy.revision?' · Protected updates saved':''))
             if(copy.unit) create(card,'small',copy.backed?'Backup verified':'Backup unchecked').className='backup-state'
             toolsFor(b,card,copy)
         }
@@ -870,7 +895,7 @@ $('reset-music').onclick=async()=>{
 }
 if(channel) channel.onmessage=({data})=>{
     if(data?.reset) endDelivery()
-    if(data?.reset || data?.lock || (data?.remove && (browse || data.remove===session?.copy?.id))) clearSession()
+    if(data?.reset || data?.lock || (data?.history && (browse||data.history===session?.copy?.id)) || (data?.remove && (browse || data.remove===session?.copy?.id))) clearSession()
 }
 // iOS Files can background Safari while the trusted system picker owns the
 // screen. Preserve the form for that round trip only, with a bounded grace.

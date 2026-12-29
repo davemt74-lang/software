@@ -1,12 +1,12 @@
 // Local test issuer. The host owns the order and the transaction lock.
 // Never rerun an already committed assignment. Resume the retained media.vp3.
-import {randomBytes} from 'node:crypto'
+import {createHash,randomBytes} from 'node:crypto'
 import {openAsBlob} from 'node:fs'
 import {link,lstat,mkdtemp,readFile,rm,unlink,writeFile} from 'node:fs/promises'
 import {isAbsolute,join} from 'node:path'
 import {readAlbum} from '../../assets/vp3m/reader.mjs'
 import {licenseContext} from '../../assets/vp3m/owner.mjs'
-import {encode,hex,id,requireValid as check} from '../../assets/vp3m/wire.mjs'
+import {decode,encode,hex,id,requireValid as check} from '../../assets/vp3m/wire.mjs'
 import {packReservedUnit,deliverReservedUnit} from './pack.mjs'
 import {openDispatch,openReservation} from './dispatch-vault.mjs'
 import {writeReview} from './edition-review.mjs'
@@ -61,7 +61,13 @@ async function factory(job,directory) {
     const {root,snapshot,trust,distribution,edition,sources}=bundle
     let stock
     try {
-        stock=await packReservedUnit({environment:job.environment,unit,edition,sources,trust,distribution,fileIds},name)
+        const extensions=[]
+        if(job.numbered) {
+            const {signIssue}=await import('./updates.mjs')
+            const {run,number,total,issued}=job.numbered
+            extensions.push(await signIssue({environment:'test',unit,edition,trust,distribution,run,number,total,issued}))
+        }
+        stock=await packReservedUnit({environment:job.environment,unit,edition,sources,trust,distribution,fileIds,extensions},name)
         const {record,...result}=stock
         const opened=await readAlbum(await openAsBlob(name),{root,snapshot})
         check(opened.info.status==='claim_needed')
@@ -94,9 +100,73 @@ async function personal(job,directory,operation) {
     } finally { record.fill(0) }
 }
 
+// Each correction stays signed in a private, edition-specific archive.
+// Only sealed envelopes for an authenticated owner leave the register.
+async function revision(job,directory) {
+    const bundle=await openDispatch(job)
+    const {distribution,trust,edition,evidence,sources}=bundle
+    let record
+    try {
+        if(job.mode==='count') {
+            identifier(job.run)
+            const {issued,total,closed}=job
+            check([issued,total,closed].every(Number.isSafeInteger) && issued>=0 && issued<=total && total>=1 && total<=100)
+            const body=[1,edition[2][2],identifier(job.run),issued,total,closed]
+            const data=encode(['VP3/test/run-count/v1',distribution.kid,body])
+            const signature=await distribution.sign(data)
+            return {statement:Buffer.from(encode([data,signature])).toString('base64'),
+                fingerprint:createHash('sha256').update(data).digest('hex')}
+        }
+        check(evidence && ['list','sign','seal'].includes(job.mode))
+        if(job.mode==='list') {
+            const rows=[]
+            for(const [statement,asset] of edition[2][10]) {
+                const source=sources.get(hex(asset))
+                check(source && source.size<=1048576)
+                const fact=decode(new Uint8Array(await source.arrayBuffer()))
+                const verified=await trust.record(fact,'fact',fact[2][2])
+                check(hex(verified[1])===hex(statement))
+                const track=edition[2][6].find(t=>hex(t[7])===hex(verified[6]))
+                const details=edition[2][8].find(a=>hex(a[0])===hex(verified[6]))[4]
+                rows.push({statement:hex(statement),role:verified[12],credit:verified[13],
+                    track:track[5],rate:details[0],scoped:verified[10]!==null})
+            }
+            return {rows}
+        }
+        const reserved=await openReservation(job)
+        record=reserved.record
+        const fixed=decode(record)
+        try { check(hex(fixed[1])===job.unit && hex(fixed[3])===job.edition) }
+        finally { fixed[8]?.fill(0) }
+        check(Number.isInteger(job.count) && job.count>=0 && job.count<=512)
+        const records=[]
+        for(let i=0;i<job.count;i++) {
+            const bytes=await readFile(join(directory,'history-'+i))
+            check(bytes.length>0 && bytes.length<=1048576)
+            records.push(bytes)
+        }
+        const {signCorrection,sealUpdates}=await import('./updates.mjs')
+        const common={environment:'test',record,trust,edition,sources,records}
+        if (job.mode==='sign') {
+            const {statement,action,range,issued,credit}=job
+            const signed=await signCorrection({...common,evidence,statement,action,range:range??undefined,issued,credit:credit??undefined})
+            await writeFile(join(directory,'signed'),signed,{mode:0o600,flag:'wx'})
+            records.push(signed)
+        }
+        const sealed=await sealUpdates({...common,recipient:recipient(job.recipient)})
+        check(sealed.length===records.length)
+        for(const [i,bytes] of sealed.entries())
+            await writeFile(join(directory,'wrapped-'+i),bytes,{flag:'wx',mode:0o600})
+        return {count:sealed.length}
+    } finally {
+        record?.fill(0)
+        bundle.dispose()
+    }
+}
+
 async function main() {
     const [op,directory]=process.argv.slice(2)
-    check(['factory','personal','challenge','replace','assign-current'].includes(op) && isAbsolute(directory) &&
+    check(['factory','personal','challenge','replace','assign-current','revision'].includes(op) && isAbsolute(directory) &&
         (await lstat(directory)).isDirectory())
     const input=join(directory,'input.json')
     const info=await lstat(input)
@@ -104,6 +174,7 @@ async function main() {
     const job=JSON.parse(await readFile(input,'utf8'))
     check(job.environment==='test','test_only')
     if(op==='challenge') return challenge(job)
+    if(op==='revision') return revision(job,directory)
     const stage=await mkdtemp(join(directory,'.issuing-'))
     const promoted=[]
     try {

@@ -28,7 +28,7 @@ func verify(page, signature []byte, pin string) (release, error) {
 		return release{}, damaged
 	}
 	digest := sha256.Sum256(page)
-	return release{page, fmt.Sprintf("VP3 Reader 7 - %x", digest[:10])}, nil
+	return release{page, fmt.Sprintf("VP3 Reader 8 - %x", digest[:10])}, nil
 }
 
 // Never reuse, truncate or repair a different file or follow a final symlink.

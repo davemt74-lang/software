@@ -418,6 +418,153 @@ function jpeg(b, width, height) {
     throw new Error('incomplete');
 }
 
+// Constrained progressive MP4. Validate the container before creating a Blob
+// URL. Only the builder may blank identifying metadata. Rewriting boxes to
+// same-length padding preserves sample addresses and leaves originals alone.
+export function inspectVideo(raw, prepare = false) {
+    check(raw instanceof Uint8Array && raw.length <= 24 * MiB);
+    let boxes = 0;
+    function parse(data, allowed) {
+        const rows = [];
+        for (let p = 0; p < data.length;) {
+            const size = u32(data, p), name = tag(data, p + 4);
+            check(++boxes <= 512 && bounded(size, 8, data.length - p));
+            const value = data.subarray(p + 8, p + size);
+            if (name === 'free' || (prepare && name === 'udta')) {
+                if (prepare) {
+                    data.set([102,114,101,101], p + 4);
+                    value.fill(0);
+                }
+                check(!value.some(Boolean));
+            } else {
+                check(allowed.includes(name));
+                rows.push([name, value]);
+            }
+            p += size;
+        }
+        return rows;
+    }
+    function one(rows, type, min = 0) {
+        const found = rows.filter(([key]) => key === type);
+        check(found.length === 1 && found[0][1].length >= min);
+        return found[0][1];
+    }
+    function clear(data, first, end) {
+        if (prepare) data.fill(0, first, end);
+        check(!data.subarray(first, end).some(Boolean));
+    }
+    // ISO/IEC 14496-1 descriptors. Do not follow URL flags or accept an
+    // unrelated codec under an mp4a sample entry.
+    function aac(esds) {
+        function descriptor(data, at, type, min) {
+            check(data[at++] === type);
+            let size = 0, byte;
+            for (let i = 0; i < 4; i++) {
+                byte = data[at++];
+                size = size * 128 + (byte & 127);
+                if (!(byte & 128)) break;
+            }
+            check(!(byte & 128) && bounded(size, min, data.length - at));
+            return data.subarray(at, at + size);
+        }
+        const stream = descriptor(esds, 4, 3, 3);
+        check(!(stream[2] & 224));
+        const decoder = descriptor(stream, 3, 4, 13);
+        check(decoder[0] === 64 && decoder[1] === 21);
+        const config = descriptor(decoder, 13, 5, 2);
+        const info = u16(config, 0);
+        check((info >>> 11) === 2 && bounded(info >>> 7 & 15, 3, 11) && bounded(info >>> 3 & 15, 1, 2));
+    }
+    const ranges = [];
+    function chunks(table, isVideo) {
+        const offsets = one(table, 'stco', 12), total = u32(offsets, 4);
+        const sizes = one(table, 'stsz', 12), count = u32(sizes, 8);
+        const map = one(table, 'stsc', 20), rows = u32(map, 4);
+        check(bounded(count, 1, isVideo ? 18000 : 30000) &&
+            sizes.length === (u32(sizes,4) ? 12 : 12 + 4 * count));
+        check(total <= count && 8 + 4 * total === offsets.length);
+        check(map.length === 8 + 12 * rows && u32(map, 8) === 1);
+        let sample = 0;
+        for (let i = 8; i < map.length; i += 12) {
+            const first = u32(map, i), length = u32(map, i+4);
+            const end = i + 12 < map.length ? u32(map, i+12) : total + 1;
+            check(first < end && end <= total + 1 && length > 0 && u32(map,i+8) === 1);
+            for (let n = first; n < end; n++) {
+                const pos = u32(offsets, 4 + 4 * n);
+                check(sample + length <= count);
+                let stop = pos;
+                for (let j = 0; j < length; j++, sample++) {
+                    const size = u32(sizes, 4) || u32(sizes, 12 + 4 * sample);
+                    check(size > 0);
+                    stop += size;
+                }
+                ranges.push([pos,stop]);
+            }
+        }
+        check(sample === count);
+    }
+    const root = parse(raw, ['ftyp','moov','mdat']);
+    check(root.map(r => r[0]).join(',') === 'ftyp,moov,mdat');
+    const fileType = one(root, 'ftyp', 12);
+    check(['isom','iso2','mp41','mp42','avc1'].includes(tag(fileType, 0)));
+    const payload = one(root, 'mdat', 1), start = payload.byteOffset - raw.byteOffset;
+    const movie = parse(one(root, 'moov'), ['mvhd','trak']);
+    const header = one(movie, 'mvhd', 100);
+    check(header[0] === 0);
+    clear(header, 4, 12);
+    const duration = Math.round(1000 * u32(header, 16) / u32(header, 12));
+    check(bounded(duration, 1, 300000));
+    let width, height, audio = false;
+    for (const [name, bytes] of movie) {
+        if (name !== 'trak') continue;
+        const tr = parse(bytes, ['tkhd','edts','mdia']);
+        const tkhd = one(tr, 'tkhd', 84);
+        check(tkhd[0] === 0);
+        clear(tkhd, 4, 12);
+        const mdia = parse(one(tr, 'mdia'), ['mdhd','hdlr','minf']);
+        const mdhd = one(mdia, 'mdhd', 24);
+        check(mdhd[0] === 0 && u32(mdhd,12) > 0 && u32(mdhd,16) <= 302 * u32(mdhd,12));
+        clear(mdhd, 4, 12);
+        const handler = one(mdia, 'hdlr', 24), type = tag(handler, 8);
+        const isVideo = type === 'vide';
+        check(isVideo ? !width : type === 'soun' && !audio);
+        const media = parse(one(mdia, 'minf'), [isVideo ? 'vmhd' : 'smhd','dinf','stbl']);
+        const reference = one(parse(one(media, 'dinf'), ['dref']), 'dref', 20);
+        // Exactly one self-contained data reference. No file paths or URLs.
+        check(reference.length === 20 && u32(reference,4) === 1 && u32(reference,8) === 12 &&
+            tag(reference,12) === 'url ' && u32(reference,16) === 1);
+        const table = parse(one(media, 'stbl'), ['stsd','stts','ctts','stss','stsc','stsz','stco','sgpd','sbgp','sdtp']);
+        chunks(table, isVideo);
+        const description = one(table, 'stsd', 24);
+        check(u32(description,4) === 1 && u32(description,8) === description.length - 8 &&
+            u16(description,22) === 1);
+        if (isVideo) {
+            check(tag(description,12) === 'avc1' && description.length > 94);
+            width = u16(description, 40);
+            height = u16(description, 42);
+            check(bounded(width, 1, 1920) && bounded(height, 1, 1920) && width*height <= 2073600);
+            const config = one(parse(description.subarray(94),
+                ['avcC','pasp','btrt','colr','clap','fiel']), 'avcC', 7);
+            check(config[0] === 1 && [66,77,100].includes(config[1]) && config[3] <= 42);
+        } else {
+            audio = true;
+            check(tag(description, 12) === 'mp4a' && bounded(u16(description,32), 1, 2) &&
+                bounded(u16(description,40), 8000, 48000));
+            aac(one(parse(description.subarray(44), ['esds','btrt']), 'esds', 12));
+        }
+    }
+    // Both tracks must partition the local payload. Reject overlapping,
+    // out-of-bounds or unreferenced media bytes.
+    let next = start;
+    for (const [pos,stop] of ranges.sort((a,b) => a[0] - b[0])) {
+        check(pos === next);
+        next = stop;
+    }
+    check(width && height && next === start + payload.length);
+    return [width, height, duration];
+}
+
+
 export async function validateMedia(asset, raw) {
     try {
         check(raw instanceof Uint8Array && raw.length > 0 && asset[2] === raw.length);
@@ -426,6 +573,9 @@ export async function validateMedia(asset, raw) {
             const verifier = mp3Verifier(asset);
             verifier.push(raw);
             verifier.finish();
+        } else if (kind === 'mp4') {
+            const actual = inspectVideo(raw);
+            check(actual.every((v,i) => v === detail[i]));
         } else if (kind === 'text') {
             check(detail === null && raw.length <= MiB);
             const text = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(raw);

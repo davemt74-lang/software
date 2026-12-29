@@ -44,8 +44,14 @@ function review(input) {
     const player=el('player'),status=el('status'),tracks=el('tracks'),tabs=el('tabs'),panel=el('panel')
     let epoch=0,generation=0,tabVersion=0,audioURL=null,readAlbum
     const photos=[]
+    player.onplay=()=>panel.querySelector('video')?.pause()
     function cleanPanel() {
         tabVersion++
+        for(const video of panel.querySelectorAll('video')) {
+            video.pause()
+            video.removeAttribute('src')
+            video.load()
+        }
         panel.replaceChildren()
         while(photos.length) URL.revokeObjectURL(photos.pop())
     }
@@ -81,7 +87,7 @@ function review(input) {
             cleanPanel()
             const current=generation
             press(button)
-            el('now').textContent=track[5]
+            el('now').textContent=[track[5],track[6]].filter(Boolean).join(' · ')
             const clip=el('clip')
             clip.textContent='Loading audio…'
             tabs.replaceChildren()
@@ -96,12 +102,45 @@ function review(input) {
                     catch { if(version===tabVersion) area.textContent='This section could not be verified.' }
                 }
             }
-            for(const [,label,,asset] of track[8]) tab(label,async area=>add(area,'p',await read(asset)))
+            for(const [,label,,asset] of track[8]) tab(label,async area=>{
+                const value=await read(asset)
+                if(Array.isArray(value)) {
+                    const rate=assets.get(key(track[7]))[4][0]
+                    for(const [start,end,line] of value) add(area,'p',
+                        (start/rate).toFixed(3)+' – '+(end/rate).toFixed(3)+' s · '+line)
+                } else add(area,'p',value)
+            })
             if(release[7]) tab('Liner notes',async area=>add(area,'p',await read(release[7])))
             if(release[8].length) tab('Details',area=>{
                 for(const [name,value] of release[8]) { add(area,'h3',name); add(area,'p',value) }
             })
-            for(const [,label,,list] of edition[7]) tab(label,async (area,version)=>{
+            for(const [type,label,language,list] of edition[7]) tab(label,async (area,version)=>{
+                if(language) area.lang=language
+                if(type==='custom') {
+                    for(const [name,value] of list) { add(area,'h3',name); add(area,'p',value) }
+                    return
+                }
+                if(type==='video') {
+                    const clip=await read(list)
+                    if(version!==tabVersion) return
+                    const [, , ,alt,cues]=assets.get(key(list))[4]
+                    const film=add(area,'video','')
+                    film.controls=film.playsInline=true
+                    film.setAttribute('aria-label',alt)
+                    film.src=URL.createObjectURL(clip)
+                    photos.push(film.src)
+                    film.onplay=()=>player.pause()
+                    film.onerror=()=>{if(version===tabVersion) add(area,'p','Use a device with H.264 and AAC support.')}
+                    add(area,'p',alt)
+                    const caption=add(area,'p','')
+                    film.ontimeupdate=()=>{
+                        const time=film.currentTime*1000
+                        caption.textContent=cues.find(([a,b])=>a<=time&&time<b)?.[2]||''
+                    }
+                    for(const [a,b,line] of cues) add(area,'p',(a/1000)+' – '+(b/1000)+' s · '+line)
+                    return
+                }
+                if(type!=='photos') return add(area,'p',await read(list))
                 for(const id of list) {
                     const file=await read(id)
                     if(version!==tabVersion) return
@@ -150,7 +189,7 @@ function review(input) {
             } catch { if(current===generation) clip.textContent='Audio is unavailable. Reopen the original copy.' }
         }
         for(const [index,track] of edition[6].entries()) {
-            const btn=add(tracks,'button',String(index+1).padStart(2,'0')+'   '+track[5])
+            const btn=add(tracks,'button',String(index+1).padStart(2,'0')+'   '+[track[5],track[6]].filter(Boolean).join(' · '))
             btn.onclick=()=>select(track,index,btn)
         }
         el('album-view').hidden=false
@@ -229,7 +268,7 @@ label{font-size:14px}
 #tracks button{width:100%;text-align:left;margin:4px 0;white-space:pre-wrap}
 #tabs{display:flex;gap:7px;flex-wrap:wrap;margin:18px 0}
 #tabs button{font-size:14px;padding:8px 12px}
-audio,img{display:block;width:100%;margin:14px 0 4px}
+audio,img,video{display:block;width:100%;margin:14px 0 4px}
 #panel p,figcaption{white-space:pre-wrap;color:#d8dce2}
 figure{margin:14px 0}
 footer{font-size:14px;border-top:1px solid var(--rule);margin-top:25px}

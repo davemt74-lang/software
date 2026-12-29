@@ -83,9 +83,10 @@ export async function reviewIssuer(environment,enableDispatch=false) {
             const result={edition:hex(editionId),digest,bytes:file.size}
             // Retain the exact approved inventory and delivery bytes in a
             // private test vault only when the publisher requests dispatch.
-            // The publisher and recording signing keys are never retained.
+            // Never retain the publisher key. Dispatch-enabled tests keep an
+            // edition-specific evidence signer for that edition's corrections.
             if(enableDispatch===true) result.dispatchDigest=await saveDispatch(directory,
-                {environment,root,snapshot,distribution,purchase,edition,sources})
+                {environment,root,snapshot,distribution,purchase,edition,sources,evidence})
             return result
         }
     }

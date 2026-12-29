@@ -2,6 +2,7 @@
 $e = static fn($value) => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $brand = $ctx['brand']==='vp3' ? 'VP3 Music' : 'Stoneward Admin';
 $client = array_intersect_key($ctx,array_flip(['title','endpoint','csrf','releaseTitle']));
+$client['snapshots'] = isset($ctx['snapshots']);
 $client['identity'] = vp3b_hash([$ctx['brand'],$ctx['scope'],$ctx['actor'] ?? '']);
 ?>
 <!doctype html>
@@ -52,11 +53,12 @@ $client['identity'] = vp3b_hash([$ctx['brand'],$ctx['scope'],$ctx['actor'] ?? ''
 <div class="layout">
 <div>
 <nav aria-label="Edition sections" id="sections">
-<?php foreach (['Tracks','Photos','Liner notes','Sources','Review'] as $n=>$section): ?>
+<?php foreach ([0=>'Tracks',1=>'Photos',2=>'Liner notes',5=>'Extras',3=>'Sources',4=>'Review'] as $n=>$section): ?>
 <button data-section="<?= $n ?>"><?= $section ?></button>
 <?php endforeach ?>
 </nav>
 <div id="panel"></div>
+<details id="vp3-cue-trial"><summary>Private cue trial</summary></details>
 </div>
 <aside>
 <div class="row"><b>Listener preview</b><select id="mode" aria-label="Preview as"><option>Offline</option><option>Buyer</option><option>Guest</option></select></div>

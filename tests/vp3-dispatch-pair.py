@@ -17,6 +17,7 @@ ROOT=Path(__file__).resolve().parents[1]
 STORE=Path(sys.argv[1]).resolve()
 sf=runpy.run_path(str(STORE/'tests/vp3-builder-stoneward.py'))
 for f in ['includes/vp3-dispatch.php','includes/vp3-orders.php','includes/vp3-production.php',
+      'includes/vp3-bundles.php','includes/vp3-edition-history.php',
           'vp3-claim.php','assets/vp3m-guest.mjs','includes/vp3-builder-core.php','includes/vp3-builder-page.php']:
     assert (ROOT/f).read_bytes()==(STORE/f).read_bytes(),f
 for path in (ROOT/'assets/vp3-builder').iterdir():
@@ -106,6 +107,16 @@ def browser_check(browser,brand,sites,temp):
         expect(admin.locator('#total')).to_have_text('$9.99')
         narrow(admin)
         shot('checkout')
+        click('[data-tab=packages]')
+        admin.fill('#sku','TOUR-01')
+        admin.fill('#sku-title','Tour vinyl')
+        admin.select_option('#product','vinyl')
+        admin.fill('#amount','1899')
+        admin.check('#approved')
+        click('[data-act=define]')
+        expect(admin.locator('#desk')).to_contain_text('TOUR-01 · Edition + vinyl')
+        narrow(admin)
+        shot('offers')
         click('[data-tab=production]')
         admin.locator('[data-prod=kind]').select_option('qr')
         admin.locator('[data-prod=quantity]').fill('100')
@@ -115,6 +126,9 @@ def browser_check(browser,brand,sites,temp):
         narrow(admin)
         shot('run')
         click('[data-tab=orders]')
+        admin.select_option('#sku-digital','TOUR-01')
+        expect(admin.locator('#total')).to_have_text('$18.99')
+        expect(admin.locator('#grant')).to_be_disabled()
         # Wait for the reservation itself before checking the refreshed UI.
         # An outstanding order request does not yet have settlement controls.
         with admin.expect_response(lambda r:r.url.startswith(base+'/') and r.url.endswith('op=orders') and
@@ -218,8 +232,9 @@ def browser_check(browser,brand,sites,temp):
         expect(admin.locator('#desk')).to_contain_text('partial ·')
         assert admin.locator('.unit-row a').count()==0
         click('[data-result=cleared]')
-        expect(admin.locator('.unit-row details').first).to_be_visible()
-        click('.unit-row summary')
+        private_invitation=admin.locator('.unit-row summary').filter(has_text='Private listener invitation')
+        expect(private_invitation).to_be_visible()
+        private_invitation.click()
         invitation=admin.locator('.unit-row a').first.get_attribute('href')
         assert code!=invitation.split('#')[1]
         page.click('.check-again')
@@ -333,7 +348,22 @@ def browser_check(browser,brand,sites,temp):
             personal.write_bytes(media)
         print('PASS',brand,'stale range, unsatisfiable range and localized delivery damage',flush=True)
         guest.close()
+        click('[data-act=refresh]')
+        expect(admin.locator('.unit-row')).to_contain_text('claimed')
+        admin.locator('.unit-row summary').filter(has_text='Goods awaiting handoff').click()
+        admin.fill('.goods-reference','Parcel-11')
+        click('[data-act=goods]')
+        expect(admin.locator('.unit-row')).to_contain_text('Goods · ship · Parcel-11')
+        admin.locator('.unit-row summary').filter(has_text='Signed recording updates').click()
+        click('[data-act=credits]')
+        admin.fill('.credits .credit','Revised studio credit')
+        admin.once('dialog',lambda dialog:dialog.accept())
+        click('[data-act=correct]')
+        expect(admin.locator('#notice')).to_contain_text('Signed update 1',timeout=30000)
         order=result['orders'][0]
+        assert order['units'][0]['package']['product']=='vinyl' and order['total']==1899
+        assert len(order['included'])==(1 if is_vp3 else 2)
+        assert admin.request.get(getfile+'approved-1.vp3u').status==403
         refund=post('orders',dict(common,action='refund',order=order['id'],unit=unit))
         assert refund.ok,refund.text()
         fresh=browser.new_context()
@@ -352,6 +382,10 @@ def browser_check(browser,brand,sites,temp):
         page.click('.commit')
         expect(page.locator('.delivery')).to_be_visible()
         assert page.request.get(getfile+'media.vp3').body()==media
+        saved_update=download(page,'.delivery a[download="approved-1.vp3u"]','approved-1.vp3u')
+        assert len(saved_update)>56 and b'Revised studio credit' not in saved_update
+        assert page.request.get(getfile+'approved-1.vp3u').body()==saved_update
+        print('PASS',brand,'approved vinyl bundle, separate shipping, optional owner-only recording update',flush=True)
         assert db.execute('select count(*) from deliveries where unit=?',(unit,)).fetchone()==(1,)
         assert db.execute('select count(*) from units where edition=?',(edition,)).fetchone()==(101,)
         assert db.execute('select count(*) from file_ids where unit=?',(unit,)).fetchone()[0]==(1 if is_vp3 else 3)
@@ -378,7 +412,7 @@ def browser_check(browser,brand,sites,temp):
             return res.json()
         def new_id():
             return os.urandom(16).hex()
-        run=api_action('production','create',kind='usb',quantity=1,approved=True,request=new_id())['run']['id']
+        run=api_action('production','create',kind='usb',quantity=1,approved=True,numbered=True,request=new_id())['run']['id']
         job=api_action('production','start',run=run,slot=1,station=new_id(),request=new_id())
         card=job['cards'][0]
         job_auth={k:job[k] for k in ('station','job','signature')}

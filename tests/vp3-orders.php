@@ -361,13 +361,57 @@ try {
     ok($web['units'][0]['id']===$qr[3]);
     ok(array_sum(runStock($d,'report',['run'=>$print['run']])['run']['counts'])===100);
     echo "PASS $brand segregated venue registers and reconciliation of unused stock\n";
+    $slots=array_map(fn($i)=>['id'=>vp3b_id(),'title'=>'Repeated'],range(1,40));
+    $album=['tracks'=>40,'trackSlots'=>$slots,'quality'=>'MP3','includedExtras'=>['Lyrics']]+$offer;
+    foreach ([['tracks'=>41],['kind'=>'single'],['trackSlots'=>[$slots[0],...array_slice($slots,0,39)]]] as $invalid) {
+        $bad=new Vp3Dispatch($dir,$store,vp3b_id(),$invalid+$album);
+        reject(fn()=>act($bad,'reserve',reserveLine()));
+    }
+    $shop=new Vp3Dispatch($dir,$store,vp3b_id(),$album,$options);
+    $sku=['product'=>'merch','medium'=>'qr','sku'=>'TEE-QR','title'=>'Tee + printed card','amount'=>2999,
+        'limit'=>2,'approved'=>true];
+    $buy=['kind'=>'qr','quantity'=>2,'sku'=>'TEE-QR','price'=>2999];
+    $merch=['request'=>vp3b_id(),'lines'=>[$buy,['kind'=>'digital','quantity'=>1]]];
+    $restricted=new Vp3Dispatch($dir,$store,$shop->edition,$album,['publish'=>false]+$options);
+    reject(fn()=>act($restricted,'define',$sku));
+    foreach ([['approved'=>false],['amount'=>0],['product'=>'stream'],['medium'=>'mp3'],['limit'=>0]] as $bad)
+        reject(fn()=>act($shop,'define',$bad+$sku));
+    ok(act($shop,'define',$sku)===act($shop,'define',$sku));
+    reject(fn()=>act($shop,'define',['amount'=>100]+$sku));
+    reject(fn()=>act($shop,'reserve',$merch));
+    $ready=inventory($shop,'qr',4);
+    foreach ([['kind'=>'digital'],['price'=>1],['quantity'=>3],['sku'=>'UNKNOWN'],['rights'=>3]] as $bad)
+        reject(fn()=>act($shop,'reserve',['request'=>vp3b_id(),'lines'=>[$bad+$buy]]));
+    reject(fn()=>act($shop,'reserve',['request'=>vp3b_id(),'lines'=>[$buy,$buy]]));
+    reject(fn()=>act($shop,'reserve',['free'=>true,'confirmFree'=>true]+$merch));
+    $result=raceOrders($shop,[['reserve',$merch],['reserve',['request'=>vp3b_id()]+$merch]]);
+    $winner=array_values(array_filter($result,fn($r)=>!isset($r['rejected'])));
+    ok(count($winner)===1);
+    $sale=$winner[0];
+    ok(act($shop,'reserve',['request'=>$sale['request']]+$merch)===$sale);
+    ok($sale['total']===7597 && count($sale['units'])===3 && count($sale['included'])===40);
+    ok(array_column($sale['included'],'id')===array_column($slots,'id'));
+    ok($sale['includedExtras']===['Lyrics'] && $sale['quality']==='MP3');
+    ok($sale['units'][0]['package']['physicalSlots']===1 && $sale['units'][0]['package']['rawGrants']===0);
+    ok(act($shop,'list')['catalog'][0]['remaining']===0);
+    $goods=['order'=>$sale['id'],'unit'=>$sale['units'][0]['id'],'method'=>'ship','parcel'=>'Box-1'];
+    reject(fn()=>act($shop,'goods',$goods));
+    act($shop,'simulate',['order'=>$sale['id'],'result'=>'cleared']);
+    $sent=act($shop,'goods',$goods);
+    ok($sent===act($shop,'goods',$goods) && $sent['units'][0]['goods']['parcel']==='Box-1');
+    reject(fn()=>act($shop,'goods',['parcel'=>'Box-2']+$goods));
+    $refund=act($shop,'refund',['order'=>$sale['id'],'unit'=>$sale['units'][1]['id']]);
+    ok($refund['refunded']===2999 && $refund['units'][2]['state']==='delivered');
+    ok(act($shop,'list')['catalog'][0]['remaining']===0);
+    reject(fn()=>act($shop,'goods',['unit'=>$sale['units'][1]['id']]+$goods));
+    echo "PASS $brand 40/41 boundary, duplicate titles, isolated stock race, two merch cards plus download, partial SKU refund\n";
 } finally {
     vp3b_remove($dir);
 }
 if ($mode!=='' && $mode!=='--store') {
     $peer = realpath($argv[1]);
     ok($peer!==false);
-    foreach (['vp3-dispatch','vp3-orders','vp3-production'] as $file) {
+    foreach (['vp3-dispatch','vp3-orders','vp3-production','vp3-bundles','vp3-edition-history'] as $file) {
         ok(hash_file('sha256',$project.'/includes/'.$file.'.php')===hash_file('sha256',$peer.'/includes/'.$file.'.php'));
     }
     $proc = proc_open([PHP_BINARY,__FILE__,'--store',$peer],[STDIN,STDOUT,STDERR],$pipes);

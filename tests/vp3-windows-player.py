@@ -27,7 +27,7 @@ def build(work):
     signal = work / 'silent.mp3'
     signal.write_bytes((bytes([255, 251, 212, 0]) + bytes(764)) * 13000)
     qa = work / 'examples'
-    run('node', ROOT / 'tests/vp3-player-fixture.mjs', qa, signal, '--recovery')
+    run('node', ROOT / 'tests/vp3-player-fixture.mjs', qa, signal, '--recovery', '--edition')
     source = work / 'app'
     shutil.copytree(ROOT / 'tools/vp3-reader', source)
     page = source / 'payload/Reader.html'
@@ -85,6 +85,7 @@ def exercise(page, qa):
             expect(tab.locator('#restore')).to_be_visible()
             tab.set_input_files('#backup', qa / 'VP3/backup.vp3b')
             tab.fill('#secret', (qa / 'VP3/secret').read_text())
+            tab.set_input_files('#open-changes', qa / brand / 'first.vp3u')
             tab.click('#open')
             expect(tab.locator('#title')).to_contain_text(brand)
             expect(tab.locator('#verification')).to_contain_text('All tracks and pages verified')
@@ -98,12 +99,25 @@ def exercise(page, qa):
             expect(tab.locator('figure img')).to_be_visible()
             tab.locator('#tabs button').filter(has_text='Credits').click()
             expect(tab.locator('#panel')).to_contain_text('Recording and design')
+            for name, text in [('Booklet page','Field journals'),('Lyrics · es','Señal de prueba'),
+                               ('Recording','Corrected test credit'),('Edition','Issue signature verified')]:
+                tab.locator('#tabs button').filter(has_text=name).first.click()
+                expect(tab.locator('#panel')).to_contain_text(text)
+            expect(tab.locator('.issue-card strong')).to_have_text(('037' if brand=='VP3' else '038')+' / 100')
+            tab.locator('#tabs button').filter(has_text='Studio film').click()
+            expect(tab.locator('#panel video')).to_be_visible()
+            expect(tab.locator('#panel')).to_contain_text('Silent signal')
+            if os.name=='nt':
+                tab.wait_for_function('document.querySelector("video")?.readyState >= 1')
+                tab.evaluate('document.querySelector("video").play()')
+                tab.wait_for_function('document.querySelector("video")?.ended')
+                print('PASS',brand,'verified film playback with captions')
             tab.click('#conceal')
             expect(tab.locator('#title')).to_be_hidden()
             tab.click('#close')
             assert not tab.locator('#title').text_content() and not errors, errors
             browser.close()
-            print('PASS', brand, 'cold reader, offline backup, bundled playback, two seeks, pages, privacy')
+            print('PASS', brand, 'cold reader, offline backup, bundled playback, two seeks, pages, signed issue, correction, privacy')
 
 
 with tempfile.TemporaryDirectory() as directory:

@@ -67,8 +67,8 @@ export async function installedTrust(root,wire,retained=null) {
         seal:(header,index,sig)=>verify(resolve(header.subarray(24,40),'distribution',null),sig,
             join(ascii('VP3/1/seal'),header,index)),
         record:(w,kind,namespace=null)=>{
-            check(list(4,w) && ['edition','fact','license','update'].includes(kind))
-            const role=kind==='edition'?'publisher':kind==='license'?'purchase':'evidence'
+            check(list(4,w) && ['edition','fact','license','update','issue'].includes(kind))
+            const role=kind==='issue'?'distribution':kind==='edition'?'publisher':kind==='license'?'purchase':'evidence'
             return statement(w,kind,resolve(w[1],role,namespace))
         }
     })

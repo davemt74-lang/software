@@ -19,6 +19,7 @@ parser=argparse.ArgumentParser()
 parser.add_argument('store',type=Path,nargs='?',default=ROOT)
 parser.add_argument('--engine',choices=['chromium','webkit'])
 parser.add_argument('--bundled',action='store_true',help='Require the embedded offline MP3 decoder')
+parser.add_argument('--edition',action='store_true',help='Use the encrypted Phase 8 edition with captions and a signed issue')
 parser.add_argument('--sustain',action='store_true')
 args=parser.parse_args()
 
@@ -30,7 +31,7 @@ def fixture(tmp):
         'aevalsrc=0.3*sin(2*PI*(500+8*floor(t))*t):s=48000:d=312',
         '-ac','2','-c:a','libmp3lame','-b:a','256k','-reservoir','0',
         '-write_xing','0','-id3v2_version','0','-f','mp3',signal],check=True)
-    subprocess.run(['node',ROOT/'tests/vp3-player-fixture.mjs',tmp,signal],check=True)
+    subprocess.run(['node',ROOT/'tests/vp3-player-fixture.mjs',tmp,signal, *(['--edition'] if args.edition else [])],check=True)
     return tmp/'0'
 
 

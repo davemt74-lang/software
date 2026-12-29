@@ -12,11 +12,12 @@ import {tmpdir} from 'node:os'
 import {join,resolve} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {createGuest,recoverGuest,answerGuest} from '../assets/vp3m-guest.mjs'
-import {hex} from '../assets/vp3m/wire.mjs'
+import {decode,hex} from '../assets/vp3m/wire.mjs'
 
 const root=fileURLToPath(new URL('../',import.meta.url))
 const repos=[root,...process.argv.slice(2).map(path=>resolve(path))]
 const readers=await Promise.all(repos.map(repo=>import(pathToFileURL(join(repo,'assets/vp3m/reader.mjs')))))
+const reviewers=await Promise.all(repos.map(repo=>import(pathToFileURL(join(repo,'assets/vp3m/corrections.mjs')))))
 const temp=await mkdtemp(join(tmpdir(),'vp3-fulfillment-race-'))
 const id=()=>randomBytes(16).toString('hex')
 const sum=data=>createHash('sha256').update(data).digest('hex')
@@ -45,6 +46,7 @@ try {
             'approve'=>$d->approveAssistance($b['unit'],$b['order']),
             'inspect'=>$d->assistance($b)
         },
+        'setup'=>$d->returnCode($d->unit($b['unit'])),
         'files'=>$d->sql('SELECT file_id FROM file_ids WHERE unit=? ORDER BY position',[$b['unit']])->fetchAll(PDO::FETCH_COLUMN),
         'summary'=>[
             'units'=>(int)$d->sql('SELECT count(*) FROM units')->fetchColumn(),
@@ -54,6 +56,7 @@ try {
             'charged'=>(int)$d->sql('SELECT count(*) FROM test_orders WHERE settled IS NOT NULL AND free=0')->fetchColumn(),
             'issued'=>(int)$d->sql("SELECT count(*) FROM dispatch_events WHERE event='issued'")->fetchColumn()
         ],
+        'update'=>base64_encode($d->download($b['unit'],$b['name'],$d->ticket($b['unit'],time()+60))[2]),
         'fetch'=>$d->download($b['unit'],$b['name'],$d->ticket($b['unit'],time()+60))
     };
     echo json_encode(['result'=>$answer],JSON_THROW_ON_ERROR);
@@ -103,7 +106,7 @@ async function buildEdition() {
         const digest=sum(frames)
         const {quality,detail}=await run('prepare',{path,digest})
         files[source]={path,digest,revision:id(),approved:digest,quality,detail}
-        sources[source]={origin:'unknown',credit:'',parts:[]}
+        sources[source]={origin:'import',credit:'Studio',parts:[]}
     }
     const tracks=[a,b,a].map((source,n)=>({id:id(),source,title:'Track '+n,lyrics:'Appearance '+n,notes:''}))
     const draft={title:'Test release',artist:'Studio',kind:'album',tracks,photos:[],fields:[],notes:'',sources}
@@ -120,7 +123,7 @@ function denied(reply) {
     assert([403,404,409,422].includes(reply.status),JSON.stringify(reply).slice(0,160))
 }
 
-async function exercise(repo,{release,tracks}) {
+async function exercise(repo,{release,tracks},deluxe) {
     const dir=await mkdtemp(join(temp,'dispatch-'))
     const offer={title:'Test release',artist:'Studio',digest:release.digest,bytes:release.bytes,
         dispatchDigest:release.dispatchDigest,revision:sum('frozen'),tracks:tracks.length,
@@ -168,13 +171,16 @@ async function exercise(repo,{release,tracks}) {
         return path
     }
     await call('save','',{path:join(release.dir,'dispatch.private')})
-    const request={request:id(),kind:'qr',quantity:100,approved:true}
+    const request={request:id(),kind:'qr',quantity:100,numbered:true,approved:true}
     const [created,retry]=(await race(['run','create',request],['run','create',request])).map(ok)
     assert.deepEqual(created,retry)
     const run=created.run.id
+    denied(await command('run','create',{...request,numbered:false}))
+    denied(await command('run','close-press',{run,approved:true}))
     const all=created.slots.map(row=>row.slot)
     assert.equal(all.length,100)
-    const sheet=await production('print',{request:id(),station,run,slots:all,proof:true})
+    for(const slot of all.slice(96)) await production('cancel',{run,slot})
+    const sheet=await production('print',{request:id(),station,run,slots:all.slice(0,96),proof:true})
     await production('confirm',{...approve(sheet),matched:true,custody:true})
     const gift=sheet.cards[36],spoiled=sheet.cards[40]
     assert.equal(gift.slot,37)
@@ -210,12 +216,26 @@ async function exercise(repo,{release,tracks}) {
     await production('confirm',receipt)
     const report=await production('confirm',receipt)
     assert.equal(report.slots[36].state,'claimed')
+    const closed=await production('close-press',{run,approved:true})
+    assert.equal(closed.run.certificate.issued,96)
+    const [data,signature]=decode(Buffer.from(closed.run.certificate.statement,'base64'))
+    assert.equal(closed.run.certificate.fingerprint,sum(data))
+    const [domain,key,details]=decode(data)
+    assert.equal(domain,'VP3/test/run-count/v1')
+    assert.equal(hex(details[1]),release.edition)
+    assert.equal(hex(details[2]),run)
+    assert.deepEqual(details.slice(3,5),[96,100])
+    const trusted=decode(await readFile(join(dir,'stock',gift.unit,'snapshot.vp3t')))
+    const signer=trusted[2][3].find(row=>row[2]==='distribution' && hex(row[0])===hex(key))
+    const pub=await crypto.subtle.importKey('raw',signer[1],'Ed25519',false,['verify'])
+    assert(await crypto.subtle.verify('Ed25519',pub,signature,data))
+    assert.deepEqual((await production('close-press',{run,approved:true})).run.certificate,closed.run.certificate)
     assert.equal(report.slots[40].state,'ready')
     assert.equal(report.slots[40].attempts,2)
     assert.equal(report.slots.filter(slot=>slot.generation!==1).length,1)
     assert.equal((await production('create',request)).slots.length,100)
     assert.deepEqual(await summary(),{units:100,files:400,assigned:1,delivered:1,charged:0,issued:1})
-    console.log('PASS',repo,'100 slots, 400 File IDs, 37 gift race, 41 spoil and replacement, same assigned bytes on recovery')
+    console.log('PASS',repo,'100 slots, 96 signed releases, 400 File IDs, 37 gift race, 41 spoil and replacement, same assigned bytes on recovery')
 
     // The replacement belongs to the same unit. Its old QR cannot initiate
     // a guest assignment, even after the physical handoff becomes eligible.
@@ -315,6 +335,28 @@ async function exercise(repo,{release,tracks}) {
     denied(await command('assistance','approve',{unit:gift.unit,order:grant.id}))
     assert.equal(await readFile(sidecar,'utf8'),'future approved update')
     await rm(sidecar)
+    const subject={order:grant.id,unit:gift.unit}
+    const credits=await call('order','credits',subject)
+    assert.equal(credits.count,0)
+    assert.equal(credits.facts.length,2)
+    assert.equal(credits.facts[0].credit,'Studio')
+    assert.equal(credits.facts[0].track,'Track 0')
+    const correction={...subject,statement:credits.facts[0].statement,count:0,request:id(),
+        approved:true,decision:'corrected',credit:'Session performer'}
+    denied(await command('order','correct',{...correction,approved:false}))
+    denied(await command('order','correct',{...correction,unit:q1.id}))
+    const firstUpdate=await call('order','correct',correction)
+    assert.equal(firstUpdate.count,1)
+    assert.deepEqual(await call('order','correct',correction),firstUpdate)
+    denied(await command('order','correct',{...correction,credit:'Already consumed'}))
+    denied(await command('order','correct',{...correction,request:id()}))
+    const withdrawal={...subject,statement:credits.facts[1].statement,count:1,request:id(),approved:true,decision:'withdrawn'}
+    assert.equal((await call('order','correct',withdrawal)).count,2)
+    const history=async ()=>Promise.all([1,2].map(async seq=>
+        Buffer.from(await call('update','',{unit:gift.unit,name:'approved-'+seq+'.vp3u'}),'base64')))
+    denied(await command('update','',{unit:gift.unit,name:'approved-3.vp3u'}))
+    const originalUpdates=await history()
+    assert.deepEqual(await history(),originalUpdates)
     const stale=await proofs(gift.unit,grant.id)
     const next=await call('assistance','inspect',stale)
     assert.equal(next.version,2)
@@ -351,6 +393,27 @@ async function exercise(repo,{release,tracks}) {
             assert.equal(album.info.status,status)
         }
     }
+    const newUpdates=await history()
+    for(let i=0;i<2;i++) assert.notDeepEqual(originalUpdates[i],newUpdates[i])
+    for(const [i,{readAlbum}] of readers.entries()) {
+        const {reviewUpdates}=reviewers[i]
+        let saved
+        for(const [file,profile,files,wrong] of [[original,owner,originalUpdates,newUpdates],[path,successor,newUpdates,originalUpdates]]) {
+            const album=await readAlbum(await openAsBlob(file),{...trust,...profile})
+            assert.equal(album.info.issue.number,37)
+            assert.equal(album.info.issue.run,run)
+            assert.equal(album.info.issue.total,100)
+            const review=await reviewUpdates(album,{...profile,files})
+            assert.equal(review.facts.length,1)
+            assert.equal(review.facts[0][13],'Session performer')
+            assert.deepEqual(review.history.map(h=>h.state).sort(),['corrected','withdrawn'])
+            if(saved) assert.deepEqual(review.records,saved)
+            saved=review.records
+            await assert.rejects(reviewUpdates(album,{...profile,files:wrong}),/invalid_update/)
+        }
+    }
+    assert.deepEqual(await history(),newUpdates)
+    console.log('PASS',repo,'approved updates protected per recipient, verified identical signed history and numbered issue after replacement')
     const damaged=Buffer.from(current)
     damaged[damaged.length-1]^=1
     await writeFile(path,damaged)
@@ -377,9 +440,61 @@ async function exercise(repo,{release,tracks}) {
     assert.deepEqual(resumed.children,second.children)
     await inspect(q2.id,successor,resumed)
     console.log('PASS',repo,'partial replacement recovers after factory restoration using same backup across two units')
+
+    // An optional remaster is an independent paid edition. Use the first
+    // buyer's real backup and test an interrupted installation on both readers.
+    const oldCtx=ctx.slice(),oldMedia=await inspect(q1.id,other,replaced)
+    const remaster=deluxe.release
+    ctx[2]=remaster.edition
+    ctx[3]={...offer,title:'Deluxe',digest:remaster.digest,bytes:remaster.bytes,
+        dispatchDigest:remaster.dispatchDigest,revision:sum('deluxe')}
+    await call('save','',{path:join(remaster.dir,'dispatch.private')})
+    const sku={sku:'DELUXE',title:'New master + alternate lyrical notes',product:'upgrade',medium:'digital',
+        previous:release.edition,amount:350,approved:true,limit:10}
+    denied(await command('order','define',{...sku,previous:remaster.edition}))
+    await call('order','define',sku)
+    const line={kind:'digital',quantity:1,price:350,sku:'DELUXE',previousUnit:q1.id,accepted:true}
+    for(const wrong of [{previousUnit:d1.id},{previousUnit:gift.unit},{accepted:false},{price:1000},{recipient:'gift'}])
+        denied(await command('order','reserve',{request:id(),lines:[{...line,...wrong}]}))
+    const reserve={request:id(),lines:[line]}
+    const upgrade=await order('reserve',reserve)
+    assert.deepEqual(await order('reserve',reserve),upgrade)
+    denied(await command('order','reserve',{...reserve,request:id()}))
+    assert.equal(upgrade.total,350)
+    const added=upgrade.units[0].id
+    const setup=await call('setup','',{unit:added})
+    denied(await command('order','simulate',{order:upgrade.id,result:'cleared',event:id()}))
+    denied(await command(...challenge(added,setup,owner)))
+    assert.equal((await call(...await claim(added,setup,other))).preflight,true)
+    const pay={order:upgrade.id,result:'cleared',event:id()}
+    const confirmed=await order('simulate',pay)
+    assert.deepEqual(await order('simulate',pay),confirmed)
+    const installed=await call(...await claim(added,'',other))
+    assert.notEqual(installed.rootId,replaced.rootId)
+    const addedFile=(await call('fetch','',{unit:added,name:'media.vp3'}))[0]
+    const saved=await readFile(addedFile)
+    await writeFile(addedFile,saved.subarray(0,-1))
+    denied(await command(...await claim(added,'',other)))
+    for(const [unit,file,expected] of [[q1.id,oldMedia,replaced],[added,addedFile,installed]]) {
+        if(unit===added) await writeFile(addedFile,saved)
+        const home=join(dir,'stock',unit)
+        const auth={root:await readFile(join(home,'root')),snapshot:await readFile(join(home,'snapshot.vp3t'))}
+        for(const {readAlbum} of readers) {
+            const album=await readAlbum(await openAsBlob(file),{...auth,...other})
+            assert.equal(album.info.status,'usable')
+            assert.equal(album.info.unit,expected.unit)
+            assert.equal(sum(await readFile(file)),expected.digest)
+        }
+    }
+    assert.deepEqual(await call(...await claim(added,'',other)),installed)
+    ctx.splice(0,ctx.length,...oldCtx)
+    assert.deepEqual(await call(...await claim(q1.id,'',other)),replaced)
+    assert.equal((await summary()).charged,4)
+    console.log('PASS',repo,'same-listener optional upgrade, one charge on retries, both editions replay offline after interruption')
 }
 
 try {
     const fixture=await buildEdition()
-    for(const repo of repos) await exercise(repo,fixture)
+    const deluxe=await buildEdition()
+    for(const repo of repos) await exercise(repo,fixture,deluxe)
 } finally { await rm(temp,{recursive:true,force:true}) }

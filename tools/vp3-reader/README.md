@@ -1,6 +1,6 @@
-# VP3 Reader 7 for Windows x64
+# VP3 Reader 8 for Windows x64
 
-This test reader plays a personal VP3M 1.0 file locally. Its test signing identities are disposable. A supplied certificate establishes internal consistency only. Use a separately authenticated digest to identify the intended package. Never add a test certificate to Windows trust or disable operating system security.
+This test reader plays personal VP3M 1.0 and 1.1 files locally. Its test signing identities are disposable. A supplied certificate establishes internal consistency only. Use a separately authenticated digest to identify the intended package. Never add a test certificate to Windows trust or disable operating system security.
 
 ## What a listener needs
 
@@ -15,11 +15,17 @@ Open a personal file, choose the backup and enter the separate secret. Use **Ver
 ## Preservation and upgrades
 
 1. Keep two independent copies of every personal file, signed history, any evidence, backup and reader, in separate places. Store a spare of the secret away from these items. Anyone holding a complete kit can play the corresponding albums. No service can recall old kits.
-2. Keep each original file byte for byte. For a copy stored in Music, use **My music → Back up purchase** to export the protected file, root and snapshot. Preserve any separately purchased renditions and extras with their original readers. This version checks MP3 mono or stereo at 44.1 or 48 kHz, JPEG, PNG, text, cues and signed recording statements. It cannot represent a promised lossless master, video, caption track or PDF booklet inside this version.
+2. Keep each original file byte for byte. For a copy stored in Music, use **My music → Back up purchase** to export the protected file, root and snapshot. Preserve any separately purchased renditions and extras with their original readers. Use the Edition tab to review the included inventory, issue and recording history. Reader 8 also supports encrypted booklet text, translations and restricted H.264 MP4 with optional AAC-LC audio and text captions. Video needs a compatible browser decoder. Keep the original audio, separate lossless products and any PDF materials. A linked site may change or disappear.
 3. Verify the newer release independently. Install it beside the previous reader. Open the original files with the new reader, compare the track order, extras and duration, seek and reboot. Confirm each old kit still opens. Never replace a sole copy. Windows and browser compatibility can change.
 4. Changing a backup secret keeps the same credential version. Save the new backup and its secret separately. Test it on every covered file. Keep earlier backups through any incomplete migration. Replacement of the underlying key needs separate assistance for each affected unit. It creates a new credential generation. Replacing one unit cannot recover the others.
 5. A reader cannot learn about a compromise while isolated. Import newer signed public history in **Updated verification records**. Retain the update outside browser storage, which can be cleared or scoped to the file location. An affected new restore needs independent evidence for those exact prior bytes. Keep old grants and originals if no evidence exists.
 6. Removing only one installed version means deleting its Start menu executable and the corresponding reader folder under LocalAppData. Never delete personal files, protected backups or the last working version.
+
+## Signed recording updates
+
+Keep every protected .vp3u file alongside its original personal copy. Select updates on opening the album or use **Edition → Import signed corrections**. A library stores them only after validation. A one-time session discards them on close. In a recovery test, select a single album when checking its updates. Save the original, current root, snapshots, updates, backup and separate secret. The restore checks supplied history and cannot tell whether newer records exist elsewhere.
+
+A new edition or credential can have different encrypted updates. A corrected statement never changes the tracks. A withdrawal hides the earlier claim on readers with that history. No update erases older offline files. The optional redacted image is a display aid and has no ownership or performer claim.
 
 ## Rebuilding the development kit
 

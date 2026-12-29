@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/vp3-builder-core.php';
 require_once __DIR__.'/vp3-orders.php';
 require_once __DIR__.'/vp3-production.php';
+require_once __DIR__.'/vp3-edition-history.php';
 
 function vp3d_check($ok,string $msg,int $status=422): void {
     vp3b_require($ok,$msg,$status);
@@ -11,6 +12,7 @@ function vp3d_check($ok,string $msg,int $status=422): void {
 
 // This isolated register has no production transport, checkout, or credentials.
 final class Vp3Dispatch {
+    use Vp3EditionHistory;
     public readonly PDO $db;
     private string $key;
     public readonly array $offer;
@@ -80,6 +82,7 @@ CREATE TABLE IF NOT EXISTS delivery_replacements (
 SQL);
         Vp3Orders::install($this->db);
         Vp3Production::install($this->db);
+        $this->installHistory();
         $this->sql("INSERT OR IGNORE INTO dispatch_config VALUES('test-key',?)",[bin2hex(random_bytes(32))]);
         $this->key=hex2bin($this->sql("SELECT value FROM dispatch_config WHERE name='test-key'")->fetchColumn());
     }
@@ -199,12 +202,15 @@ SQL);
         });
     }
 
-    private function worker(string $action,array $data,callable $accept): mixed {
+    private function worker(string $action,array $data,callable $accept,array $records=[]): mixed {
         $worker=$this->options['worker'] ?? '';
         vp3d_check(is_file($worker) && function_exists('proc_open'),'Install the private VP3 dispatch worker.',503);
         $job=vp3b_dir($this->dir.'/jobs/'.vp3b_id());
         $proc=null;
         try {
+            foreach ($records as $i=>$bytes) {
+                vp3d_check(file_put_contents($job.'/history-'.$i,$bytes)===strlen($bytes),'Could not stage the approved history.',507);
+            }
             vp3b_atomic($job.'/input.json',['environment'=>'test']+$data);
             $proc=proc_open([getenv('VP3_BUILDER_NODE') ?: 'node','--max-old-space-size=256',$worker,$action,$job],
                 [['file','/dev/null','r'],['file',$job.'/out','w'],['file','/dev/null','w']],$pipes,$job,
@@ -273,6 +279,11 @@ SQL);
                     'Restore the original delivery. This unit cannot be reissued.',409);
                 $input=['dispatch'=>$this->dir.'/offers/'.$this->edition,'dispatchDigest'=>$this->offer['dispatchDigest'],
                     'edition'=>$this->edition,'unit'=>$unit,'fileIds'=>$ids];
+                $u=$this->unit($unit);
+                if ($u['run'] && $this->press($u['run'])) {
+                    $run=$this->sql('SELECT * FROM production_runs WHERE id=?',[$u['run']])->fetch();
+                    $input['numbered']=['run'=>$u['run'],'number'=>(int)$u['slot'],'total'=>(int)$run['quantity'],'issued'=>(int)$run['created']];
+                }
                 $this->worker('factory',$input,function ($job,$meta) use ($unit,$folder,$ids) {
                     vp3d_check($meta['edition']===$this->edition && $meta['unit']===$unit &&
                         [$meta['rootId'],...$meta['children']]===$ids &&
@@ -307,6 +318,14 @@ SQL);
                 'Select a collector kit in the active write job.',409);
         } else {
             $route=$u['kind']==='digital' ? $this->returnRoute($u) : null;
+            if (!$assigned && !$route && $u['kind']==='digital') {
+                $prior=$this->sql('SELECT prior.listener,prior.recipient FROM edition_packages e
+                    LEFT JOIN units prior ON prior.id=e.previous_unit
+                    WHERE e.order_id=? AND e.unit=? AND e.previous_unit IS NOT NULL',
+                    [$u['order_id'],$u['id']])->fetch();
+                vp3d_check(!$prior || ($prior['listener']===$listener && hash_equals($prior['recipient'],$recipient)),
+                    'Use the original edition’s current listener backup to accept an optional upgrade.',403);
+            }
             if ($route && !$assigned) {
                 vp3d_check($route['listener']===$listener && hash_equals($route['recipient'],$recipient),
                     'Use the original listener backup to resume this delivery.',403);
@@ -336,8 +355,8 @@ SQL);
         return $version===false ? null : (int)$version;
     }
 
-    // A replacement only covers the original sealed edition. Never drop a
-    // sidecar or reuse historical evidence bound to an earlier file digest.
+    // All approved updates live in the authenticated register. Unknown files
+    // and observations for an exact prior file must never migrate silently.
     private function checkReplacementInventory(string $unit): void {
         $folder=$this->path($unit);
         $message='Keep the original kit. Additional files or updates need review before replacement.';
@@ -370,6 +389,8 @@ SQL);
             && !empty($this->delivery($u['id'],$u['recipient'])['digest']),
             'This copy is unavailable for assisted replacement.',403);
         $this->checkReplacementInventory($u['id']);
+        $records=$this->signedHistory($u['id']);
+        $this->updateRows($u['id'],$u['recipient'],count($records));
     }
 
     // Private test operator only. Approve after independently verifying the
@@ -488,6 +509,8 @@ SQL);
                 }
                 $this->sql('INSERT INTO delivery_replacements(unit,recipient,version,previous) VALUES(?,?,?,?)',
                     [$unit,$r['recipient'],$version,$previous]);
+                $records=$this->signedHistory($unit);
+                if ($records) $this->revisionJob($unit,$r['recipient'],$records);
                 $this->sql('UPDATE units SET recipient=? WHERE id=?',[$r['recipient'],$unit]);
                 $this->audit('replacement-authorized',$unit,compact('version','previous'));
                 return $r['recipient'];
@@ -573,7 +596,15 @@ SQL);
             vp3d_check($this->delivery($unit,$u['recipient'])['digest']===$delivery['digest'],
                 'Resume with the current credential.',409);
             vp3d_cookie($unit,$this->ticket($unit,time()+900));
-            return $delivery+['receipt'=>$this->receipt($u)];
+            // Damage to optional statements stops history export and any
+            // replacement, without taking the original album away.
+            try {
+                $updates=$this->updateRows($unit,$u['recipient'],count($this->signedHistory($unit)));
+                return $delivery+['receipt'=>$this->receipt($u),'updates'=>$updates];
+            } catch (Vp3BuilderProblem $failure) {
+                if ($failure->getCode()!==409) throw $failure;
+                return $delivery+['receipt'=>$this->receipt($u),'updatesUnavailable'=>true];
+            }
         });
     }
 
@@ -652,6 +683,16 @@ SQL);
         if ($row['kind']==='collector') {
             vp3d_check(Vp3Production::writable($this,$unit),'Kit has left the write station.',403);
         } else vp3d_check($row['state']==='claimed','Claim the file first.',403);
+        if (preg_match('/^approved-([1-9][0-9]{0,2})\.vp3u$/D',$name,$match)) {
+            $rows=$this->updateRows($unit,$row['recipient'],count($this->signedHistory($unit)));
+            $seq=(int)$match[1];
+            vp3d_check(isset($rows[$seq-1]),'Update unavailable.',404);
+            $bytes=base64_decode($this->sql('SELECT ciphertext FROM test_sealed_updates WHERE unit=? AND recipient=? AND seq=?',
+                [$unit,$row['recipient'],$seq])->fetchColumn(),true);
+            $digest=$rows[$seq-1]['digest'];
+            vp3d_check($bytes!==false && hash_equals($digest,hash('sha256',$bytes)),'Restore the saved update.',409);
+            return [null,$digest,$bytes];
+        }
         vp3d_check(in_array($name,['media.vp3','review.html','root','snapshot.vp3t'],true),'File unavailable.',404);
         $dir=$this->path($unit);
         if ($name==='media.vp3') {
@@ -694,6 +735,7 @@ function vp3d_authority(array $ctx,array $row,array $settings): Vp3Dispatch {
         'tracks'=>$row['tracks'],'bytes'=>$row['bytes'],'digest'=>$row['digest'],'dispatchDigest'=>$row['inventory']['dispatch.private'],
         'merchant'=>'test-'.$store,'seller'=>$seller,'currency'=>'USD','amount'=>$row['price'],'environment'=>'test',
         'revision'=>vp3b_hash([$row['binding'],$row['inventory'],$row['price'],$row['frozen']])];
+    $offer+=array_intersect_key($row,array_flip(['trackSlots','quality','includedExtras']));
     $target=['environment'=>'test','store'=>$brand,'installation'=>$site,'merchant'=>$offer['merchant'],'seller'=>$seller,
         'artist'=>$seller,'publisher'=>$seller,'site'=>$site,'origin'=>str_starts_with($settings['origin'],'http://')
             ? 'https://'.$store.'.test.invalid' : $settings['origin'],
@@ -778,7 +820,7 @@ function vp3d_route(array $ctx,array $draft,string $root,string $op,array $b): ?
             $offer=$d->offer;
             unset($offer['dispatchDigest']);
             return ['offer'=>$offer,'sell'=>$d->allowed('sell'),'manufacture'=>$d->allowed('manufacture'),
-                'test'=>true,'productionSales'=>false,'claimsPaused'=>$d->claimsPaused(),'claimBase'=>getenv('VP3_DISPATCH_ORIGIN').'/vp3-claim.php','events'=>$d->sql('SELECT event,ref,at FROM dispatch_events
+                'test'=>true,'productionSales'=>false,'publisher'=>$d->allowed('publish'),'claimsPaused'=>$d->claimsPaused(),'claimBase'=>getenv('VP3_DISPATCH_ORIGIN').'/vp3-claim.php','events'=>$d->sql('SELECT event,ref,at FROM dispatch_events
                  WHERE store=? AND edition=? ORDER BY seq DESC LIMIT 30',[$d->store,$d->edition])->fetchAll()];
         }
         if ($op==='orders' && $action==='simulate' && in_array($b['result'] ?? '',['cleared','partial','free'],true)) {

@@ -1,6 +1,6 @@
 // Structural boundary tests. These are decoded records, never signed files.
 import assert from 'node:assert/strict';
-import { validateIndex, validateCues, validateFact } from '../assets/vp3m/schema.mjs';
+import { artistDestination, validateIndex, validateCues, validateFact } from '../assets/vp3m/schema.mjs';
 
 const id = n => new Uint8Array(16).fill(n);
 const digest = n => new Uint8Array(32).fill(n);
@@ -162,6 +162,38 @@ validate(many);
 many.body[7].push(['notes', 'One extra', null, id(13)]);
 assert.throws(() => validate(many), {message: 'invalid_root'});
 checks++;
+
+// Video lives in the signed parent and its captions use milliseconds.
+function film(f) {
+    const detail = [32, 32, 1000, 'Silent signal', [[0, 500, 'Cue 1'], [500, 980, 'Cue 2']]];
+    f.assets.push([id(88), 'mp4', 1500, digest(88), detail]);
+    f.storage.push([id(88), 0, 1500, [digest(2)]]);
+    f.body[7].push(['video', 'Film', 'en', id(88)], ['notes', 'Page 1', 'en', id(13)],
+        ['notes', 'Page 2', 'en', id(13)], ['custom', 'Album notes', null, [['Theme', 'Unknown']]]);
+    return detail;
+}
+const interactive = fixture();
+film(interactive);
+validate(interactive);
+for (const mutation of [
+    (d,f) => f.body[7][0][2] = null,
+    (d,f) => f.tracks[0][8].push(f.body[7][0]),
+    (d,f) => f.body[7][0][3] = id(10),
+    d => d[0] = 1921,
+    d => d[2] = 300001,
+    d => d[3] = '',
+    d => d[4][0][1] = 501,
+    d => d[4][1][1] = 1001,
+    d => d[4][0][2] = 'x'.repeat(513),
+    d => d[4][1][2] = '\0'
+]) bad(f => mutation(film(f),f));
+for (const unsafe of ['javascript:prompt()', 'file:///a', 'http://example.org', 'https://127.0.0.1',
+        'https://a.local', 'https://member:secret@example.org', 'https://example.org/?id=123',
+        'https://example.org:8888', 'https://example.org/#external', 'https://example.org\\@x.org']) {
+    assert.equal(artistDestination(unsafe), null);
+    checks++;
+}
+assert.equal(artistDestination('https://example.org/artist').hostname, 'example.org');
 
 const long = fixture(4);
 long.assets[0][4] = [48000, 2, 300000, 0, 0, Array.from({length: 750}, (_, i) => [400 * i, i * 400])];

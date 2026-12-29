@@ -5,6 +5,7 @@ import {equal,hex} from '../vp3m/wire.mjs'
 import {installedTrust} from '../vp3m/trust.mjs'
 import {openRecovery,recoveryTrust,readRecovery} from '../vp3m/recovery-trust.mjs'
 import {recoverGuest,rewrapGuest} from '../vp3m-guest.mjs'
+import {practiceHistory} from './edition.mjs'
 import {fileHashes} from './fast-hash.mjs'
 
 const $=id=>document.getElementById(id)
@@ -57,7 +58,7 @@ function saved(name) {
     if(value.length>1400000) throw Error('trust_conflict')
     return decode(value)
 }
-const fields=['kit-files','kit-proof','kit-backup','kit-secret','kit-latest','kit-incident','kit-receipt']
+const fields=['kit-files','kit-proof','kit-backup','kit-secret','kit-corrections','kit-latest','kit-incident','kit-receipt']
 async function fromFiles(files,parse) {
     return anchor && !files.length?null:parse(files)
 }
@@ -108,6 +109,8 @@ export function recoveryPanel(parse,hash,message) {
         const progress=$('coverage')
         try {
             if(!files.length || !key || key.size>512 || !pass) throw Error('backup')
+            const changes=[...$('kit-corrections').files]
+            if(changes.length && files.length!==1) throw Error('one_copy')
             const trust=await records(await fromFiles([...$('kit-proof').files],parse),
                 await optional('kit-latest',1048576),await optional('kit-incident',4096),await optional('kit-receipt',4096))
             const profile=await recoverGuest(key,pass).catch(()=>{throw Error('locked')})
@@ -118,12 +121,14 @@ export function recoveryPanel(parse,hash,message) {
                 progress.textContent='Checking '+(index+1)+' of '+files.length+'…'
                 let label
                 try {
-                    const {info}=await readRecovery(file,{...trust,backup:profile.backup,secret:pass,
+                    const result=await readRecovery(file,{...trust,backup:profile.backup,secret:pass,
                         signal:task.signal,hash:await fileHashes(file.size,hash)})
+                    const {info}=result
                     if(info.status!=='usable') throw Error(info.status)
+                    if(changes.length) await practiceHistory(result,changes,profile.backup,pass)
                     verified.add(info.unit)
                     count++
-                    label='Verified · '+info.unit.slice(-8)+' · Credential v'+profile.version
+                    label='Verified · '+info.unit.slice(-8)+' · Credential v'+profile.version+(changes.length?' · Updates verified':'')
                 } catch(e) {label='Unchecked · '+message(e)}
                 if(job!==task) return
                 const item=document.createElement('li')

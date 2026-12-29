@@ -75,13 +75,13 @@ def build(public, dest):
         cert = dest / 'Development.crt'
         private = work / 'development.pem'
         run('openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:3072', '-sha256',
-            '-days', '365', '-subj', '/CN=VP3 Phase 7 Development ONLY',
+            '-days', '365', '-subj', '/CN=VP3 Phase 8 Development ONLY',
             '-addext', 'basicConstraints=critical,CA:FALSE', '-addext', 'keyUsage=critical,digitalSignature',
             '-addext', 'extendedKeyUsage=codeSigning', '-keyout', private, '-out', cert,
             stderr=subprocess.DEVNULL)
         signed = dest / 'VP3-Reader-Setup-x64.exe'
         run('osslsigncode', 'sign', '-h', 'sha256', '-certs', cert, '-key', private,
-            '-n', 'VP3 Reader 7 development', '-in', binary, '-out', signed)
+            '-n', 'VP3 Reader 8 development', '-in', binary, '-out', signed)
         run('osslsigncode', 'verify', '-CAfile', cert, '-in', signed)
         if signed.read_bytes().count(html) != 1:
             raise ValueError('Reader and installer differ')

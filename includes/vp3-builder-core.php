@@ -141,7 +141,8 @@ final class Vp3PrivateBuilder {
             $kind = $b['kind'] ?? 'album';
             vp3b_require(in_array($kind, ['single','ep','album'], true), 'Choose a release format.');
             $d = ['kind'=>$kind,'title'=>vp3b_text($b['title'] ?? ''),'artist'=>vp3b_text($this->ctx['title']),
-                'release'=>$release,'notes'=>'','fields'=>[],'files'=>[],'tracks'=>[],'photos'=>[],'sources'=>[],'deferred'=>[]];
+                'release'=>$release,'notes'=>'','fields'=>[],'files'=>[],
+                'booklet'=>[],'videos'=>[],'credits'=>'','theme'=>'','dedication'=>'','playerNote'=>'','ask'=>'','link'=>'','live'=>'','tracks'=>[],'photos'=>[],'sources'=>[],'deferred'=>[]];
             if (isset($b['from'])) {
                 $d = vp3b_read($this->draftPath($b['from']));
                 $d['release'] = '';
@@ -178,6 +179,34 @@ final class Vp3PrivateBuilder {
             vp3b_require(($d['files'][$sid]['type'] ?? '')==='photo', 'Select a draft photo.');
             $d['photos'][] = ['source'=>$sid,'alt'=>vp3b_text($photo['alt'] ?? ''),'caption'=>vp3b_text($photo['caption'] ?? '',4096)];
         }
+        foreach (['credits'=>65536,'dedication'=>4096,'playerNote'=>4096,'ask'=>4096,'link'=>2048,'live'=>4096] as $key=>$limit)
+            $d[$key] = vp3b_text($edit[$key] ?? '', $limit);
+        $d['theme'] = $edit['theme'] ?? '';
+        vp3b_require(in_array($d['theme'],['','Studio','Amber','Ink'],true),'Choose a supported player theme.');
+        if ($d['link']!=='') {
+            $link = parse_url($d['link']);
+            $host = strtolower($link['host'] ?? '');
+            vp3b_require(is_array($link) && strtolower($link['scheme'] ?? '')==='https' &&
+                !array_intersect(['user','pass','query','fragment'],array_keys($link)) &&
+                ($link['port'] ?? 443)===443 && filter_var($d['link'],FILTER_VALIDATE_URL) &&
+                preg_match('/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/D',$host) &&
+                !preg_match('/\.(?:local|localhost|internal|invalid|test|home|lan|onion|arpa)$|(?:^|\.)xn--/D',$host) &&
+                !str_contains($d['link'],'\\'), 'Use a public HTTPS website without credentials, query or fragment.');
+        }
+        $d['booklet'] = [];
+        foreach (vp3b_rows($edit['booklet'] ?? [],20) as $page) {
+            $d['booklet'][] = ['title'=>vp3b_text($page['title'] ?? '',110),
+                'language'=>vp3b_text($page['language'] ?? '',63),'body'=>vp3b_text($page['body'] ?? '',65536)];
+        }
+        $d['videos'] = [];
+        $seen = [];
+        foreach (vp3b_rows($edit['videos'] ?? [],4) as $v) {
+            $sid = vp3b_hex($v['source'] ?? null);
+            vp3b_require(!isset($seen[$sid]) && ($d['files'][$sid]['type'] ?? '')==='video','Choose a distinct draft video.');
+            $seen[$sid] = true;
+            $d['videos'][] = ['source'=>$sid,'title'=>vp3b_text($v['title'] ?? '',128),'alt'=>vp3b_text($v['alt'] ?? ''),
+                'language'=>vp3b_text($v['language'] ?? '',63),'captions'=>vp3b_text($v['captions'] ?? '',65536)];
+        }
         $d['tracks'] = [];
         $ids = [];
         foreach (vp3b_rows($edit['tracks'] ?? [],40) as $track) {
@@ -185,7 +214,14 @@ final class Vp3PrivateBuilder {
             $id = vp3b_hex($track['id'] ?? null);
             vp3b_require(!isset($ids[$id]) && ($d['files'][$sid]['type'] ?? '')==='audio', 'Choose distinct track positions and draft sources.');
             $ids[$id] = true;
-            $d['tracks'][] = ['id'=>$id,'source'=>$sid,'title'=>vp3b_text($track['title'] ?? null),
+            $translations = [];
+            foreach (vp3b_rows($track['translations'] ?? [],8) as $entry) {
+                $translations[] = ['language'=>vp3b_text($entry['language'] ?? '',63),
+                    'text'=>vp3b_text($entry['text'] ?? '',65536),'cues'=>vp3b_text($entry['cues'] ?? '',65536)];
+            }
+            $d['tracks'][] = ['translations'=>$translations,'language'=>vp3b_text($track['language'] ?? '',63),
+                'variant'=>vp3b_text($track['variant'] ?? ''),'lyricCues'=>vp3b_text($track['lyricCues'] ?? '',65536),
+                'id'=>$id,'source'=>$sid,'title'=>vp3b_text($track['title'] ?? null),
                 'lyrics'=>vp3b_text($track['lyrics'] ?? '',65536),'notes'=>vp3b_text($track['notes'] ?? '',32768)];
             $source = $edit['sources'][$sid] ?? null;
             vp3b_require(is_array($source), 'Review the recording origins.');
@@ -219,9 +255,13 @@ final class Vp3PrivateBuilder {
                 filesize($path)<=8388608,'Choose a smaller JPEG or PNG.');
             return 'photo';
         }
+        if (substr($magic,4,4)==='ftyp' && in_array(substr($magic,8,4),['isom','iso2','mp41','mp42','avc1'],true)) {
+            vp3b_require(filesize($path)<=24*1048576,'Keep each MP4 at or below 24 MiB.');
+            return 'video';
+        }
         vp3b_require((str_starts_with($magic,'RIFF') && substr($magic,8,4)==='WAVE') ||
             str_starts_with($magic,'ID3') || (strlen($magic)>=2 && ord($magic[0])===255 && (ord($magic[1])&224)===224),
-            'Use an original MP3, PCM WAV, JPEG or PNG. Open protected copies in the player.');
+            'Use an original MP3, PCM WAV, JPEG, PNG or H.264 MP4. Open protected copies in the player.');
         return 'audio';
     }
 
@@ -238,15 +278,18 @@ final class Vp3PrivateBuilder {
         vp3b_require($bytes>0 && $bytes<=self::MAX_BYTES,'Check source size.');
         $type = $this->fileType($path);
         $digest = hash_file('sha256',$path);
+        if (isset($file['digest'])) vp3b_require($digest===$file['digest'] && $type===($file['type'] ?? $type),
+            'Media changed. Refresh your selection.',409);
         $revision = (string)($file['revision'] ?? $digest);
         $sid = substr(vp3b_hash([$digest,$ref,$revision]),0,32);
         foreach ($d['files'] as $key=>$row) {
             vp3b_require($key===$sid || $row['digest']!==$digest || ($ref!=='' && $row['ref']===$ref),
                 'This master already exists. Repeat the track in the track list.');
         }
-        $list = $type==='photo' ? 'photos' : 'tracks';
+        $list = ['photo'=>'photos','video'=>'videos','audio'=>'tracks'][$type];
+        $d[$list] ??= [];
         if (in_array($sid,array_column($d[$list],'source'),true)) return;
-        vp3b_require(count($d[$list])<($list==='photos'?128:40) && count($d['files'])<256,'This draft has reached its intake limit.');
+        vp3b_require(count($d[$list])<['photos'=>128,'tracks'=>40,'videos'=>4][$list] && count($d['files'])<256,'This draft has reached its intake limit.');
         $object = $this->root.'/objects/'.$digest;
         if (!is_file($object)) {
             $this->space($bytes);
@@ -262,9 +305,33 @@ final class Vp3PrivateBuilder {
         if ($type==='audio') {
             $d['sources'][$sid] ??= ['origin'=>'unknown','credit'=>'','parts'=>$parts];
             $d['tracks'][] = ['id'=>vp3b_id(),'source'=>$sid,'title'=>preg_replace('/\.(wav|mp3)$/i','',$name),'lyrics'=>'','notes'=>''];
+        } elseif ($type==='video') {
+            $d['videos'][] = ['source'=>$sid,'title'=>'Film '.(count($d['videos'])+1),'alt'=>'','language'=>'','captions'=>''];
         } else {
             $d['photos'][] = ['source'=>$sid,'caption'=>'','alt'=>''];
         }
+    }
+
+    private function snapshot(array &$d,string $choice): void {
+        vp3b_require(isset($this->ctx['snapshots']) && !empty($d['release']),'Choose a release.',404);
+        $item = ($this->ctx['snapshots'])($d['release'],$choice);
+        $type = $item['type'] ?? '';
+        vp3b_require(in_array($type,['photo','video','page'],true),'This item changed or is online only. Refresh the list.',409);
+        $title = vp3b_text($item['title'],512);
+        if ($type==='page') {
+            $d['booklet'] ??= [];
+            vp3b_require(count($d['booklet'])<20,'Use up to 20 booklet pages.');
+            $d['booklet'][] = ['title'=>vp3b_text($title,110),'body'=>vp3b_text($item['body'],65536),'language'=>''];
+        } else {
+            $list = $type==='photo'?'photos':'videos';
+            $index = count($d[$list] ?? []);
+            $this->add($d,$title,'',$item);
+            vp3b_require(isset($d[$list][$index]),'Already included.');
+            $d[$list][$index]['alt'] = vp3b_text($item['alt']);
+            if ($type==='video') $d[$list][$index]['title'] = vp3b_text($title,128);
+            else $d[$list][$index]['caption'] = vp3b_text($item['caption'],4096);
+        }
+        vp3b_require(strlen(vp3b_encode($d))<=4194304,'Shorten your draft.');
     }
 
     // Reclaim abandoned uploads only. Never walk editions or remove a live transfer.
@@ -400,16 +467,18 @@ final class Vp3PrivateBuilder {
         $this->check(false);
         $file = $this->source($d,$sid);
         $f = &$d['files'][$sid];
-        vp3b_require($f['type']==='audio','Select an audio master.');
+        vp3b_require(in_array($f['type'],['audio','video'],true),'Select an audio or video source.');
+        $file['video'] = $f['type']==='video';
+        $ext = $file['video'] ? '.mp4' : '.mp3';
         $key = $this->cacheKey($f);
         $dir = $this->root.'/previews/'.$key;
         $this->space($f['bytes'] + 16777216);
-        if (!is_file($dir.'.json') || !is_file($dir.'.mp3') ||
-            hash_file('sha256',$dir.'.mp3')!==vp3b_read($dir.'.json')['digest']) {
-            $this->job('prepare',$file,function ($job,$result) use ($dir,$key) {
-                $mp3 = $job.'/preview.mp3';
-                vp3b_require(is_file($mp3) && $result['digest']===hash_file('sha256',$mp3) && $result['bytes']===filesize($mp3) &&
-                    rename($mp3,$dir.'.mp3'), 'Prepared audio failed verification.',409);
+        if (!is_file($dir.'.json') || !is_file($dir.$ext) ||
+            hash_file('sha256',$dir.$ext)!==vp3b_read($dir.'.json')['digest']) {
+            $this->job('prepare',$file,function ($job,$result) use ($dir,$key,$ext) {
+                $prepared = $job.'/preview'.$ext;
+                vp3b_require(is_file($prepared) && $result['digest']===hash_file('sha256',$prepared) && $result['bytes']===filesize($prepared) &&
+                    rename($prepared,$dir.$ext), 'Prepared media failed verification.',409);
                 vp3b_atomic($dir.'.json',['key'=>$key]+array_intersect_key($result,
                     array_flip(['quality','digest','detail','bytes','sourceType'])));
             });
@@ -424,21 +493,22 @@ final class Vp3PrivateBuilder {
         $this->check(true);
         vp3b_require(trim($d['title'])!=='' && trim($d['artist'])!=='' && $d['tracks'] && !$d['deferred'] &&
             ($d['kind']!=='single' || count($d['tracks'])===1), 'Check title, artist, track count and held items.');
-        $draft = array_intersect_key($d,array_flip(['title','artist','kind','notes','fields','tracks','photos']));
+        $draft = array_intersect_key($d,array_flip(['title','artist','kind','notes','fields','tracks','photos',
+            'credits','theme','dedication','playerNote','ask','link','booklet','videos']));
         $files = [];
         $needed = [];
-        foreach (array_merge($d['tracks'],$d['photos']) as $item) {
+        foreach (array_merge($d['tracks'],$d['photos'],$d['videos'] ?? []) as $item) {
             $sid = $item['source'];
             if (isset($files[$sid])) continue;
             $f = $d['files'][$sid];
             $files[$sid] = $this->source($d,$sid);
             if ($f['type']==='photo') continue;
-            $draft['sources'][$sid] = $d['sources'][$sid];
+            if ($f['type']==='audio') $draft['sources'][$sid] = $d['sources'][$sid];
             $p = $f['preview'] ?? null;
-            $preview = $this->root.'/previews/'.($p['key'] ?? '').'.mp3';
+            $preview = $this->root.'/previews/'.($p['key'] ?? '').($f['type']==='video'?'.mp4':'.mp3');
             vp3b_require($p && $p['key']===$this->cacheKey($f) && is_file($preview) &&
                 ($approved[$sid] ?? null)===$p['digest'] && hash_file('sha256',$preview)===$p['digest'],
-                'Prepare and approve the exact delivery audio.',409);
+                'Prepare and approve the exact delivery audio and videos.',409);
             $needed[$sid] = $p['digest'];
             $files[$sid] += ['approved'=>$p['digest'],'quality'=>$p['quality'],'detail'=>$p['detail']];
         }
@@ -466,13 +536,33 @@ final class Vp3PrivateBuilder {
                 vp3b_require(isset($r['dispatchDigest']) && is_file($job.'/dispatch.private') &&
                     hash_file('sha256',$job.'/dispatch.private')===$r['dispatchDigest'],'Missing private dispatch inventory.',409);
                 $pins=[];
-                foreach (array_merge($d['tracks'],$d['photos']) as $item) {
+                foreach (array_merge($d['tracks'],$d['photos'],$d['videos'] ?? []) as $item) {
                     $f=$d['files'][$item['source']];
                     if ($f['ref']!=='') $pins[$item['source']]=array_intersect_key($f,array_flip(['ref','revision','digest']));
                 }
                 $price=filter_var(getenv('VP3_DISPATCH_CENTS') ?: '1000',FILTER_VALIDATE_INT);
                 vp3b_require(is_int($price) && $price>=1 && $price<=1000000,'Set a positive test price in cents.');
-                $extra=compact('pins','price')+['kind'=>$d['kind'],'artist'=>$d['artist'],'tracks'=>count($d['tracks'])];
+                $trackSlots=array_map(static fn($item)=>array_intersect_key($item,array_flip(['id','title'])),$d['tracks']);
+                // Describe the approved files without exposing text, URLs, contributor data or a dedication.
+                $profiles=[];
+                $features=[];
+                foreach ($d['tracks'] as $track) {
+                    [$rate,$channels]=$d['files'][$track['source']]['preview']['detail'];
+                    $profiles[($rate/1000).' kHz '.($channels===1?'mono':'stereo')]=true;
+                    foreach (['variant'=>'Track versions','lyrics'=>'Lyrics','lyricCues'=>'Timed lyrics',
+                        'translations'=>'Translations','notes'=>'Track notes'] as $field=>$label)
+                        if (!empty($track[$field])) $features[$label]=true;
+                }
+                $quality='MP3 · '.implode(', ',array_keys($profiles));
+                foreach (['booklet'=>'Booklet pages','photos'=>'Photos','videos'=>'Videos'] as $field=>$label)
+                    if (!empty($d[$field])) $features[$label.' ('.count($d[$field]).')']=true;
+                foreach ($d['videos'] ?? [] as $video)
+                    if (!empty($video['captions'])) $features['Video captions']=true;
+                foreach (['notes'=>'Liner notes','credits'=>'Credits','dedication'=>'Dedication',
+                    'fields'=>'Album details','theme'=>'Player theme','playerNote'=>'Player note'] as $field=>$label)
+                    if (!empty($d[$field])) $features[$label]=true;
+                $includedExtras=array_keys($features);
+                $extra=compact('pins','price','trackSlots','quality','includedExtras')+['kind'=>$d['kind'],'artist'=>$d['artist'],'tracks'=>count($d['tracks'])];
             }
             foreach ($sealed as $file) {
                 $path = $job.'/'.$file;
@@ -505,16 +595,16 @@ final class Vp3PrivateBuilder {
     private function send(array $d, array $b): void {
         $name = $b['name'] ?? '';
         $mime = 'application/octet-stream';
-        if (in_array($name,['photo','audio'],true)) {
+        if (in_array($name,['photo','audio','video'],true)) {
             $sid = vp3b_hex($b['source'] ?? null);
             $f = $d['files'][$sid] ?? null;
             vp3b_require($f && $f['type']===$name,'No preview.',404);
             if ($f['ref']!=='') $this->source($d,$sid);
-            if ($name==='audio') {
-                vp3b_require(isset($f['preview']),'Prepare the recording first.',404);
-                $path = $this->root.'/previews/'.$f['preview']['key'].'.mp3';
+            if ($name==='audio' || $name==='video') {
+                vp3b_require(isset($f['preview']),'Prepare this media first.',404);
+                $path = $this->root.'/previews/'.$f['preview']['key'].($name==='video'?'.mp4':'.mp3');
                 $digest = $f['preview']['digest'];
-                $mime = 'audio/mpeg';
+                $mime = $name==='video'?'video/mp4':'audio/mpeg';
             } else {
                 $digest = $f['digest'];
                 $path = $this->root.'/objects/'.$digest;
@@ -554,6 +644,10 @@ final class Vp3PrivateBuilder {
         $path = $this->draftPath($b['id'] ?? null);
         $d = vp3b_read($path);
         if ($op==='open') return ['draft'=>$d];
+        if ($op==='snapshots') {
+            vp3b_require(isset($this->ctx['snapshots']) && !empty($d['release']),'Choose a release.',404);
+            return ['items'=>($this->ctx['snapshots'])($d['release'],null)];
+        }
         if (in_array($op,['orders','dispatch','production','factory','collector'],true)) {
             $this->check(true);
             vp3b_require(vp3d_enabled(),'Distribution is disabled.',404);
@@ -572,6 +666,7 @@ final class Vp3PrivateBuilder {
             switch ($op) {
                 case 'save': $this->edit($d,$b['edit'] ?? $b); break;
                 case 'finish': $this->transfer($op,$b,$d); break;
+                case 'snapshot': $this->snapshot($d,vp3b_hex($b['choice'] ?? null,64)); break;
                 case 'import':
                     $ref = vp3b_text($b['ref'] ?? null);
                     vp3b_require($ref!=='','Select a source.');

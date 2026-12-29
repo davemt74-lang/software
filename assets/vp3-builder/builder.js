@@ -47,8 +47,10 @@ async function run(action) {
 }
 const localKey=()=> 'vp3-builder/'+config.identity+'/'+draft.id;
 function remember() {
-    const {kind,title,artist,tracks,sources,photos,notes,fields,deferred}=draft;
-    return {kind,title,artist,tracks,sources,photos,notes,fields,deferred};
+    const {kind,title,artist,tracks,sources,photos,notes,fields,deferred,
+        booklet,credits,dedication,playerNote,link,ask,theme,videos,live}=draft;
+    return {kind,title,artist,tracks,sources,photos,notes,fields,deferred,
+        booklet,credits,dedication,playerNote,link,ask,theme,videos,live};
 }
 function changed() {
     dirty=true;
@@ -60,8 +62,14 @@ function changed() {
     try { sessionStorage.setItem(localKey(),JSON.stringify({rev:draft.rev,edit:remember()})); }
     catch { status('Browser storage full. Save your draft before leaving.',true); }
 }
+function normalize() {
+    for(const k of ['booklet','videos']) draft[k]??=[];
+    for(const k of ['credits','dedication','playerNote','link','ask','theme','live']) draft[k]??='';
+    for(const t of draft.tracks) t.translations??=[];
+}
 function saved(d) {
     draft=d;
+    normalize();
     dirty=false;
     $('save').disabled=true;
     $('conflict').hidden=true;
@@ -78,12 +86,14 @@ async function save() {
 function previewUrl(name,source) { return url('file',{id:draft.id,name,source}); }
 function active() { return [...new Set(draft.tracks.map(t=>t.source))]; }
 function heard(sid) {
+    if(capturing() || $('mode').value==='Guest') return;
     const player=$('player');
     player.src=previewUrl('audio',sid);
     player.hidden=false;
     player.play().catch(()=>status('Press play to listen to the prepared audio.'));
 }
 function stop() {
+    for(const video of $('panel').querySelectorAll('video')) video.pause();
     const player=$('player');
     player.pause();player.removeAttribute('src');player.hidden=true;
 }
@@ -105,16 +115,81 @@ function field(label,path,value,area=false,extra='') {
         `<input data-key="${path}" value="${escape(value)}" ${extra}>`}</label>`;
 }
 function tools(list,i) {
-    const title=list==='tracks'?'track':'photo';
+    const title={tracks:'track',photos:'photo',booklet:'page',videos:'video'}[list];
     return `<span class="tools">
-    <button data-move="${i},-1" aria-label="Move ${title} ${i+1} up" ${i?'':'disabled'}>↑</button>
-    <button data-move="${i},1" aria-label="Move ${title} ${i+1} down" ${i===draft[list].length-1?'disabled':''}>↓</button>
+    <button data-move="${list},${i},-1" aria-label="Move ${title} ${i+1} up" ${i?'':'disabled'}>↑</button>
+    <button data-move="${list},${i},1" aria-label="Move ${title} ${i+1} down" ${i===draft[list].length-1?'disabled':''}>↓</button>
     ${list==='tracks'?`<button data-repeat="${i}" ${draft.tracks.length>=40?'disabled':''}>Repeat</button>`:''}
     <button data-remove="${list}.${i}">Remove</button></span>`;
 }
 function upload(label,accept) {
     return `<button id="pick" class="primary">${label}</button><input id="files" hidden type="file" multiple accept="${accept}">`;
 }
+const cueHint='<small>Paste WebVTT timing and plain text. For example, type 00:00.000 --&gt; 00:02.000 on one line, then the words below. Leave an empty line between cues.</small>';
+function lyrics(track,i) {
+    const key='tracks.'+i;
+    return field('Mix or version',key+'.variant',track.variant,false,'placeholder="Optional, e.g. Instrumental"')+
+        '<details><summary>Lyrics, translations and track notes</summary>'+
+        field('Language',key+'.language',track.language,false,'placeholder="Optional, e.g. en" maxlength="63"')+
+        field('Lyrics',key+'.lyrics',track.lyrics,true)+
+        field('Timed lyrics',key+'.lyricCues',track.lyricCues,true)+cueHint+
+        track.translations.map((t,j)=>{
+            const path=key+'.translations.'+j;
+            return `<article class="box"><div class="row"><b>Translation ${j+1}</b><button data-remove="${path}">Remove</button></div>
+            ${field('Language',path+'.language',t.language,false,'placeholder="e.g. es" maxlength="63"')}
+            ${field('Translated lyrics',path+'.text',t.text,true)}${field('Timed translation',path+'.cues',t.cues,true)}</article>`;
+        }).join('')+
+        `<button data-translate="${i}" ${track.translations.length>=8?'disabled':''}>Add translation</button>`+
+        field('Track notes',key+'.notes',track.notes,true)+'</details>';
+}
+
+function videoPreview(sid) {
+    if($('mode').value==='Guest') return '<p>Video preview is private. Switch to Offline or Buyer.</p>';
+    return `<video controls controlslist="nodownload" preload="metadata" playsinline
+        aria-label="Prepared video" src="${escape(previewUrl('video',sid))}"></video>`;
+}
+function extras() {
+    return `<h3>Included offline</h3>
+        ${config.snapshots && draft.release?'<button id="snapshotBrowser">From Living Album</button><section id="snapshotList"></section>':''}
+        <p>These pages and media travel with the encrypted edition. Attach a demo or alternate mix in Tracks and label its version.</p>
+        ${field('Credits','credits',draft.credits,true)}
+        <div class="pair">${field('Dedication','dedication',draft.dedication)}
+        <label>Player theme<select data-key="theme">${['','Studio','Amber','Ink'].map(t=>'<option value="'+t+'" '+(draft.theme===t?'selected':'')+'>'+(t||'Reader default')+'</option>').join('')}</select></label></div>
+        ${field('Player note','playerNote',draft.playerNote,true)}
+        <h3>Booklet</h3><p>Each page becomes a tab. Use Photos for approved artwork and gallery images.</p>
+        ${draft.booklet.map((p,i)=>`<article class="box"><div class="row"><b>Page ${i+1}</b>${tools('booklet',i)}</div>
+            <div class="pair">${field('Page title','booklet.'+i+'.title',p.title)}${field('Language','booklet.'+i+'.language',p.language,false,'placeholder="Optional, e.g. en"')}</div>
+            ${field('Page text','booklet.'+i+'.body',p.body,true)}</article>`).join('')}
+        <button id="newPage" ${draft.booklet.length>=20?'disabled':''}>Add booklet page</button>
+        <h3>Video and captions</h3>
+        <p>Up to four fast-start H.264 MP4 files, each up to 24 MiB, five minutes and 1080p. Use AAC for sound. Requires the new reader and compatible device codecs. Review each prepared video before approval.</p>
+        <div class="buttons">${upload('Add video','.mp4')}</div>
+        ${draft.videos.map((v,i)=>{
+            const f=draft.files[v.source];
+            return `<article class="box"><div class="row"><b>Film ${i+1}</b>${tools('videos',i)}</div>
+                <small>${escape(f.name)} · ${size(f.bytes)}</small>
+                ${f.preview?videoPreview(v.source):'<button data-prepare="'+v.source+'">Prepare video</button>'}
+                ${field('Title','videos.'+i+'.title',v.title)}
+                ${field('Accessible description','videos.'+i+'.alt',v.alt)}
+                ${field('Caption language','videos.'+i+'.language',v.language,false,'placeholder="Required for captions, e.g. en"')}
+                ${field('Captions','videos.'+i+'.captions',v.captions,true)}${cueHint}</article>`;
+        }).join('')}
+        <h3>Optional actions</h3>
+        <p>These two fields are in the file. Use a public HTTPS website without a query or fragment. The listener decides whether to open the site or share this approved context.</p>
+        ${field('Artist website','link',draft.link,false,'placeholder="https://example.org"')}
+        ${field('Ask about · approved context','ask',draft.ask,true)}
+        <h3>Online only</h3><p>Keep working notes about live gallery or story updates here. They stay in this draft and are excluded from the delivery. To promise a page or video, include it above.</p>
+        ${field('Live additions · private checklist','live',draft.live,true)}`;
+}
+function deliveryItems() {
+    return [...active(),...draft.videos.map(v=>v.source)];
+}
+function deliverySummary() {
+    return draft.booklet.length+' booklet pages · '+draft.photos.length+' photos · '+draft.videos.length+' videos · '+
+        draft.tracks.reduce((sum,t)=>sum+t.translations.length,0)+' translations';
+}
+
+
 function tracks() {
     return `<div class="buttons">${upload('Add audio','.mp3,.wav')}<button id="choose">From library</button>
       <small>${draft.tracks.length} / 40</small></div>
@@ -124,8 +199,7 @@ function tracks() {
         return `<article class="box"><div class="row"><span class="num">TRACK ${i+1}</span>${tools('tracks',i)}</div>
         ${field('Song title','tracks.'+i+'.title',t.title)}
         <small>${escape(f.name)} · ${size(f.bytes)} · ${p?escape(p.quality):'Original held privately'}</small>
-        <details><summary>Lyrics and track notes</summary>${field('Lyrics','tracks.'+i+'.lyrics',t.lyrics,true)}
-        ${field('Track notes','tracks.'+i+'.notes',t.notes,true)}</details>
+        ${lyrics(t,i)}
         ${p?`<button data-play="${t.source}">Play preview</button>`:`<button data-prepare="${t.source}">Prepare audio</button>`}</article>`;
     }).join(''):'<div class="empty">Your first song goes here. Use Repeat to place a recording twice.</div>');
 }
@@ -141,7 +215,7 @@ function notes() {
         draft.fields.map(([k,v],i)=>`<div class="box"><div class="pair">${field('Label','fields.'+i+'.0',k)}
         ${field('Value','fields.'+i+'.1',v)}</div><button data-remove="fields.${i}">Remove</button></div>`).join('')+
         `<button id="addField">Add detail</button><h2>Held extras</h2>
-        <p>VP3M 1.0 excludes lossless audio, playable stems, video, video captions, PDF booklets and 3D models. List an extra here to prevent accidental approval without it.</p>`+
+        <p>Use Extras for booklet pages, videos and captions. Lossless masters, playable stems, PDF files and 3D models remain separate. List an extra here to prevent accidental approval without it.</p>`+
         draft.deferred.map((v,i)=>`<div class="box">${field('Promised item','deferred.'+i+'.label',v.label)}<button data-remove="deferred.${i}">Remove hold</button></div>`).join('')+
         '<button id="hold">Add hold</button>';
 }
@@ -172,7 +246,7 @@ function offlineProfile(preview) {
     return 'MPEG-1 Layer III · '+rate/1000+' kHz · '+(channels===1?'mono':'stereo');
 }
 function review() {
-    const missing=active().filter(s=>!draft.files[s].preview);
+    const missing=deliveryItems().filter(s=>!draft.files[s].preview);
     const issues=[];
     if(active().some(s=>draft.files[s].preview && !offlineProfile(draft.files[s].preview)))
         issues.push('Replace incompatible audio in Tracks before approval.');
@@ -180,20 +254,31 @@ function review() {
     if(!state.worker) issues.push('Configure a local packaging worker to continue.');
     if(!draft.tracks.length || (draft.kind==='single' && draft.tracks.length!==1)) issues.push('Check the track count for this format.');
     if(draft.deferred.length) issues.push('Resolve held extras in Liner notes.');
+    if(draft.booklet.some(p=>!p.body.trim())) issues.push('Add text to every booklet page in Extras.');
+    if(draft.videos.some(v=>!v.alt.trim() || !v.title.trim() || (v.captions && !v.language.trim())))
+        issues.push('Complete the film title, description and any caption language in Extras.');
+    if(draft.tracks.some(t=>t.translations.some(x=>!x.language.trim() || !(x.text.trim()||x.cues.trim()))))
+        issues.push('Check translation languages and lyrics in Tracks.');
     const c=draft.candidate;
-    return `<h3>Check the delivery audio</h3><p>VP3M 1.0 · Offline playback</p>
-    <p>Listen before you approve. Only the prepared MP3, photos and text go into this edition.
-    Lossless masters, playable stems, video, video captions, PDF booklets and 3D models are excluded.
-    Record any promised extras in Liner notes to hold approval.</p>`+
+    return `<h3>Check the delivery</h3><p>VP3M ${draft.videos.length?'1.1 · Requires a compatible MP4 decoder':'1.0'} · Offline playback</p>
+    <p>${deliverySummary()}</p>
+    <p>Review every included item and any video captions. Keep separately promised originals, lossless files, stems and PDF booklets with their own delivery. Add a hold in Liner notes if anything is missing.</p>
+    ${draft.live?'<p>Online only · Your private checklist stays outside the file.</p>':''}
+    ${draft.ask?'<p>Approved context · '+escape(draft.ask)+'</p>':''}
+    ${draft.link?'<p>Optional artist link · '+escape(draft.link)+'</p>':''}`+
+    draft.videos.map(v=>{
+        const f=draft.files[v.source],p=f.preview;
+        return `<div class="box"><b>${escape(v.title)}</b>${p?videoPreview(v.source)+'<small>'+escape(p.quality)+' · '+size(p.bytes)+' · SHA-256 '+escape(p.digest)+'</small>':'<p>Waiting for video preparation</p>'}</div>`;
+    }).join('')+
     active().map(sid=>{
         const f=draft.files[sid],p=f.preview;
         return `<div class="box"><b>${escape(f.name)}</b>${p?`<div class="row"><small>${escape(p.quality)} · ${size(p.bytes)}</small>
         <button data-play="${sid}">Listen</button></div>
         <small data-profile>${offlineProfile(p)||'Unsupported delivery audio'}</small><br><small>SHA-256 · ${escape(p.digest)}</small>`:'<p>Waiting for preparation</p>'}</div>`;
-    }).join('')+(missing.length?'<button id="prepareAll" class="primary">Prepare all audio</button>':'')+
+    }).join('')+(missing.length?'<button id="prepareAll" class="primary">Prepare all media</button>':'')+
     issues.map(msg=>`<p>${msg}</p>`).join('')+
     (!issues.length && !missing.length ? `<label class="check"><input type="checkbox" id="rights">
-        I have rights to test these assets and credits. I approve the exact delivery audio, source declarations and track order.</label>
+        I have rights to test these assets and credits. I approve these media, credits, source declarations and track order. Each included item is cleared for this test.</label>
         <button class="primary" id="build">Build private test</button>`:'')+
     (c?`<div class="box" id="reviewBuilt"><div class="overline">Ready for approval</div><h2>${escape(c.title)}</h2>
     <p>${c.bytes.toLocaleString()} bytes · ${trackCount(draft.tracks.length)} · ${draft.photos.length} photos</p>
@@ -210,8 +295,8 @@ function review() {
 }
 
 function render() {
-    sections.forEach((el,i)=>el.setAttribute('aria-current',String(section===i)));
-    $('panel').innerHTML=[tracks,photos,notes,sources,review][section]();
+    sections.forEach(el=>el.setAttribute('aria-current',String(section===Number(el.dataset.section))));
+    $('panel').innerHTML=[tracks,photos,notes,sources,review,extras][section]();
     preview();
 }
 function loadDraft(d,restore=true) {
@@ -225,6 +310,7 @@ function loadDraft(d,restore=true) {
     if(edit) {
         const stale=d.rev!==edit.rev;
         Object.assign(draft,edit.edit);
+        normalize();
         draft.rev=edit.rev;
         changed();
         $('conflict').hidden=!stale;
@@ -237,6 +323,7 @@ function loadDraft(d,restore=true) {
     section=0;render();
 }
 async function dashboard() {
+    $('vp3-cue-trial').open=false;
     stop();state=await api('list');
     $('dashboard').hidden=false;
     $('editor').hidden=$('save').hidden=$('home').hidden=$('conflict').hidden=true;
@@ -268,21 +355,30 @@ function locate(key) {
 function changePosition(button) {
     const a=button.dataset;
     if(a.move) {
-        const [i,dir]=a.move.split(',').map(Number);
-        const list=section===0?draft.tracks:draft.photos;
+        const [name,...indexes]=a.move.split(',');
+        const [i,dir]=indexes.map(Number);
+        const list=draft[name];
         list.splice(i+dir,0,list.splice(i,1)[0]);
     } else if(a.repeat) {
         const t=draft.tracks[Number(a.repeat)];
-        draft.tracks.push({...t,id:uuid()});
+        draft.tracks.push({...structuredClone(t),id:uuid()});
+    } else if(a.translate) {
+        const list=draft.tracks[Number(a.translate)].translations;
+        if(list.length>=8) return;
+        list.push({language:'',text:'',cues:''});
     } else if(a.remove) {
         const [list,i]=locate(a.remove);
         list.splice(Number(i),1);
         stop();
     } else if(a.part) draft.sources[a.part].parts.push({role:'',credit:'',origin:'unknown'});
+    else if(button.id==='newPage') draft.booklet.push({title:'',language:'',body:''});
     else if(button.id==='addField') draft.fields.push(['','']);
     else if(button.id==='hold') draft.deferred.push({label:''});
     else return;
+    const opened=[...$('panel').querySelectorAll('details')].map(d=>d.open);
     changed();render();
+    if(a.translate || a.remove?.includes('.translations.'))
+        $('panel').querySelectorAll('details').forEach((item,i)=>item.open=opened[i]);
 }
 async function photoCopy(file) {
     const image=new Image();
@@ -326,6 +422,8 @@ async function photoCopy(file) {
 async function uploadOne(file,progress) {
     if(!crypto.subtle) throw Error('Open Builder over HTTPS for private file checks.');
     if(!file.size || file.size>536870912) throw Error('Use a non-empty file up to 512 MiB.');
+    if(section===5 && (!/\.mp4$/i.test(file.name) || file.size>24*1048576))
+        throw Error('Choose a fast-start MP4 file up to 24 MiB.');
     const bytes=section===1?await photoCopy(file):file;
     const hashes=[],step=state.chunk;
     status('Checking '+progress);
@@ -344,10 +442,10 @@ async function uploadOne(file,progress) {
 async function prepare(list) {
     await save();
     for(const [i,source] of list.entries()) {
-        status('Preparing audio '+(i+1)+' of '+list.length+'…');
+        status('Preparing media '+(i+1)+' of '+list.length+'…');
         await update('prepare',{source});
     }
-    status('Audio ready for review.');
+    status('Media ready for review.');
 }
 $('dashboard').onclick=e=>{
     const button=e.target.closest('button');
@@ -362,7 +460,32 @@ $('sections').onclick=e=>{
     section=Number(e.target.dataset.section);
     render();
 };
-$('mode').onchange=preview;
+$('mode').onchange=()=>{
+    if(section===4 || section===5) render();
+    else preview();
+};
+const cueTrial=$('vp3-cue-trial');
+const capturing=()=>cueTrial.querySelector('fieldset')?.disabled;
+cueTrial.addEventListener('click',()=>{if(capturing()) stop();});
+$('editor').addEventListener('play',e=>{
+    if(capturing() || $('mode').value==='Guest') return e.target.pause();
+    for(const item of $('editor').querySelectorAll('audio,video')) if(item!==e.target) item.pause();
+},true);
+cueTrial.addEventListener('toggle',async()=>{
+    if(!cueTrial.open || cueTrial.dataset.mounted) return;
+    cueTrial.dataset.mounted='pending';
+    try {
+        const module=await import('/assets/vp3-builder/cue-panel.mjs');
+        if(!cueTrial.open) {delete cueTrial.dataset.mounted;return;}
+        await module.mountCue(cueTrial,()=>draft?.tracks.map(t=>({
+            id:t.source,digest:draft.files[t.source].digest,prepared:draft.files[t.source].preview?.digest
+        })));
+        cueTrial.dataset.mounted='ready';
+    } catch {
+        delete cueTrial.dataset.mounted;
+        status('The private cue trial could not start. Reopen it to retry.',true);
+    }
+});
 $('queue').onclick=e=>{const b=e.target.closest('button');if(b) heard(b.dataset.play);};
 $('editor').oninput=e=>{
     if(['artist','title','kind'].includes(e.target.id)) {
@@ -394,6 +517,7 @@ $('panel').onclick=e=>{
         await save();
         stop();
         const args={id:draft.id,edition:a.dispatch};
+        $('vp3-cue-trial').open=false;
         const desk=$('desk');
         const close=()=>{
             desk.hidden=true;
@@ -412,18 +536,39 @@ $('panel').onclick=e=>{
     });
     if(button.id==='pick') return $('files').click();
     if(a.play) return heard(a.play);
-    if(a.move || a.repeat || a.remove || a.part || ['addField','hold'].includes(button.id)) return changePosition(button);
+    if(a.move || a.repeat || a.remove || a.part || a.translate || ['newPage','addField','hold'].includes(button.id)) return changePosition(button);
     run(async()=>{
         if(button.id==='choose') return library();
+        if(button.id==='snapshotBrowser') {
+            const {items}=await api('snapshots',{id:draft.id});
+            const areas=['page','photo','video','live'].map(type=>{
+                const rows=items.filter(item=>item.type===type);
+                if(!rows.length) return '';
+                const title={page:'Booklet pages',photo:'Photos',video:'Videos',live:'Online only · no offline copy'}[type];
+                return '<h4>'+title+'</h4>'+rows.map(row=>'<div class="box row"><span>'+escape(row.title)+'</span>'+
+                    (type==='live'?'':'<button data-snapshot="'+escape(row.id)+'">Include offline</button>')+'</div>').join('');
+            }).join('');
+            $('snapshotList').innerHTML=areas?
+                '<p>Include only items you have rights to distribute. These are fixed copies. Later changes stay online. Review photo credits, video captions and accessible descriptions before freezing.</p>'+areas:
+                '<p>No published stories or gallery items are available for this release.</p>';
+            return;
+        }
+        if(a.snapshot) {
+            await save();
+            await update('snapshot',{choice:a.snapshot});
+            render();
+            status('Snapshot saved. Review the copy in Extras or Photos.');
+            return;
+        }
         if(a.prepare || button.id==='prepareAll') {
-            try {await prepare(a.prepare?[a.prepare]:active().filter(s=>!draft.files[s].preview));} finally {render();}
+            try {await prepare(a.prepare?[a.prepare]:deliveryItems().filter(s=>!draft.files[s].preview));} finally {render();}
             return;
         }
         if(button.id==='build') {
             if(!$('rights').checked) throw Error('Confirm your rights and the prepared audio first.');
             await save();
             status('Building and verifying the private file…');
-            await update('build',{rights:true,approved:Object.fromEntries(active().map(s=>[s,draft.files[s].preview.digest]))});
+            await update('build',{rights:true,approved:Object.fromEntries(deliveryItems().map(s=>[s,draft.files[s].preview.digest]))});
             render();status('Review the exact edition before freezing.');
             $('reviewBuilt').scrollIntoView({block:'center'});
         } else if(button.id==='freeze') {

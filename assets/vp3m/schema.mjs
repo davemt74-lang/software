@@ -85,6 +85,22 @@ function language(tag) {
     check(i === subtags.length || i + 1 < subtags.length);
 }
 
+// This predicate gates new interactive links at creation and on use.
+// Legacy custom fields remain readable even when an action is unavailable.
+export function artistDestination(raw) {
+    // No credentials, literal addresses, local hosts, tracking query or fragment.
+    if(!/^https:\/\//i.test(raw)||/[\s\\?#\u0000-\u001f\u007f-\u009f]/u.test(raw)||raw.length>2048) return null
+    try {
+        const url=new URL(raw)
+        const host=url.hostname
+        if(url.protocol!=='https:'||url.username||url.password||url.port||
+            !/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/.test(host)||
+            /\.(?:local|localhost|internal|invalid|test|home|lan|onion|arpa)$/.test(host)||
+            /(?:^|\.)xn--/i.test(host)) return null
+        return url
+    } catch {return null}
+}
+
 function custom(pairs) {
     const names = new Set();
     for (const row of list(pairs, 0, 64)) {
@@ -120,7 +136,7 @@ function inventory(assets, storage, factoryLength, cursor) {
     integer(cursor, 129, 4 * MiB + 128);
     list(storage, list(assets, 1, 1024).length);
     const byId = new Map();
-    let blocks = 0, raw = 0, audio = 0, pictures = 0, pixels = 0, words = 0, facts = 0;
+    let blocks = 0, raw = 0, audio = 0, videos = 0, pictures = 0, pixels = 0, words = 0, facts = 0;
     for (const [i, row] of assets.entries()) {
         const [asset, type, size, digest, detail] = list(row, 5);
         const [storedId, method, length, hashes] = list(storage[i], 4);
@@ -155,6 +171,20 @@ function inventory(assets, storage, factoryLength, cursor) {
         } else if (type === 'text' || type === 'cues') {
             words += size;
             check(detail === null && size <= MiB && words <= 8 * MiB);
+        } else if (type === 'mp4') {
+            const [width, height, duration, alt, captions] = list(detail, 5);
+            check(++videos <= 4 && size <= 24 * MiB);
+            check(integer(width, 1, 1920) * integer(height, 1, 1920) <= 2073600);
+            integer(duration, 1, 300000);
+            text(alt, 512);
+            let previous = 0;
+            for (const line of list(captions, 0, 512)) {
+                const [start, end, content] = list(line, 3);
+                interval(start, end, duration);
+                check(start >= previous);
+                text(content, 512);
+                previous = end;
+            }
         } else if (type === 'fact') {
             facts += size;
             check(detail === null && size <= 65536 && facts <= 8 * MiB);
@@ -192,6 +222,12 @@ function tabs(rows, ref, track = false) {
             case 'photos':
                 for (const key of list(value, 1, 128)) ref(key, images);
                 break;
+            case 'video': {
+                check(!track);
+                const detail = ref(value, ['mp4']);
+                if (detail[4].length) check(lang !== null);
+                break;
+            }
             case 'credits':
             case 'notes': ref(value, ['text']); break;
             case 'lyrics': ref(value, track ? ['text', 'cues'] : ['text']); break;

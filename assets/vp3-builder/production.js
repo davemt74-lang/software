@@ -240,6 +240,7 @@
               ${input('Number of copies','quantity','1','number','min="1" max="100" step="1"')}
             </div>
             <p data-prod="terms"></p>
+            ${check('Include an artist-approved numbered issue in each encrypted copy, signed by the test distributor.','numbered')}
             ${check('I confirm this frozen edition, quantity and handling terms.','approved')}
             <div class="buttons">${button('Create print run','create',true)}${button('Refresh stock','reload')}</div>
           </div>
@@ -329,6 +330,11 @@
             };
             area.innerHTML=`<div class="prod-panel"><div class="row"><h3>${slug(run)} · ${formats[run.kind]}</h3>
               ${button('Download receipt','report')}</div><div class="prod-counts">${counts}<span><b>${run.quantity}</b> total</span></div>
+              ${run.certificate ? (run.certificate.closed ?
+                `<p>Signed issue count · ${run.certificate.issued} of ${run.quantity} released. Sales and claims are counted separately.</p>
+                <a download="Signed-run.vp3c" href="data:application/octet-stream;base64,${escape(run.certificate.statement)}">Save private signed count</a>
+                <small>Statement SHA-256 · ${escape(run.certificate.fingerprint)}</small>` :
+                `<p>Numbered issue · Resolve every position before closing.</p>${button('Sign final count','close-press')}`) : ''}
               ${!run.current?'<p>Return to the original approved edition to finish this run.</p>':''}
               <div data-prod="controls">
               ${run.kind==='collector'?'':`<p>Choose only the cells you are printing. For replacements, account for every spoiled drive and insert first.</p>
@@ -425,11 +431,16 @@
             if(action==='create') {
                 const quantity=Number(value('quantity')),kind=value('kind');
                 ensure(checked('approved')&&Number.isInteger(quantity)&&quantity>=1&&quantity<=100,'Confirm a quantity of 1–100 whole copies.');
-                const key=kind+'/'+quantity;
-                const result=await ctx.api('create',{quantity,kind,approved:true,collectorTerms:kind==='collector',request:req(key)});
+                const numbered=checked('numbered');
+                const key=kind+'/'+quantity+'/'+numbered;
+                const result=await ctx.api('create',{quantity,kind,numbered,approved:true,collectorTerms:kind==='collector',request:req(key)});
                 requests.delete(key);
                 await load(result.run.id);
                 info(`Reserved ${quantity} numbered positions for this edition.`);
+            } else if(action==='close-press') {
+                if(!confirm('Sign the final verified count? Canceled positions remain unavailable. Nothing will be published.')) return;
+                await ctx.api('close-press',{run,approved:true});
+                await load(run);
             } else if(action==='reload') {
                 await load(run);
             } else if(action==='proof') {

@@ -18,7 +18,8 @@ export async function startVp3BuilderFixture(seconds=1) {
     for (const file of ['vp3-builder.php', 'api/vp3-builder.php', 'includes/vp3-builder-host.php',
       'includes/vp3-builder-core.php', 'includes/vp3-builder-page.php', 'assets/vp3-builder',
       'vp3-claim.php','vp3-player.php','assets/vp3-player','includes/vp3-dispatch.php','includes/vp3-ownership-policy.php',
-      'includes/vp3-orders.php','includes/vp3-production.php','assets/vp3m','assets/vp3m-guest.mjs',
+      'includes/vp3-orders.php','includes/vp3-production.php',
+      'includes/vp3-bundles.php','includes/vp3-edition-history.php','assets/vp3m','assets/vp3m-guest.mjs',
       'assets/vendor/qrcode-generator-2.0.4.js']) {
       fs.cpSync(path.join(repository,file),path.join(f.root,file),{recursive:true});
     }

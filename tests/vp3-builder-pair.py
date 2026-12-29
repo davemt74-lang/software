@@ -19,6 +19,7 @@ parser.add_argument('stoneward', type=Path)
 parser.add_argument('--examples', type=Path)
 parser.add_argument('--engine', choices=['chromium', 'webkit'])
 parser.add_argument('--volume', action='store_true', help='Run the two large transfer tests alone')
+parser.add_argument('--extras', action='store_true', help='Build and reopen a signed interactive edition on each platform')
 args = parser.parse_args()
 store = args.stoneward.resolve()
 sf = runpy.run_path(str(store/'tests/vp3-builder-stoneward.py'))
@@ -40,7 +41,12 @@ def hosts():
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             base, route, cookie = json.loads(proc.stdout.readline())
-            with sf['serve']() as (_, address):
+            with sf['serve']() as (site, address):
+                if args.extras:
+                    path=site/'data/releases.json'
+                    rows=json.loads(path.read_bytes())
+                    rows[0]['liner_notes']='Current Living Album notes'
+                    path.write_text(json.dumps(rows))
                 yield [('vp3', base, route+'&release=album-1', cookie),
                        ('stoneward', address, '/admin/vp3-builder.php?release=release-0', None)]
         finally:
@@ -103,6 +109,37 @@ def editor(browser, details, output, engine):
         for i, line in enumerate(['First appearance', 'Interlude', 'Return appearance']):
             loc('summary').nth(i).click()
             loc(f'[data-key="tracks.{i}.lyrics"]').fill(line)
+        if args.extras:
+            def fill(key, value):
+                loc(f'[data-key="{key}"]').fill(value)
+            fill('tracks.0.variant','Alternate mix')
+            fill('tracks.0.language','en')
+            fill('tracks.0.lyricCues','00:00.000 --> 00:00.020\nFirst cue')
+            loc('[data-translate="0"]').click()
+            fill('tracks.0.translations.0.language','es')
+            fill('tracks.0.translations.0.text','Prueba')
+            fill('tracks.0.translations.0.cues','00:00.000 --> 00:00.020\nPrueba')
+            tab(5)
+            fill('credits','Test studio credits')
+            fill('dedication','For our engineers')
+            loc('[data-key="theme"]').select_option('Amber')
+            fill('ask','Studio notes approved')
+            fill('link','https://example.org/music')
+            fill('live','PRIVATE_CHECKLIST')
+            for i in range(2):
+                loc('#newPage').click()
+                fill(f'booklet.{i}.title','Gallery')
+                fill(f'booklet.{i}.language','en')
+                fill(f'booklet.{i}.body',f'Plate {i+1} <b>studio</b>')
+            video=subprocess.check_output(['node','--input-type=module','-e',
+                "import {testVideo} from './tests/vp3-extra-fixture.mjs';process.stdout.write(testVideo())"],cwd=root)
+            loc('#files').set_input_files({'name':'Film.mp4','mimeType':'video/mp4','buffer':video})
+            complete()
+            fill('videos.0.title','Studio film')
+            fill('videos.0.alt','Silent test clip')
+            fill('videos.0.language','en')
+            fill('videos.0.captions','00:00.000 --> 00:00.700\nA solid teal backdrop')
+            small(page)
         loc('#mode').select_option('Guest')
         assert loc('#queue button').count() == 0
         loc('#mode').select_option('Buyer')
@@ -140,7 +177,7 @@ def editor(browser, details, output, engine):
         loc('#prepareAll').click()
         complete()
         assert 'held extras' in loc('#panel').inner_text()
-        expect(loc('#panel')).to_contain_text('VP3M 1.0')
+        expect(loc('#panel')).to_contain_text('VP3M 1.1' if args.extras else 'VP3M 1.0')
         expect(loc('#panel')).to_contain_text('video captions')
         expect(loc('[data-profile]')).to_have_count(2)
         expect(loc('[data-profile]').last).to_have_text('MPEG-1 Layer III · 48 kHz · mono')
@@ -174,6 +211,20 @@ def editor(browser, details, output, engine):
                 (dest/('secret' if name=='Test secret' else name)).write_bytes(response.body())
             small(page)
             print(engine,brand,kind,'frozen', (dest/'media.vp3').stat().st_size,flush=True)
+        if args.extras:
+            if brand=='stoneward':
+                tab(5)
+                loc('#snapshotBrowser').click()
+                complete()
+                loc('[data-snapshot]').first.click()
+                complete()
+                expect(loc('[data-key="booklet.2.body"]')).to_have_value('Current Living Album notes')
+                small(page)
+            loc('#vp3-cue-trial summary').click()
+            page.get_by_role('button',name='Run simulation').click()
+            expect(loc('#vp3-cue-trial')).to_contain_text('Simulation only')
+            small(page)
+            loc('#vp3-cue-trial summary').click()
         loc('#home').click()
         complete()
         expect(loc('.recent')).to_have_count(1)
@@ -226,6 +277,17 @@ def offline(browser, folder):
         expect(loc('body')).to_contain_text('Return appearance')
     page.get_by_role('button', name='Photos',exact=True).click()
     expect(loc('body')).to_contain_text('Ochre plate')
+    if args.extras:
+        for label,content in [('Page 1 · Gallery','Plate 1 <b>studio</b>'),('Page 2 · Gallery','Plate 2 <b>studio</b>'),
+                              ('Credits','Test studio credits'),('Album notes','https://example.org/music'),
+                              ('Studio film','A solid teal backdrop')]:
+            page.get_by_role('button',name=label,exact=True).click()
+            expect(loc('#panel')).to_contain_text(content)
+            expect(loc('#panel b, #panel a')).to_have_count(0)
+            expect(loc('#panel')).not_to_contain_text('PRIVATE_CHECKLIST')
+        expect(loc('#panel video')).to_have_attribute('src', re.compile('^blob:'))
+        page.get_by_role('button',name='Photos',exact=True).click()
+        expect(loc('#panel video')).to_have_count(0)
     small(page)
     assert not requests
     ctx.close()

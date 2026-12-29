@@ -42,6 +42,8 @@ const entries=[[publisher,'publisher',namespace],[purchase,'purchase',null],
     [distribution,'distribution',null],[evidence,'evidence',issuer]].map(([s,role,ns])=>[s.kid,s.pk,role,ns,'active'])
 const snapshot=encode(signed(identity,'trust',[1,1,100,entries])),trust=await installedTrust(identity.pk,snapshot)
 const owner=await createGuest()
+const enhanced=process.argv.includes('--edition')
+const tools=enhanced?await import('../tools/vp3m/updates.mjs'):null
 const recovery=process.argv.includes('--recovery')
 const next=recovery?await createGuest({listener:owner.listener,version:2}):null
 const retired=encode(signed(identity,'trust',[1,2,155,entries.map(row=>[...row.slice(0,4),'retired'])]))
@@ -79,15 +81,31 @@ for(const target of targets) {
     const statement=id(),claim=id()
     add(claim,'fact',encode(signed(evidence,'fact',[1,statement,issuer,editionId,...ta,a,assets[0][3],
         null,null,null,'declared','mix','Test signal','declaration','1.0',120,['No human vocals']])))
+    const tabs=[['photos','Photos',null,[cover]],['credits','Credits',null,title]]
+    if(enhanced) (await import('./vp3-extra-fixture.mjs')).addExtras(add,tracks,tabs)
     const manifest=[1,namespace,editionId,120,'ep',release,tracks,
-        [['photos','Photos',null,[cover]],['credits','Credits',null,title]],assets,[origin(a,ta),origin(b,tb)],[[statement,claim]]]
+        tabs,assets,[origin(a,ta),origin(b,tb)],[[statement,claim]]]
     const edition=await approveEdition(manifest,publisher,trust)
     const media=path(dir,'media.vp3')
-    const out=await packFactory({environment:'test',unit,edition,sources,trust,distribution},path(dir,'factory.vp3'))
+    const extensions=enhanced?[await tools.signIssue({environment:'test',unit,edition,trust,distribution,
+        run:hex(id()),number:target==='Stoneward'?38:37,total:100,issued:125})]:[]
+    const out=await packFactory({environment:'test',unit,edition,sources,trust,distribution,extensions},path(dir,'factory.vp3'))
     const guest=target==='Later'?next:owner
     if(recovery) await writeFile(path(dir,'current.vp3t'),retired)
     await out.savePersonal(media,{recipient:Buffer.from(guest.recipient,'hex'),version:guest.version,issued:125,purchase})
     out.dispose()
+    if(enhanced) {
+        const bytes=await readFile(media)
+        const ctx={environment:'test',unit,edition,trust,sources,evidence,header:bytes.subarray(0,48),
+            binding:sha(bytes.subarray(0,112+bytes.readUInt32BE(12))),recipient:Buffer.from(guest.recipient,'hex')}
+        const first=await tools.signCorrection({...ctx,statement:hex(statement),action:'corrected',
+            credit:'Corrected test credit',reason:'Confirmed credit',issued:130})
+        const second=await tools.signCorrection({...ctx,records:[first],statement:hex(statement),
+            action:'withdrawn',reason:'Display consent withdrawn',issued:145})
+        const encrypted=await tools.sealUpdates({...ctx,records:[first,second]})
+        await writeFile(path(dir,'first.vp3u'),encrypted[0])
+        await writeFile(path(dir,'second.vp3u'),encrypted[1])
+    }
     for(const [name,data] of Object.entries({root:identity.pk,'snapshot.vp3t':snapshot,'backup.vp3b':guest.backup,
         secret:guest.secret,unit:hex(unit)})) await writeFile(path(dir,name),data,{mode:0o600})
     console.log('Generated',target,(await stat(media)).size,'bytes')

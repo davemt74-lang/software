@@ -48,7 +48,7 @@ const all=scope=>tx(['albums'],'readonly',(store,done)=>{
     const r=store('albums').getAll(IDBKeyRange.bound(scope+':',scope+':~'))
     r.onsuccess=()=>done(r.result)
 })
-const range=id=>IDBKeyRange.bound([id,0],[id,256])
+const range=id=>IDBKeyRange.bound([id,-1],[id,256])
 function drop(store,id) {
     store('pieces').delete(range(id))
     store('staging').delete(id)
@@ -91,15 +91,15 @@ export async function enter(phrase) {
         iterations:600000,hash:'SHA-256'},base,256)
     return {key,scope:hex(new Uint8Array(index)),epoch}
 }
-async function seal(vault,tag,fields) {
-    const iv=random(12),data=encode(fields)
+async function seal(vault,tag,fields,limit) {
+    const iv=random(12),data=encode(fields,limit)
     try {
         return [iv,await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:ascii(tag)},vault.key,data)]
     } finally {data.fill(0)}
 }
-async function open(vault,tag,[iv,box]) {
+async function open(vault,tag,[iv,box],limit) {
     const bytes=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:ascii(tag)},vault.key,box))
-    try {return decode(bytes)} finally {bytes.fill(0)}
+    try {return decode(bytes,limit)} finally {bytes.fill(0)}
 }
 export async function listCopies(vault) {
     const rows=await all(vault.scope)
@@ -113,7 +113,7 @@ export async function listCopies(vault) {
             if(row.mark) try {position=await open(vault,row.id+'/position',row.mark)} catch {}
             const device=unit?{key:row.key,player,listener,version,grant}:null
             copies.push({id:row.id,label:row.label,title,artist,unit,size,device,root,snapshot,checks,
-                position:[position[0],position[1]/1000],backed:!!row.backed})
+                position:[position[0],position[1]/1000],backed:!!row.backed,revision:row.revision||null})
         } catch {copies.push({id:row.id,label:row.label,unreadable:true})}
     }
     return copies
@@ -218,7 +218,10 @@ export async function promote(vault,copy,proof,signal) {
         result.local?.grant && device,'invalid')
     const listener=result?.local?.listener
     const row={id:copy.id,key:device?.key||null}
-    const identity=factory ? copy.checks[0] : ascii(copy.unit)
+    // Retain earlier credentials. A verified replacement uses the same
+    // purchase identity and a new generation, never a second sale.
+    const generation=result?.local?.version
+    const identity=factory ? copy.checks[0] : generation===1?ascii(copy.unit):encode([copy.unit,generation])
     row.label=vault.scope+':'+hex(await digest(encode([vault.scope,identity])))
     row.sealed=await seal(vault,row.id,[title,artist,copy.unit,copy.size,device?.player||null,
         listener||null,result?.local?.version||0,result?.local?.grant||null,root||null,snapshot||null,copy.checks])
@@ -270,7 +273,17 @@ export async function remember(vault,copy,writer,position,takeOver) {
         return true
     })
 }
-export const verifiedBackup=copy=>amend(copy,row=>row.backed=true)
+export async function verifiedBackup(copy) {
+    return tx(['albums'],'readwrite',(store,done,stop)=>{
+        const req=store('albums').get(copy.label)
+        req.onsuccess=()=>{
+            const row=req.result
+            if(row?.id!==copy.id || (row.revision||null)!==copy.revision) return stop('history_changed')
+            row.backed=true
+            store('albums').put(row,copy.label)
+        }
+    })
+}
 export async function exportCopy(copy,signal,progress) {
     const parts=[]
     for(let i=0;i<copy.checks.length;i++) {
@@ -290,4 +303,53 @@ export async function compareBackup(copy,file,signal) {
         const bytes=await file.slice(i*MiB,(i+1)*MiB).arrayBuffer()
         assert(equal(await digest(bytes),copy.checks[i]),'incomplete')
     }
+}
+
+// Slot -1 in pieces is separate from immutable purchase chunks [0,255].
+// Protect the already authenticated records with the listener's vault key.
+// Keep the original encrypted update files for portable export. Never retain
+// the portable credential or its secret. Browsing does not load the history.
+const historyLimit=36*MiB
+export async function readHistory(vault,copy) {
+    const row=await get('albums',copy.label)
+    assert(row?.id===copy.id,'cancelled')
+    const revision=row.revision||null
+    const meta=await open(vault,row.id,row.sealed)
+    assert((meta[11]||null)===revision,'history_changed')
+    const sealed=await get('pieces',[copy.id,-1])
+    if(!revision) {
+        assert(!sealed,'history_changed')
+        return {records:[],files:[],revision}
+    }
+    const [records,files]=await open(vault,copy.id+'/history/'+revision,sealed,historyLimit)
+    assert(Array.isArray(records)&&Array.isArray(files)&&[...files,...records].every(x=>x instanceof Uint8Array))
+    return {records,files,revision}
+}
+export async function writeHistory(vault,copy,{records,files,revision},signal) {
+    current(signal)
+    const next=token()
+    const original=await get('albums',copy.label)
+    assert(original?.id===copy.id,'cancelled')
+    const meta=await open(vault,copy.id,original.sealed)
+    assert((meta[11]||null)===revision,'history_changed')
+    meta[11]=next
+    const updated=await seal(vault,copy.id,meta)
+    const sealed=await seal(vault,copy.id+'/history/'+next,[records,files],historyLimit)
+    current(signal)
+    await tx(['albums','pieces'],'readwrite',(store,done,stop)=>{
+        const r=store('albums').get(copy.label)
+        r.onsuccess=()=>{
+            const row=r.result
+            if(signal.aborted || row?.id!==copy.id) return stop('cancelled')
+            if((row.revision||null)!==revision) return stop('history_changed')
+            row.sealed=updated
+            row.revision=next
+            row.backed=false
+            store('pieces').put(sealed,[copy.id,-1])
+            store('albums').put(row,copy.label)
+        }
+    })
+    copy.revision=next
+    copy.backed=false
+    return next
 }

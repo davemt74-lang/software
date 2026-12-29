@@ -33,10 +33,11 @@ async function verifiedFile(file,digest,max) {
     return blob
 }
 
-export async function saveDispatch(directory,{environment,root,snapshot,distribution,purchase,edition,sources}) {
+export async function saveDispatch(directory,{environment,root,snapshot,distribution,purchase,edition,sources,evidence}) {
     check(environment==='test')
     const d=distribution.testKey(),p=purchase.testKey(),hash=sha()
-    const header=encode([editionTag,root,snapshot,d,p,encode(edition)],6*MiB)
+    const e=evidence?.testKey()
+    const header=encode([editionTag,root,snapshot,d,p,encode(edition),...(e?[e]:[])],6*MiB)
     try {
         const parts=async function* () {
             const length=big(header.length,4)
@@ -57,7 +58,7 @@ export async function saveDispatch(directory,{environment,root,snapshot,distribu
         }
         await pipeline(parts(),createWriteStream(join(directory,'dispatch.private'),{flags:'wx',mode:0o600}))
         return hash.digest('hex')
-    } finally { header.fill(0); d.fill(0); p.fill(0) }
+    } finally { header.fill(0); d.fill(0); p.fill(0); e?.fill(0) }
 }
 
 export async function openDispatch(job) {
@@ -66,13 +67,14 @@ export async function openDispatch(job) {
     const length=number(new Uint8Array(await blob.slice(0,4).arrayBuffer()),0,4)
     check(length>0 && length<=6*MiB && length+4<blob.size)
     const bytes=new Uint8Array(await blob.slice(4,4+length).arrayBuffer())
-    let d,p
+    let d,p,e
     try {
         const fields=decode(bytes,6*MiB)
-        check(list(6,fields) && fields[0]===editionTag)
+        check((list(6,fields) || list(7,fields)) && fields[0]===editionTag)
         const [,root,snapshot,distributionKey,purchaseKey,approval]=fields
         d=distributionKey
         p=purchaseKey
+        e=fields[6]
         const trust=await installedTrust(root,snapshot),edition=decode(approval)
         const manifest=await trust.record(edition,'edition',edition[2][1])
         check(hex(manifest[2])===job.edition,'edition_changed')
@@ -88,7 +90,7 @@ export async function openDispatch(job) {
         }
         check(position===blob.size)
         // packReservedUnit checks every asset against its signed digest.
-        return {root,snapshot,trust,distribution,edition,sources,
+        return {root,snapshot,trust,distribution,edition,sources,evidence:e?signer(e):null,
             async reserve(directory,record) {
                 const contents=encode([stockTag,root,snapshot,p,record])
                 try {
@@ -102,6 +104,7 @@ export async function openDispatch(job) {
         throw e
     } finally {
         if (d instanceof Uint8Array) d.fill(0)
+        if (e instanceof Uint8Array) e.fill(0)
         bytes.fill(0)
     }
 }

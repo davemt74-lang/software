@@ -15,7 +15,15 @@ try {
         $unit=vp3b_hex($_GET['unit'] ?? null);
         $name=vp3b_text($_GET['name'],40);
         $issuer=vp3d_open_unit($unit);
-        [$path,$digest]=$issuer->download($unit,$name,$_COOKIE['vp3_test_'.$unit] ?? '');
+        $download=$issuer->download($unit,$name,$_COOKIE['vp3_test_'.$unit] ?? '');
+        [$path,$digest]=$download;
+        if ($path===null) {
+            header('Content-Disposition: attachment; filename="'.$name.'"');
+            header('Content-Type: application/octet-stream');
+            header('Content-Length: '.strlen($download[2]));
+            if ($method==='GET') echo $download[2];
+            exit;
+        }
         header('Content-Disposition: attachment; filename="'.$name.'"');
         if ($name!=='media.vp3' || !$issuer->range($unit,$path,$digest)) vp3b_stream($path,$digest);
         exit;
@@ -36,8 +44,12 @@ try {
             // Reveal the frozen rendition size only after the normal invitation
             // check. All personal copies have a fixed-size listener envelope.
             $challenge=$d->challenge($b);
+            $row=$d->unit($unit);
             $challenge['bytes']=$d->offer['bytes'];
-            $challenge['assigned']=$d->unit($unit)['recipient']!==null;
+            if ($row['run'] && $d->press($row['run'])) {
+                $challenge['bytes']=($challenge['usb']??$d->factory($unit))['bytes']+65536;
+            }
+            $challenge['assigned']=$row['recipient']!==null;
             echo vp3b_encode($challenge);
         } else {
             vp3d_check(($b['action'] ?? '')==='confirm','Select an activation step.');

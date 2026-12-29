@@ -2,6 +2,11 @@
 
 ## Current state
 
+[Phase 8 and 8A · Interactive editions](VP3-MUSIC-PHASE-8.md) adds protected
+extras, private bundles, optional upgrades, signed issues, recording history
+and a private cue trial. No public certification, wallet or production sale.
+Clean Windows 11 and physical iPhone checks remain open.
+
 [Phase 7 · Independent recovery](VP3-MUSIC-PHASE-7.md) adds a Windows x64
 development installer, a retained decoder, signed trust history, practice
 restores and assisted test replacements. Production sales remain disabled.

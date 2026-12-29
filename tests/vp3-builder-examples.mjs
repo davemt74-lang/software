@@ -91,16 +91,41 @@ async function check(opened,album) {
         totals.pictures++
         read.add(hex(id))
     }
+    if(info.profile.format==='VP3M 1.1') {
+        assert.equal(tracks[0][6],'Alternate mix')
+        assert.deepEqual(tracks[0][8].map(t=>t[2]),['en','en','es','es'])
+        const section=label=>tabs.find(item=>item[1]===label)[3]
+        for(const i of [1,2]) assert.equal(await text(section('Page '+i+' · Gallery')),'Plate '+i+' <b>studio</b>')
+        assert.equal(await text(section('Credits')),'Test studio credits')
+        assert.deepEqual(Object.fromEntries(section('Album notes')),{
+            Theme:'Amber',Dedication:'For our engineers','Ask about':'Studio notes approved','Artist link':'https://example.org/music'
+        })
+        assert(!JSON.stringify(content.edition).includes('PRIVATE_CHECKLIST'))
+        const videoId=hex(section('Studio film'))
+        const [,,length,digest,detail]=byId.get(videoId)
+        const film=await opened.readTab(videoId)
+        assert.deepEqual(detail,[32,32,1000,'Silent test clip',[[0,700,'A solid teal backdrop']]])
+        assert.equal(film.type,'video/mp4')
+        assert.equal(film.size,length)
+        assert.equal(hash().update(new Uint8Array(await film.arrayBuffer())).digest('hex'),hex(digest))
+        read.add(videoId)
+    }
     const lyrics=[]
     for(const [index,track] of tracks.entries()) {
         const audio=byId.get(hex(track[7]))
         await decode(opened,index,audio)
         for(const [type,,,id] of track[8]) {
+            if(byId.get(hex(id))[1]==='cues') {
+                const cues=await opened.readTab(hex(id))
+                assert.deepEqual(cues,[[0,Math.round(audio[4][0]/50),track[8].find(t=>t[3]===id)[2]==='es'?'Prueba':'First cue']])
+                read.add(hex(id))
+                continue
+            }
             const value=await text(id)
-            if(type==='lyrics') lyrics[index]=value
+            if(type==='lyrics') lyrics[index]??=value
         }
     }
-    for(const [id,type] of assets) if(['jpeg','png','text'].includes(type)) assert(read.has(hex(id)))
+    for(const [id,type] of assets) if(['jpeg','png','text','mp4','cues'].includes(type)) assert(read.has(hex(id)))
     if(album) {
         const [first,b,repeat]=tracks.map(t=>hex(t[7]))
         assert.notEqual(first,b)

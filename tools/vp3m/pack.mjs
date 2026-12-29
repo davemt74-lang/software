@@ -56,7 +56,7 @@ async function measured(asset,source,trust,proofs) {
         parser.finish()
         check(equal(expected,raw.digest()))
     } else {
-        const max={png:8388608,jpeg:8388608,text:1048576,cues:1048576,fact:65536}
+        const max={mp4:24*1048576,png:8388608,jpeg:8388608,text:1048576,cues:1048576,fact:65536}
         check(Object.hasOwn(max,type) && size<=max[type])
         const raw=new Uint8Array(await source.arrayBuffer())
         check(equal(expected,await digest(raw)))

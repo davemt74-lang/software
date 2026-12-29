@@ -17,6 +17,9 @@
 #desk .unit-row summary{color:var(--green)}
 #desk input[type=number]{font-variant-numeric:tabular-nums}
 #desk .check{cursor:pointer}
+#desk .desk-cols>*{min-width:0;overflow-wrap:anywhere}
+#desk .desk-cols select{max-width:100%}
+@media(max-width:540px){#desk .pair>label:has(#medium,#product){grid-column:1/-1}#desk .desk-cols :is(input,select){font-size:16px}}
 .handoff main.wrap{max-width:660px;margin:8vh auto}
 .handoff .buttons,.handoff button,.handoff .download{margin:7px 0}
 .handoff .identity,.handoff .restore{margin-top:16px}

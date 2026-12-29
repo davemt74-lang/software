@@ -36,7 +36,7 @@ export async function licenseContext(sk,pk,enc,info,sender=false) {
     return [aes,nonce]
 }
 
-async function recover(backup,secret) {
+export async function recover(backup,secret) {
     check(backup instanceof Uint8Array && backup.length>36 && backup.length<=512 &&
         equal(backup.subarray(0,8),BACKUP) && typeof secret==='string' &&
         /^[A-Za-z0-9_-]{43}$/.test(secret))
@@ -110,7 +110,7 @@ export async function unlock(envelope,backup,secret,header,binding,trust,device=
                 local={grant:join(iv,sealed),listener,version}
             } finally { material.fill(0) }
         }
-        return {local,unit:body[2],root:body[3],edition:body[4],editionHash:body[5],factoryHash:body[7],
+        return {local,recipient:owner.pk.slice(),version:owner.version,unit:body[2],root:body[3],edition:body[4],editionHash:body[5],factoryHash:body[7],
             key:await decryptionKey(body[13])}
     } finally {
         plain.fill(0)
