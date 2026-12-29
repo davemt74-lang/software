@@ -107,11 +107,25 @@ def exercise(page, qa):
             tab.locator('#tabs button').filter(has_text='Studio film').click()
             expect(tab.locator('#panel video')).to_be_visible()
             expect(tab.locator('#panel')).to_contain_text('Silent signal')
-            if os.name=='nt':
-                tab.wait_for_function('document.querySelector("video")?.readyState >= 1')
-                tab.evaluate('document.querySelector("video").play()')
-                tab.wait_for_function('document.querySelector("video")?.ended')
-                print('PASS',brand,'verified film playback with captions')
+            # Observe actual media events. A string-based polling expression
+            # cannot run under the retained reader's strict script policy.
+            film = tab.locator('#panel video')
+            playback = film.evaluate("""async el => {
+                if(el.error) throw Error(el.error.message || 'Unsupported video')
+                let caption=false
+                el.addEventListener('playing',()=>{
+                    caption=document.querySelector('.film-caption').textContent==='Silent signal'
+                },{once:true})
+                const finished=new Promise((resolve,reject)=>{
+                    el.addEventListener('ended',resolve,{once:true})
+                    el.addEventListener('error',()=>reject(Error(el.error?.message||'Video error')),{once:true})
+                    setTimeout(()=>reject(Error('Film stalled')),12000)
+                })
+                await Promise.all([el.play(),finished])
+                return [el.ended,el.videoWidth,el.videoHeight,el.currentTime,caption]
+            }""")
+            assert playback[:3]==[True,32,32] and .95<=playback[3]<=1.05 and playback[4],playback
+            print('PASS',brand,'verified film playback with captions',playback)
             tab.click('#conceal')
             expect(tab.locator('#title')).to_be_hidden()
             tab.click('#close')
