@@ -28,12 +28,12 @@ console.log('PASS contact boundary, missing and future time, revocation, unknown
 const origin='https://status-r7.test';
 const sidebar=await read('includes/main-sidebar.php'), settings=await read('settings-homeserver.php');
 assert.ok(sidebar.indexOf('homeserver-status-r7.js')<sidebar.indexOf('homeserver-vp3.js'));
-const markup=html=>html.replace(/<\?=\s*e\(url\((['"])(.*?)\1\)\)\s*\?>/g,(_,q,url)=>url)
-  .replace(/<\?=[^]*?mainSidebarIsChat[^]*?\?>/g,'1').replace(/<\?[^]*?\?>/g,'')
+const markup=html=>html.replace(/data-health-owner="[^"]*"/,'data-health-owner="7"').replace(/<\?=\s*e\(url\((['"])(.*?)\1\)\)\s*\?>/g,(_,q,url)=>url)
+  .replace(/<\?= \$mainSidebarIsChat[^]*?\?>/g,'1').replace(/<\?[^]*?\?>/g,'')
   .replace(/<script[^]*?<\/script>/gi,'');
-const head=sidebar.slice(sidebar.indexOf('<button class="vp3-homeserver-status"'),sidebar.indexOf('<button id="closeChatSidebar"'));
+const head=sidebar.slice(sidebar.indexOf('<button class="vp3-homeserver-status"'),sidebar.indexOf('<button class="chat-icon-button mobile-only" id="closeChatSidebar"'));
 const modal=sidebar.slice(sidebar.indexOf('<div class="vp3-homeserver-modal"'),sidebar.indexOf('<script src="<?= e(url(\'/homeserver-status-r7'));
-const pageHTML='<!doctype html><body>'+markup(head+modal+settings.slice(settings.indexOf('<section class="hs-settings"'),settings.indexOf('</main>')))+
+const pageHTML='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body>'+markup(head+modal+settings.slice(settings.indexOf('<section class="hs-settings"'),settings.indexOf('</main>')))+
   '<section id="panel"><header class="initiative-debug-header"><h2>DDD</h2><div class="initiative-debug-actions">'+
   ['refresh','copy','download','close'].map(key=>'<button data-initiative-debug-'+key+'>'+key+'</button>').join('')+
   '</div></header><div class="initiative-debug-content"></div></section></body>';
@@ -44,6 +44,7 @@ try{
   page.on('pageerror',e=>errors.push(String(e)));
   page.setDefaultTimeout(7000);
   let mode='stale';
+  const requests=[];
   const assets=['chat-ddd-live-v1.js','chat-ddd-icons-v1.js','chat-ddd-live-v1.css'];
   await page.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url()),name=url.pathname.slice(1);
@@ -53,6 +54,7 @@ try{
     if(!name.startsWith('api/'))return route.abort();
     const action=new URLSearchParams(req.postData()).get('action')||'read';
     operations.push([name,action]);
+    requests.push({name,method:req.method(),owner:req.headers()['x-vp3-health-owner'],query:url.search});
     if(mode==='denied')return route.fulfill({status:503,json:{ok:false,error:'Status unavailable'}});
     const stamp=ms=>new Date(Date.now()-ms).toISOString();
     const seen=stamp(mode==='stale'?50000:mode==='expire'?19000:500);
@@ -63,11 +65,13 @@ try{
         home:{...shared,state:'Connected',saved:true,brain:true,installed:'2.4.0',seen,update:'Update available',
               protection:{state:'Protected',title:'HIDDEN-R7-MARKER',zero_loss_certified:true}}}});
     }
-    return route.fulfill({json:{ok:true,status:{...shared,connection_state:'connected',transport:'vp3_https',
+    return route.fulfill({json:{ok:true,owner:mode==='other'?8:7,checked:stamp(mode==='old-read'?50000:0),status:{...shared,
+      protection:{state:'Protected',private:'HIDDEN-R7-MARKER',zero_loss_certified:true},connection_state:'connected',transport:'vp3_https',
       paired:true,installed_version:'2.4.0',latest_release:{version:'2.5.0'},update_available:true,agent_brain_ready:true,
       last_seen_at:seen,capabilities:['agent.chat']}}});
   });
   await page.goto(origin);
+  await page.addStyleTag({content:await read('homeserver-vp3.css')});
   await page.evaluate(()=>{
     window.STONEFELLOW_CHAT={userId:7};
     window.STONEFELLOW_CHAT_CONTINUITY_V87={isReady:()=>window.chatReady,isInitialRestorePending:()=>!window.chatReady};
@@ -139,6 +143,35 @@ try{
   await page.locator('.ddd-connection-body').getByText('Data Protection & Recovery').waitFor();
   assert.match(await page.locator('.ddd-connection-body').innerText(), /Local owner only/);
   await page.evaluate(()=>canvas.destroy());
+  await page.locator('#vp3HomeServerStatus').click();
+  const panel=page.locator('#vp3HomeServerModal');
+  const contact=panel.locator('#vp3HealthRefresh');
+  await panel.getByText('Recent HomeServer contact. This check covers the connection only.').waitFor();
+  assert.match(await panel.locator('#vp3HealthResponse').innerText(),/^\d+ ms$/);
+  assert.match(await panel.innerText(),/Local owner only/);
+  assert.match(await panel.innerText(),/Setup & Diagnostics → System Health/);
+  assert.doesNotMatch(await panel.innerText(),/HIDDEN-R7-MARKER|Protected/);
+  assert.equal(await panel.locator('[data-home-detail]:visible').count(),0);
+  for(const width of [320,390,1024]){
+    await page.setViewportSize({width,height:700});
+    assert.equal(await panel.locator('.vp3-homeserver-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+  }
+  for(const key of ['other','old-read','live']){
+    mode=key;
+    await contact.click();
+    await page.waitForFunction(()=>!document.querySelector('#vp3HealthRefresh').disabled);
+    assert.equal(await panel.locator('#vp3HomeServerAvailability').innerText(),key==='live'?'Connected':'Unavailable');
+  }
+  const passive=requests.filter(r=>['api/homeserver-health-r7.php','api/homeserver-status.php'].includes(r.name));
+  assert.ok(passive.length>=6);
+  assert.ok(passive.every(r=>r.name==='api/homeserver-health-r7.php'&&r.method==='GET'&&r.query===''&&r.owner==='7'));
+  await panel.locator('#vp3HomeServerRefresh').click();
+  await panel.locator('#vp3HomeServerPolicy').waitFor();
+  assert.equal(requests.filter(r=>r.name==='api/homeserver-status.php'&&r.query==='?refresh=1&policy=1').length,1);
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+  assert.equal(await panel.locator('#vp3HealthChecked').innerText(),'Unknown');
+  assert.equal(await panel.locator('[data-home-detail]:visible').count(),0);
+  console.log('PASS contact-only reads, explicit policy details, expired and wrong owner rejection, private fields, lifecycle and layouts');
   assert.deepEqual(errors,[]);
   console.log('PASS real Settings, Chat and DDD views, late Chat, stale status, wake, denied read, database fault, expiry and one owner test');
 }finally{await browser.close();}

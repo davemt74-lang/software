@@ -48,3 +48,50 @@ check_status_r7(str_contains($status,'Avatar tools tested')&&str_contains($statu
     &&!str_contains($status,'private'),'Package projection exposed unknown fields.');
 check_status_r7(vp3_ddd_gnm_r7(['version'=>'private','verified'=>[]])==='','Unknown package version.');
 echo "PASS GNM installation status is bounded and omits fit and owner records\n";
+
+// Exercise the production passive projection with SQLite actively rejecting
+// writes, including the case where an earlier write left a saved connection
+// but the HTTPS session can no longer corroborate current contact.
+require_once __DIR__.'/../includes/homeserver-health-r7.php';
+$at=strtotime('2026-12-29 10:30:00 UTC');
+$pdo->exec("PRAGMA query_only=OFF;
+ALTER TABLE homeserver_connections ADD COLUMN device_id TEXT;
+ALTER TABLE homeserver_connections ADD COLUMN last_seen_at TEXT;
+ALTER TABLE homeserver_connections ADD COLUMN installed_version TEXT;
+ALTER TABLE homeserver_https_sessions ADD COLUMN device_id TEXT;
+ALTER TABLE homeserver_https_sessions ADD COLUMN capabilities_json TEXT;
+CREATE TABLE homeserver_releases(id INTEGER, version TEXT, channel TEXT, is_published INTEGER, is_latest INTEGER, published_at TEXT);
+INSERT INTO homeserver_releases VALUES(1,'2.5.0','stable',1,1,'2026-12-29');
+INSERT INTO homeserver_connections VALUES(4,'paired','PRIVATE_CREDENTIAL',NULL,'PRIVATE_DEVICE','2026-12-29 10:29:59','2.4.1');
+UPDATE homeserver_https_sessions SET device_id='PRIVATE_DEVICE',last_seen_at='2026-12-29 10:29:59',
+    capabilities_json='{\"inference\":{\"available\":true},\"features\":[\"agent.chat\",\"PRIVATE_CAP\"],\"status\":\"PRIVATE_DISK\",\"protection\":\"Protected\"}' WHERE user_id=4;
+UPDATE homeserver_agent_state SET last_roundtrip_at='2026-12-28 10:29:55' WHERE user_id=4;
+PRAGMA query_only=ON;");
+$before=$pdo->query('SELECT total_changes()')->fetchColumn();
+for ($i=0;$i<8;$i++) {
+    $contact=homeserver_health_snapshot_r7($pdo,4,$at+$i);
+    check_status_r7($contact['connected'] && $contact['paired'] && $contact['update_available'] && $contact['agent_brain_ready'],'Contact proof missing');
+    check_status_r7($contact['diagnostics']['round_trip_verified'] && !$contact['reconciliation']['needs_reconciliation'],'Independent evidence missing');
+    check_status_r7(!preg_match('/PRIVATE_|Protected|backup|zero_loss|protection|capabilities_json/',json_encode($contact)),'Cloud contact leaked private information');
+}
+check_status_r7($pdo->query('SELECT total_changes()')->fetchColumn()===$before,'Passive reads changed records');
+check_status_r7(!homeserver_health_snapshot_r7($pdo,4,$at+19)['connected'],'Expired contact');
+check_status_r7(!homeserver_health_snapshot_r7($pdo,4,$at-2)['connected'],'Future contact');
+check_status_r7(!homeserver_health_snapshot_r7($pdo,2,$at)['paired'],'Revoked record');
+check_status_r7(!homeserver_health_snapshot_r7($pdo,9,$at)['paired'],'Missing connection or wrong owner');
+$lost=homeserver_health_snapshot_r7($pdo,1,$at);
+check_status_r7($lost['paired'] && !$lost['connected'] && !isset($lost['diagnostics']),'Missing transport must not revoke a saved connection');
+foreach (['tomorrow','2026-02-31 10:29:59','2026-12-29 10:30:01','2026-12-29 10:3'.chr(0).':00'] as $time) {
+    check_status_r7(homeserver_health_time_r7($time,$at)===null,'Malformed timestamps must not establish contact');
+}
+foreach (["device_id='OTHER'", "device_id='PRIVATE_DEVICE',status='revoked'", "status='active',last_seen_at='now'"] as $fault) {
+    $pdo->exec("PRAGMA query_only=OFF; UPDATE homeserver_https_sessions SET $fault WHERE user_id=4; PRAGMA query_only=ON");
+    $invalid=homeserver_health_snapshot_r7($pdo,4,$at);
+    check_status_r7(!$invalid['connected'],'Mismatched, revoked or malformed session');
+    if (str_contains($fault,'revoked')) check_status_r7(!$invalid['paired'],'Revoked transport cannot establish a saved relationship');
+}
+$pdo->exec("PRAGMA query_only=OFF; INSERT INTO homeserver_connections SELECT * FROM homeserver_connections WHERE user_id=4; PRAGMA query_only=ON");
+$ambiguous=false;
+try { homeserver_health_snapshot_r7($pdo,4,$at); } catch (RuntimeException) { $ambiguous=true; }
+check_status_r7($ambiguous,'Ambiguous records cannot prove contact');
+echo "PASS passive Cloud projection, repeated query-only reads, privacy, malformed times and owner/device isolation\n";

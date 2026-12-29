@@ -138,7 +138,7 @@ function request_performance_snapshot_v1(): bool
             'chat.php','upgrade.php','admin/process-debug-v1.php','api/agent-top-of-mind-v1.php',
             'api/agent-chat-read-v1.php','api/initiative-research-status-v1.php',
             'api/agent-activity-hub-v1.php','api/agent-coordination-rules-v1.php',
-            'api/homeserver-status.php'=>true,
+            'api/homeserver-status.php','api/homeserver-health-r7.php'=>true,
             'api/agent-page-engagement-v1.php'=>in_array($action,['','state'],true),
             'api/profile-calls-pa3c.php','api/profile-speech-pa4a.php'=>$action==='owner_state',
             'api/chat-notifications-brain-v240.php'=>in_array($action,['attention','profile_attention_state','history'],true),

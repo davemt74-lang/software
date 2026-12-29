@@ -87,7 +87,7 @@ if (!$user) redirect(url('/login.php'));
           <div class="hs-card-head"><div>
             <small>Private records · View locked</small>
             <h2 id="hsProtectionTitle">Data Protection &amp; Recovery</h2>
-            <p>Open Setup &amp; Diagnostics on your HomeServer to check storage or verify a backup. On a phone, use an approved client with permission to view recovery status.</p>
+            <p>A recent connection cannot verify a saved change. On your HomeServer, open <strong>Setup &amp; Diagnostics → System Health</strong> to check independent copies, backup age and the last verified restore.</p>
           </div></div>
           <dl class="hs-info-grid">
             <div><dt>Protection status</dt><dd>Unknown</dd></div>
