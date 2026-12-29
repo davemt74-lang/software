@@ -76,6 +76,7 @@ $pdo->exec("INSERT INTO vp3_main_push_v1(installation,owner_user_id,session_hash
     INSERT INTO vp3_main_pending_v2 VALUES('a','agent_post','$message',$at);
     INSERT INTO vp3_main_receipts_v2(event_ref,installation,category,post_epoch,attempt_epoch,accepted_epoch,observed_epoch,outcome,message_id)
     VALUES('abc','a','agent_post',$at,$at,$at,$at,'shown',$message),('def','a','test',$at,$at,$at,$at,'shown',$message)");
+$pdo->exec("UPDATE agent_workflow_events SET to_status='stale' WHERE event_type='initiative_owner_decision' AND run_id=$child");
 $before=$pdo->query('SELECT total_changes()')->fetchColumn();
 $data=$read($start,$end);$team=$data['totals'];$tasks=$data['roles']['tasks'];
 scope_check(!$data['partial'],'All scoped sources available'.($data['issues']?' · '.implode(',',$data['issues']):''));
@@ -87,10 +88,15 @@ foreach($data['roles'] as $role=>$row){
 }
 scope_check($team['reviews']===29&&min(array_column($data['roles'],'reviews'))===1&&$team['inspections']>=28
     &&$team['acknowledgments']>=28,'One decision per role with actual inspections and separate OB1 acknowledgments');
-scope_check($tasks['posted']===1&&$tasks['replies']===1&&$tasks['feedback']===1&&$tasks['responses']===2,
+scope_check($tasks['posted']===1&&$tasks['replies']===1&&$tasks['stale_replies']===1&&$tasks['feedback']===1&&$tasks['responses']===2,
     'One post across two projections, one reply despite repeated events and one explicit feedback action');
 scope_check($tasks['completed']===1&&$tasks['retries']===1&&$tasks['started']===1&&$tasks['pickup_seconds']==5,
     'Receipt outcomes and actual first pickup time remain distinct');
+scope_check($tasks['p95_pickup_seconds']===5&&$tasks['pickup_samples']===1
+    &&$data['roles']['ob1']['fresh_at']===null,'Pickup includes sample count. OB1 reviews stay distinct from specialist reads');
+scope_check($data['routing']['routed']>0&&count($data['routing']['trail'])<=12
+    &&!preg_match('/[a-f0-9]{32}|site_proof|site_key|authority/',json_encode($data['routing'])),
+    'Anonymous decisions include no source identities');
 scope_check($team['tokens']===200&&$tasks['calls']===1&&$tasks['latency_ms']==51&&$tasks['cost_micros']===500
     &&$tasks['tokens_per_result']==200&&$data['roles']['ob1']['tokens']===null,'Only authorized and correctly attributed usage counts');
 scope_check($tasks['push_queued']===1&&$tasks['push_attempted']===1&&$tasks['push_accepted']===1&&$tasks['push_displayed']===1
@@ -102,6 +108,20 @@ scope_check($tasks['proactive']===1&&$tasks['requested']===0&&$tasks['outputs']=
     &&$data['roles']['ob1']['outputs']===0,'One automatic post, one useful decision and no draft credit for planner completion');
 scope_check($team['validated']===0&&$team['no_assignment']===29&&count(array_filter(array_column($data['roles'],'review')))===29,
     'Receipt reads without model decisions remain unvalidated for every role');
+$pdo->exec('SAVEPOINT ledger_window');
+$pdo->prepare("UPDATE ai_execution_ledger SET created_at=?,total_tokens=1000 WHERE id=1")->execute([$wall($start-30)]);
+$outside=$read($start,$end)['roles']['tasks'];
+scope_check($outside['calls']===0&&$outside['result_tokens']===1000&&$outside['tokens_per_result']==1000,
+    'Pre-window work follows the exact completed job, independently of interval spend');
+$pdo->prepare("UPDATE agent_workflow_receipts SET created_at=? WHERE run_id=? AND status='completed'")->execute([$wall($end+1),$plan]);
+$ledger->execute([1,17,170,$plan,'ob1',hash('sha256','run:'.$plan),$wall($at)]);
+$pdo->exec("UPDATE ai_execution_ledger SET total_tokens=9000 WHERE run_id=$plan");
+$cross=$read($start,$end);
+scope_check($cross['totals']['tokens']===9000&&$cross['totals']['result_tokens']===1000&&$cross['totals']['calls']===1,
+    'Shared planner charged once and leaves result window open until it completes');
+$pdo->exec("UPDATE ai_execution_ledger SET usage_known=0 WHERE id=1");
+scope_check($read($start,$end)['roles']['tasks']['result_tokens']===null,'Unknown prior cost stays unknown');
+$pdo->exec('ROLLBACK TO ledger_window; RELEASE ledger_window');
 $pdo->exec('SAVEPOINT requested');
 $stored=json_decode($pdo->query("SELECT goal FROM agent_workflow_runs WHERE id=$child")->fetchColumn(),true);
 foreach(['owner_canvas_start','followthrough','followup','owner_continuation'] as $marker){
@@ -150,6 +170,20 @@ $quiet=$read($start,$end)['roles']['commerce'];
 scope_check($quiet['held_decisions']===1&&$quiet['held']===0&&$quiet['hold_reasons']===['quiet'=>1]
     &&$quiet['findings']>0,'A deferred Commerce report identifies quiet hours independently of pending drafts');
 scope_check($read($start,$at+2)['roles']['commerce']['held_decisions']===0,'A later hold cannot rewrite an earlier window');
+// Delayed result reads preserve a verified hold at the exclusive cutoff.
+require_once dirname(__DIR__).'/includes/ddd-windows-v10.php';
+$history=['id'=>bin2hex(random_bytes(12)),'start'=>$start,'end'=>$end,
+    'chat'=>170,'agent'=>17,'revision'=>$scope[3],'outcome'=>'complete'];
+vp3_ddd_store_v10(1,static function(&$state)use($history){$state=['active'=>$history];},true);
+vp3_ddd_prior_hold_v14($scope,$decision,['reviewed_epoch'=>$at+2,'disposition'=>'held']);
+$history=vp3_ddd_store_v10(1,static fn(&$state)=>$state['active']);
+$pdo->exec('SAVEPOINT after_end');
+$pdo->prepare("UPDATE vp3_report_attention_v8 SET disposition='private',reviewed_epoch=? WHERE decision_id=?")->execute([$end+1,$decision]);
+$historical=vp3_ddd_metrics_v10($pdo,$one,$binding,$start,$end,$history);
+scope_check($historical['roles']['commerce']['held_decisions']===1&&
+    !str_contains(json_encode($historical),$decision),'A post-cutoff replacement preserves only the authorized pre-cutoff disposition');
+$pdo->exec('ROLLBACK TO after_end; RELEASE after_end');
+vp3_ddd_store_v10(1,static function(&$state){$state=[];});
 $pdo->prepare("UPDATE vp3_report_attention_v8 SET basis=? WHERE decision_id=?")->execute([$secret,$decision]);
 $sample=$read($start,$end);
 scope_check(!str_contains(json_encode($sample),$secret)&&$sample['roles']['commerce']['hold_reasons']===['other_hold'=>1],
@@ -226,10 +260,24 @@ $pdo->exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i
 $capped=$read($start,$end);
 scope_check($capped['partial']&&in_array('reply_limit',$capped['issues'],true),'Overflow reports a bounded partial reading');
 $pdo->exec('ROLLBACK TO capacity; RELEASE capacity');
+$pdo->exec('SAVEPOINT unmeasured');
 $pdo->exec("UPDATE ai_execution_ledger SET usage_known=0 WHERE id=1;UPDATE agent_workflow_actions SET result_json='{}' WHERE id=$action");
 $changed=$read($start,$end);
 scope_check($changed['partial']&&in_array('receipt_unverified',$changed['issues'],true)&&$changed['roles']['tasks']['completed']===0
     &&$changed['totals']['tokens']===null,'An unmatched receipt and unmeasured AI call cannot be credited');
+$pdo->exec('ROLLBACK TO unmeasured; RELEASE unmeasured');
+$policy=vp3_specialist_management_state_v1($pdo,$one);
+vp3_specialist_management_update_v1($pdo,$one,'tasks',$policy['revision'],['activity_mode'=>'on_request']);
+$grant=vp3_specialist_cycle_access_v1($pdo,$one,false)['tasks'];
+$manual=['owner_continuation'=>['id'=>3]]+$stored;
+$manual['_specialist_management']=vp3_specialist_runtime_stamp_v1($grant);
+$manual['_role_guard_v3']=vp3_role_guard_v3($one,$manual,'initiative.prepare');
+$pdo->prepare('UPDATE agent_workflow_runs SET goal=? WHERE id=?')->execute([json_encode($manual),$child]);
+$oneOff=$read($start,$end)['roles']['tasks'];
+scope_check(!$oneOff['eligible']&&$oneOff['requested_receipts']===1&&$oneOff['proactive']===null,'Current manual receipt gives no background credit');
+unset($manual['owner_continuation']);
+$pdo->prepare('UPDATE agent_workflow_runs SET goal=? WHERE id=?')->execute([json_encode($manual),$child]);
+scope_check($read($start,$end)['roles']['tasks']['requested_receipts']===0,'Background work cannot be counted as requested');
 $policy=vp3_specialist_management_state_v1($pdo,$one);
 vp3_specialist_management_update_v1($pdo,$one,'tasks',$policy['revision'],['enabled'=>false]);
 $revoked=$read($start,$end);

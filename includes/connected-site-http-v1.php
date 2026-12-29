@@ -11,10 +11,10 @@ function vp3_connected_site_origin_v1(string $input, string $platform): string
     return 'https://'.cloud_mission_web_host_v1($match[1]);
 }
 
-/** Build one client pinned to a checked DNS address for this action. */
+/** Pin the client to verified public DNS results. Only anonymous, short-lived proofs opt into failover. */
 function vp3_connected_site_transport_v1(
     string $origin, string $path, string $platform, ?callable $resolver = null, array $reportedStatuses = [],
-    ?callable $responseError = null, ?callable $observeDiscovery = null
+    ?callable $responseError = null, ?callable $observeDiscovery = null, bool $freshProof = false
 ): Closure
 {
     if (!preg_match('~^/api/[a-z0-9-]+\.php$~D', $path)) {
@@ -44,11 +44,21 @@ function vp3_connected_site_transport_v1(
     $ipv4 = array_filter($addresses, static fn(string $ip): bool => !str_contains($ip, ':'));
     $ip = $ipv4 ? reset($ipv4) : $addresses[0];
     $resolve = $host.':443:'.(str_contains($ip, ':') ? '['.$ip.']' : $ip);
+    // cURL 7.59+ can connect to a second validated A record when the first is unreachable.
+    // This is a single transfer. An HTTP error never triggers a second GET.
+    if ($freshProof && count($ipv4) > 1 && curl_version()['version_number'] >= 0x073b00) {
+        $pins = array_values(array_unique($ipv4));
+        if (isset($pins[1])) $resolve .= ','.$pins[1];
+    }
     $url = 'https://'.$host.$path;
-    return static function (?array $payload = null, ?string $token = null) use ($url, $resolve, $ip, $deadline, $platform, $reportedStatuses, $responseError, $observeDiscovery): array {
+    return static function (?array $payload = null, ?string $token = null) use ($url, $resolve, $ip, $deadline, $platform, $reportedStatuses, $responseError, $observeDiscovery, $freshProof): array {
         $remainingMs = intdiv($deadline - hrtime(true), 1_000_000);
         if ($remainingMs < 1) throw new RuntimeException("The {$platform} request timed out.", 502);
         $headers = ['Accept: application/json'];
+        if ($freshProof) {
+            if ($payload !== null || $token !== null) throw new LogicException('A public proof requires an anonymous GET.');
+            $headers[] = 'Cache-Control: no-cache, no-store';
+        }
         if ($token !== null) $headers[] = 'Authorization: Bearer '.$token;
         if ($payload !== null) $headers[] = 'Content-Type: application/json';
         $body = '';
@@ -74,6 +84,7 @@ function vp3_connected_site_transport_v1(
                     return strlen($chunk);
                 },
             ];
+            if ($freshProof) $options[CURLOPT_USERAGENT] = 'VP3-Connect/1.0';
             if ($payload !== null) {
                 $options[CURLOPT_POST] = true;
                 $options[CURLOPT_POSTFIELDS] = json_encode($payload, JSON_THROW_ON_ERROR);
@@ -93,7 +104,11 @@ function vp3_connected_site_transport_v1(
             $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
             $contentType = strtolower(trim(explode(';', (string)curl_getinfo($curl, CURLINFO_CONTENT_TYPE))[0]));
             if ($observe !== null) {
-                $observe($status, $contentType, $responseHeaders, $ip);
+                if ($freshProof) {
+                    $observe($status, $contentType, $responseHeaders, (string)curl_getinfo($curl, CURLINFO_PRIMARY_IP), curl_errno($curl));
+                } else {
+                    $observe($status, $contentType, $responseHeaders, $ip);
+                }
             }
             if (!$received) {
                 throw new RuntimeException("The {$platform} site could not be reached securely.", 502);

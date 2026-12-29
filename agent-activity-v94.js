@@ -15,6 +15,7 @@
   // A document-scoped key distinguishes a late background heartbeat/pagehide
   // from the tab that currently owns the account's foreground activity row.
   const activityTab=(()=>{try{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(byte=>byte.toString(16).padStart(2,'0')).join('');}catch(_error){return '';}})();
+  if(activityTab&&pageOwner)window.VP3DddDocumentV14=()=>currentBinding()?activityTab:"";
   const observation=()=>({activity_observed_at:Math.round(Date.now()+clockOffset),activity_sequence:++activitySequence});
   function acceptClock(data){
     if(clockAnchored||!currentBinding()||!Number.isSafeInteger(data?.server_time_ms)||!Number.isSafeInteger(data?.owner_user_id)

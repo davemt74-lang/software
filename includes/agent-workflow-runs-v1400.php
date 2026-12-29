@@ -126,6 +126,29 @@ function agent_workflow_public_json_v1400(string $json,bool $storeInitiativeDraf
             if($storeInitiativeDraft&&is_string($value)&&mb_strlen($value)<=8000)$safe[$key]=$value;
             continue;
         }
+        if($key==='initiative_site_episode'||$key==='initiative_site_intent'){
+            if($storeInitiativeDraft&&($decoded['initiative_delivery']??null)==='delivered'
+                &&is_string($value)&&preg_match('/^[a-f0-9]{64}$/D',$value))$safe[$key]=$value;
+            continue;
+        }
+        if($key==='ob1_delivery_v13'){
+            if($storeInitiativeDraft&&is_array($value)&&is_int($value['prepared']??null)&&$value['prepared']>0){
+                $times=[];
+                foreach(['prepared','held','released','delivered','withheld','private'] as $field)
+                    if(is_int($value[$field]??null)&&$value[$field]>=$value['prepared'])$times[$field]=$value[$field];
+                if(isset($times['held'])&&is_string($value['initial_hold']??null)&&preg_match('/^[a-z_]{1,48}$/D',$value['initial_hold']))
+                    $times['initial_hold']=$value['initial_hold'];
+                $safe[$key]=$times;
+            }
+            continue;
+        }
+        if($key==='initiative_question_hold'){
+            if($storeInitiativeDraft){
+                require_once __DIR__.'/agent-work-protocol-v1.php';
+                if($hold=vp3_agent_protocol_hold_v1($decoded))$safe[$key]=$hold;
+            }
+            continue;
+        }
         if($key==='storage_diagnostic'){
             // Keep initiative database evidence for the scoped DDD reader only.
             if($storeInitiativeDraft&&is_array($value)){
@@ -142,6 +165,20 @@ function agent_workflow_public_json_v1400(string $json,bool $storeInitiativeDraf
             if($storeInitiativeDraft&&is_array($value)){
                 require_once __DIR__.'/agent-review-decisions-v8.php';
                 $safe[$key]=vp3_review_safe_v8($value);
+            }
+            continue;
+        }
+        if($key==='ob1_leadership_v14'){
+            if($storeInitiativeDraft&&is_array($value)){
+                require_once __DIR__.'/agent-ob1-leadership-v14.php';
+                if($index=vp3_leadership_safe_v14($value))$safe[$key]=$index;
+            }
+            continue;
+        }
+        if($key==='ob1_strategy_v13'){
+            if($storeInitiativeDraft&&is_array($value)){
+                require_once __DIR__.'/agent-ob1-strategy-v13.php';
+                if($strategy=vp3_strategy_safe_v13($value))$safe[$key]=$strategy;
             }
             continue;
         }

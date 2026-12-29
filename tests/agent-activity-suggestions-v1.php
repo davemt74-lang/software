@@ -157,10 +157,20 @@ suggestions_check($historyAdvance['initiative_followthrough']['state'] === 'queu
     && !suggestions_contains(vp3_agent_activity_suggestions_v1($writer, $scope), $historyRoot),
     'a preparation based on older owner decisions is withheld after its verified decision history changes');
 
-// Use a fresh canonical source revision for the independent queued-lifecycle
-// case. Older decisions no longer authorize this changed calendar evidence.
+// Even a fresh calendar revision cannot keep a history-bound draft current
+// after the first owner reply to that revision.
 $writer->exec("UPDATE initiative_scope_calendar SET title='A fresh queued activity source' WHERE owner_id=1");
-$queuedRoot = followthrough_seed_v1('Queued private activity');
+$freshRoot = followthrough_seed_v1('Fresh private activity');
+suggestions_check(suggestions_contains(vp3_agent_activity_suggestions_v1($writer, $scope), $freshRoot),
+    'a fresh private preparation is visible before the first reply');
+$freshAdvance = followthrough_decide_v1($freshRoot, 'advance', 'Continue the fresh private preparation');
+suggestions_check($freshAdvance['initiative_followthrough']['state'] === 'queued'
+    && !suggestions_contains(vp3_agent_activity_suggestions_v1($writer, $scope), $freshRoot),
+    'the first reply to a fresh source revision also invalidates its private draft');
+
+// A delivered check-in has no draft history dependency. It still requires
+// current source evidence, a verified receipt and the original Chat post.
+$queuedRoot = followthrough_seed_v1('Queued private activity', checkIn:true);
 $advance = followthrough_decide_v1($queuedRoot, 'advance', 'Continue the verified private preparation');
 $queued = vp3_agent_activity_suggestions_v1($writer, $scope);
 $queuedCard = array_values(array_filter($queued['items'],

@@ -415,6 +415,18 @@ foreach([1003,1004] as $task){
 }
 $many['extra:1']=['ref'=>'extra:1','kind'=>'context','revision'=>hash('sha256','other')];
 $advance=static fn(array $pool,array $previous)=>vp3_brainstorm_review_page_v5($pool,$previous['positions'],$previous['scan']??[],$epoch);
+$backlog=$many;
+foreach(range(1005,1021) as $n){
+    $ref='task:'.$n;
+    $backlog[$ref]=array_replace($tasks['task:1000'],['ref'=>$ref,'record_id'=>$n,'revision'=>hash('sha256',$ref)]);
+}
+$observed=[];$cursor=['positions'=>[]];
+for($pass=0;$pass<4;$pass++){
+    $cursor=$advance($backlog,$cursor);
+    $observed+=$cursor['items'];
+    scope_check(count($cursor['items'])<=7&&isset($cursor['items']['extra:1']),'Deep brief borrows only free capacity and keeps the independent peer');
+}
+scope_check(!$cursor['limited']&&!array_diff_key($backlog,$observed),'Every revision of a 22-task briefing is inspected in four passes');
 $firstPage=vp3_brainstorm_review_page_v5($many,[],[],$epoch);
 $middlePage=$advance($many,$firstPage);
 $lastPage=$advance($many,$middlePage);

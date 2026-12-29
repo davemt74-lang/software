@@ -116,6 +116,18 @@ async function runTests() {
     const discovered = await checked(await fetch(fixture.base + providerRoute, {headers: {'X-User': '0'}}), 200, 'Cookie-free protocol discovery');
     equal(discovered.protocol, protocol, 'Discovery announces the implemented protocol');
     equal(discovered.source_page_profile, 'public_music_pages_v2', 'Discovery describes additive public page coverage');
+    check(discovered.connection_v2_ready && discovered.capabilities.includes('connect.prepare'), 'Upgraded provider advertises outbound enrollment');
+    const hex = () => crypto.randomBytes(32).toString('hex');
+    const binding = {installation_id: discovered.installation_id, origin: artistOrigin, control: hex(), request_hash: hex()};
+    const prepare = {...binding, action: 'connect.prepare', security: 'standard', ttl_days: 90, credential_hash: hex()};
+    await rejected(await fixture.request(prepare), 'A browser cannot register a Stoneward secret', [403]);
+    const prepared = await checked(await backend('', prepare), 200, 'Server prepares one outbound request');
+    equal(prepared.request_hash, binding.request_hash, 'Returned request matches');
+    check(!JSON.stringify(prepared).includes(binding.control) && !JSON.stringify(prepared).includes(prepare.credential_hash),
+      'Response omits both installation secret and credential digest');
+    await rejected(await backend('', {...binding, action: 'connect.cancel', control: hex()}), 'Other installation cannot cancel', [409]);
+    const cancellation = await checked(await backend('', {...binding, action: 'connect.cancel'}), 200, 'Installation cancels its own request');
+    check(cancellation.cancelled, 'Provider acknowledged request cancellation');
     await rejected(await fixture.request({...pendingPlay, protocol: 'unknown_provider_v99'}), 'Unknown protocol cannot downgrade');
     await rejected(await fixture.request({...pendingPlay, unsupported_mandatory_field: true}), 'Unknown provider fields cannot be silently ignored', [422]);
     await rejected(await fixture.request({...pendingPlay, source_url: 'x'.repeat(33000)}), 'Oversized request is rejected before parsing', [413]);

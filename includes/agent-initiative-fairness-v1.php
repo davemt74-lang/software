@@ -86,10 +86,21 @@ function vp3_deadline_priority_sql_v9(PDO $pdo,string $prefix='r.'):string
     $now=time();
     $ten=$now+600;
     $hour=$now+3600;
+    // The numeric priority of an explicit owner override must survive. The
+    // automatically assigned high coordination lane outranks ordinary work,
+    // but a verified setup due within ten minutes takes the first free slot.
+    // A fractional tie-break puts the nearest deadline first within a band.
+    $tool="JSON_EXTRACT(CASE WHEN JSON_VALID($g) THEN $g ELSE '{}' END,'$.tool')";
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$tool="JSON_UNQUOTE($tool)";
+    $auto="($p=20 AND $tool='coordination.review')";
     return "CASE WHEN ".$prefix."source_kind='agent_initiative' AND ".$prefix."execution_target='cloud'
-        AND ".$prefix."capability_key IN ('initiative.plan','initiative.prepare') AND $p IN (10,14,18)
-        AND $epoch>0 THEN CASE WHEN $epoch<=$now THEN 10 WHEN $epoch<=$ten THEN 18 WHEN $epoch<=$hour THEN 14 ELSE 10 END
-        ELSE $p END";
+        AND ".$prefix."capability_key IN ('initiative.plan','initiative.prepare') THEN CASE
+          WHEN ($p IN (10,14,18) OR $auto) AND $epoch>$now AND $epoch<=$ten
+            THEN 18+($ten-$epoch)/1000.0
+          WHEN $auto THEN 17
+          WHEN $p IN (10,14,18) AND $epoch>0 THEN
+            CASE WHEN $epoch>$now AND $epoch<=$hour THEN 14+($hour-$epoch)/10000.0 ELSE 10 END
+          ELSE $p END ELSE $p END";
 }
 
 /** Strictly supplemental work. The first round still services every task

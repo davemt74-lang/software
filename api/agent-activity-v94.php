@@ -50,10 +50,16 @@ try{
   if($surface==='chat'&&$pageBinding!==''&&is_file(dirname(__DIR__).'/includes/ddd-windows-v10.php')){
     require_once dirname(__DIR__).'/includes/ddd-windows-v10.php';
     vp3_ddd_observe_v10((int)$user['id'],($input['reason']??'')==='pagehide'?'depart':(!empty($context['visible'])?'beat':'hidden'),
-      (int)($context['conversation_id']??0),(int)($context['agent_id']??-1));
+      (int)($context['conversation_id']??0),(int)($context['agent_id']??-1),'',0,'',
+      ['tab'=>$context['activity_tab']??'','seq'=>$context['activity_sequence']??null]);
   }
   $record=static fn()=>agent_activity_v94_record($user,$surface,$state,$context,(string)($input['reason']??'heartbeat'));
-  $activity=$pdo instanceof PDO?request_performance_poll_transaction_v1($pdo,$record):$record();
+  try{$activity=$pdo instanceof PDO?request_performance_poll_transaction_v1($pdo,$record):$record();}
+  catch(Throwable $failure){
+    if($surface==='chat'&&$pageBinding!==''&&function_exists('vp3_ddd_observe_v10'))
+      vp3_ddd_observe_v10((int)$user['id'],'save_failed',(int)($context['conversation_id']??0),(int)($context['agent_id']??-1));
+    throw $failure;
+  }
   if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('activity_saved');
   $GLOBALS['STONEFELLOW_BACKGROUND_DRAIN_V125']=true;
   agent_runtime_v125_trace('activity.heartbeat',['user_id'=>(int)$user['id'],'surface'=>$surface,'state'=>$state]);

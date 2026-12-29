@@ -378,7 +378,9 @@ function vp3_improve_pending_v1(PDO $pdo,array $user,array $policy):bool
         usort($items,static fn($a,$b)=>$a['priority']<=>$b['priority']);
         foreach($items as $item){
             // Per-topic state changes are independent of activity in other projects.
-            $fingerprint=vp3_improve_hash_v1([$item['id'],$item['stage'],$item['summary']]);
+            $parts=[$item['id'],$item['stage'],$item['summary']];
+            if(isset($item['material']))$parts[]=$item['material'];
+            $fingerprint=vp3_improve_hash_v1($parts);
             if(in_array($fingerprint,$b['seen'],true)||in_array($item['_quiet']??$item['token'],$b['quiet'],true))continue;
             $text=$item['summary'].(!empty($item['plan'])?' Open Specialists → Improvements → Project planner.':
                 (!empty($item['strategy'])?' Open Specialists → Improvements → Strategy library.':' Open Specialists → Improvements to review.'));

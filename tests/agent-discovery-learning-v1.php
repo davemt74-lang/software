@@ -67,8 +67,8 @@ $trial=$step($preview,'start');
 $reject(fn()=>$step($preview,'start'),409,'Single-use confirmation');
 canvas_pipeline_check($trial['replies']===[]&&$trial['comparison']['before']===[1,3],'Historical replies never count as trial results');
 $plan=$catalog();
-canvas_pipeline_check(($plan['tasks']['operating_outline']['private_response_style']??null)===$trial['styles']['next']['cue']
-    &&!isset($plan['planning']['operating_outline']['private_response_style']),'Private planner uses only the scoped active guidance');
+canvas_pipeline_check(!isset($plan['tasks']['operating_outline']['private_response_style'])&&$trial['effective']==='next'
+    &&!isset($plan['planning']['operating_outline']['private_response_style']),'Specialist trial presentation stays out of shared planning');
 $one=$answer($trial,'helpful');$two=$answer($one,'helpful');
 $reject(fn()=>$step($two,'keep'),409,'No premature keep');
 $three=$answer($two,'helpful');

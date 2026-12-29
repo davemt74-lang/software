@@ -111,10 +111,10 @@ function vp3_attention_first_v8(PDO $db,array $scope,array $keys,array $native,i
     return $first;
 }
 
-function vp3_attention_busy_v8(PDO $db,array $user,int $conversation,bool $askingQuestion=false):bool
+function vp3_attention_busy_v8(PDO $db,array $user,int $conversation,bool $askingQuestion=false,?array &$observation=null):bool
 {
-    if(!schema_metadata_table_exists($db,'agent_activity_state'))return false;
     $observation=null;
+    if(!schema_metadata_table_exists($db,'agent_activity_state'))return false;
     vp3_initiative_presence_v1($db,$user,$conversation,true,$observation);
     // Let the current spoken reply finish before asking a new question.
     // Existing reports and alert deliveries keep their own timing.
@@ -185,6 +185,10 @@ function vp3_attention_decide_v8(PDO $db,array $scope,array $item,string $key,in
         vp3_finding_pin_v9($db,$scope,$row,$item,$now);
     }
     if($due>=(int)$row['expiry_epoch'])$due=(int)$row['expiry_epoch'];
+    if($previous&&defined('STONEFELLOW_ROOT')&&is_file(__DIR__.'/ddd-windows-v10.php')){
+        require_once __DIR__.'/ddd-windows-v10.php';
+        vp3_ddd_prior_hold_v14($scope,$key,$previous);
+    }
     $args=[$disposition,$basis,$now,$eligible,$due,$deadline,(int)($earlier['message_id']??0),$key];
     if($previous)$db->prepare('UPDATE vp3_report_attention_v8 SET disposition=?,basis=?,reviewed_epoch=?,
         eligible_epoch=?,due_epoch=?,deadline_epoch=?,earlier_message=? WHERE decision_id=?')->execute($args);
@@ -208,7 +212,7 @@ function vp3_attention_revisit_v8(PDO $db,array $scope,array $live,array $native
     }
     $slots=implode(',',array_fill(0,count($eligible),'?'));
     $early=$eligible?" OR (a.disposition='private' AND j.ob1_epoch>0 AND d.report_id IN ($slots))":'';
-    $q=$db->prepare("SELECT d.decision_id,d.report_id,j.evidence,j.status,j.superseded_by
+    $q=$db->prepare("SELECT d.decision_id,d.report_id,j.evidence,j.status,j.superseded_by,a.reviewed_epoch,a.disposition
         FROM vp3_owner_decisions_v6 d JOIN vp3_report_attention_v8 a ON d.decision_id=a.decision_id
         JOIN vp3_role_journal_v3 j ON j.entry_key=d.report_id AND j.authority=d.authority
         WHERE d.owner_id=? AND d.agent_id=? AND d.chat_id=? AND d.policy_revision=?
@@ -220,6 +224,10 @@ function vp3_attention_revisit_v8(PDO $db,array $scope,array $live,array $native
         if(($live[$digest]??null)===$row['report_id']&&$row['status']==='verified'&&!$row['superseded_by']){
             vp3_attention_decide_v8($db,$scope,$native[$digest],$row['decision_id'],$now);
             continue;
+        }
+        if(defined('STONEFELLOW_ROOT')&&is_file(__DIR__.'/ddd-windows-v10.php')){
+            require_once __DIR__.'/ddd-windows-v10.php';
+            vp3_ddd_prior_hold_v14($scope,$row['decision_id'],$row);
         }
         $withdraw=$row['status']==='withdrawn'||!empty($row['superseded_by']);
         $db->prepare('UPDATE vp3_report_attention_v8 SET disposition=?,basis=?,reviewed_epoch=?,due_epoch=? WHERE decision_id=?')

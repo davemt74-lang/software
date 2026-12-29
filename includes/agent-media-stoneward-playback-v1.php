@@ -126,12 +126,13 @@ function vp3_stoneward_playback_ticket_v1(PDO $pdo,array $user,array $principal,
         $connection=vp3_stoneward_connection_v1($pdo,$owner,$connectionId);
         $reply=vp3_stoneward_playback_message_v1($pdo,$cid,$assistantMessageId);
         $url=$verifiedPlayback['url']??null;
-        $prefix=$connection['origin'].'/api/stoneward-vp3-audio.php?track_id=';
-        $track=is_string($url)&&str_starts_with($url,$prefix)?substr($url,strlen($prefix)):'';
+        $track=vp3_stoneward_playback_track_id_v1($verifiedPlayback)??'';
+        $hosted=is_string($url)&&str_starts_with($url,VP3_STONEWARD_HOSTED_PATH.'?');
+        if($hosted)vp3_stoneward_hosted_verify_v1($connection,$track,(string)substr(strstr($url,'&play=')?:'',6),time());
         $title=vp3_stoneward_text_v1($verifiedPlayback['title']??null,180);
         $artist=vp3_stoneward_text_v1($verifiedPlayback['artist']??null,160);
         if($reply===null||$title===''||($verifiedPlayback['origin']??null)!==$connection['origin']
-            ||($verifiedPlayback['mime']??null)!=='audio/mpeg'||!preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}\z/D',$track)){
+            ||!in_array($verifiedPlayback['mime']??null,$hosted?['audio/mpeg','audio/wav','audio/x-wav','audio/vnd.wave']:['audio/mpeg'],true)||!preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}\z/D',$track)){
             return null;
         }
         $action=['id'=>bin2hex(random_bytes(16)),'owner'=>$owner,'agent'=>$agent,'chat'=>$cid,

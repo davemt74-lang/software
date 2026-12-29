@@ -159,18 +159,48 @@ function agent_goal_unlink_objective_v1710(PDO $pdo,array $user,int $goalId,int 
     $uid=agent_goal_strategy_require_v1710($pdo,$user);$goal=agent_goal_row_v1710($pdo,$uid,$goalId);agent_goal_require_active_v1710($goal);agent_goal_objective_row_v1710($pdo,$uid,$objectiveId);$stmt=$pdo->prepare('DELETE FROM agent_goal_objectives WHERE owner_user_id=? AND goal_id=? AND objective_run_id=?');$stmt->execute([$uid,$goalId,$objectiveId]);if($stmt->rowCount()>0)agent_goal_event_v1710($pdo,$uid,$goalId,'objective_unlinked','Objective unlinked from goal.',['objective_run_id'=>$objectiveId]);return agent_goal_state_v1710($pdo,$user,$goalId);
 }
 
-function agent_goal_objectives_v1710(PDO $pdo,int $uid,int $goalId): array
+/** Evaluate the complete set before limiting any presentation. Missing or
+ * retired links remain in the denominator, but contribute no verified work. */
+function agent_goal_objectives_v1710(PDO $pdo,int $uid,int $goalId,bool $lock=false): array
 {
-    $stmt=$pdo->prepare("SELECT l.contribution_weight,l.created_at linked_at,r.id,r.title,r.goal,r.status,r.work_priority,r.source_hash,r.updated_at,r.objective_verification_status FROM agent_goal_objectives l INNER JOIN agent_workflow_runs r ON r.id=l.objective_run_id AND r.owner_user_id=l.owner_user_id WHERE l.owner_user_id=? AND l.goal_id=? AND r.source_kind='objective_plan' ORDER BY l.id LIMIT ".VP3_AGENT_GOAL_OBJECTIVE_LIMIT_V1710);$stmt->execute([$uid,$goalId]);return $stmt->fetchAll()?:[];
+    $stmt=$pdo->prepare("SELECT l.id link_id,l.contribution_weight,l.created_at linked_at,l.objective_run_id id,
+        r.title,r.goal,r.status,r.work_priority,r.source_hash,r.updated_at,r.objective_verification_status,
+        CASE WHEN r.id IS NULL OR TRIM(COALESCE(r.source_hash,''))=''
+            OR (r.objective_verified_at IS NULL AND 'achieved'=r.objective_verification_status)
+            THEN 1 ELSE 0 END missing_record
+        FROM agent_goal_objectives l LEFT JOIN agent_workflow_runs r
+          ON r.id=l.objective_run_id AND r.owner_user_id=l.owner_user_id AND r.source_kind='objective_plan'
+        WHERE l.owner_user_id=? AND l.goal_id=? ORDER BY l.id".($lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite'?' FOR UPDATE':''));
+    $stmt->execute([$uid,$goalId]);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** The definition does not contain progress or mutable run status. A new
+ * verification on the same input can settle it. A new input cannot. */
+function agent_goal_definition_v13(array $goal,array $objectives): ?array
+{
+    $links=[];
+    foreach($objectives as $row){
+        if(!empty($row['missing_record'])||trim((string)($row['source_hash']??''))==='')return null;
+        $links[]=[(int)$row['link_id'],(int)$row['id'],(int)$row['contribution_weight'],(string)$row['source_hash']];
+    }
+    return ['id'=>(int)$goal['id'],'goal'=>(string)$goal['goal'],
+        'criteria'=>(string)($goal['success_criteria']??''),'target'=>(string)($goal['target_date']??''),
+        'links'=>$links];
+}
+
+function agent_goal_definition_revision_v13(?array $definition): ?string
+{
+    return $definition===null?null:hash('sha256',json_encode($definition,JSON_THROW_ON_ERROR));
 }
 
 function agent_goal_progress_v1710(array $objectives): array
 {
-    $totalWeight=0;$achievedWeight=0;$counts=['total'=>0,'achieved'=>0,'remediation'=>0,'failed'=>0,'approval'=>0,'active'=>0,'paused'=>0];
+    $totalWeight=0;$achievedWeight=0;$counts=['total'=>0,'missing'=>0,'achieved'=>0,'remediation'=>0,'failed'=>0,'approval'=>0,'active'=>0,'paused'=>0];
     foreach($objectives as $row){if(!is_array($row))continue;$weight=max(1,(int)($row['contribution_weight']??100));$totalWeight+=$weight;$counts['total']++;$verification=(string)($row['objective_verification_status']??'');$status=(string)($row['status']??'');
-        if($verification==='achieved'){$achievedWeight+=$weight;$counts['achieved']++;}elseif($verification==='needs_remediation')$counts['remediation']++;elseif($status==='failed')$counts['failed']++;elseif($status==='approval_pending')$counts['approval']++;elseif($status==='paused')$counts['paused']++;else $counts['active']++;}
+        if(!empty($row['missing_record'])){$counts['missing']++;}elseif($verification==='achieved'){$achievedWeight+=$weight;$counts['achieved']++;}elseif($verification==='needs_remediation')$counts['remediation']++;elseif($status==='failed')$counts['failed']++;elseif($status==='approval_pending')$counts['approval']++;elseif($status==='paused')$counts['paused']++;else $counts['active']++;}
     $progress=$totalWeight>0?(int)floor(($achievedWeight/$totalWeight)*100):0;
-    return ['progress_percent'=>max(0,min(100,$progress)),'counts'=>$counts,'achieved_weight'=>$achievedWeight,'total_weight'=>$totalWeight,'derived_status'=>$counts['total']>0&&$counts['achieved']===$counts['total']?'achieved':'active'];
+    return ['progress_percent'=>max(0,min(100,$progress)),'counts'=>$counts,'achieved_weight'=>$achievedWeight,'total_weight'=>$totalWeight,'derived_status'=>$counts['missing']?'partial':($counts['total']>0&&$counts['achieved']===$counts['total']?'achieved':'active')];
 }
 
 function agent_goal_deadline_v1710(array $goal,int $progress): array
@@ -193,7 +223,7 @@ function agent_goal_portfolio_map_v1710(PDO $pdo,array $user): array
 function agent_goal_strategy_analysis_v1710(PDO $pdo,array $user,array $goal,array $objectives,array $progress): array
 {
     $portfolio=agent_goal_portfolio_map_v1710($pdo,$user);$ranked=[];$blockers=[];$maxWeight=1;foreach($objectives as $row)$maxWeight=max($maxWeight,(int)($row['contribution_weight']??100));
-    foreach($objectives as $objective){$id=(int)($objective['id']??0);if((string)($objective['objective_verification_status']??'')==='achieved')continue;$item=$portfolio[$id]??['id'=>$id,'score_percent'=>50,'recommendation'=>['action'=>'review','label'=>'Review'],'goal'=>(string)($objective['goal']??'')];$ratio=max(0.0,min(1.0,((int)($objective['contribution_weight']??100))/$maxWeight));$item['goal_contribution_weight']=(int)($objective['contribution_weight']??100);$item['goal_score_percent']=(int)round(((int)($item['score_percent']??50)*0.75)+($ratio*25));$ranked[]=$item;$rec=(array)($item['recommendation']??[]);if(in_array((string)($rec['action']??''),['repair_now','review_approval','wait','sequence_review','merge_review'],true))$blockers[]=['objective_id'=>$id,'action'=>(string)$rec['action'],'label'=>(string)($rec['label']??'Review'),'reason'=>(string)($rec['reason']??'')];}
+    foreach($objectives as $objective){if(!empty($objective['missing_record']))continue;$id=(int)($objective['id']??0);if((string)($objective['objective_verification_status']??'')==='achieved')continue;$item=$portfolio[$id]??['id'=>$id,'score_percent'=>50,'recommendation'=>['action'=>'review','label'=>'Review'],'goal'=>(string)($objective['goal']??'')];$ratio=max(0.0,min(1.0,((int)($objective['contribution_weight']??100))/$maxWeight));$item['goal_contribution_weight']=(int)($objective['contribution_weight']??100);$item['goal_score_percent']=(int)round(((int)($item['score_percent']??50)*0.75)+($ratio*25));$ranked[]=$item;$rec=(array)($item['recommendation']??[]);if(in_array((string)($rec['action']??''),['repair_now','review_approval','wait','sequence_review','merge_review'],true))$blockers[]=['objective_id'=>$id,'action'=>(string)$rec['action'],'label'=>(string)($rec['label']??'Review'),'reason'=>(string)($rec['reason']??'')];}
     usort($ranked,static fn(array $a,array $b):int=>((int)($b['goal_score_percent']??0)<=>(int)($a['goal_score_percent']??0))?:((int)($b['id']??0)<=>(int)($a['id']??0)));
     $memories=[];if(agent_objective_memory_schema_ready_v177($pdo))try{$memories=agent_objective_memory_similar_v177($pdo,$user,(string)($goal['goal']??''),3,true);}catch(Throwable $e){$memories=[];}
     $proposals=[];if(function_exists('agent_proactive_objective_ready_v178')&&agent_proactive_objective_ready_v178($pdo))try{$all=agent_proactive_objectives_v178($pdo,$user,[],['unread_notifications'=>0,'knowledge_count'=>0],false);foreach($all as $proposal){if(!is_array($proposal))continue;$similar=agent_objective_portfolio_similarity_v179((string)($goal['goal']??''),(string)($proposal['goal']??''));if($similar>=0.12){$proposal['goal_similarity']=$similar;$proposals[]=$proposal;}}usort($proposals,static fn(array $a,array $b):int=>((float)($b['goal_similarity']??0)<=>(float)($a['goal_similarity']??0)));}catch(Throwable $e){$proposals=[];}
@@ -203,14 +233,41 @@ function agent_goal_strategy_analysis_v1710(PDO $pdo,array $user,array $goal,arr
 function agent_goal_state_v1710(PDO $pdo,array $user,int $goalId): array
 {
     $uid=agent_goal_strategy_require_v1710($pdo,$user);$goal=agent_goal_row_v1710($pdo,$uid,$goalId);$objectives=agent_goal_objectives_v1710($pdo,$uid,$goalId);$progress=agent_goal_progress_v1710($objectives);$strategy=agent_goal_strategy_analysis_v1710($pdo,$user,$goal,$objectives,$progress);$public=[];
-    foreach($objectives as $row)$public[]=['id'=>(int)$row['id'],'title'=>(string)$row['title'],'goal'=>(string)$row['goal'],'status'=>(string)$row['status'],'verification_status'=>(string)$row['objective_verification_status'],'priority'=>(int)($row['work_priority']??50),'contribution_weight'=>(int)($row['contribution_weight']??100)];
-    return ['build'=>VP3_AGENT_GOAL_STRATEGY_V1710,'goal'=>['id'=>(int)$goal['id'],'title'=>(string)$goal['title'],'goal'=>(string)$goal['goal'],'strategy_summary'=>(string)$goal['strategy_summary'],'success_criteria'=>agent_goal_text_v1710($goal['success_criteria']??'',2000),'target_date'=>(string)($goal['target_date']??''),'status'=>(string)$goal['status'],'priority'=>(int)$goal['priority'],'execution_mode'=>(string)($goal['execution_mode']??'manual'),'autonomy_updated_at'=>(string)($goal['autonomy_updated_at']??''),'derived_status'=>(string)$progress['derived_status'],'progress_percent'=>(int)$progress['progress_percent'],'attention_score_percent'=>agent_goal_attention_v1710($goal,$progress)],'counts'=>$progress['counts'],'objectives'=>$public,'strategy'=>$strategy];
+    foreach($objectives as $row)if(empty($row['missing_record']))$public[]=['id'=>(int)$row['id'],'title'=>(string)$row['title'],'goal'=>(string)$row['goal'],'status'=>(string)$row['status'],'verification_status'=>(string)$row['objective_verification_status'],'priority'=>(int)($row['work_priority']??50),'contribution_weight'=>(int)($row['contribution_weight']??100)];
+    return ['build'=>VP3_AGENT_GOAL_STRATEGY_V1710,'goal'=>['id'=>(int)$goal['id'],'definition_revision'=>agent_goal_definition_revision_v13(agent_goal_definition_v13($goal,$objectives)),'title'=>(string)$goal['title'],'goal'=>(string)$goal['goal'],'strategy_summary'=>(string)$goal['strategy_summary'],'success_criteria'=>agent_goal_text_v1710($goal['success_criteria']??'',2000),'target_date'=>(string)($goal['target_date']??''),'status'=>(string)$goal['status'],'priority'=>(int)$goal['priority'],'execution_mode'=>(string)($goal['execution_mode']??'manual'),'autonomy_updated_at'=>(string)($goal['autonomy_updated_at']??''),'derived_status'=>(string)$progress['derived_status'],'progress_percent'=>(int)$progress['progress_percent'],'attention_score_percent'=>agent_goal_attention_v1710($goal,$progress)],'counts'=>$progress['counts'],'objectives'=>$public,'strategy'=>$strategy];
 }
 
 function agent_goal_list_v1710(PDO $pdo,array $user,bool $includeArchived=false): array
 {
-    $uid=agent_goal_strategy_require_v1710($pdo,$user);$sql='SELECT * FROM agent_goals WHERE owner_user_id=?'.($includeArchived?'':" AND status<>'archived'").' ORDER BY id DESC LIMIT '.VP3_AGENT_GOAL_LIMIT_V1710;$stmt=$pdo->prepare($sql);$stmt->execute([$uid]);$out=[];
-    foreach($stmt->fetchAll()?:[] as $goal){$objectives=agent_goal_objectives_v1710($pdo,$uid,(int)$goal['id']);$progress=agent_goal_progress_v1710($objectives);$out[]=['goal'=>['id'=>(int)$goal['id'],'goal'=>(string)$goal['goal'],'status'=>(string)$goal['status'],'priority'=>(int)$goal['priority'],'execution_mode'=>(string)($goal['execution_mode']??'manual'),'target_date'=>(string)($goal['target_date']??''),'derived_status'=>(string)$progress['derived_status'],'progress_percent'=>(int)$progress['progress_percent'],'attention_score_percent'=>agent_goal_attention_v1710($goal,$progress)],'counts'=>$progress['counts']];}
+    $uid=agent_goal_strategy_require_v1710($pdo,$user);
+    return agent_goal_rank_v13($pdo,$uid,$includeArchived);
+}
+
+function agent_goal_rank_v13(PDO $pdo,int $uid,bool $includeArchived=false):array
+{
+    // Read the eligible population in one query. The old pre-sort LIMIT
+    // excluded urgent older goals and incurred one extra query per goal.
+    $stmt=$pdo->prepare("SELECT g.id,g.goal,g.status,g.priority,g.execution_mode,g.target_date,
+        l.id link_id,l.contribution_weight,r.status run_status,r.objective_verification_status,
+        CASE WHEN r.id IS NULL OR TRIM(COALESCE(r.source_hash,''))=''
+            OR (r.objective_verified_at IS NULL AND 'achieved'=r.objective_verification_status)
+            THEN 1 ELSE 0 END missing_record FROM agent_goals g
+        LEFT JOIN agent_goal_objectives l ON l.owner_user_id=g.owner_user_id AND l.goal_id=g.id
+        LEFT JOIN agent_workflow_runs r ON r.owner_user_id=g.owner_user_id AND r.id=l.objective_run_id
+            AND r.source_kind='objective_plan'
+        WHERE g.owner_user_id=?".($includeArchived?'':" AND g.status<>'archived'")." ORDER BY g.id,l.id");
+    $stmt->execute([$uid]);
+    $out=$grouped=[];
+    while($row=$stmt->fetch(PDO::FETCH_ASSOC)){
+        $id=(int)$row['id'];
+        $grouped[$id]??=[$row,[]];
+        if($row['link_id']!==null)$grouped[$id][1][]=['status'=>$row['run_status'],
+            'objective_verification_status'=>$row['objective_verification_status'],
+            'contribution_weight'=>$row['contribution_weight'],'missing_record'=>$row['missing_record']];
+    }
+    foreach($grouped as [$goal,$objectives]){
+        $progress=agent_goal_progress_v1710($objectives);
+        $out[]=['goal'=>['id'=>(int)$goal['id'],'goal'=>(string)$goal['goal'],'status'=>(string)$goal['status'],'priority'=>(int)$goal['priority'],'execution_mode'=>(string)($goal['execution_mode']??'manual'),'target_date'=>(string)($goal['target_date']??''),'derived_status'=>(string)$progress['derived_status'],'progress_percent'=>(int)$progress['progress_percent'],'attention_score_percent'=>agent_goal_attention_v1710($goal,$progress)],'counts'=>$progress['counts']];}
     usort($out,static fn(array $a,array $b):int=>((int)($b['goal']['attention_score_percent']??0)<=>(int)($a['goal']['attention_score_percent']??0))?:((int)($b['goal']['priority']??0)<=>(int)($a['goal']['priority']??0))?:((int)($b['goal']['id']??0)<=>(int)($a['goal']['id']??0)));return $out;
 }
 
@@ -239,6 +296,7 @@ function agent_goal_answer_v1710(array $state,bool $strategyFocus=false): string
 {
     $goal=(array)($state['goal']??[]);$id=(int)($goal['id']??0);$counts=(array)($state['counts']??[]);$strategy=(array)($state['strategy']??[]);$answer='Goal #'.$id.' — '.(string)($goal['goal']??'').' · '.(int)($goal['progress_percent']??0).'% verified progress · '.(int)($counts['achieved']??0).'/'.(int)($counts['total']??0).' objectives achieved';if((string)($goal['target_date']??'')!=='')$answer.=' · target '.(string)$goal['target_date'];$answer.='.';
     if((string)($goal['derived_status']??'')==='achieved')return $answer.' Every linked objective has a Phase 17.6 verified achieved outcome.';
+    if(($goal['derived_status']??null)==='partial')$answer.=' Verification is incomplete because a linked objective is unavailable.';
     $deadline=(array)($strategy['deadline']??[]);if(!empty($deadline['at_risk']))$answer.=' Deadline risk: '.(string)$deadline['reason'];$next=is_array($strategy['next_objective']??null)?$strategy['next_objective']:null;if($next)$answer.=' Next strategic objective: #'.(int)$next['id'].' (goal score '.(int)($next['goal_score_percent']??0).'/100) — '.agent_goal_text_v1710($next['goal']??'',180).'.';elseif((int)($counts['total']??0)===0)$answer.=' No objectives are linked yet; create or attach an objective before execution can advance this goal.';
     $blockers=(array)($strategy['blockers']??[]);if($blockers){$labels=[];foreach(array_slice($blockers,0,3) as $b)$labels[]='#'.(int)$b['objective_id'].' '.(string)$b['label'];$answer.=' Current blockers: '.implode(', ',$labels).'.';}
     if($strategyFocus){$memories=(array)($strategy['learned_outcomes']??[]);if($memories){$best=$memories[0];$answer.=' Best learned precedent: “'.agent_goal_text_v1710($best['goal']??'',140).'” · '.(string)($best['outcome_status']??'outcome').' · score '.(int)($best['outcome_score']??0).'.';}$proposals=(array)($strategy['proposed_objectives']??[]);if($proposals)$answer.=' '.count($proposals).' related proactive objective proposal'.(count($proposals)===1?'':'s').' may help, but none will be attached or executed without your explicit instruction.';}

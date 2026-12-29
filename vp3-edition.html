@@ -18,16 +18,56 @@ input::file-selector-button{border:0;background:#344462;color:white;padding:10px
 #status{color:#96eedb;overflow-wrap:anywhere}audio{width:100%;margin:16px 0}img{width:min(180px,100%);aspect-ratio:1;object-fit:cover;border-radius:10px;margin-bottom:12px}
 pre{white-space:pre-wrap;font:inherit;color:#c9d4e6}article{margin-top:16px;overflow-wrap:anywhere}#list button{display:block;width:100%;text-align:left;margin-bottom:6px}
 [hidden]{display:none!important}footer{padding:30px 0;color:#b8c4d9;font-size:14px}
+#ownership{border-block:1px solid #374059;font-size:15px;overflow-wrap:anywhere}
+#ownership summary{padding:12px 0;cursor:pointer;color:#96eedb;font-weight:600}
+summary:focus-visible{outline:2px solid #96eedb;outline-offset:3px}
+#ownership h2{font:600 16px/1.4 system-ui,sans-serif;letter-spacing:0;margin:0}
+#ownership p{margin:6px 0 14px;max-width:none}
+#ownership b{color:#f8f5ea}
+.terms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:0 28px}
+#profile{margin-top:20px;border-top:1px solid #374059;font-size:14px}
+#profile summary{cursor:pointer;font-weight:600;padding:12px 0}
+#profile-state{color:#96eedb;font-weight:400;margin-left:8px;display:inline-block}
+#profile code{font-size:13px;display:block;overflow-wrap:anywhere;user-select:all;margin:3px 0 12px}
+#profile p{margin:0 0 12px}
+@media(max-width:370px){nav{gap:6px}nav button{padding-inline:10px}}
 </style></head><body>
 <main>
 <header><div><strong>VP3</strong> &nbsp; <small>Offline studio</small></div><button id="reader">Save offline reader ↓</button></header>
 <h1>Keep a local edition</h1>
-<p>This pilot runs entirely on this device. Keep the reader, the .vp3 file and a separate copy of its key. A receipt cannot recover a lost key.</p>
+<p>Local rehearsal only. Sales and activation are disabled. Keep this reader, the .vp3 file and its separate .key file. A receipt cannot recover a lost key.</p>
+<details id="ownership">
+<summary>Future VP3 and Stoneward purchases</summary>
+<div class="terms">
+<section>
+<h2>Standard download, USB or QR card</h2>
+<p>Create a private listener profile offline in the free player. A VP3 account is optional. Claim once online and save your personal copy. Unused claims may be lost if VP3 closes.</p>
+<p><b>Giving a gift?</b> The payer keeps the invoice. The recipient claims the album. A scan or copied file alone grants no playback rights.</p>
+</section>
+<section>
+<h2>Collector USB · separate approval required</h2>
+<p>Only a sealed collector kit would allow offline first use. Back up the album, matching sealed credential and compatible player. A serial number cannot replace the credential.</p>
+<p>Anyone with a complete duplicate can play it. There is no way to revoke an offline copy remotely.</p>
+</section>
+</div>
+<h2>Keeping a standard purchase</h2>
+<p>Keep your personal .vp3, protected owner backup (.vp3b) and compatible offline player. Store the unlock secret separately. Anyone with all parts can restore after both stores close. Losing a required part may make recovery impossible.</p>
+<p><b>Permanent playback.</b> No renewal, login or phone pairing. The five-player limit applies only to connected services. Preview limits and expired subscriptions never shorten a purchase. Existing download and vinyl rights stay separate.</p>
+<p><b>Order support.</b> The selling store handles billing, delivery and refunds. VP3 issues each standard copy and handles claim support. Linking an artist site grants no selling or manufacturing rights. Changing that link leaves claimed copies with their recipients.</p>
+</details>
 <nav aria-label="Edition tools"><button class="active" aria-pressed="true" data-mode="open">Listen</button><button aria-pressed="false" data-mode="make">Create</button><button aria-pressed="false" data-mode="check">Verify a copy</button></nav>
 <form id="open" autocomplete="off">
 <label>Edition file<input type="file" accept=".vp3" required id="file"></label>
-<label>Separate recovery key<input type="file" accept=".key" required id="key"></label>
+<label>Separate key for VP3P practice editions<input type="file" accept=".key" id="key"></label>
 <button type="submit">Open edition</button>
+<details id="profile">
+<summary>Practice profile <span id="profile-state" role="status">Checking local storage…</span></summary>
+<p>These private IDs stay in your browser. They cannot prove ownership, recover a key or register a connected player.</p>
+<div id="profile-values" hidden>
+Listener ID <code id="listener-id"></code>
+Player ID <code id="player-id"></code>
+</div>
+</details>
 </form>
 <form id="make" hidden autocomplete="off">
 <label>Release title<input id="title" maxlength="120" required></label>
@@ -52,13 +92,78 @@ pre{white-space:pre-wrap;font:inherit;color:#c9d4e6}article{margin-top:16px;over
 (() => {
 'use strict';
 const el=id=>document.getElementById(id), one=id=>el(id).files[0], audio=document.querySelector('audio');
+// Capture the clean reader before any private profile or file data is displayed.
 const reader='<!doctype html>\n'+document.documentElement.outerHTML;
 const max=64*1024*1024, magic=new Uint8Array([86,80,51,80,1]), urls=[];
 const url=blob=>{const u=URL.createObjectURL(blob);urls.push(u);return u};
 const notice=s=>{el('status').textContent=s};
 const assert=(ok,msg='Check the edition and its matching key.')=>{if(!ok)throw new Error(msg)};
 const hex=bytes=>Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
-const size=f=>assert(f&&f.size>37&&f.size<=max,'Choose a complete pilot edition up to 64 MiB.');
+function storedProfile(fresh){
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open('vp3-practice-profile',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('profile');
+    request.onerror=request.onblocked=()=>reject();
+    request.onsuccess=()=>{
+      const db=request.result;
+      try{
+        // One transaction serializes concurrent first launches. Never replace a broken record.
+        const tx=db.transaction('profile','readwrite'),store=tx.objectStore('profile');
+        const read=store.get('local');
+        tx.onabort=()=>reject();
+        tx.oncomplete=()=>resolve(read.result??fresh);
+        read.onsuccess=()=>{
+          const pair=read.result;
+          if(pair===undefined)store.add(fresh,'local');
+          else if(!validProfile(pair))tx.abort();
+        };
+      }catch{reject()}finally{db.close()}
+    };
+  });
+}
+function validProfile(pair){
+  const id=s=>typeof s==='string'&&/^[a-f0-9]{32}$/.test(s)&&!/^0+$/.test(s);
+  return pair&&id(pair.listener)&&id(pair.player)&&pair.listener!==pair.player;
+}
+async function practiceProfile(){
+  const state=el('profile-state');
+  try{
+    const random=()=>hex(crypto.getRandomValues(new Uint8Array(16)));
+    const fresh={listener:random(),player:random()};
+    if(!validProfile(fresh))throw new Error();
+    let pair;
+    try{
+      pair=await storedProfile(fresh);
+      state.textContent='Saved in this browser';
+    }catch{
+      pair=fresh;
+      state.textContent='Temporary · storage unavailable';
+    }
+    el('listener-id').textContent=pair.listener;
+    el('player-id').textContent=pair.player;
+    el('profile-values').hidden=false;
+  }catch{state.textContent='Unavailable on this device'}
+}
+practiceProfile();
+// Read the framing before looking at a practice key or loading a whole file.
+// A recognizable VP3M header cannot establish authenticity or ownership.
+async function requirePilot(file){
+  assert(file,'Choose an edition file.');
+  const head=new Uint8Array(await file.slice(0,48).arrayBuffer());
+  if(hex(head.slice(0,4))==='5650334d'){
+    const damaged='Invalid VP3M framing. Keep the original and check the copy in a compatible reader.';
+    assert(head.length===48&&hex(head.slice(4,8))==='0d0a1a0a',damaged);
+    assert(hex(head.slice(8,12))==='01000000'&&!head.slice(40).some(Boolean),
+      'Unsupported VP3M version or feature. Keep this file for a compatible reader.');
+    const view=new DataView(head.buffer),directory=view.getUint32(12),end=view.getUint32(20);
+    assert(directory>=17&&directory<=4194320&&view.getUint32(16)===0&&
+      end>112+directory&&end<=268369920&&(file.size===end||file.size===end+65536),damaged);
+    if(file.size!==end)assert(hex(await file.slice(end,end+8).arrayBuffer())==='5650334c01000000',damaged);
+    throw new Error('VP3M 1.0 header detected. Use a compatible VP3M reader to verify this file. Practice keys only open VP3P editions.');
+  }
+  assert(magic.every((v,i)=>v===head[i]),'Unsupported file. This studio opens VP3P 1 practice editions.');
+  assert(file.size>37&&file.size<=max,'Choose a complete pilot edition up to 64 MiB.');
+}
 const bytes=async(...parts)=>new Uint8Array(await new Blob(parts).arrayBuffer());
 const aes=(key,op)=>crypto.subtle.importKey('raw',key,'AES-GCM',false,[op]);
 const algorithm=iv=>({name:'AES-GCM',iv,additionalData:magic});
@@ -115,7 +220,8 @@ async function make(){
   notice('Save both files before leaving this tab. Store the key separately and test playback in Listen.');
 }
 async function open(){
-  const file=one('file'),key=one('key');size(file);assert(key&&key.size===64);
+  const file=one('file'),key=one('key');await requirePilot(file);
+  assert(key&&key.size===64,'Choose the matching key for this VP3P practice edition.');
   const h=await key.text();assert(/^[a-f0-9]{64}$/.test(h));
   const data=await bytes(file);assert(magic.every((v,i)=>v===data[i]),'Unsupported pilot edition.');
   const raw=await crypto.subtle.decrypt(algorithm(data.slice(5,17)),await aes(new Uint8Array(h.match(/../g).map(x=>parseInt(x,16))),'decrypt'),data.subarray(17));
@@ -142,8 +248,10 @@ async function open(){
   el('player').hidden=false;select(0,false);notice('Edition opened on this device.');
 }
 async function check(){
-  const digest=async f=>{size(f);const b=await bytes(f);assert(magic.every((v,i)=>v===b[i]));return hex(await crypto.subtle.digest('SHA-256',b))};
-  const a=await digest(one('original')),b=await digest(one('copy'));
+  const original=one('original'),copy=one('copy');
+  await requirePilot(original);await requirePilot(copy);
+  const digest=async f=>hex(await crypto.subtle.digest('SHA-256',await bytes(f)));
+  const a=await digest(original),b=await digest(copy);
   assert(a===b,'Files differ. Replace the failed copy before delivery.');notice('All bytes match. Test the separate key in Listen. SHA-256 · '+a);
 }
 for(const [id,action] of Object.entries({make,open,check}))el(id).onsubmit=async event=>{

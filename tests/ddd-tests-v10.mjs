@@ -73,7 +73,8 @@ function metrics(mode,from,to){
   const totals=Object.fromEntries([...counts,'tokens','cost_micros'].map(key=>
     [key,Object.values(rows).reduce((n,row)=>n+(row[key]??0),0)]));
   Object.assign(totals,{latency_ms:1450,tokens_per_result:closed?1800:900,pickup_seconds:12,success_pct:100,last_at:to-30});
-  return {start:from,end:to,roles:rows,totals,issues:[],partial:false,unlinked_assistant:4};
+  return {start:from,end:to,roles:rows,totals,routing:{routed:1,deferred:0,recovered:0,carry_in:0,
+    trail:[{from:'ob1',to:'commerce',assigned:from+120,decided:from+123,decision:'verify',reason:'new_report'}]},issues:[],partial:false,unlinked_assistant:4};
 }
 function run(mode,minutes=30){
   const closed=mode==='closed';
@@ -85,6 +86,9 @@ function run(mode,minutes=30){
     loops:4,sweeps:3,jobs:22,worker_ms:8500,first_worker:from+13,last_worker:end-30,
     longest_worker_gap:600,outcome:'complete',reason:'',settings_match:true,worker_observed:true,
     worker_progress:true,first_progress:from+21,last_progress:end-30,regular_progress:true,progress_gap:600,interval:900,
+    leadership:{due:28,full:27,events:35,served:34,waiting:{planning:20},coordinator_pending:1,coordinator:4,
+      verified_sites:2,sites:3,window_seconds:minutes*60-210,matched_commits:2,matched_passes:2,early:1,inherited:2,
+      requested:2,routine:0,unknown_origin:0,leadership:{reports:1,acknowledged:0,pending:1}},
     elapsed:minutes*60,sampled:end,metrics:metrics(mode,from,end)};
 }
 const empty=()=>({media_now:{consent:2,verified:2,playable:1,on_demand:1,unavailable:0,last_verified:start},now:start,active:null,runs:{},comparable:false,last_issue:null,grace:90});
@@ -248,6 +252,10 @@ async function exercise(browser,width,height){
     await refresh();
     await tab('Chat open').click();
     await roleRows();
+    assert.match(await modal.innerText(),/Fresh inspections/);
+    await modal.locator('details[data-key="routing-open"] summary').click();
+    assert.match(await modal.innerText(),/Specialist report awaiting review/);
+    await modal.locator('details[data-key="routing-open"] summary').click();
     await shot('open');
     const primary=modal.locator('details[data-key=ob1]');
     await primary.locator('summary').click();
@@ -274,6 +282,9 @@ async function exercise(browser,width,height){
       await modal.getByRole('tabpanel').evaluate(el=>el.scrollTop=0);
     }
     const text=await copy();
+    assert.match(text,/27 of 28 due specialists fully checked/);
+    assert.match(text,/2 results in 2 passes/);
+    assert.match(text,/1 pending of 4 incoming handoffs/);
     assert.equal(text,await report(),'Copied evidence and main DDD results agree');
     assert.match(text,/Attempts \| Accepted \| Shown \| Opened \| Push failures/);
     assert.match(text,/Proactive posts \| Requested posts \| Other native posts \| Origin unknown/);

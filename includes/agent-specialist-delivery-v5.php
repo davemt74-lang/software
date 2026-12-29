@@ -14,7 +14,7 @@ function vp3_delivery_discovery_v5(PDO $db,array $user,array $binding,string $ro
 
 function vp3_delivery_reports_v5(PDO $db,array $user,array $binding,array &$coverage):array
 {
-    return vp3_evidence_reports_v5($db,$user,$binding,$coverage,VP3_DELIVERY_ROLES_V5,'vp3_delivery_page_v5');
+    return vp3_evidence_reports_v5($db,$user,$binding,$coverage,[...VP3_DELIVERY_ROLES_V5,'coding'],'vp3_delivery_page_v5');
 }
 
 function vp3_delivery_page_v5(PDO $db,array $user,array $binding,string $role,int $offset,array $stamp):array
@@ -22,6 +22,7 @@ function vp3_delivery_page_v5(PDO $db,array $user,array $binding,string $role,in
     return vp3_evidence_private_page_v5($db,$user,$binding,$role,$offset,$stamp,
         static fn(array $scope)=>match($role){
             'github'=>vp3_delivery_github_v5($db,$scope,$offset),
+            'coding'=>vp3_delivery_repair_page_v12($db,$scope,$offset),
             'development'=>vp3_delivery_development_v5($db,$scope,$offset),
             'annotation'=>vp3_delivery_annotation_v5($db,$scope,$offset),
             'mission'=>vp3_delivery_mission_v5($db,$scope,$offset),
@@ -41,6 +42,71 @@ function vp3_delivery_sha_v5(mixed $value):bool
     return is_string($value)&&preg_match('/\A[0-9a-f]{40}\z/D',$value)===1;
 }
 
+// Compare the exact recorded attempt. No log, name or job URL enters a report.
+function vp3_delivery_jobs_v13(array $jobs):?string
+{
+    if(!$jobs||count($jobs)>4)return null;
+    $items=[];
+    foreach($jobs as $job){
+        foreach(['run_id','attempt','job_id'] as $key)if(!is_int($job[$key]??null)||$job[$key]<1)return null;
+        $items[]=vp3_role_hash_v3([$job['run_id'],$job['attempt'],$job['job_id']]);
+    }
+    if(count(array_unique($items))!==count($items))return null;
+    sort($items);
+    return vp3_role_hash_v3($items);
+}
+
+/** An assigned repair is proof of its pinned input, never of reproduction,
+ * a passing test or permission to publish. Match the Coding canvas page size.
+ * Only read the existing queue and the private watch grants, never GitHub.
+ */
+function vp3_delivery_repair_page_v12(PDO $db,array $scope,int $offset):array
+{
+    if(!schema_metadata_table_exists($db,'agent_github_repairs_v1'))return ['unconfigured',[],0,[],false];
+    require_once __DIR__.'/agent-github-repairs-v1.php';
+    $owner=(int)$scope['user']['id'];
+    if(!vp3_dev_is_admin_v1($scope['user'])||!vp3_github_repairs_ready_v1($db)||!vp3_dev_schema_ready_v1($db))
+        return ['unconfigured',[],0,[],false];
+    $control=vp3_dev_control_v1($db,$owner);
+    if($control['mode']!=='code_stage')return ['unconfigured',[],0,[],false];
+    $q=$db->prepare("SELECT r.id,r.watch_id,r.watch_revision,r.grant_stamp,r.head_sha,r.base_sha,r.revision,r.state,r.evidence_revision,r.evidence_enc,
+        r.owner_user_id,r.agent_id,r.conversation_id,d.status
+        FROM agent_github_repairs_v1 r JOIN agent_development_revisions_v1 d
+        ON d.id=r.id AND d.owner_user_id=r.owner_user_id AND d.conversation_id=r.conversation_id AND d.base_sha=r.head_sha
+        WHERE r.owner_user_id=? AND r.agent_id=? AND r.conversation_id=? AND d.epoch=? AND d.mode='code_stage'
+        AND r.state IN ('queued','investigating','working','testing','awaiting_approval','approved','failed')
+        AND d.status IN ('queued','building','staged','approved','failed')
+        ORDER BY r.created_epoch DESC,r.id LIMIT 13 OFFSET ".max(0,$offset));
+    $q->execute([$owner,$scope['agent_id'],$scope['conversation_id'],$control['epoch']]);
+    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    if(!$rows&&!$offset)return ['unconfigured',[],0,[],false];
+    $reports=[];$limited=false;
+    foreach(array_slice($rows,0,12) as $row){
+        try{
+            $watch=vp3_github_repair_authority_v1($db,$row)['watch'];
+            if($watch['status']!=='active'||$watch['revision']!==$row['watch_revision']
+                ||!vp3_delivery_sha_v5($row['head_sha'])||!vp3_delivery_sha_v5($row['base_sha'])){$limited=true;continue;}
+            vp3_specialist_native_job_v1($db,['id'=>$owner],'coding',false,'development','github-repair:'.$row['id'])->assertCurrent();
+            vp3_specialist_native_job_v1($db,$scope['user'],'development',false,'development',$row['id'])->assertCurrent();
+            try{$pin=vp3_github_repair_decode_v1($row);}
+            catch(JsonException|DomainException|RuntimeException){$limited=true;continue;}
+            if(($pin['head_sha']??null)!==$row['head_sha']||($pin['base_sha']??null)!==$row['base_sha']
+                ||($pin['repository_id']??null)!==(int)$watch['repository_id']||($pin['pr_number']??null)!==(int)$watch['number']){
+                $limited=true;continue;
+            }
+            unset($row['evidence_enc']);
+            $reports+=vp3_delivery_report_v5('coding','pinned_repair',[$owner,$row['id']],[$control,$row],[
+                'repository'=>vp3_role_hash_v3([$owner,(int)$watch['repository_id']]),'pull_request'=>(int)$watch['number'],
+                'pinned_revision'=>$row['head_sha'],'base'=>$row['base_sha'],'observed'=>'assignment_pinned',
+                'job'=>vp3_delivery_jobs_v13($pin['failed_jobs']??[]),
+                'next_check'=>'compare_watch_before_reproducing_failure']);
+        }catch(PDOException $error){throw $error;}
+        catch(DomainException|RuntimeException $error){$limited=true;}
+    }
+    if(vp3_dev_control_v1($db,$owner)!==$control)return ['unavailable',[],0,[],false];
+    return vp3_evidence_page_result_v5($reports,$offset,count($rows)>12?$offset+12:0,$limited);
+}
+
 /** Match the worker's exact current observation. Do not poll GitHub from a review. */
 function vp3_delivery_github_v5(PDO $db,array $scope,int $offset):array
 {
@@ -55,6 +121,7 @@ function vp3_delivery_github_v5(PDO $db,array $scope,int $offset):array
     [$rows,$next]=vp3_evidence_rows_v5($db,"SELECT * FROM agent_github_watches_v1
         WHERE owner_user_id=? AND status='active' ORDER BY id",[$owner],$offset);
     $reports=[];$limited=false;$now=time();
+    $mayInspect=$rows&&vp3_github_investigation_allowed_v1($db,$grant);
     foreach($rows as $row){
         if(!vp3_github_watch_current_v1($row,$grant)){$limited=true;continue;}
         $repo=(int)$row['repository_id'];$number=(int)$row['number'];
@@ -98,10 +165,12 @@ function vp3_delivery_github_v5(PDO $db,array $scope,int $offset):array
             default=>'same_revision_unresolved',
         };
         $stalled=in_array($state,['queued','running'],true)&&isset($memory['since'])&&$memory['since']<=$now-900;
+        $investigation=$mayInspect?vp3_github_investigation_previous_v1($row,$record):null;
+        $job=vp3_delivery_jobs_v13($investigation['jobs']??[]);
         $reports+=vp3_delivery_report_v5('github','watched_pull_request',[...$identity,$record['head'],$record['base_sha']],
-            [$row['evidence_revision'],$memory['failure']??null],
-            ['observed'=>$state,'head'=>$record['head'],'base'=>$record['base_sha'],'pull_request'=>$number,
-             'failed_checks'=>(int)$record['counts']['failure'],'pending_checks'=>$record['counts']['running']+$record['counts']['queued'],
+            [$row['evidence_revision'],$memory['failure']??null,$job],
+            ['observed'=>$state,'head'=>$record['head'],'base'=>$record['base_sha'],'pull_request'=>$number,'job'=>$job,
+             'repository'=>vp3_role_hash_v3([$owner,$repo]),'failed_checks'=>(int)$record['counts']['failure'],'pending_checks'=>$record['counts']['running']+$record['counts']['queued'],
              'comparison'=>$relation,'unchanged_pending_15m'=>$stalled,
              'original_head'=>vp3_delivery_sha_v5($memory['failure']['head']??null)?$memory['failure']['head']:null,
              'original_base'=>vp3_delivery_sha_v5($memory['failure']['base']??null)?$memory['failure']['base']:null,
@@ -222,11 +291,17 @@ function vp3_delivery_annotation_v5(PDO $db,array $scope,int $offset):array
                 $a['quotes']!==[]=>'quotation_matches_capture',
                 default=>'interpretation_without_matching_quote',
             };
+            $selection=[];
+            if($kind!=='email'&&$state!=='failed'){
+                require_once __DIR__.'/agent-review-peers-v8.php';
+                $key=vp3_peer_excerpt_key_v12($a['source_url'],$a['selected_text']);
+                if($key!==null)$selection=['selection_key'=>$key,'captured_epoch'=>intdiv($at,1000000)];
+            }
             // Bind the complete saved region, including text beyond the presentation limit.
             $version=hash('sha256',serialize($row));
             $reports+=vp3_delivery_report_v5('annotation','saved_'.$kind,[$args,$item['id']],[$version,$item['title'],
                 $a['selected_text'],$a['note'],$a['quotes'],$item['detail']],
-                ['observed'=>$observed,'matching_quotes'=>count($a['quotes']),'independently_verified'=>false,
+                $selection+['observed'=>$observed,'matching_quotes'=>count($a['quotes']),'independently_verified'=>false,
                  'next_check'=>match($observed){
                      'missing_region','reading_failed'=>'recover_source_before_interpretation',
                      'question_in_note','interpretation_without_matching_quote'=>'request_independent_research',

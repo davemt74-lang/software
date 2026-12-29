@@ -438,7 +438,7 @@ function vp3_coordination_connected_sites_sources_v1(PDO $pdo,array $scope,?arra
 {
     $report = vp3_connected_sites_report_v1($pdo,$scope,$now,$refs);
     $coverage = match($report['state']) {'upgrade_required'=>'unavailable','unconfigured'=>'unconfigured',default=>'ready'};
-    if ($coverage === 'unavailable') return ['items'=>[],'coverage'=>$coverage,'failure'=>'storage_unavailable'];
+    if ($coverage === 'unavailable') $report['connections']=[];
     $items = [];
     foreach ($report['connections'] as $id=>$connection) {
         if (in_array($connection['state'],['partial','unchecked','stale','missing','unavailable','authorization_required'],true)) $coverage = 'limited';
@@ -472,5 +472,11 @@ function vp3_coordination_connected_sites_sources_v1(PDO $pdo,array $scope,?arra
             }
         }
     }
+    if(schema_metadata_table_exists($pdo,'music_provider_ops_v1')){
+        require_once __DIR__.'/agent-stoneward-cases-v1.php';
+        $sites=vp3_site_case_views_v1($pdo,$scope['user'],$scope['agent_id']??-1,$scope['conversation_id']??0);
+        $items+=vp3_site_case_sources_v1($sites,$refs,$coverage);
+    }
+    if ($coverage === 'unavailable') return ['items'=>[],'coverage'=>$coverage,'failure'=>'storage_unavailable'];
     return ['items'=>$items,'coverage'=>$coverage];
 }

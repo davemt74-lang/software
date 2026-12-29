@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/music-edition-policy-v1.php';
 
 /** Pilot units cannot create paid orders or entitlements. Amounts are simulated, in minor units. */
 function music_edition_install(PDO $pdo):void {
@@ -14,6 +15,8 @@ function music_edition_install(PDO $pdo):void {
 
 /** Trusted issuer only. Bind the original seller, price, authorization and edition before confirmation. */
 function music_edition_unit(PDO $pdo,array $order,string $step,?string $evidence=null):array {
+    if(\VP3\Ownership\Policy::protectedLine($order))
+        music_provider_v1_error('unsupported_action',403,'Protected purchases cannot enter the edition rehearsal.');
     foreach(['merchant','unit_id','edition'] as $k)
         if(!is_string($order[$k]??null)||!preg_match('/^[a-f0-9]{64}$/D',$order[$k]))
             music_provider_v1_error('invalid_unit',422,'Invalid edition reference.');
@@ -65,9 +68,10 @@ function music_edition_pilot(PDO $pdo,array $site,array $input):array {
     $request=music_provider_v1_uuid($input['request_id']??null);$edition=$input['edition']??null;
     if(!is_string($edition)||!preg_match('/^[0-9a-f]{64}$/D',$edition))music_provider_v1_error('invalid_request',422,'Choose a pilot edition.');
     return music_provider_v1_atomic($pdo,static function()use($pdo,$site,$edition,$request){
-        $now=music_provider_v1_now();
-        $current=music_provider_v1_authorize_site($pdo,$site['site_id'],$now,true);
-        if($current['token_hash']!==$site['token_hash']||!music_provider_publish_state($pdo,$current,$now,true)['grant'])
+        $context=music_edition_context_v1($pdo,$site,true);
+        $current=$context['site'];
+        music_connect_v2_require_domain($current);
+        if(!$context['policy']['rehearsal_enabled'])
             music_provider_v1_error('forbidden',403,'Publishing approval required.');
         $unit=['merchant'=>hash('sha256','pilot:'.$site['origin']),'workspace_id'=>$site['workspace_id'],'site_id'=>$site['site_id'],
             'amount'=>0,'currency'=>'USD','grant_revision'=>$site['revision'],'edition'=>$edition,'unit_id'=>hash('sha256','pilot:'.$site['site_id'].':'.$request)];

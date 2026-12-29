@@ -472,6 +472,21 @@ function vp3_top_of_mind_connected_sites_status_v1(PDO $pdo,array $scope,int $no
         $providers['Stonefellow'][]='unavailable';
     }
 
+    try{
+        if(schema_metadata_table_exists($pdo,'music_provider_ops_v1')){
+            require_once __DIR__.'/agent-stoneward-cases-v1.php';
+            foreach(vp3_site_case_views_v1($pdo,$user,$scope['agent_id']??-1,$scope['conversation_id']??0) as $site){
+                if($site['status']==='pending')continue;
+                $providers['Stoneward operations'][]=match($site['status']){
+                    'current'=>'ready','awaiting'=>'unchecked','stale'=>'stale','partial'=>'partial',default=>'unavailable',
+                };
+            }
+        }
+    }catch(Throwable $error){
+        vp3_initiative_health_diagnostic_v1($error,'stoneward_status_read',$owner,$scope['agent_id']??0,$scope['conversation_id']??0);
+        $providers['Stoneward operations'][]='unavailable';
+    }
+
     $all=array_merge(...array_values($providers));
     if(!$all)return null;
     $state=match(true){

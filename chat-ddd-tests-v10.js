@@ -12,19 +12,26 @@ const fields={
   inspections:'Inspections',reviews:'OB1 reviews',acknowledgments:'OB1 reads',assignments:'Assigned',started:'Started',
   completed:'Completed',failed:'Failed',retries:'Retries',held:'Held drafts',private:'Private drafts',superseded:'Superseded',
   storage_contention:'Database contention',source_changed:'Source changed',source_unverified:'Source unverified',
-  handoffs:'Sent to peers',received:'Received',resolved:'Resolved',posted:'Feed posts',responses:'Owner responses',
+  handoffs:'Sent to peers',received:'Received',resolved:'Finished handoffs',posted:'Feed posts',responses:'Owner responses',
   replies:'Replies',feedback:'Feedback',success_pct:'Completion %',pickup_seconds:'Median pickup (s)',calls:'Model calls',
-  measured:'Calls with usage',tokens:'Tokens',tokens_per_result:'Tokens per job',cost_micros:'Cost (USD)',
+  measured:'Calls with usage',tokens:'Tokens',tokens_per_result:'Tokens per verified job',result_tokens:'Verified job tokens',measured_results:'Jobs with measured usage',released:'Holds released',cost_micros:'Cost (USD)',
   latency_ms:'Mean model time (ms)',push_queued:'Push queued',push_attempted:'Attempts',push_accepted:'Accepted',
   push_displayed:'Shown',push_opened:'Opened',push_failed:'Push failures',events:'Recorded events',last_at:'Last event',
   proactive:'Proactive posts',requested:'Requested posts',native:'Other native posts',unknown_origin:'Origin unknown',
-  findings:'New verified reports',limited:'Partial checks',validated:'Validated reviews',no_assignment:'No assignment',
+  findings:'New verified reports',limited:'Partial checks',validated:'Validated reviews',grounded_reviews:'Grounded reviews',grounded_holds:'Verified holds',
+  accepted_peers:'Advice accepted',peer_changes:'Advice changed choice',peer_proposed:'Checks proposed',peer_sent:'Checks sent',
+  peer_answered:'Checks answered',hardware_failures:'Measured failures',strategy_decisions:'Strategic decisions',at_risk:'At risk',missed:'Missed',no_assignment:'No assignment',
   review_holds:'Hold or verify',decisions:'New decisions',held_decisions:'Held decisions',private_decisions:'Private decisions',
   proposals:'Pending decisions',outputs:'Drafts prepared',positive:'Positive decisions',useful:'Marked useful',
   accepted:'Owner accepted',performed:'Action taken',declined:'Declined',unhelpful:'Unhelpful',corrected:'Corrected',
   dismissed:'Dismissed',snoozed:'Snoozed',prior_feedback:'Feedback on older work',
   ready_checks:'Ready checks',queue_only:'Queue only',unconfigured:'Unconfigured',
   plan_started:'Plans started',prepare_started:'Preparations started',max_pickup_seconds:'Longest pickup (s)',
+  p95_pickup_seconds:'P95 pickup (s)',pickup_samples:'Pickup samples',
+  checked_handoffs:'Full handoff checks',routing_only:'Local OB1 routing',withdrawn_handoffs:'Withdrawn',unavailable_handoffs:'Unavailable',
+  handoff_samples:'Full check samples',p95_handoff_seconds:'P95 handoff to full check (s)',
+  stale_replies:'Replies after facts changed',finding_decline:'Finding declined',finding_defer:'Finding deferred',finding_correct:'Finding corrected',
+  finding_resolve:'Owner marked resolved',finding_discuss:'Finding discussed',
   changed_handoffs:'Handoffs with changes',unchanged_handoffs:'Unchanged handoffs',partial_handoffs:'Partial handoffs'
 };
 const highlights=['findings','validated','outputs','proactive','requested','held_decisions','positive','declined'];
@@ -35,14 +42,16 @@ const descriptions={
   expired_work:'Work lease expired',changed_source:'Source changed',cleared_source:'No items remain',
   new_report:'Specialist report awaiting review',peer_input:'Peer requested a check',step_finished:'Work step finished',
   queued_work:'Task waiting',active_work:'Task in progress',review_due:'Check due',paused_work:'Tasks paused',
-  no_change:'No new evidence or pending work',composing:'Busy Chat',quiet:'Quiet hours',deferred:'Deferred',
-  awaiting_evidence:'Waiting for evidence',question_spacing:'Question spacing',other_hold:'Other hold'
+  no_change:'No new evidence or pending work',composing:'Unsent draft',voice_playback:'Voice playback',voice_turn:'Voice conversation',
+  voice_preview:'Voice preview',chat_request:'Active Chat request',quiet:'Quiet hours',deferred:'Deferred',
+  awaiting_evidence:'Waiting for evidence',question_spacing:'Recent related question',other_hold:'Other hold'
 };
 const explain=key=>descriptions[key]||String(key||'unknown').replaceAll('_',' ');
 function detail(row){
-  if(!row.eligible)return explain(row.availability||'access_unavailable');
+  if(!row.eligible)return explain(row.availability||'access_unavailable')+(row.requested_receipts>0?' · '+row.requested_receipts+' requested completions':'');
   const facts=[],o=row.observation,v=row.review;
   if(o)facts.push(explain(o.reason)+' at '+date(o.at)+(o.next?' · Next evaluation due '+date(o.next):''));
+  if(row.fresh_at)facts.push('Last source inspection '+date(row.fresh_at));
   if(v)facts.push('OB1 · '+explain(v.outcome)+(v.basis?' · '+explain(v.basis)+' · '+explain(v.next):' · decision unverified')+' at '+date(v.at));
   const holds=Object.entries(row.hold_reasons||{}).map(([k,n])=>explain(k)+' × '+n);
   if(holds.length)facts.push('Holds · '+holds.join(', '));
@@ -92,6 +101,39 @@ function proof(r){
     r.loops+' worker cycles · '+r.sweeps+' sweep visits · '+r.jobs+' timed jobs · '+r.worker_ms+' ms total',
     'First worker '+date(first)+' · Last '+date(last)+' · Longest silence '+gap
   ];
+  if(r.leadership){
+    const c=r.leadership,l=c.leadership||{},q=r.metrics?.observer_queries;
+    facts.push('Service · '+c.full+' of '+c.due+' due specialists fully checked · '+c.served+'/'+c.events+' due checks');
+    const late=Object.entries(c.waiting||{}).map(([k,v])=>(r.metrics?.roles?.[k]?.label||k)+' '+duration(v));
+    if(late.length)facts.push('Still due · '+late.join(', '));
+    facts.push('OB1 · '+c.coordinator_pending+' pending of '+c.coordinator+' incoming handoffs · '+c.verified_sites+'/'+c.sites+' site proofs verified');
+    facts.push('Matched workers · final '+duration(c.window_seconds)+' · '+c.matched_commits+' results in '+c.matched_passes+
+      ' passes · '+c.early+' early attempts excluded');
+    facts.push('Job origins · '+c.inherited+' queued earlier · '+c.requested+' owner requests · '+c.routine+' routine assessments · '+c.unknown_origin+' unknown enqueue times');
+    if(l.reports!=null)facts.push('New verified reports · '+l.reports+' · '+l.acknowledged+' reviewed by OB1 · '+l.pending+' pending · opportunity recall needs an independent reference');
+    if(l.receipts)facts.push('OB1 assessments · '+l.cases+' case decisions · '+l.omitted+' input omissions · '+l.held+' held · '+l.deferred+' deferred · '+l.risks+' at risk · '+l.expired+' elapsed');
+    if(l.receipts)facts.push('Peer reviews · '+l.verified+' verified · '+l.unanswered+' unanswered · '+l.supplied+' available supplier observations · '+l.unindexed+' cases above the receipt limit');
+    if(l.unverified)facts.push('Incomplete decision history · '+l.unverified+' unverified records');
+    if(c.confidence==='competing_session')facts.push('Another Chat session was active. Repeat with one device.');
+    if(c.confidence==='exit_unconfirmed')facts.push('Exit unconfirmed. DDD can observe silence only. Confirm a complete exit before comparing.');
+    if(c.confidence==='missing_signals')facts.push('Missing or out-of-order Chat signals. Repeat this window.');
+    if(q)facts.push('DDD reads · '+q.queries+' bounded queries · '+q.rows+' rows · '+(q.sql_us/1000).toFixed(1)+' ms SQL setup and execution · '+c.observer_ms+' ms total sampling');
+  }
+  if(r.evidence){
+    const e=r.evidence;
+    facts.push('Run '+r.id+' · pair '+(r.pair||'legacy')+' · VP3 '+(r.build||'unknown')+
+      ' · Stoneward '+(r.stoneward?.join(', ')||'no linked build'));
+    facts.push(e.due_at_start+' due at baseline · '+e.observed+' full checks · '+e.unknown+' unknown or unconfirmed');
+    facts.push(e.attempts+' attempts · '+e.commits+' distinct commits · '+e.independent+' qualifying worker jobs in '+e.passes+' distinct passes');
+    if(r.mode==='closed')facts.push(e.repeated?'Repeated independent execution recorded':'Repeated independent execution unverified');
+    if(r.proof_gap||r.settings_changed)facts.push('Incomplete evidence or changed settings. Repeat on a stable configuration.');
+    for(const [id,x] of Object.entries(e.by_role||{})){
+      facts.push((r.metrics?.roles?.[id]?.label||id)+' · '+x.worker+' worker attempts · '+x.foreground+' foreground · '+
+        x.uncommitted+' uncommitted · longest claim to start '+x.max_claim_to_start_ms+' ms');
+    }
+    const missing=Object.keys(e.roles).filter(k=>['unconfirmed','unknown','partial'].includes(e.roles[k]));
+    if(missing.length)facts.push('Needs review · '+missing.map(k=>r.metrics?.roles?.[k]?.label||k).join(', '));
+  }
   if(r.worker_progress&&r.worker_observed){
     facts.push((r.interval?'Configured interval '+duration(r.interval):'Interval unavailable')+
       ' · Longest cycle or job gap '+(Number.isFinite(r.progress_gap)?duration(r.progress_gap):'—')+
@@ -107,7 +149,66 @@ function proof(r){
         ' · Longest gap '+duration(series.gap)+(series.regular?' · Repeated at configured interval':''):''));
     }
   }
+  for(const [origin,jobs] of Object.entries(r.execution||{})){
+    facts.push(origin+' worker · '+jobs.ok+' successful returns · '+jobs.unsuccessful+' unsuccessful · '+
+      jobs.started_inside_ok+' successful within window'+(r.mode==='closed'?' · '+jobs.late_ok+' successful starting over 5 min after Chat':''));
+  }
+  if(r.cycle_sources)facts.push('Cycle origins · '+Object.entries(r.cycle_sources).map(([k,v])=>k+' '+v).join(' · '));
   return facts;
+}
+function decisionSummary(r){
+  const roles=Object.entries(r.metrics.roles).filter(([id,row])=>id!=='ob1'&&row.eligible);
+  const inspected=roles.filter(([,row])=>row.inspections>0).length;
+  const missing=roles.filter(([,row])=>row.inspections===0);
+  const complete=roles.filter(([,row])=>row.ready_checks>0).length;
+  const m=r.metrics,q=m.routing;
+  const lines=[Number.isFinite(m.totals.inspections)?
+    'Fresh inspections '+inspected+' / '+roles.length+' specialists · Full reads '+complete+
+    ' · OB1 validated reviews '+val(m.roles.ob1||{},'validated'):'Fresh inspections unavailable'];
+  if(Number.isFinite(m.totals.validated)){
+    const reviewed=roles.filter(([,row])=>row.validated>0);
+    lines.push('Distinct specialists with validated reviews '+reviewed.length+' / '+roles.length+
+      ' · Reviews without validation '+(m.totals.reviews-m.totals.validated)+' · Holds or verification '+val(m.totals,'review_holds'));
+    const waiting=roles.filter(([,row])=>row.validated===0);
+    if(waiting.length)lines.push('No validated review · '+waiting.map(([,row])=>row.label).join(', '));
+  }
+  if(r.service){
+    const sample=roles.filter(([id])=>r.service[id]);
+    const count=(key)=>sample.reduce((n,[id])=>n+(r.service[id][key]||0),0);
+    const unserved=x=>(x.budget||0)+(x.unreserved||0)+(x.uncommitted||0);
+    const missed=sample.filter(([id])=>unserved(r.service[id])>0);
+    const due=count('due'),remaining=count('budget')+count('unreserved')+count('uncommitted');
+    lines.push('Eligible checks '+due+' · Saved '+(due-remaining)+' · First full '+count('baseline')+' · Changed '+count('changed')+
+      ' · Same '+count('same')+' · Limited '+count('limited')+' · Queue only '+count('queue_only')+
+      ' · Unconfigured '+count('unconfigured')+' · Unavailable '+(count('unknown')+count('unavailable'))+' · Missed '+remaining);
+    const oldest=sample.slice().sort(([a],[b])=>r.service[b].max_wait-r.service[a].max_wait)[0];
+    if(oldest)lines.push('Longest observed wait · '+oldest[1].label+' '+duration(r.service[oldest[0]].max_wait));
+    for(const [id,row] of missed){
+      const x=r.service[id];
+      lines.push(row.label+' · Saved '+(x.due-unserved(x))+' / '+x.due+' · Out of time '+(x.budget||0)+
+        ' · No reservation '+(x.unreserved||0)+' · No commit '+(x.uncommitted||0));
+    }
+  }
+  if(missing.length)lines.push('No fresh inspection recorded · '+missing.map(([,row])=>row.label).join(', '));
+  if(q)lines.push('Routing decisions '+q.routed+' · Deferred '+q.deferred+' · Verified source recoveries '+q.recovered+
+    ' · Carried in '+q.carry_in+(q.retained_only?' · Recent history only':''));
+  return lines;
+}
+function decisionDetails(r){
+  const {routing:q,roles}=r.metrics;
+  if(!q)return [];
+  const label=id=>roles[id]?.label||'Unavailable';
+  const lines=['Local routing decisions are separate from model reviews. A completed check can leave a business issue open.'];
+  for(const item of q.trail||[]){
+    lines.push([label(item.from)+' → '+label(item.to),date(item.assigned),
+      item.received?'Received '+date(item.received):'',
+      item.decided?explain(item.decision)+' · '+explain(item.reason)+' · '+date(item.decided):'',
+      item.held?(item.on_hold?'Waiting for evidence since ':'Previously held ')+date(item.held):'',
+      item.finished?'Check finished '+date(item.finished):'',item.outcome?explain(item.outcome):'',
+      item.recovered?'Source recovery verified '+date(item.recovered):''].filter(Boolean).join(' · '));
+  }
+  if(q.omitted)lines.push(q.omitted+' earlier routes omitted from this list.');
+  return lines;
 }
 function activity(r){
   const m=r.metrics,t=m.totals;
@@ -116,7 +217,7 @@ function activity(r){
   return 'Roles with activity '+coverage(r)+' · With ready checks '+count('ready_checks')+' · With jobs started '+count('started')+' · With prepared drafts '+count('outputs')+
     ' · With proactive posts '+count('proactive')+' · Other assistant messages '+val(m,'unlinked_assistant');
 }
-const guide='Proactive posts come from background jobs or verified independent findings. Requested posts include owner follow-ups. Other assistant messages have no verified team link and may include ordinary replies. Positive decisions count each item once if marked useful, accepted or acted on. Holds show the latest retained state recorded in the window. Job counts include assessments with no action. A ready check can find no change. Handoff outcomes are subsets of resolved work. Gaps include window edges. Timing alone cannot identify a worker trigger.';
+const guide='Proactive posts come from background jobs or verified independent findings. Requested posts include owner follow-ups. Other assistant messages have no verified team link and may include ordinary replies. Positive decisions count each item once if marked useful, accepted or acted on. Holds show the latest retained state recorded in the window. Job counts include assessments with no action. A ready check can find no change. Finished handoffs include partial checks and local routing. Owner closure is separate from source recovery. Job success means the executor returned successfully, including decisions to take no action. Eligible checks count each selection in committed cycles, including repeat attempts. Gaps include window edges. Timing alone cannot identify a worker trigger.';
 const note='A closed test measures absence of Chat signals. It cannot verify browser shutdown. Push acceptance does not prove display. — means unavailable or inapplicable.';
 function mediaNow(data){
   const m=data?.media_now;
@@ -129,19 +230,22 @@ function comparison(data){
   const {open,closed}=data.runs;
   if(!open||!closed)return 'Complete one test in each mode to compare.';
   if(open.minutes!==closed.minutes)return 'Durations differ. Repeat one test with the same duration.';
+  if(data.current_pair===false&&data.comparable)return 'Historical or incomplete pair. Check the run IDs, builds, visibility and settings before comparing.';
   if(!data.comparable)return 'Limited comparison. Review missing evidence or changed settings below.';
   return 'Matched '+open.minutes+' minute windows. Differences show closed minus open. Workload may vary. '+
+    (data.matched_workers===false?'A matched worker sample is missing. ':'')+
     (data.execution_comparable?'Timed jobs were observed in both windows, including after the five-minute wake period.':'Timed execution in both windows remains unverified.');
 }
 function summary(data){
   const lines=['DDD · Engagement tests',comparison(data),guide,note];
+  if(data.site_checks_unavailable)lines.push('Site evidence unavailable. Check the saved run before restarting.');
   if(mediaNow(data))lines.push(mediaNow(data));
   if(reasons[data.last_issue])lines.push(reasons[data.last_issue]);
   for(const r of [data.active,data.runs.open,data.runs.closed].filter(Boolean)){
     lines.push('',modes[r.mode]+' · '+r.outcome+' · '+r.minutes+' min · '+date(r.start)+' – '+date(r.end),
       ...proof(r),...warnings(r));
     if(!r.metrics)continue;
-    lines.push('Measured through '+date(r.metrics.end)+' · '+activity(r),
+    lines.push(...decisionSummary(r),...decisionDetails(r),'Measured through '+date(r.metrics.end)+' · '+activity(r),
       ['Role',...Object.values(fields),'Last observation and holds'].join(' | '));
     for(const row of [{...r.metrics.totals,label:'Total',eligible:true},...Object.values(r.metrics.roles)]){
       lines.push(row.label+' | '+(row.eligible?Object.keys(fields).map(k=>val(row,k)).join(' | '):'Unavailable')+' | '+detail(row));
@@ -205,7 +309,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     const grid=el('dl',compare?'ddt-compare':'ddt-grid');
     if(compare){
       const h=el('div');
-      for(const s of ['Metric','Open','Closed',data.comparable?'Change':''])h.append(el('b','',s));
+      for(const s of ['Metric','Open','Closed',data.comparable&&data.current_pair!==false?'Change':''])h.append(el('b','',s));
       grid.append(h);
     }
     for(const k of keys){
@@ -213,7 +317,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
       for(const r of rows)box.append(el('dd','',val(r,k)));
       if(compare){
         const a=rows[0]?.[k],b=rows[1]?.[k],diff=Math.round((b-a)*1e6)/1e6;
-        const show=data.comparable&&Number.isFinite(a)&&Number.isFinite(b)&&k!=='last_at';
+        const show=data.comparable&&data.current_pair!==false&&Number.isFinite(a)&&Number.isFinite(b)&&k!=='last_at';
         box.append(el('dd','',show?(diff>0?'+':'')+val({[k]:diff},k):''));
       }
       grid.append(box);
@@ -240,13 +344,23 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     };
     const block=document.createDocumentFragment();
     if(mediaNow(data))block.append(el('p','ddt-info',mediaNow(data)));
-    if(compare)block.append(el('p',data.comparable?'ddt-info':'ddt-warn',comparison(data)));
+    if(compare)block.append(el('p',data.comparable&&data.current_pair!==false?'ddt-info':'ddt-warn',comparison(data)));
     for(const r of runs){
       block.append(el('h3','',modes[r.mode]+' · '+r.minutes+' min · '+r.outcome),
         el('p','ddt-dates',date(r.start)+' – '+date(r.end)),
         el('p','ddt-facts',proof(r).join('\n')));
       for(const warning of warnings(r))block.append(el('p','ddt-warn',warning));
-      if(r.metrics)block.append(el('p','ddt-info',activity(r)+' · Measured through '+date(r.metrics.end)));
+      if(r.metrics){
+        block.append(el('p','ddt-info',decisionSummary(r).join('\n')),
+          el('p','ddt-caption',activity(r)+' · Measured through '+date(r.metrics.end)));
+        const steps=decisionDetails(r);
+        if(steps.length){
+          const trail=el('details','ddt-more');trail.dataset.key='routing-'+r.mode;trail.open=expanded.has(trail.dataset.key);
+          trail.append(el('summary','','OB1 decision history · '+modes[r.mode]));
+          for(const step of steps)trail.append(el('p','ddt-role-note',step));
+          block.append(trail);
+        }
+      }
     }
     if(runs.length===(compare?2:1)&&runs.every(r=>r.metrics)){
       const rows=runs.map(r=>r.metrics.totals);
@@ -278,6 +392,35 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     content.replaceChildren(block);
     if(focus)Array.from(content.querySelectorAll('details')).find(n=>n.dataset.key===focus)?.firstChild.focus({preventScroll:true});
   }
+  function siteDiagnostics(d){
+    const date=t=>t?new Date(t*1000).toLocaleString():'—';
+    const handoffs=[];
+    if(d?.siteChecks?.length)for(const r of [d.active,d.runs?.open,d.runs?.closed]){
+      const h=r?.metrics?.site_handoffs;
+      if(!h)continue;
+      handoffs.push(['Chat '+r.mode+' · OB1 site handoffs',h.assigned+' assigned',h.received+' received',
+        h.verified+' verified',h.withdrawn+' withdrawn',h.longest_seconds==null?'':'Longest completion '+h.longest_seconds+'s',
+        h.retention_limited?'Recent history only':''].filter(Boolean).join(' · '));
+    }
+    return handoffs.concat((d?.siteChecks||[]).flatMap(s=>[
+      ['Current site · '+s.origin+' · Workspace '+s.workspace+' · '+s.status,
+      'Approved '+date(s.approved),'First verified '+date(s.first),'Scheduled attempt '+date(s.attempt),
+      'Last manual sync '+date(s.manual),'Last Stoneward worker receipt '+date(s.worker),'Source '+s.source,'Open issues '+s.open_cases,
+      s.retry?'Retry eligible '+date(s.retry):'',s.live_pending?'Live card queued':'','Contact '+date(s.contact),'Verified through '+date(s.verified),
+      'Sequence '+s.sequence,'Pending '+s.pending,'Oldest '+date(s.oldest),'Duplicates suppressed '+s.duplicates,
+      'Last event '+date(s.activity),'Next report '+date(s.next),'Last card created '+date(s.delivery),'Last content update '+date(s.content_updated),
+      s.incomplete.length?'Incomplete '+s.incomplete.join(', '):''].filter(Boolean).join(' · '),
+      ...Object.entries(s.windows||{}).map(([name,w])=>[
+        s.origin+' · Chat '+w.mode+(name==='running'?' so far':'')+(w.joined?' · Joined mid-test':''),
+        w.worker+' worker batches',w.manual+' manual',w.legacy?w.legacy+' unknown source':'',
+        w.accepted+' accepted events',w.duplicates+' repeated',w.partials+' partial batches',
+        w.accepted_by_source?'Accepted by worker '+w.accepted_by_source.worker+' / manual '+w.accepted_by_source.manual+' / legacy '+w.accepted_by_source.legacy:'',
+        'Peak queue '+w.peak,'Max sync delay '+w.lag+'s',
+        Number.isFinite(w.event_lag)?'Oldest event at receipt '+w.event_lag+'s ('+w.event_count+' events)':'No event delay sample',
+        w.clock_skew?w.clock_skew+' events ahead of server clock':'','Last card created '+date(w.delivery),'Last content update '+date(w.content_updated)
+      ].filter(Boolean).join(' · '))
+    ]));
+  }
   function draw(){
     const compare=mode==='compare',active=running();
     for(const t of tabs.children){
@@ -296,6 +439,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     refreshButton.disabled=!!request;copy.disabled=!data||!!error;
     const visible=compare?[data?.runs.open,data?.runs.closed]:[active?.mode===mode?active:prior];
     results(visible.filter(Boolean),compare);
+    for(const line of siteDiagnostics(data))content.prepend(el('p','ddt-caption',line));
     if(!compare&&!active)content.prepend(el('p','ddt-caption',prior?
       'A successful retest replaces this result. Copy it first to keep a record.':'Results are available for 24 hours. Use the same duration for both tests.'));
     if(reasons[data?.last_issue])content.prepend(el('p','ddt-warn',reasons[data.last_issue]));
@@ -315,7 +459,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     start.disabled=cancel.disabled=refreshButton.disabled=true;status.textContent='Reading…';
     try{
       const res=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',body,
-        signal:controller.signal,headers:{'X-VP3-Working-Attention':binding,Accept:'application/json'}});
+        signal:controller.signal,headers:{'X-VP3-Working-Attention':binding,...(action==='start'&&window.VP3DddDocumentV14?.()?{'X-VP3-DDD-Tab':window.VP3DddDocumentV14()}:{}),Accept:'application/json'}});
       if(!res.ok)throw res.status;
       const result=await res.json();
       if(!valid()||request!==controller)return;
@@ -326,7 +470,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
         select.value=String(data.active?.minutes||data.runs.open?.minutes||data.runs.closed?.minutes||30);
         initial=false;
       }
-      cached=summary(data);
+      cached=[summary(data),...siteDiagnostics(data)].join('\n');
     }catch(code){
       if(!valid()||request!==controller)return;
       data=null;cached='';

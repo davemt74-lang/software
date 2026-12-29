@@ -9,6 +9,24 @@ music_listening_test_seed();$pdo=db();music_song_metadata_v1_install($pdo);music
 check_connect(!music_connect_ready($pdo),'missing schema');
 music_provider_v1_install($pdo);music_provider_v1_install($pdo);
 check_connect(music_connect_ready($pdo),'repeatable upgrade');
+$signal = ['progress_key'=>bin2hex(random_bytes(32))];
+$pending = $signal + ['expires_at'=>time()+600];
+music_connect_progress_write($pdo,$pending,'arrived');
+foreach (MUSIC_CONNECT_PROOF_REASONS as $reason) {
+    $phase = 'proof_'.$reason;
+    music_connect_progress_write($pdo,$pending,$phase);
+    $reply = music_connect_progress($pdo,$signal);
+    check_connect(strlen($phase)<=18 && $reply['phase']==='proof_failed' && $reply['proof_reason']===$reason
+        && array_keys($reply)===['ok','phase','observed_at','proof_reason'],'safe progress category '.$reason);
+}
+foreach (['proof_failed','proof_unknown'] as $phase) {
+    music_connect_progress_write($pdo,$pending,$phase);
+    $reply = music_connect_progress($pdo,$signal);
+    check_connect($reply['phase']==='proof_failed' && !isset($reply['proof_reason']),'legacy and unknown failure '.$phase);
+}
+music_connect_progress_write($pdo,$pending,'cancelled');
+music_connect_progress_write($pdo,$pending,'proof_challenge');
+check_connect(music_connect_progress($pdo,$signal)['phase']==='cancelled','late proof error cannot reopen cancelled pairing');
 $req=['progress_key'=>bin2hex(random_bytes(32))];$proof=$req+['expires_at'=>time()+600];
 foreach(['unconfirmed','arrived','signin','review','approved','arrived','signin'] as $step){
     if($step!=='unconfirmed')music_connect_progress_write($pdo,$proof,$step);

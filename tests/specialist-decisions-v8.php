@@ -182,8 +182,11 @@ foreach($catalog as $id=>$definition){
 }
 $blocked=array_values(array_filter($ids,static fn($id)=>!vp3_starter_ask_capable_v8($id,$rules)));
 sort($blocked);
-scope_check(count($catalog)===13&&$triggers===53&&$combos===212&&$blocked===['annotation','github','operator'],
-    '53 triggers, 212 choices, three roles without Ask, one match per authorized Report');
+scope_check(count($catalog)===13&&$triggers===54&&$combos===216
+    &&$catalog['connected-sites']['triggers']['stoneward_activity']['default']==='watch'
+    &&$catalog['connected-sites']['triggers']['stoneward_activity']['actions']===['watch','ask','report']
+    &&$blocked===['annotation','github','operator'],
+    '54 triggers, 216 choices including Stoneward, three roles without Ask, one match per authorized Report');
 foreach($ids as $id){
     if(!isset($catalog[$id]))continue;
     $onlyWatch=['rules'=>[$id=>array_fill_keys(array_keys($catalog[$id]['triggers']),'watch')]];
@@ -245,7 +248,7 @@ foreach($allIds as $lead)foreach($allIds as $peer){
 scope_check($directions===812&&$withOb1===56,'756 directed specialist comparisons and 56 involving OB1');
 
 $handoffs=[
-    ['planning','location',['occurrence_id'=>51,'setup_margin_minutes'=>8],['occurrence_id'=>51,'delay_minutes'=>16],'setup_margin','changed'],
+    ['planning','location',['occurrence_id'=>51,'setup_margin_minutes'=>8],['occurrence_id'=>51,'delay_minutes'=>16,'uses_live_fix'=>true,'accuracy'=>'within_saved_zone'],'setup_margin','changed'],
     ['transcripts','gmail',['event_ref'=>'booking','room'=>'A','event_date'=>'2026-12-29'],
         ['event_ref'=>'booking','room'=>'B','event_date'=>'2026-12-29','latest_turn'=>true],'venue_conflict','dissent'],
     ['coding','github',['pull_request'=>3,'repository'=>'example','base'=>'a','job'=>'reopen'],
@@ -253,7 +256,7 @@ $handoffs=[
     ['production','operator',['request_ref'=>'shot-3'],['request_ref'=>'shot-3'],'replacement_choice','changed'],
     ['commerce','canvas',['order_ref'=>'order','order_revision'=>7],
         ['order_ref'=>'order','order_revision'=>7,'resolution_verified'=>true],'verify_resolution','changed'],
-    ['annotation','research',['document_ref'=>'spec','range_ref'=>'section-4'],
+    ['annotation','research',['document_ref'=>'spec','range_ref'=>'section-4','edition'=>3],
         ['document_ref'=>'spec','range_ref'=>'section-4','document_revision'=>3],'original_passage','qualified'],
     ['hardware','video',['device_ref'=>'unit','device_revision'=>3],
         ['device_ref'=>'unit','device_revision'=>2,'physical'=>true],'separate_revisions','dissent'],
@@ -283,7 +286,7 @@ foreach($handoffs as [$lead,$peer,$a,$b,$effect,$outcome]){
 $trip=$pairPacket('planning','location',$handoffs[0][2],$handoffs[0][3]);
 $tripAnswers=['planning'=>$proposals['planning'],'location'=>$proposals['location']];
 $tripAnswers['planning'][6]='location';
-foreach(['consent_active','delayed_fix'] as $required){
+foreach(['consent_active','delayed_fix','uses_live_fix','accuracy'] as $required){
     $unknown=$trip;unset($unknown['evidence'][1][$required]);
     $alone=decide8($unknown,$tripAnswers,$now)['planning'];
     scope_check($alone['peer']===null&&$alone['next']==='review',"A trip without $required cannot change the planning decision");

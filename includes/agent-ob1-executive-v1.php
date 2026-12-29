@@ -203,12 +203,30 @@ function vp3_ob1_unassigned_handoffs_v1(PDO $pdo,array $user,array $binding,arra
 }
 
 /** Read a receipt-backed assignment cycle. No model, source scan, mutation or provider request. */
-function vp3_ob1_executive_cycle_v1(PDO $pdo,array $user,array $binding): ?array
+function vp3_ob1_executive_cycle_v1(PDO $pdo,array $user,array $binding,?array &$progress=null): ?array
 {
     if(!agent_job_engine_schema_ready_v1900($pdo))return null;
-    $fallback=null;
-    foreach(array_slice(vp3_initiative_runtime_assessment_rows_v1($pdo,(int)$user['id'],
-        vp3_initiative_binding_agent_v1($binding),$binding,true,false),0,8) as $row){
+    $fallback=null;$open=[];
+    $page=vp3_initiative_runtime_assessment_rows_v1($pdo,(int)$user['id'],
+        vp3_initiative_binding_agent_v1($binding),$binding,true,false,assignmentsOnly:true);
+    $active=array_filter($page,static fn($r)=>!empty($r['active_parent']));
+    $total=count($active);
+    if($active){
+        // Keep the earliest risk visible while a second, ID-ordered page
+        // advances through the remaining active obligations after each commit.
+        if($progress!==null&&count($active)>3){
+            $cursor=$progress['parents']??0;
+            $extra=vp3_initiative_runtime_assessment_rows_v1($pdo,(int)$user['id'],
+                vp3_initiative_binding_agent_v1($binding),$binding,true,false,assignmentsOnly:true,
+                afterParent:$cursor);
+            $page=array_values(array_column([reset($active),...$extra,...$page],null,'id'));
+        }
+        if(count($active)>=25){
+            $total=(int)reset($active)['open_total'];
+        }
+    }
+    foreach($page as $row){
+        if($open&&empty($row['active_parent']))break;
         $goal=json_decode((string)$row['goal'],true);
         if(isset($goal['opportunity_lane']))continue;
         $assessment=vp3_initiative_runtime_assessment_v1($row);
@@ -236,9 +254,19 @@ function vp3_ob1_executive_cycle_v1(PDO $pdo,array $user,array $binding): ?array
             'counts'=>$counts,'specialists'=>$specialists,'assessed_at'=>$assessment['at']];
         $fallback??=$cycle;
         // Do not lose unfinished older assignments merely because a newer assessment was idle.
-        if(in_array($state,['needs_review','in_progress','waiting_owner'],true))return $cycle;
+        if(in_array($state,['needs_review','in_progress','waiting_owner'],true)){
+            if((int)($row['active_deadline']??0)>0)$cycle['deadline_at']=(int)$row['active_deadline'];
+            if($progress!==null&&$open&&isset($cursor)&&$row['id']>$cursor)$progress['parents']=(int)$row['id'];
+            $open[]=$cycle;
+            if(count($open)>=3)break;
+        }
     }
-    return $fallback;
+    if(!$open)return $fallback;
+    if(isset($cursor)&&count($extra)<3)$progress['parents']=0;
+    $first=array_shift($open);
+    if($open)$first['other_active']=$open;
+    if($total>1)$first['outside_verified_sample']=max(0,$total-count($open)-1);
+    return $first;
 }
 /** Add independent work to the same fair owner sweep. The predicate only selects owners.
  * The locked worker and the native readers repeat every permission and evidence check.

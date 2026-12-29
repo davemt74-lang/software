@@ -27,6 +27,8 @@ if(!isset($memoryContext['initiative_followthrough_state'])){
 }
 $memoryLoaded=vp3_initiative_followthrough_load_v1($pdo,$one,$memoryPrincipal,170,(int)$memoryPost['id']);
 engagement_check($memoryLoaded['state']['state']==='open','memory starts from a real completed and delivered workflow post');
+$historyBefore=vp3_initiative_preparation_history_v1($pdo,$one,$memoryBinding,$memoryLoaded['evidence'],$emptyVersion);
+engagement_check($historyBefore===[]&&strlen($emptyVersion)===64,'empty scoped memory has a version');
 $q=$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(170,1,'user',?)");
 $q->execute(['Let us revisit that after the launch.']);$memoryReplyId=(int)$pdo->lastInsertId();
 $ref=['message_id'=>(int)$memoryPost['id'],'reply_ref'=>$memoryLoaded['state']['reply_ref'],'revision'=>$memoryLoaded['state']['revision']];
@@ -35,6 +37,22 @@ $memoryDecision=vp3_initiative_followthrough_reply_v1($pdo,$one,$memoryPrincipal
 engagement_check(($memoryDecision['initiative_followthrough']['state']??'')==='deferred',
     'an actual owner decision is saved before it is presented as engagement memory');
 
+$historyAfter=vp3_initiative_preparation_history_v1($pdo,$one,$memoryBinding,$memoryLoaded['evidence'],$answeredVersion);
+engagement_check($emptyVersion!==$answeredVersion&&($historyAfter[0]['owner_decision']??null)==='defer','first owner answer changes the version');
+try{
+    vp3_initiative_result_current_v1($pdo,$one,$memoryBinding,$memoryLoaded['goal'],
+        ['preparation_history_revision'=>$emptyVersion],$memoryLoaded['evidence']);
+    throw new LogicException('A concurrent reply was not honored');
+}catch(Vp3InitiativeSourcesChangedV1){engagement_check(true,'stale empty read is rejected before delivery');}
+$foreignContext=$memoryLoaded['context'];
+$foreignContext['initiative_followthrough_state']['last_reply_message_id']=$memoryReplyId;
+$foreignContext['initiative_run_id']=10000009;
+$unrelated=$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json)
+    VALUES(170,NULL,'assistant','Different work',?)");
+for($i=0;$i<65;$i++)$unrelated->execute([json_encode($foreignContext)]);
+$afterTraffic=vp3_initiative_preparation_history_v1($pdo,$one,$memoryBinding,$memoryLoaded['evidence'],$afterVersion);
+engagement_check($afterTraffic===$historyAfter&&$afterVersion===$answeredVersion,'65 unrelated assistant messages do not erase or invalidate a decision');
+$pdo->exec("DELETE FROM chat_messages WHERE message='Different work'");
 $memoryBefore=(int)$pdo->query('SELECT total_changes()')->fetchColumn();
 $memoryScopeBefore=$GLOBALS['VP3_AGENT_MEMORY_SCOPE_V410']??null;
 $memoryInferenceBefore=count($GLOBALS['scopeInference']);
@@ -163,5 +181,6 @@ $pdo->exec('PRAGMA query_only=OFF');
 for($i=0;$i<6;$i++)engagement_real_post($memoryBinding,$memoryLoaded['goal'],'Bounded continuity '.$i,str_repeat('Authorized launch evidence. ',70));
 $bounded=vp3_initiative_engagement_memory_v1($pdo,$one,$memoryBinding);
 $chars=0;foreach($bounded['items'] as $item)$chars+=mb_strlen($item['agent_post']??'')+mb_strlen($item['owner_reply']??'');
+engagement_check($bounded['coverage']==='limited','truncation is reported explicitly');
 engagement_check(count($bounded['items'])===6&&$chars<=2400,'actual canonical history is bounded to six items and 2400 content characters');
 echo 'AGENT_INITIATIVE_ENGAGEMENT_MEMORY_V1=PASS ('.$memoryChecks.' cases)'.PHP_EOL;

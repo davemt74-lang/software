@@ -267,7 +267,17 @@ try{
     provider_playback_test_equal($heard['accepted_played_ms'],10000,'Concurrent heartbeat multiplied accepted time');
     provider_playback_test_equal((int)$pdo->query("SELECT COUNT(*) FROM music_provider_receipts_v1 WHERE kind='event'")->fetchColumn(),2,'Concurrent events duplicated receipts');
     $renew=['protocol'=>'vp3_music_provider_v1','action'=>'playback.renew','site_id'=>$site['site_id'],'session_id'=>$started['session_id'],'request_id'=>music_song_metadata_v1_uuid()];$context['now_ms']=$clock+300001;
-    $renewed=provider_concurrency_same($renew,$context);
+    // A separate listener can hold a shared site lock throughout renewal.
+    // This forces a lock promotion to fail even if the workers run serially.
+    if($driver==='mysql'){
+        $pdo->beginTransaction();
+        $reader=$pdo->prepare('SELECT site_id FROM music_provider_sites_v1 WHERE site_id=? LOCK IN SHARE MODE');
+        $reader->execute([$site['site_id']]);
+        provider_playback_test_equal($reader->fetchColumn(),$site['site_id'],'Concurrent reader did not lock the site');
+        $reader->closeCursor();
+    }
+    try{$renewed=provider_concurrency_same($renew,$context);}
+    finally{if($driver==='mysql')$pdo->rollBack();}
     provider_playback_test_equal($renewed['accepted_played_ms'],10000,'Concurrent renewal changed listening');
     provider_playback_test_equal($renewed['accepted_seq'],2,'Concurrent renewal reset sequence');
     provider_playback_test_equal((int)$pdo->query("SELECT COUNT(*) FROM music_provider_receipts_v1 WHERE kind='renew'")->fetchColumn(),1,'Concurrent renewal duplicated receipt');

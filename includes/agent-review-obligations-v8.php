@@ -20,6 +20,10 @@ function vp3_review_identity_v8(array $goal):?string
     $sources=$goal['sources'];$canonical=$goal['canonical_sources']??[];$capabilities=$goal['capability_sources']??[];
     ksort($sources);ksort($canonical);ksort($capabilities);
     $purpose=mb_strtolower(trim(preg_replace('/\s+/u',' ',$goal['focus'])));
+    if($tool==='work.prepare_private'&&isset($goal['ob1_assessment_run_id'])){
+        require_once __DIR__.'/agent-idea-intent-v8.php';
+        $purpose=vp3_idea_intent_v8($purpose)['key'];
+    }
     // The same preparation may support a separate, explicitly requested report.
     return vp3_role_hash_v3(['preparation-v8',$goal['binding'],$goal['_role_guard_v3']['digest'],
         $tool,$goal['primary'],$purpose,$sources,$canonical,$capabilities]);
@@ -161,6 +165,18 @@ function vp3_review_summary_proof_v8(PDO $db,array $scope,int $run,int $message,
     return (bool)$q->fetchColumn();
 }
 
+/** Calendar summaries may only use a private draft and its optional
+ * continuity guard. The guard is re-read before posting any summary. */
+function vp3_review_calendar_draft_v8(array $result):bool
+{
+    $work=$result['initiative_tool_result']??null;
+    if(!is_array($work)||!is_string($work['draft']??null)||$work['draft']!==($result['initiative_draft']??null)
+        ||array_diff_key($work,['draft'=>true,'preparation_history_revision'=>true]))return false;
+    if(!array_key_exists('preparation_history_revision',$work))return true;
+    return is_string($work['preparation_history_revision'])
+        &&preg_match('/\A[a-f0-9]{64}\z/D',$work['preparation_history_revision'])===1;
+}
+
 function vp3_review_task_source_v8(array $goal):bool
 {
     $ref=$goal['primary']??'';
@@ -224,7 +240,7 @@ function vp3_review_recover_v8(PDO $db,array $user,array $policy):bool
                 ?vp3_review_task_source_v8($goal)&&($result['initiative_delivery_reason']??null)==='specialist_report'
                 :($goal['tool']??'')==='work.prepare_private'&&$goal['report']===false
                     &&!vp3_initiative_proactive_specialist_v1($goal)&&count($goal['sources'])===1
-                    &&str_starts_with($goal['primary'],'calendar:event:')&&!array_diff_key($result['initiative_tool_result']??[],['draft'=>true])
+                    &&str_starts_with($goal['primary'],'calendar:event:')&&vp3_review_calendar_draft_v8($result)
                     &&($result['initiative_delivery_reason']??null)==='private';
             if(!$result||!$permitted||vp3_review_identity_v8($goal)!==$duty['evidence']||$goal['binding']!==$policy
                 ||($result['initiative_delivery']??null)!=='private'

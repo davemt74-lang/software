@@ -25,10 +25,17 @@ function vp3_plan_valid_v1(array $b):bool
             ||array_keys($p)!==['spec','list','start','due','mode','original','changes','paused','steps','undo']
             ||!is_array($p['spec'])||!$num($p['start'])||!$num($p['due'])||!$num($p['list'])||!$p['list']||!isset(VP3_PLAN_MODES_V1[$p['mode']],VP3_PLAN_MODES_V1[$p['original']])
             ||!$num($p['changes'])||!is_bool($p['paused'])||!is_array($p['steps'])||!array_is_list($p['steps']))return false;
-        try{if(vp3_plan_input_v1($p['spec'],$p['start'])!==$p['spec'])return false;}catch(Throwable){return false;}
-        $graph=vp3_plan_graph_v1($p['spec']['kind'],$p['spec']['extra']);
+        try{if(vp3_plan_input_v1($p['spec'],$p['start'],true)!==$p['spec'])return false;}catch(Throwable){return false;}
+        $graph=vp3_plan_nodes_v2($p['spec']);
+        $v2=isset($p['spec']['graph_version']);
         if(count($graph)!==count($p['steps']))return false;
         foreach($p['steps'] as $i=>$s){
+            if($v2){
+                if(($s['step_id']??null)!==$graph[$i]['step_id']||!$num($s['forecast_due']??null))return false;
+                if(($s['done']??0)&&!$digest($s['completion']??null))return false;
+                if(!($s['done']??0)&&array_key_exists('completion',$s))return false;
+                unset($s['step_id'],$s['forecast_due'],$s['completion']);
+            }
             if(!is_array($s)||array_keys($s)!==['role','stamp','hours','due','task','key','done','cost','issue','revised','used']
                 ||!in_array($s['role'],$graph[$i]['roles'],true)||!$digest($s['stamp'])||!$digest($s['key'])
                 ||!$num($s['hours'])||!$s['hours']||!$num($s['due'])||!$num($s['task'])||!$s['task']||isset($seen[$s['task']])
@@ -38,6 +45,10 @@ function vp3_plan_valid_v1(array $b):bool
         }
         if($p['undo']!==null){
             $u=$p['undo'];
+            if($v2){
+                if(($u['step_ids']??null)!==array_column($graph,'step_id'))return false;
+                unset($u['step_ids']);
+            }
             if(!is_array($u)||array_keys($u)!==['mode','due','assignments']||!isset(VP3_PLAN_MODES_V1[$u['mode']])
                 ||!$num($u['due'])||!is_array($u['assignments'])||count($u['assignments'])!==count($graph))return false;
             foreach($u['assignments'] as $i=>$a)if(!isset($graph[$i])||!is_array($a)||array_keys($a)!==[0,1,2]
@@ -45,6 +56,13 @@ function vp3_plan_valid_v1(array $b):bool
         }
     }
     foreach($b['history'] as $h){
+        if(is_array($h)&&isset($h['step_ids'])){
+            if(!is_array($h['step_ids'])||!array_is_list($h['step_ids'])||!is_array($h['tasks']??null)
+                ||count($h['step_ids'])!==count($h['tasks'])||!$num($h['forecast_due']??null))return false;
+            foreach($h['step_ids'] as $step)if(!is_string($step)||!preg_match('/^[a-f0-9]{24}$/D',$step))return false;
+            if(count(array_unique($h['step_ids']))!==count($h['step_ids']))return false;
+            unset($h['step_ids'],$h['forecast_due']);
+        }
         if(!is_array($h)||array_keys($h)!==['id','group','kind','mode','closed','late','seconds','cost','changes','over','roles','used','clean','tasks','proof']
             ||!$digest($h['id'])||!$digest($h['group'])||!$digest($h['proof'])||!isset(VP3_PLAN_KINDS_V1[$h['kind']],VP3_PLAN_MODES_V1[$h['mode']])
             ||!is_bool($h['closed'])||!is_bool($h['late'])||!is_bool($h['over'])||!$num($h['seconds'])||!$num($h['cost'])||!$num($h['changes']))return false;
@@ -68,12 +86,12 @@ function vp3_plan_task_key_v1(array $t):string
     return vp3_strategy_hash_v1([$t['key'],$t['title']]);
 }
 
-function vp3_plan_proof_v1(array $ids,array $tasks):string
+function vp3_plan_proof_v1(array $ids,array $tasks,bool $versioned=false):string
 {
     $facts=[];
     foreach($ids as $id){
         if(!isset($tasks[$id]))return '';
-        $facts[]=[vp3_plan_task_key_v1($tasks[$id]),$tasks[$id]['status']];
+        $facts[]=[vp3_plan_task_key_v1($tasks[$id]),$tasks[$id]['status'],...($versioned?[$tasks[$id]['completion']??'']:[])];
     }
     return vp3_strategy_hash_v1($facts);
 }
@@ -86,7 +104,7 @@ function vp3_plan_facts_v1(PDO $pdo,array $user,int $aid,int $cid,array $b):arra
         if(!$s['done']&&!$p['paused'])$load[$s['role']]=1+($load[$s['role']]??0);
     }
     foreach($b['history'] as $h)array_push($ids,...$h['tasks']);
-    foreach(array_chunk(array_unique($ids),60) as $part)$tasks+=vp3_outcome_tasks_v1($pdo,$user,$aid,$cid,$part);
+    foreach(array_chunk(array_unique($ids),60) as $part)$tasks+=vp3_outcome_tasks_v1($pdo,$user,$aid,$cid,$part,true);
     $history=[];$missing=[];
     // A task moved out of its original list cannot be accepted via the planner.
     if($b['projects']){
@@ -100,7 +118,7 @@ function vp3_plan_facts_v1(PDO $pdo,array $user,int $aid,int $cid,array $b):arra
         }
     }
     foreach($b['history'] as $h){
-        if($h['closed']&&$h['proof']!==vp3_plan_proof_v1($h['tasks'],$tasks)){$missing[$h['group']]=true;continue;}
+        if($h['closed']&&$h['proof']!==vp3_plan_proof_v1($h['tasks'],$tasks,isset($h['step_ids']))){$missing[$h['group']]=true;continue;}
         $history[]=$h;
     }
     return compact('tasks','history','load','missing');
@@ -111,13 +129,15 @@ function vp3_plan_facts_v1(PDO $pdo,array $user,int $aid,int $cid,array $b):arra
 function vp3_plan_record_v1(string $id,array $p,bool $closed,array $tasks,int $now):array
 {
     $cost=array_sum(array_column($p['steps'],'cost'));$cap=$p['spec']['budget'];
-    $ids=array_column($p['steps'],'task');$proof=vp3_plan_proof_v1($ids,$tasks);
-    vp3_plan_require_v1(!$closed||($proof!==''&&count(array_filter($p['steps'],static fn($s)=>$s['done']&&$tasks[$s['task']]['status']==='completed'))===count($ids)));
+    $ids=array_column($p['steps'],'task');$proof=vp3_plan_proof_v1($ids,$tasks,isset($p['spec']['graph_version']));
+    vp3_plan_require_v1(!$closed||($proof!==''&&count(array_filter($p['steps'],static fn($s)=>$s['done']&&$tasks[$s['task']]['status']==='completed'
+        &&(!isset($s['step_id'])||$s['completion']===($tasks[$s['task']]['completion']??null))))===count($ids)));
     return ['id'=>hash('sha256',$id),'group'=>vp3_plan_cohort_v1($p['spec']),'kind'=>$p['spec']['kind'],'mode'=>$p['original'],
         'closed'=>$closed,'late'=>$now>$p['spec']['due'],'seconds'=>max(0,$now-$p['start']),'cost'=>$cost,'changes'=>$p['changes'],
         'over'=>$cap!==null&&$cost>$cap,'roles'=>array_column($p['steps'],'role'),
-        'used'=>array_column($p['steps'],'used'),'clean'=>array_map(static fn($s)=>$s['done']>0&&$s['done']<=$s['due']&&!$s['revised'],$p['steps']),
-        'tasks'=>$ids,'proof'=>$proof?:str_repeat('0',64)];
+        'used'=>array_column($p['steps'],'used'),'clean'=>array_map(static fn($s)=>$s['done']>0&&$s['done']<=($s['forecast_due']??$s['due'])&&!$s['revised'],$p['steps']),
+        'tasks'=>$ids,'proof'=>$proof?:str_repeat('0',64)]
+        +(isset($p['spec']['graph_version'])?['step_ids'=>array_column($p['steps'],'step_id'),'forecast_due'=>$p['spec']['due']]:[]);
 }
 
 function vp3_plan_history_v1(array $history,string $group):array

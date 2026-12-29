@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/ai-settings.php';
 require_once __DIR__.'/connected-site-http-v1.php';
+require_once __DIR__.'/stoneward-hosted-playback-v1.php';
 
 const VP3_STONEWARD_LINK_V1 = 'stoneward-vp3-link-v1';
 const VP3_STONEWARD_HISTORY_SCOPE_V1 = 'listening.history.read';
@@ -335,6 +336,7 @@ function vp3_stoneward_playback_track_id_v1(array $playback): ?string
     $origin=$playback['origin']??null;
     $url=$playback['url']??null;
     if(!is_string($origin)||!is_string($url))return null;
+    if(preg_match('~^/api/stoneward-hosted-v1\.php\?track_id=([a-zA-Z0-9][a-zA-Z0-9_-]{0,119})&play=[a-f0-9]{32}\.\d{10}\.[a-f0-9]{64}\.[a-f0-9]{64}$~D',$url,$match))return $match[1];
     $prefix=$origin.'/api/stoneward-vp3-audio.php?track_id=';
     if(!str_starts_with($url,$prefix))return null;
     $id=substr($url,strlen($prefix));
@@ -356,17 +358,25 @@ function vp3_stoneward_playback_response_v1(
         ||!is_array($response['data']??null)){
         throw new RuntimeException('Stonefellow returned unverifiable playback data.',502);
     }
-    return [$row['origin'],$response['data']];
+    return [$row['origin'],$response['data'],$row];
 }
 
-function vp3_stoneward_playback_track_v1(string $origin,mixed $track): array
+function vp3_stoneward_playback_track_v1(string $origin,mixed $track,?array $connection=null): array
 {
     $resolvedId=$track['trackId']??null;
     $title=vp3_stoneward_text_v1($track['title']??null,180);
     $artist=$track['artist']??null;
     if(!is_array($track)||!vp3_stoneward_track_id_v1($resolvedId)||$title===''
-        ||!is_string($artist)||($artist!==''&&vp3_stoneward_text_v1($artist,160)==='')
-        ||($track['audioUrl']??null)!==$origin.'/api/stoneward-vp3-audio.php?track_id='.$resolvedId
+        ||!is_string($artist)||($artist!==''&&vp3_stoneward_text_v1($artist,160)===''))
+        throw new RuntimeException('Stonefellow returned an invalid song.',502);
+    if(array_key_exists('hosted',$track)){
+        if(!$connection||$connection['origin']!==$origin||!is_array($track['hosted'])||isset($track['audioUrl'])||isset($track['grant'])
+            ||!in_array($track['mime']??null,['audio/mpeg','audio/wav','audio/x-wav','audio/vnd.wave'],true))
+            throw new RuntimeException('Stonefellow returned an invalid hosted song.',502);
+        return ['title'=>$title,'artist'=>trim($artist),'origin'=>$origin,
+            'url'=>vp3_stoneward_hosted_url_v1($connection,$resolvedId,$track['hosted'],time()),'mime'=>$track['mime']];
+    }
+    if(($track['audioUrl']??null)!==$origin.'/api/stoneward-vp3-audio.php?track_id='.$resolvedId
         ||($track['mime']??null)!=='audio/mpeg'){
         throw new RuntimeException('Stonefellow returned an unverifiable audio stream.',502);
     }
@@ -386,9 +396,9 @@ function vp3_stoneward_playable_v1(PDO $pdo,int $owner,string $id,array $selecto
     }else{
         throw new InvalidArgumentException('Choose a Stonefellow song by title or from a verified listening record.');
     }
-    [$origin,$data]=vp3_stoneward_playback_response_v1($pdo,$owner,$id,$field,VP3_STONEWARD_PLAY_V1,$request,
+    [$origin,$data,$connection]=vp3_stoneward_playback_response_v1($pdo,$owner,$id,$field,VP3_STONEWARD_PLAY_V1,$request,
         $key==='publicTrackId'?VP3_STONEWARD_QUEUE_V1:null);
-    $playback=vp3_stoneward_playback_track_v1($origin,$data['track']??null);
+    $playback=vp3_stoneward_playback_track_v1($origin,$data['track']??null,$connection);
     if(($trackId!==null&&$trackId!==$data['track']['trackId'])||($title!==null&&mb_strtolower($title)!==mb_strtolower($playback['title']))){
         throw new RuntimeException('Stonefellow returned a different track.',502);
     }
@@ -400,7 +410,7 @@ function vp3_stoneward_catalog_queue_v1(PDO $pdo,int $owner,string $id,?string $
     if($seedTrackId!==null&&!vp3_stoneward_track_id_v1($seedTrackId)){
         throw new InvalidArgumentException('Choose a track from this Stonefellow artist site.');
     }
-    [$origin,$data]=vp3_stoneward_playback_response_v1($pdo,$owner,$id,
+    [$origin,$data,$connection]=vp3_stoneward_playback_response_v1($pdo,$owner,$id,
         $seedTrackId===null?[]:['seedTrackId'=>$seedTrackId],VP3_STONEWARD_QUEUE_V1,$request);
     $rows=$data['tracks']??null;
     if(!is_array($rows)||!array_is_list($rows)||count($rows)>3){
@@ -408,7 +418,7 @@ function vp3_stoneward_catalog_queue_v1(PDO $pdo,int $owner,string $id,?string $
     }
     $queue=[];$seen=[];
     foreach($rows as $row){
-        $playback=vp3_stoneward_playback_track_v1($origin,$row);
+        $playback=vp3_stoneward_playback_track_v1($origin,$row,$connection);
         $trackId=$row['trackId'];
         if($trackId===$seedTrackId||isset($seen[$trackId]))throw new RuntimeException('Stonefellow repeated a track in the queue.',502);
         $seen[$trackId]=true;

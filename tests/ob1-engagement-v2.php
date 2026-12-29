@@ -57,12 +57,17 @@ $put(['source'=>'digest'],1);
 $expect($g,$hold($posted)==='','Unrelated digest');
 $put(['owner_report_id'=>'other']+$ctx,1);
 $expect($g,$hold($posted)==='','Foreign report marker');
-$put($ctx,10);
-$expect($g,$hold($other)==='question_spacing','Burst guard');
-$put($ctx,16);
+$put($ctx,14);
+$windows=vp3_engagement_intervals_v13($db,$scope,$now);
+$expect($g,$hold($other)==='question_spacing'&&vp3_engagement_spacing_v13($windows,$other,$now)['pause']==='burst'
+    &&vp3_engagement_spacing_v13($windows,$other,$now)['next_eligible_at']===$now+1,'Burst next eligible second');
+$put($ctx,15);
 $expect($g,$hold($other)==='','Independent subject');
-$expect($g,$hold($posted)==='question_spacing','Same subject protected');
-$put($ctx,301);
+$put($ctx,299);
+$windows=vp3_engagement_intervals_v13($db,$scope,$now);
+$expect($g,$hold($posted)==='question_spacing'&&vp3_engagement_spacing_v13($windows,$posted,$now)['pause']==='subject'
+    &&vp3_engagement_spacing_v13($windows,$posted,$now)['next_eligible_at']===$now+1,'Subject next eligible second');
+$put($ctx,300);
 $expect($g,$hold($posted)==='','Five minute boundary');
 $expect($g,$hold(['snooze_until'=>$now+10]+$other)==='deferred','Personal snooze');
 $expect($g,$hold(['owner_priority'=>'low']+$other)==='owner_priority','Low priority');

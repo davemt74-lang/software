@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="color-scheme" content="dark">
+<title>Private listening · .vp3</title>
+<!--PACK-->
+</head>
+<body>
+<header>
+    <div class="brand" aria-label="VP3 Player">
+        <svg viewBox="0 0 36 36" aria-hidden="true"><path d="M4 15v6m7-12v18m7-23v28m7-22v16m7-11v6"/></svg>
+        <b>.vp3</b><span>Player</span>
+    </div>
+    <div class="actions">
+        <a id="download" href="/vp3-player.php?offline=1" download hidden>Save offline player</a>
+        <button id="conceal" aria-pressed="false" hidden>Hide details</button>
+        <button id="close" class="outline" hidden>Close album</button>
+    </div>
+</header>
+<main>
+<p id="concealed" hidden>Private listening · Album details are hidden. Close the album before handing over this device.</p>
+<section id="welcome">
+    <div class="sleeve" aria-hidden="true">
+        <div class="label"><span>VP3M</span><span>01</span></div>
+        <div class="vinyl"><div class="center"></div></div><div class="fold"></div>
+        <div class="stamp">.vp3</div>
+    </div>
+    <div class="unlock">
+        <div class="eyebrow">Private listening</div>
+        <h1 id="headline">Open your album</h1>
+        <p id="intro">Choose an owned .vp3 file from your device or a USB drive. Your music stays here.</p>
+        <div id="library-actions" hidden>
+            <button id="library-open" class="outline">My music</button>
+            <a id="launch-music" href="/assets/vp3-player/music.php" rel="noreferrer" hidden>Set up offline Music</a>
+        </div>
+        <section id="library" hidden>
+            <div id="gate">
+                <label>Local library passphrase<input type="password" id="unlock-phrase" maxlength="256" autocomplete="off"></label>
+                <button class="main" id="unlock-library">Unlock my music</button>
+                <p>Use the passphrase you chose when saving an album here. To restore a purchase, close this view and choose the personal file with its recovery items.</p>
+            </div>
+            <div id="library-list" hidden></div>
+            <p id="library-status" role="status"></p>
+            <button class="outline" id="lock-library">Close and lock</button>
+        </section>
+        <button id="delivery" class="main" hidden>Play from this delivery</button>
+        <div id="drop">
+            <label class="pick" for="file"><span id="pick-label">Choose .vp3 file</span>
+            <input id="file" type="file" disabled></label>
+            <small id="file-note">or drop it here</small>
+        </div>
+        <section id="restore" hidden>
+            <p id="explain">Use the matching listener backup and secret. Your secret stays on this device.</p>
+            <div id="credentials">
+                <label>Listener backup<input id="backup" type="file"></label>
+                <label>Recovery secret<input type="password" id="secret" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your separate secret" maxlength="80"></label>
+            </div>
+            <details id="status-files">
+                <summary>Recording corrections (optional)</summary>
+                <label>Signed updates for this copy (.vp3u)<input id="open-changes" type="file" multiple></label>
+                <small>Keep the original album. Updated credits can also be checked later in Edition.</small>
+            </details>
+            <details id="trust">
+                <summary>Publisher verification files</summary>
+                <p>Use the trusted root and snapshot from the original delivery. Choose both files together.</p>
+                <label>Root and snapshot<input id="proof" type="file" multiple></label>
+                <small id="proof-state"></small>
+            </details>
+            <details id="updates">
+                <summary>Updated verification records</summary>
+                <p>Use signed records from a trusted source. Retain the newest reader and records. Offline readers cannot discover later incidents.</p>
+                <label>Newer signed snapshot<input id="latest" type="file"></label>
+                <label>Incident statement<input id="incident" type="file"></label>
+                <label>Independent proof for this exact copy<input id="receipt" type="file"></label>
+            </details>
+            <div id="save-option">
+                <label class="check"><input type="checkbox" id="remember"> Keep on this phone</label>
+                <small id="mode-hint">Use once leaves no copy or history in Music.</small>
+                <div id="enroll" hidden>
+                    <label>Local library passphrase<input id="phrase" type="password" autocomplete="off" minlength="12" maxlength="256"></label>
+                    <label>Confirm passphrase<input id="confirm-phrase" type="password" autocomplete="off" maxlength="256"></label>
+                    <small>Use at least 12 characters. Reuse this local passphrase for this listener only. Keep the recovery secret separate. Browser storage can be temporary, especially in private mode.</small>
+                </div>
+            </div>
+            <progress id="copy-progress" max="100" hidden></progress>
+            <button id="open" class="main">Open album</button>
+            <button id="manual" hidden>Restore with a backup instead</button>
+        </section>
+        <p id="notice" role="status" aria-live="polite"></p>
+        <div class="actions secondary">
+            <a id="claim" href="/vp3-claim.php" hidden>Claim or recover a copy</a>
+            <button id="erase" hidden>Forget previous player access</button>
+        </div>
+        <small id="offline-note">To listen offline, keep the player, personal file, verification files and recovery items. Keep your secret separate.</small>
+        <details id="practice" inert>
+            <summary>Test a recovery kit</summary>
+            <p>Check personal albums from both stores together. This reads every protected item without using saved access. A service code, factory card or login cannot replace a backup.</p>
+            <label>Personal .vp3 files<input id="kit-files" type="file" multiple></label>
+            <label id="kit-trust">Trusted root and original snapshot<input id="kit-proof" type="file" multiple></label>
+            <details>
+                <summary>Additional verification</summary>
+                <p>For a known incident, check one affected file at a time with its own proof.</p>
+                <label>Recording corrections for one album<input id="kit-corrections" type="file" multiple></label>
+                <label>Newer signed snapshot<input id="kit-latest" type="file"></label>
+                <label>Incident statement<input id="kit-incident" type="file"></label>
+                <label>Independent proof<input id="kit-receipt" type="file"></label>
+            </details>
+            <label>Owner backup (.vp3b)<input id="kit-backup" type="file"></label>
+            <label>Separate secret<input id="kit-secret" type="password" autocomplete="off" maxlength="80" spellcheck="false"></label>
+            <button class="main" id="practice-run">Test selected copies</button>
+            <p id="coverage" role="status"></p>
+            <ol id="coverage-list"></ol>
+            <button class="outline" id="rotate" hidden>Create a backup with a new secret</button>
+            <div id="rotation" hidden>
+                <p>Save the replacement separately. Record this secret elsewhere. Test it on all copies before retiring an old backup. Old kits still work.</p>
+                <label>New secret<input type="password" id="new-secret" readonly autocomplete="off"></label>
+                <button id="reveal">Show secret</button>
+                <a id="save-backup" download="Owner-reprotected.vp3b">Save new backup</a>
+            </div>
+            <button id="clear-kit">Clear recovery test</button>
+        </details>
+        <details id="preserve">
+            <summary>What to keep</summary>
+            <!--READER-->
+            <p id="reader-mode"></p>
+            <p>Keep two copies of your personal files, verified reader, public records and matching owner backups in separate places. Keep secrets apart. Someone with a complete kit can play every matching album. If both stores close, a lost last key or an unclaimed card may be unrecoverable.</p>
+            <p>VP3M 1.0 supports MP3 at 44.1 or 48 kHz, mono or stereo, text, timed lyrics, JPEG, PNG and recording statements. VP3M 1.1 also supports approved MP4 video and captions. Keep separate originals, lossless files and PDFs with a compatible player.</p>
+            <p>Use once has no listening history. Names can still appear in operating system file lists. This player sends no album to chat, analytics or external services. Online delivery requests the chosen file from its store.</p>
+        </details>
+        <details id="privacy" hidden>
+            <summary>Shared device and privacy</summary>
+            <p>Use once on a borrowed device. Close and lock before handing it back. Removing a download keeps other copies intact. A reset erases every private Music library on this browser, including saved positions and old player access. Back up all purchases first.</p>
+            <button id="discard-imports">Discard unfinished imports</button>
+            <button id="reset-music">Reset Music on this device</button>
+        </details>
+    </div>
+</section>
+<section id="album" hidden>
+    <div class="art-column">
+        <div class="art" id="art"><span>.vp3</span></div>
+        <div class="album-info">
+            <div class="eyebrow" id="format"></div>
+            <h1 id="title"></h1>
+            <p id="artist"></p>
+            <div class="meta" id="meta"></div>
+        </div>
+    </div>
+    <div class="pages">
+        <div class="status-row">
+            <span id="verification" role="status"></span>
+            <button id="verify">Verify all</button>
+        </div>
+        <nav id="tabs" aria-label="Album pages"></nav>
+        <div id="panel"></div>
+    </div>
+</section>
+<noscript>This player requires JavaScript and local cryptography support.</noscript>
+</main>
+<footer hidden>
+    <div class="footer-inner">
+        <div class="playing">
+            <strong id="now"></strong><small id="output" role="status"></small>
+        </div>
+        <div class="transport">
+            <div class="controls">
+                <button id="prev" aria-label="Previous track"><svg viewBox="0 0 24 24"><path d="M4 4h2v16H4zm16 0L8 12l12 8z"/></svg></button>
+                <button id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M6 3v18l15-9z"/></svg></button>
+                <button id="next" aria-label="Next track"><svg viewBox="0 0 24 24"><path d="M18 4h2v16h-2zM4 4l12 8-12 8z"/></svg></button>
+                <button id="repeat" aria-label="Repeat off" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 12V9a4 4 0 014-4h13m-4-4 4 4-4 4m5 3v3a4 4 0 01-4 4H4m4-4-4 4 4 4"/></svg><span></span></button>
+            </div>
+            <div class="time"><span id="elapsed">0:00</span><input id="seek" aria-label="Position" type="range" min="0" max="1" step="0.01" value="0"><span id="total"></span></div>
+        </div>
+        <label class="volume">Volume<input id="volume" type="range" min="0" max="1" step=".01" value="1"></label>
+    </div>
+</footer>
+</body>
+</html>

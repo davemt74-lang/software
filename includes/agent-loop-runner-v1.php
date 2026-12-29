@@ -57,7 +57,7 @@ function vp3_agent_loop_visit_v1(PDO $pdo,int $uid,int $agent,string $origin):bo
  * Only CLI workers may start a pass. No planner, delivery, browser poll or provider call.
  * Cron is recovery only, after releasing the main lease. The timer has its own watchdog.
  */
-function vp3_agent_loop_run_v1(PDO $pdo,string $origin,string $directory,int $ownerLimit=2):array
+function vp3_agent_loop_run_v1(PDO $pdo,string $origin,string $directory,int $ownerLimit=8):array
 {
     if(PHP_SAPI!=='cli'||!in_array($origin,['timer','cron'],true)||$ownerLimit<1||$pdo->inTransaction())
         return ['state'=>'skipped'];
@@ -83,8 +83,12 @@ function vp3_agent_loop_run_v1(PDO $pdo,string $origin,string $directory,int $ow
                 $state['state']='schema_unavailable';
             }else{
                 $seen=[];
-                foreach(vp3_agent_loop_candidates_v1($pdo,$cursor,min(2,$ownerLimit)) as $row){
-                    if($state['attempted']>0&&hrtime(true)>=$deadline)break;
+                // Keep the same elapsed budget. Fast scopes may use remaining time.
+                $candidates=vp3_agent_loop_candidates_v1($pdo,$cursor,min(8,$ownerLimit));
+                $state['candidates']=count($candidates);
+                $state['yielded']=false;
+                foreach($candidates as $row){
+                    if($state['attempted']>0&&hrtime(true)>=$deadline){$state['yielded']=true;break;}
                     $uid=(int)$row['user_id'];
                     $agent=(int)$row['agent_id'];
                     $state['cursor']=(int)$row['id'];

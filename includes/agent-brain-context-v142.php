@@ -66,6 +66,12 @@ function agent_brain_v99_context(array $user,string $query,int $limit=12): array
     require_once __DIR__.'/agent-media-preferences-v1.php';
     require_once __DIR__.'/media-library-lyrics.php';
     foreach(vp3_lyrics_brain_context($pdo,$user,$agentId,$conversationId,$query) as $item)$context[]=$item;
+    require_once __DIR__.'/music-hosting-activity-v1.php';
+    if(function_exists('sw_ops_brain')){
+        try{foreach(sw_ops_brain($pdo,$user,$agentId,$conversationId,$query) as $item)$context[]=$item;}
+        catch(Throwable){/* An unavailable site cannot supply evidence. */}
+    }
+    foreach(music_hosting_brain_v1($pdo,$user,$agentId,$conversationId,$query) as $item)$context[]=$item;
     foreach(vp3_media_preferences_brain_context_v1($pdo,$user,$agentId,$conversationId,$query) as $item)$context[]=$item;
     if(preg_match('/\b(?:music|songs?|tracks?|playlists?|listen(?:ing)?|youtube)\b/iu',$query)){
         $context[]=['source'=>'agent-brain:music-commands','title'=>'Listening suggestions and playlists',

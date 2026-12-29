@@ -44,6 +44,8 @@ function music_provider_management_test_run(): void
     music_provider_management_test_rejects(static fn()=>music_provider_management_test_owner(['action'=>'site.list']),503,'Requests cannot install provider schema');
     music_provider_management_test_equal(music_listening_test_snapshot(),$legacy,'Unupgraded request changed data');
     music_provider_v1_install($pdo);$installed=music_listening_test_snapshot();
+    // All pre-existing album columns must survive the additive upgrade byte-for-byte.
+    $legacy['artist_catalog_albums_v181']=array_map(static fn($row)=>$row+['genre'=>null,'release_type'=>null],$legacy['artist_catalog_albums_v181']);
     foreach($legacy as $table=>$rows)music_provider_management_test_equal($installed[$table],$rows,'Provider installation changed '.$table);
     music_provider_v1_install($pdo);music_provider_management_test_equal(music_listening_test_snapshot(),$installed,'Repeated installation changed data');
     music_provider_v1_report($pdo);music_provider_management_test_equal(music_listening_test_snapshot(),$installed,'Read-only report wrote data');

@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/agent-role-journal-v3.php';
 
 /**
- * Keep a separate two-source review page per contributing specialist. Rebuild
+ * Keep a separate bounded review page per contributing specialist. Rebuild
  * from currently permitted rows every time. Only hashes travel to the worker
  * commit, so an older position never supplies access or resurrects old text.
  */
@@ -35,7 +35,22 @@ function vp3_brainstorm_review_page_v5(array $pool,array $positions,array $prior
     $started=$continuing?$prior['at']:$now;
     $previous=$continuing?array_fill_keys($prior['seen'],true):[];
     $counts=array_fill_keys(array_keys($sizes),0);
-    $page=vp3_role_page_v3($rows,$positions,2);
+    // Reuse spare capacity in the already authorized manifest. Small groups
+    // keep their two-source turns. Distribute spare slots round-robin among
+    // deeper groups to target four turns without starving a quieter peer.
+    $groups=[];$page=[];$budget=64;
+    foreach($rows as $ref=>$entry)$groups[$entry['specialist']][$ref]=$entry;
+    foreach($sizes as $id=>$size){
+        $limits[$id]=min(2,$size);
+        $budget-=$limits[$id];
+    }
+    for($depth=3;$depth<=8&&$budget>0;$depth++){
+        foreach($sizes as $id=>$size){
+            if($size<=4*($depth-1))continue;
+            $limits[$id]++;if(--$budget===0)break;
+        }
+    }
+    foreach($groups as $id=>$group)$page+=vp3_role_page_v3($group,$positions,$limits[$id]);
     $seen=[];
     foreach($rows as $ref=>$row){
         $id=$row['specialist'];

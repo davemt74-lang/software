@@ -11,7 +11,7 @@ try{
         if(array_keys($_POST)!==['request']||!is_string($_POST['request'])||strlen($_POST['request'])>32768)
             music_provider_v1_error('invalid_request',422,'Check the song request.');
         $body=json_decode($_POST['request'],true,16);
-        if(!is_array($body)||($body['action']??'')!=='publish.create')music_provider_v1_error('invalid_request',422,'Choose a song to publish.');
+        if(!is_array($body)||!in_array($body['action']??'',['publish.create','publish.sync'],true))music_provider_v1_error('invalid_request',422,'Choose a song to publish.');
     }else $body=music_provider_http_v1_input();
     if(($body['action']??'')==='connect.status'&&music_provider_http_v1_bearer()==='')
         music_provider_v1_error('missing_authorization',401,'No Authorization header received.');

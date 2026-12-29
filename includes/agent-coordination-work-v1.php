@@ -388,9 +388,49 @@ function vp3_coordination_read_v1(PDO $pdo,array $user,array $binding,array $rev
     return $out;
 }
 
-function vp3_coordination_result_evidence_v1(PDO $pdo,array $user,array $binding,array $goal,array $toolResult): array
+/** Only one delivered, read-only vinyl or album question can follow a count change.
+ * The immutable action/receipt remains the proof of what was posted. Compare
+ * the current grant, episode, mapping, threshold, hold and exact ask before
+ * projecting fresh counts. Workers and action executors never use this path. */
+function vp3_coordination_site_intent_v3(array $item):?string
 {
-    $items=vp3_coordination_read_v1($pdo,$user,$binding,vp3_coordination_saved_revisions_v1($goal,$toolResult));
+    $value=$item['site_intent']??null;
+    return in_array($item['site_kind']??'',['vinyl_demand','album_trend'],true)&&empty($item['hold_question'])&&empty($item['history_only'])
+        &&is_string($value)&&preg_match('/\A[a-f0-9]{64}\z/D',$value)?$value:null;
+}
+
+function vp3_coordination_site_current_v3(PDO $pdo,array $user,array $goal,array $result,array $revisions):array
+{
+    require_once __DIR__.'/agent-coordination-sources-v1.php';
+    $ref=$goal['primary'];$binding=$goal['binding'];$route=$goal['coordination_route']??[];
+    $posted=$result['initiative_tool_result']['output']??[];
+    $policy=vp3_initiative_policy_v1($user,vp3_initiative_binding_agent_v1($binding));
+    if(($result['initiative_delivery']??null)!=='delivered'||($posted['state']??null)!=='needs_owner'
+        ||($goal['coordination_saved']??null)!==true||isset($goal['followthrough'])||isset($goal['coordination_work'])
+        ||array_keys($revisions)!==[$ref]||!str_starts_with($ref,'connected-sites:')||!vp3_coordination_valid_refs_v1($revisions)
+        ||($policy['revision']??null)!==$binding['revision']||($policy['conversation_id']??null)!==$binding['conversation_id']
+        ||empty($policy['enabled']))throw new Vp3InitiativeSourcesChangedV1();
+    $snapshot=vp3_coordination_sources_v1($pdo,$user,$binding,[$ref]);
+    if(($snapshot['coverage']['connected-sites']??null)==='unavailable')
+        throw new Vp3InitiativeSourceProofUnavailableV1('connected-sites','unavailable');
+    $item=$snapshot['items'][$ref]??[];
+    if(!isset($result['initiative_site_episode'])||vp3_coordination_site_episode_v1($route,$item)!==$result['initiative_site_episode']
+        ||vp3_coordination_site_intent_v3($item)!==$result['initiative_site_intent'])throw new Vp3InitiativeSourcesChangedV1();
+    $goal['sources']=[$ref=>$item['revision']];
+    vp3_coordination_route_current_v1($pdo,$user,$goal,[$ref=>$item]);
+    $fresh=vp3_coordination_saved_result_v1($goal,[$ref=>$item],$route);
+    foreach(['question','title','next_step','state'] as $key)
+        if($fresh['output'][$key]!==($posted[$key]??null))throw new Vp3InitiativeSourcesChangedV1();
+    if($revisions[$ref]!==$item['revision'])$item['site_refresh_v3']=$fresh;
+    return [$ref=>$item];
+}
+
+function vp3_coordination_result_evidence_v1(PDO $pdo,array $user,array $binding,array $goal,array $toolResult,?array $receipt=null): array
+{
+    $revisions=vp3_coordination_saved_revisions_v1($goal,$toolResult);
+    $items=isset($receipt['initiative_site_intent'])
+        ?vp3_coordination_site_current_v3($pdo,$user,$goal,$receipt,$revisions)
+        :vp3_coordination_read_v1($pdo,$user,$binding,$revisions);
     if(isset($toolResult['output']['profile_report'])||isset($toolResult['output']['marketing_report'])
         ||isset($toolResult['output']['media_report'])||isset($toolResult['output']['invitation'])){
         $expected=vp3_coordination_saved_result_v1($goal,$items,$goal['coordination_route']??[]);
@@ -428,7 +468,12 @@ function vp3_coordination_item_route_v1(array $settings,array $item): array
         $canonical=vp3_coordination_route_v1($settings,'marketing',['promotion_period']);
         if($canonical['action']==='watch')return ['specialist'=>'profile','trigger'=>$trigger,'action'=>'watch'];
     }
-    return vp3_coordination_route_v1($settings,$item['specialist'],is_string($trigger)?[$trigger]:[]);
+    $route=vp3_coordination_route_v1($settings,$item['specialist'],is_string($trigger)?[$trigger]:[]);
+    // Demand is still real during a paid fulfillment hold. Preserve the
+    // observation and any explicit Report policy, but defer the sales ask.
+    if($trigger==='stoneward_activity'&&!empty($item['site_case'])&&!empty($item['hold_question'])
+        &&$route['action']==='ask')$route['action']='watch';
+    return $route;
 }
 
 /** Only canonical membership connects a task to its current parent list report. */
@@ -701,7 +746,12 @@ function vp3_coordination_prepare_v1(PDO $pdo,array $user,array $goal,int $runId
         $context['rules'].=' Complete the private preparation in this turn using the supplied records. Report its concrete result and any remaining decision. Use resolved for completed private preparation and never return agent_work in this mode.';
     }
     if($specialist!==null)$context['work_specialist']=$specialist;
-    if($continuation!==null)$context['owner_reply']=mb_substr((string)$continuation['continuation_owner_reply'],0,2500);
+    if($continuation!==null){
+        // The owner turn is already limited to 6000 characters at admission.
+        // A condition at the end of a reply must reach this private review.
+        $context['owner_reply']=(string)$continuation['continuation_owner_reply'];
+        $context['rules'].=' Preserve every owner condition. A capacity estimate or target date is not permission to act.';
+    }
     try{
         $answer=$infer(json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),'vp3.initiative-draft.v1');
         $value=vp3_tool_json_object_v1($answer,['title','summary','next_step','question','state','refs','work_specialist'],16000);
@@ -873,10 +923,67 @@ function vp3_coordination_other_chat_delivered_v1(PDO $pdo,array $user,array $go
     return false;
 }
 
+/** Receipts store the exact episode, separately from constantly changing counts.
+ * A fresh episode following verified recovery can ask again. Never suppress
+ * a report, a different release, or an owner-requested follow-up this way. */
+function vp3_coordination_site_episode_v1(array $route,array $item):?string
+{
+    if(($route['specialist']??'')!=='connected-sites'||($route['trigger']??'')!=='stoneward_activity'
+        ||($route['action']??'')!=='ask'||empty($item['site_case'])||!empty($item['history_only']))return null;
+    $episode=$item['site_episode']??null;
+    return is_string($episode)&&preg_match('/^[0-9a-f]{64}$/D',$episode)?$episode:null;
+}
+
+function vp3_coordination_site_asked_v1(PDO $pdo,array $user,array $binding,string $id,string $primary,string $episode,?string $intent=null):bool
+{
+    // Filter before limiting. A sequence of revised private reads cannot
+    // displace the one delivered request that established this episode.
+    $agent=vp3_initiative_binding_agent_v1($binding);
+    $agentWhere=$agent>0?'r.agent_id=?':'r.agent_id IS NULL';
+    $json="CASE WHEN JSON_VALID(a.result_json) THEN a.result_json ELSE '{}' END";
+    $expr="JSON_EXTRACT($json,'$.initiative_site_episode')";
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$expr="JSON_UNQUOTE($expr)";
+    $q=$pdo->prepare("SELECT r.id,r.goal,r.status,r.source_key FROM agent_workflow_runs r
+        JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
+        WHERE r.owner_user_id=? AND $agentWhere AND r.source_kind='agent_initiative' AND r.source_key=?
+        AND r.status='completed' AND r.capability_key='initiative.prepare'
+        AND a.status='completed' AND $expr=? ORDER BY r.id DESC LIMIT 4");
+    $q->execute([(int)$user['id'],...($agent>0?[$agent]:[]),'coordination:'.$id,$episode]);
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $prior=json_decode($row['goal'],true);
+        if(!is_array($prior)||($prior['binding']['conversation_id']??0)!==$binding['conversation_id']
+            ||!vp3_coordination_handoff_matches_primary_v1($prior,$primary,'ask')
+            ||isset($prior['followthrough'])||isset($prior['coordination_work']))continue;
+        $receipt=vp3_coordination_verified_run_v1($pdo,$user,$row);
+        if($intent!==null&&isset($receipt['initiative_site_intent'])&&$receipt['initiative_site_intent']!==$intent)continue;
+        if(($receipt['initiative_site_episode']??null)===$episode
+            &&vp3_coordination_chat_projection_v1($pdo,$user,$binding,$row,$receipt)!==null)return true;
+    }
+    return false;
+}
+
+/** The owner lock and private Chat transaction serialize posts. This
+ * durable marker lives in the same row as the verified Chat receipt. */
+function vp3_coordination_identity_v14(array $goal,array $output):array
+{
+    $versions=$output['evidence_revisions']??[];
+    if(!is_array($versions))return [];
+    $primary=$goal['primary']??array_key_first($versions);
+    if(!is_string($primary)||!is_string($versions[$primary]??null))return [];
+    $binding=$goal['binding']??[];
+    $case=hash('sha256',json_encode([$binding['owner_user_id']??0,$binding['agent_id']??0,
+        $binding['conversation_id']??0,$binding['revision']??'',$primary],JSON_THROW_ON_ERROR));
+    $action=$goal['coordination_route']['action']??'ask';
+    $objective=$goal['coordination_task_context']??$output['situation_id']??'';
+    $decision=hash('sha256',json_encode([$case,$objective,$action,$versions[$primary],$output['next_step']??''],JSON_THROW_ON_ERROR));
+    return compact('case','decision');
+}
+
 /* Only the same matter can hold a follow-up. Independently actionable questions can coexist.
  * Keep an unanswered revision tied to its own reply, not the latest user turn. */
-function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,int $now,?array $user=null,array $evidence=[]): string
+function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,int $now,?array $user=null,array $evidence=[],?array &$hold=null): string
 {
+    $hold=null;
     if(($goal['tool']??null)!=='coordination.review'||($output['state']??null)!=='needs_owner'
         ||empty($output['question'])||isset($goal['followthrough'])||isset($goal['followup'])||isset($goal['coordination_work']))return 'ready';
     $scope=$goal['binding'];
@@ -884,53 +991,87 @@ function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,in
     $primary=$goal['primary']??'';
     require_once __DIR__.'/agent-owner-decisions-v6.php';
     $urgent=vp3_attention_coordination_v8($pdo,$user,$goal,$output,$evidence,$now);
+    $identity=vp3_coordination_identity_v14($goal,$output);
+    $holds=[];
     if($user!==null){
         if((int)$user['id']!==$owner)return 'question_spacing';
-        if(vp3_owner_ready_v6($pdo)&&vp3_owner_quiet_v6($pdo,vp3_role_scope_v3($user,$scope),$now)['active'])return 'question_spacing';
-        if(vp3_attention_busy_v8($pdo,$user,(int)$scope['conversation_id'],true))return 'question_spacing';
+        if(vp3_owner_ready_v6($pdo)){
+            $quiet=vp3_owner_quiet_v6($pdo,vp3_role_scope_v3($user,$scope),$now);
+            if($quiet['active']){
+                require_once __DIR__.'/agent-finding-engagement-v1.php';
+                $holds['quiet']=vp3_engagement_quiet_end_v13($quiet,$now)??($now+60);
+            }
+        }
+        if(vp3_attention_busy_v8($pdo,$user,(int)$scope['conversation_id'],true,$signal)){
+            $reason=in_array($signal['busy_reason'],['draft','typed_draft','restored_draft'],true)?'composing':$signal['busy_reason'];
+            $holds[$reason]=$now+91-$signal['age_seconds'];
+        }
     }
     require_once __DIR__.'/agent-initiative-engagement-status-v1.php';
     $epoch=vp3_initiative_db_wall_epoch_sql_v1($pdo,'m.created_at');
     $source=vp3_initiative_engagement_json_v1($pdo,'m.context_json','source');
     $state=vp3_initiative_engagement_json_v1($pdo,'m.context_json','initiative_followthrough_state.state');
     $needs=vp3_initiative_engagement_json_v1($pdo,'m.context_json','initiative_output.state');
+    // Filter to the primary source before decoding prior questions. A
+    // question remains live across quiet periods and long offline gaps.
+    $case=vp3_initiative_engagement_json_v1($pdo,'m.context_json','initiative_work.question_v14.case');
+    $where=$identity?" AND ($case=? OR ($case IS NULL AND INSTR(m.context_json,?)>0))":'';
     $query=$pdo->prepare("SELECT m.context_json,$epoch AS posted_epoch FROM chat_messages m
         JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=?
         WHERE m.conversation_id=? AND m.role='assistant' AND m.user_id IS NULL
-          AND m.created_at>= ".($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?"datetime(?,'unixepoch')":"FROM_UNIXTIME(?)")."
-          AND $source='agent_initiative' AND $state='open' AND $needs='needs_owner'
-          AND ($epoch+0)<=?+0 ORDER BY m.id DESC LIMIT 80");
-    $query->execute([$owner,$scope['conversation_id'],$now-604800,$now]);
-    $pending=false;
+          AND $source='agent_initiative' AND $state IN ('open','deferred','declined','owner_resolved','completed') AND $needs='needs_owner'
+          AND ($epoch+0)<=?+0 $where ORDER BY m.id DESC");
+    $query->execute([$owner,$scope['conversation_id'],$now,...($identity?[$identity['case'],json_encode($primary?:array_key_first($output['evidence_revisions']),JSON_THROW_ON_ERROR)]:[])]);
+    $pending=0;
     $normalize=static fn(string $text):string=>mb_strtolower(rtrim(preg_replace('/\s+/u',' ',trim($text))??$text,'.!?'),'UTF-8');
     $revisions=$output['evidence_revisions']??[];
-    foreach($query->fetchAll(PDO::FETCH_ASSOC) as $row){
+    foreach($query as $row){
         $context=json_decode($row['context_json'],true,32);
         $prior=$context['initiative_output']??[];
         if(($context['initiative_work']['agent_id']??null)!==($scope['agent_id']??0)
             ||($prior['type']??null)!=='initiative_coordination'||!is_array($prior['evidence_revisions']??null)
             ||!is_string($prior['question']??null)||isset($context['initiative_followthrough']))continue;
         $before=$prior['evidence_revisions'];
-        $shared=array_intersect_key($before,$revisions);
-        if($shared && !array_diff_assoc($shared,$revisions)
-            && ($normalize($prior['question'])===$normalize($output['question'])
-                || (($prior['situation_id']??null)===($output['situation_id']??'')
-                    && !empty($prior['next_step'])&&$prior['next_step']===($output['next_step']??null)
-                    && count($shared)===count($before)&&count($shared)===count($revisions))))return 'duplicate';
+        $marker=$context['initiative_work']['question_v14']??[];
+        $state=$context['initiative_followthrough_state']??[];
+        if($marker&&$identity){
+            if(($marker['case']??'')!==$identity['case'])continue;
+            $rule=$state['repeat_rule_v14']??[];
+            if(($rule['type']??'')==='standing'||($rule['until']??0)>$now)return 'duplicate';
+            if(($rule['type']??'')==='today'&&($rule['until']??0)<=$now)continue;
+            if(($rule['type']??'')==='changed'&&($before[$primary]??null)===($revisions[$primary]??null))return 'duplicate';
+            if(($marker['decision']??'')===$identity['decision'])return 'duplicate';
+            if(($state['state']??'')!=='open')continue;
+        }else{
+            if(($state['state']??'')!=='open')continue;
+            // Legacy questions do not carry a marker. Only a common primary
+            // can merge them. A shared supporting reference is insufficient.
+            $key=$primary?:array_key_first($revisions);
+            if(!$key||!isset($before[$key])||!isset($revisions[$key]))continue;
+            if(count($before)>1&&array_key_first($before)!==$key&&($prior['situation_id']??null)!==($output['situation_id']??''))continue;
+            if($before[$key]===$revisions[$key]&&($normalize($prior['question'])===$normalize($output['question'])
+                ||(($prior['situation_id']??null)===($output['situation_id']??'')
+                    &&!empty($prior['next_step'])&&$prior['next_step']===($output['next_step']??null))))return 'duplicate';
+        }
         $age=$now-(int)$row['posted_epoch'];
         // Same matter and shared context have separate identities. A change
         // to the primary revision is eligible for a new decision.
         $same=!empty($prior['situation_id'])&&$prior['situation_id']===($output['situation_id']??null);
         $related=$same||($primary!==''&&isset($before[$primary]))||!$before||!$revisions;
         // An unrelated open question never consumes this subject's turn.
-        if(!$urgent&&$related&&$age<300)$pending=true;
+        if(!$urgent&&$related&&$age<300)$pending=max($pending,(int)$row['posted_epoch']+300);
     }
-    return $pending?'question_spacing':'ready';
+    if($pending)$holds['question_spacing']=$pending;
+    if(!$holds)return 'ready';
+    arsort($holds,SORT_NUMERIC);
+    $hold=['reason'=>array_key_first($holds),'next'=>reset($holds)];
+    if(count($holds)>1)$hold['active']=$holds;
+    return 'question_spacing';
 }
 
-function vp3_coordination_should_report_v1(PDO $pdo,array $user,array $goal,int $runId,array $work,array $evidence,?bool &$spaced=null): bool
+function vp3_coordination_should_report_v1(PDO $pdo,array $user,array $goal,int $runId,array $work,array $evidence,?bool &$spaced=null,?array &$hold=null): bool
 {
-    $spaced=false;
+    $spaced=false;$hold=null;
     $output=$work['output'];
     if(vp3_coordination_native_presentation_owned_v1($goal,$evidence))return false;
     if(isset($goal['followthrough']))return true;
@@ -938,6 +1079,9 @@ function vp3_coordination_should_report_v1(PDO $pdo,array $user,array $goal,int 
     $action=$goal['coordination_route']['action']??null;
     if($action!=='report'&&($action!=='ask'||$output['state']!=='needs_owner'))return false;
     if(($evidence[$goal['primary']]['legacy_delivered']??false)===true)return false;
+    $episode=vp3_coordination_site_episode_v1($goal['coordination_route']??[],$evidence[$goal['primary']]??[]);
+    if($episode&&vp3_coordination_site_asked_v1($pdo,$user,$goal['binding'],$goal['coordination_id'],$goal['primary'],$episode,
+        vp3_coordination_site_intent_v3($evidence[$goal['primary']])))return false;
     if($action==='ask'&&isset($goal['coordination_response_revision'])){
         require_once __DIR__.'/agent-coordination-finding-feedback-v1.php';
         if(vp3_coordination_finding_feedback_v1($pdo,$user,$goal['binding'],$evidence[$goal['primary']],answeredOnly:true)!==null)return false;
@@ -992,7 +1136,7 @@ function vp3_coordination_should_report_v1(PDO $pdo,array $user,array $goal,int 
     if($pendingMaterial||($latestMaterial!==null&&(vp3_coordination_material_same_v1($goal,$latestMaterial['goal'])
         ||($latestMaterial['goal']['coordination_material']['observed_at']??0)>($goal['coordination_material']['observed_at']??0))))return false;
     if(vp3_coordination_other_chat_delivered_v1($pdo,$user,$goal,$output))return false;
-    $gate=vp3_coordination_question_gate_v1($pdo,$goal,$output,time(),$user,$evidence);
+    $gate=vp3_coordination_question_gate_v1($pdo,$goal,$output,time(),$user,$evidence,$hold);
     $spaced=$gate==='question_spacing';
     return $gate!=='duplicate';
 }

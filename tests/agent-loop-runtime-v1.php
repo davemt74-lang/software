@@ -22,7 +22,7 @@ try{
         if($origins)sleep(10);
         $run=vp3_agent_loop_run_v1($pdo,$origin,$dir,count($scopes)-count($origins));
         scope_check($run['state']==='complete'&&$run['completed']>0&&$run['completed']===$run['attempted']
-            &&$run['completed']<=2,'Each admitted scope committed an independent turn');
+            &&$run['completed']<=min(8,count($scopes)-count($origins)),'Each admitted scope committed an independent turn');
         for($i=0;$i<$run['completed'];$i++)$origins[]=$origin;
         scope_check($run['cursor']===$scopes[count($origins)-1]['id'],'The durable cursor follows the completed scope');
         scope_check(vp3_agent_loop_run_v1($pdo,'cron',$dir)['state']==='recent','A competing cron pass yields');

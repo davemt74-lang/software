@@ -51,6 +51,8 @@ Require all denied
 </FilesMatch>
 <IfModule mod_mime.c>
 AddType application/manifest+json .webmanifest
+# Player and Builder load ES modules on hosts with older MIME tables.
+AddType text/javascript .mjs
 </IfModule>
 <IfModule mod_headers.c>
 <FilesMatch "^(?:phone-app\.webmanifest|phone-service-worker-v1\.js)$">

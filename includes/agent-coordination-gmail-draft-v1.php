@@ -53,7 +53,7 @@ function vp3_coordination_gmail_draft_prepare_v1(PDO $pdo,array $user,array $goa
     if(!is_string($question)||trim($question)===''||mb_strlen($question)>500)throw new RuntimeException('Gmail question changed.',409);
     $soul=$specialistRuntime->soulProfile()?:agent_brain_soul_profile_v1($user,'email');
     $prompt=['response_kind'=>'coordination_gmail_reply_draft','owner_question'=>$question,
-        'owner_reply'=>mb_substr($reply,0,2500),'email_soul'=>$soul['content'],
+        'owner_reply'=>$reply,'email_soul'=>$soul['content'],
         'original_message'=>['subject'=>$original['subject'],'excerpt'=>$original['body']]];
     $answer=$infer(json_encode($prompt,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),'vp3.initiative-draft.v1');
     $specialistRuntime->assertCurrent();

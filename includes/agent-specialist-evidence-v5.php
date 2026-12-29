@@ -37,13 +37,26 @@ function vp3_evidence_discovery_v5(PDO $db,array $user,array $binding,string $ro
         }
         if($state==='unconfigured')return $catalog+['source_keys'=>[],'source_page'=>$offset,'reset_pages'=>true];
         if($catalog['coverage']!=='ready')$detail['catalog']=$catalog['coverage'];
+        // Connected Sites already counts individual cases in its catalog. A grouped
+        // receipt for those same records must not inflate OB1's finding count.
+        if($role==='connected-sites')foreach($reports as $report){
+            if(str_starts_with($report['source_kind']??'','stoneward_'))$count--;
+        }
         $count+=$catalog['found'];
         $versions[]=$catalog['evidence'];
         $pageComplete=$pageComplete&&$catalog['coverage']==='ready';
         if($catalog['coverage']!=='ready'||$state!=='ready')
             $state=$state==='unavailable'&&$catalog['coverage']==='unavailable'?'unavailable':'limited';
     }
+    $priority=false;
+    foreach($reports as $report){
+        if(in_array($report['observed']??'',['awaiting_review','step_failed','stage_needs_revalidation',
+            'repeated_failure','component_conflict','simulation_fault','failure'],true)
+            ||!empty($report['customer_decision'])||!empty($report['affected_cuts'])
+            ||($report['capture_state']??null)==='type_mismatch'){$priority=true;break;}
+    }
     return ['role'=>$role,'coverage'=>$state,'found'=>$count,'review_offset'=>$next,'more_records'=>$next>0,
+        'page_priority'=>$priority,
         'source_page'=>$offset,'source_keys'=>array_keys($reports),'page_complete'=>$pageComplete,'coverage_detail'=>$detail,
         'evidence'=>vp3_role_hash_v3([$role,$state,$versions,array_keys($reports)])];
 }
@@ -66,6 +79,7 @@ function vp3_evidence_reports_v5(PDO $db,array $user,array $policy,array &$cover
             if(!$access['allowed']||$row['role_epoch']!==vp3_role_epoch_v3($user,$role,$access))continue;
             $current=[];
             foreach($pages as $page){
+                if(isset($page['at'])&&($page['at']<=time()-VP3_INSPECTION_TTL_V7||$page['at']>time()))continue;
                 [$status,$native]=$read($db,$user,$policy,$role,$page['offset'],$row['stamp']);
                 if(in_array($status,['limited','ready'],true))$current+=array_intersect_key($native,array_flip($page['keys']));
             }
@@ -93,6 +107,11 @@ function vp3_evidence_private_page_v5(PDO $db,array $user,array $binding,string 
         if($offset<0||$scope['conversation_id']<1||!vp3_agent_chat_conversation_v380($db,$scope['conversation_id'],(int)$live['id'],
             $scope['agent_id']===0?null:['id'=>$scope['agent_id']]))throw new RuntimeException('Private specialist review required.',403);
         $page=$read($scope);
+        if(in_array($role,['connected-sites','media','commerce','marketing'],true)
+            &&schema_metadata_table_exists($db,'music_provider_ops_v1')){
+            require_once __DIR__.'/agent-stoneward-cases-v1.php';
+            $page=vp3_site_case_page_v1($db,$scope,$role,$page);
+        }
         vp3_specialist_runtime_assert_v1($db,$live,$role,true,$stamp);
         return $page;
     });

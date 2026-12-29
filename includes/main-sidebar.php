@@ -145,10 +145,16 @@ if(isset($mainSidebarLinkIndex['music_workspace'])){
         'music_library'=>['Music Library','/music-library.php','♪'],
         'music_soundbase'=>['My Soundbase','/my-soundbase.php','≋'],
         'music_releases'=>['Releases','/music-releases.php','◈'],
+        'vp3_builder'=>['VP3 Builder','/vp3-builder.php','◉'],
         'music_player'=>['Music Player','/player.php','▶'],
+        'vp3_player'=>['Open .vp3','/vp3-player.php','♫'],
     ];
     foreach($musicLinks as $key=>[$label,$path,$icon]){
-        $mainSidebarLinkIndex[$key]=['key'=>$key,'label'=>$label,'url'=>url($path),'group'=>'creator'];
+        if($key==='vp3_builder'){
+            if(!isset($mainSidebarLinkIndex[$key]))continue;
+        }else{
+            $mainSidebarLinkIndex[$key]=['key'=>$key,'label'=>$label,'url'=>url($path),'group'=>'creator'];
+        }
         $mainSidebarPrimaryOrder[]=$key;$mainSidebarPrimaryKeys[$key]=true;
         $mainSidebarPrimaryLabels[$key]=$label;$mainSidebarPrimaryIcons[$key]=$icon;$mainSidebarPrimarySections[$key]='Music';
     }
@@ -236,7 +242,7 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
           $isActive=$mainSidebarActive===$key;
         ?>
           <?php if ($section !== $lastPrimarySection): ?><div class="agent-nav-group-label"><?= e($section) ?></div><?php endif; ?>
-          <a class="chat-sidebar-nav-link<?= $isActive ? ' active' : '' ?>" href="<?= e((string)$link['url']) ?>" data-vp3-nav-key="<?= e($key) ?>"<?= $isActive ? ' aria-current="page"' : '' ?>><span><?= e((string)($mainSidebarPrimaryIcons[$key]??'•')) ?></span><strong><?= e((string)($mainSidebarPrimaryLabels[$key]??$link['label']??$key)) ?></strong></a>
+          <a class="chat-sidebar-nav-link<?= $isActive ? ' active' : '' ?>" href="<?= e((string)$link['url']) ?>" data-vp3-nav-key="<?= e($key) ?>"<?= $key==='vp3_player'?' data-open-vp3 rel="noreferrer"':'' ?><?= $isActive ? ' aria-current="page"' : '' ?>><span><?= e((string)($mainSidebarPrimaryIcons[$key]??'•')) ?></span><strong><?= e((string)($mainSidebarPrimaryLabels[$key]??$link['label']??$key)) ?></strong></a>
         <?php $lastPrimarySection=$section; endforeach; ?>
       </nav>
     </section>

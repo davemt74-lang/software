@@ -100,6 +100,7 @@ function vp3_app_discovery_v5(PDO $db,array $user,array $binding,string $role,ar
         $live=vp3_initiative_access_v1($db,$user,$binding);
         vp3_specialist_runtime_assert_v1($db,$live,$role,true,$claim['stamp']);
         $scope=vp3_initiative_tools_scope_v1($db,$live,$binding);
+        $lookups=[];
         $versions=[];$state='ready';$offset=$claim['review_offset']??0;$next=0;
         if($role==='education'){
             require_once __DIR__.'/agent-discovery-v1.php';
@@ -124,6 +125,15 @@ function vp3_app_discovery_v5(PDO $db,array $user,array $binding,string $role,ar
             if($pageComplete&&($offset||$next))$state='limited';
         }elseif($role==='coding'){
             [$state,$versions,$next,$pageComplete]=vp3_coding_review_v5($db,$live,$scope,$offset);
+            require_once __DIR__.'/agent-specialist-delivery-v5.php';
+            [$repairs,$reports,$after,,$complete]=vp3_delivery_repair_page_v12($db,$scope,$offset);
+            $lookups=['source_keys'=>array_keys($reports),'page_priority'=>(bool)$reports];
+            if($repairs!=='unconfigured'){
+                foreach($reports as $key=>$report)$versions['repair:'.$key]=$report['source_revision'];
+                $next=max($next,$after);
+                $pageComplete=$complete&&($pageComplete||$state==='unconfigured');
+                $state=$offset||$next||!$pageComplete?'limited':'ready';
+            }
         }else{
             $coverage=[];
             $items=[];
@@ -142,7 +152,7 @@ function vp3_app_discovery_v5(PDO $db,array $user,array $binding,string $role,ar
         }
         vp3_specialist_runtime_assert_v1($db,$live,$role,true,$claim['stamp']);
         ksort($versions);
-        return ['role'=>$role,'coverage'=>$state,'found'=>count($versions),
+        return $lookups+['role'=>$role,'coverage'=>$state,'found'=>count($versions),
             'evidence'=>hash('sha256',json_encode([$role,$state,$versions],JSON_THROW_ON_ERROR))]
             +($role==='app-suggestions'?[]:['review_offset'=>$next,'more_records'=>$next>0,
                 'source_page'=>$offset,'page_complete'=>$pageComplete]);

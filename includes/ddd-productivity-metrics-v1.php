@@ -220,7 +220,8 @@ final class Vp3ProductivityMetricsV1
                 if($status==='dissent')$this->disputes[$id]=$e;
                 $this->engaged[$from]=true;
                 if($r!=='ob1'&&$from!=='ob1')$this->connect($from,$r,$id);
-                if($parent)$this->advisors[$parent][$r]=$id;
+                if($parent&&$from!=='ob1'&&$r!=='ob1'&&isset($e['advised_child'],$e['source']))
+                    $this->advisors[$parent][$r][$e['advised_child']]=$e['source'];
                 break;
             case 'assignment':
                 if($status==='failed'&&isset($e['project'])){
@@ -268,7 +269,9 @@ final class Vp3ProductivityMetricsV1
                 $this->count('completed',$r,$id);
                 $this->count('outputs',$r,$id);
                 if(in_array($status,['image','canvas','draft','document','music','video','audio','design'],true))$this->count('creative',$r,$id);
-                $peers=array_diff($e['contributors']??[],[$r]);
+                // Coordination is tracked by OB1 assigned/followed. Count
+                // only another actual specialist as a peer contributor.
+                $peers=$r==='ob1'?[]:array_unique(array_diff($e['contributors']??[],[$r,'ob1']));
                 if($peers)$this->count('collaborations',$r,$id);
                 foreach($peers as $peer){
                     $this->count('contributions',$peer,$id);
@@ -361,21 +364,24 @@ final class Vp3ProductivityMetricsV1
                 $plan=$this->events[$parent];
                 if($plan['role']===$role&&$plan['kind']==='review'&&($plan['status']??'')==='queued'){
                     self::add($this->ob1,'assigned',$id);
-                    if(isset($this->advisors[$parent][$role]))self::add($this->ob1,'cross_assignments',$id);
+                    if(isset($e['source'],$e['run'])&&($this->advisors[$parent][$role][$e['run']]??null)===$e['source'])
+                        self::add($this->ob1,'cross_assignments',$id);
                     if(!empty($this->consumed[$id]['outcome']))self::add($this->ob1,'followed',$id);
                 }
             }
             if($this->gaps||isset($this->uncertain[$role])||!isset($this->active[$role][$id])||isset($this->guards[$id])
                 ||$this->now-$start<$r['stalled_seconds']||in_array($state,['running','executing'],true)
                 ||!empty($this->consumed[$id]['outcome'])||!empty($this->consumed[$id]['progress']))continue;
-            $reviews=[];$latest=0;
+            // A different assignment may share both a source and project.
+            // Only consumption by this exact parent clears its own wait.
+            $reviews=[];
             foreach(['project','source'] as $field){
                 if(empty($e[$field]))continue;
                 $key=$field.':'.$e[$field];
                 $reviews+=$this->reviewTimes[$role][$key]??[];
-                $latest=max($latest,$this->progress[$key]??0);
+
             }
-            if($latest>=$start)continue;
+
             $reviews=array_filter($reviews,static fn($at)=>$at>$start);
             foreach($this->consumed[$id]['review']??[] as $k=>$_){
                 $at=$this->events[$k]['at'];

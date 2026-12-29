@@ -10,6 +10,7 @@ const VP3_REVIEW_PAGED_V5=['education','coding','production','video','profile','
 /** Only the server worker owns inspection state. A planner, task, event or browser cannot attest coverage. */
 const VP3_REVIEW_LEASE_V2=90;
 const VP3_REVIEW_BATCH_V2=6;
+const VP3_REVIEW_SOURCE_PAGES_V12=4;
 const VP3_REVIEW_PREFIX_V2='specialist-review-v2:';
 
 function vp3_review_initial_v2(array $stamp,int $now):array
@@ -37,11 +38,14 @@ function vp3_review_valid_v2(string $id,mixed $row,bool $legacy=false):bool
     foreach(['attempt_due_epoch','eligible_delay_seconds','attempt_gap_seconds','inactive_since_epoch'] as $field){
         if(isset($row[$field])&&(!is_int($row[$field])||$row[$field]<0))return false;
     }
+    if(isset($row['archive_has_findings'])&&!is_bool($row['archive_has_findings']))return false;
     foreach(['source_pages','creative_pages'] as $field){
         if(!isset($row[$field]))continue;
-        if(!is_array($row[$field])||count($row[$field])>2)return false;
+        if(!is_array($row[$field])||count($row[$field])>VP3_REVIEW_SOURCE_PAGES_V12)return false;
         foreach($row[$field] as $page){
             if(!is_int($page['offset']??null)||$page['offset']<0||!is_array($page['keys']??null)||count($page['keys'])>24)return false;
+            if(isset($page['at'])&&(!is_int($page['at'])||$page['at']<1))return false;
+            if(isset($page['priority'])&&!is_bool($page['priority']))return false;
             foreach($page['keys'] as $digest)if(!is_string($digest)||!preg_match('/^[a-f0-9]{64}$/D',$digest))return false;
         }
     }
@@ -248,7 +252,7 @@ function vp3_review_reflect_v1(array $row,array $result,int $now):array
 {
     $counts=vp3_review_workload_v1($row['workload']??[]);
     $active=$counts['waiting']+$counts['running'];
-    $changed=isset($row['evidence'])?$row['evidence']!==$result['evidence']:$result['found']>0;
+    $changed=isset($row['evidence'])?$row['evidence']!==$result['evidence']:($result['found']>0||!empty($result['archive_has_findings']));
     $finished=$row['checked_epoch']>0&&($row['last_work_epoch']??0)>$row['checked_epoch']&&!$counts['running'];
     $backlog=$counts['waiting']>0&&$counts['running']===0;
     $reason=match(true){
@@ -296,6 +300,9 @@ function vp3_review_finish_v2(array &$row,string $lease,array $result,int $now):
     }
     unset($row['lease'],$row['lease_until']);
     $row['coverage']=$result['coverage'];$row['found']=$result['found'];
+    unset($row['archive_has_findings']);
+    if($result['coverage']==='ready'&&isset($result['archive_has_findings']))
+        $row['archive_has_findings']=$result['archive_has_findings'];
     unset($row['reader_fault'],$row['coordination_fault']);
     foreach(['reader_fault','coordination_fault'] as $key){
         if($failure=vp3_specialist_fault_public_v1($result[$key]??null))$row[$key]=$failure;
@@ -521,19 +528,44 @@ function vp3_review_scan_v7(array $row,array $result,string $epoch,int $now):arr
     $reference=$prior['reference']??null;
     $referenceAt=$prior['reference_at']??$prior['at']??null;
     if(!is_int($referenceAt)||$referenceAt>$started||$now-$referenceAt>=VP3_INSPECTION_TTL_V7)$reference=null;
-    if(!$offset)$hash=vp3_role_hash_v3([$epoch,$result['role']]);
-    elseif(($prior['next']??null)===$offset&&is_string($prior['hash']??null))$hash=$prior['hash'];
-    else return [$result,null];
-    $hash=vp3_role_hash_v3([$hash,$offset,$next,$result['evidence'],$result['found']]);
-    if($next)return [$result,['hash'=>$hash,'next'=>$next,'reference'=>$reference,
+    // Never combine an older build's partial traversal with a new whole-archive claim.
+    // The boolean is separate from the count, since a catalog can repeat on every page.
+    $positive=$result['found']>0;
+    if(!$offset)$hash=vp3_role_hash_v3(['archive-v12',$epoch,$result['role']]);
+    elseif(($prior['next']??null)===$offset&&is_string($prior['hash']??null)&&is_bool($prior['positive']??null)){
+        $hash=$prior['hash'];
+        $positive=$positive||$prior['positive'];
+    }else return [$result,null];
+    $hash=vp3_role_hash_v3([$hash,$offset,$next,$result['evidence'],$result['found'],$positive]);
+    if($next)return [$result,['hash'=>$hash,'next'=>$next,'positive'=>$positive,'reference'=>$reference,
         'reference_at'=>$referenceAt,'started'=>$started,'at'=>$now]];
     if($reference===$hash){
         $result['coverage']='ready';
         $result['evidence']=$hash;
+        $result['archive_has_findings']=$positive;
     }else{
         $result['coverage_detail']['pages']='confirming';
     }
     return [$result,['reference'=>$hash,'reference_at'=>$started,'next'=>0,'at'=>$now]];
+}
+
+/**
+ * Retain the two freshest pages plus up to two older native lookups. Prefer a
+ * page with an unresolved blocker, then the earliest outstanding page. Keys
+ * are opaque digests. A later planner must reread them under live authority.
+ */
+function vp3_review_pages_v12(array $pages,array $result,int $now):array
+{
+    $offset=$result['source_page'];
+    $next=$result['review_offset']??0;
+    $pages=array_values(array_filter($pages,static fn($p)=>$p['offset']!==$offset
+        &&($next||$p['offset']<$offset)&&($p['at']??$now)>$now-VP3_INSPECTION_TTL_V7&&($p['at']??$now)<=$now));
+    $keys=array_slice($result['source_keys'],0,24);
+    if($keys)$pages[]=['offset'=>$offset,'keys'=>$keys,'at'=>$now,'priority'=>!empty($result['page_priority'])];
+    if(count($pages)<=VP3_REVIEW_SOURCE_PAGES_V12)return $pages;
+    $recent=array_splice($pages,-2);
+    usort($pages,static fn($a,$b)=>((int)($b['priority']??false)<=>(int)($a['priority']??false))?:$a['offset']<=>$b['offset']);
+    return array_merge(array_slice($pages,0,VP3_REVIEW_SOURCE_PAGES_V12-2),$recent);
 }
 
 /** A short, fenced commit. A replaced, revoked or expired claim has no authority to advance a clock. */
@@ -587,11 +619,7 @@ function vp3_review_commit_v2(PDO $pdo,array $user,array $policy,array $claims,a
                     ||!empty($results[$id]['reset_pages']))
                     unset($row['source_pages']);
                 if(isset($results[$id]['source_keys'])&&in_array($row['coverage'],['ready','limited'],true)){
-                    $offset=$results[$id]['source_page'];
-                    $pages=array_filter($row['source_pages']??[],static fn($p)=>$p['offset']!==$offset);
-                    $keys=array_slice($results[$id]['source_keys'],0,24);
-                    if($keys)$pages[]=compact('offset','keys');
-                    $row['source_pages']=array_slice($pages,-2);
+                    $row['source_pages']=vp3_review_pages_v12($row['source_pages']??[],$results[$id],$now);
                 }
                 $row['role_epoch']=$epoch;
                 $accepted[$id]=$results[$id]['coverage'];
@@ -615,6 +643,21 @@ function vp3_review_commit_v2(PDO $pdo,array $user,array $policy,array $claims,a
 function vp3_review_discover_v2(PDO $pdo,array $user,array $policy,array $claims,array $observations,?array $coordinationFault=null):array
 {
     if(!$claims)return [];
+    require_once __DIR__.'/agent-stoneward-cases-v1.php';
+    if(function_exists('vp3_site_pass_v2'))vp3_site_pass_v2('start');
+    try{
+        $results=vp3_review_read_slice_v12($pdo,$user,$policy,$claims,$observations,$coordinationFault);
+        if(function_exists('vp3_site_recheck_pass_v2'))vp3_site_recheck_pass_v2($results);
+    }finally{
+        if(function_exists('vp3_site_pass_v2'))vp3_site_pass_v2('end');
+    }
+    $saveStart=hrtime(true);
+    try{return vp3_review_commit_v2($pdo,$user,$policy,$claims,$results);}
+    finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.review_save',$saveStart);}
+}
+
+function vp3_review_read_slice_v12(PDO $pdo,array $user,array $policy,array $claims,array $observations,?array $coordinationFault):array
+{
     require_once __DIR__.'/agent-coordination-sources-v1.php';
     $sources=array_column(vp3_coordination_source_registry_v1(),'sweep','specialist');
     $results=[];
@@ -657,6 +700,8 @@ function vp3_review_discover_v2(PDO $pdo,array $user,array $policy,array $claims
                 // reader may still submit work to OB1, but it gets no claim of full domain coverage.
                 $results[$id]=vp3_review_result_v2($id,['coverage'=>[$id=>'queue_only'],'items'=>[]]);
             }
+            if(function_exists('vp3_album_review_v3'))
+                vp3_album_review_v3($pdo,$user,$policy,$id,$claim,$results[$id]);
         }catch(Throwable $error){
             $results[$id]=vp3_review_result_v2($id,[]);
             $results[$id]['reader_fault']=vp3_specialist_fault_v1($error,'inspection');
@@ -670,9 +715,7 @@ function vp3_review_discover_v2(PDO $pdo,array $user,array $policy,array $claims
             if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('review.'.$id,$reviewStart);
         }
     }
-    $saveStart=hrtime(true);
-    try{return vp3_review_commit_v2($pdo,$user,$policy,$claims,$results);}
-    finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.review_save',$saveStart);}
+    return $results;
 }
 
 /** The executive can consume checked handoffs later, including ones produced while it was busy. */

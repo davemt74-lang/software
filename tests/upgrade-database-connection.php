@@ -157,8 +157,19 @@ $musicFaultModes=[];
 foreach($musicTables as $table=>$column)foreach(['missing-get','missing-post','partial-get'] as $fault)
     $musicFaultModes['music-'.$table.'-'.$fault]=[$table,$column,$fault];
 $musicModes=array_merge(['music-ready-get','music-preserve-post'],array_keys($musicFaultModes));
+// Each provider gate must fail read-only first, then be repaired on the
+// explicit POST. Only a reporting-only gap can skip the full migration.
+$providerModes=[];
+foreach([
+    'catalog'=>'DROP TABLE music_provider_catalog_map_v1',
+    'batches'=>'DROP TABLE music_hosting_batches_v1',
+    'card'=>'ALTER TABLE music_hosting_cards_v1 RENAME COLUMN pending_catalog_json TO old_catalog_json',
+    'connect'=>'DROP TABLE music_provider_bindings_v2',
+    'reporting'=>'DROP TABLE music_provider_ops_receipts_v2',
+] as $name=>$sql)foreach(['get','post'] as $verb)$providerModes["provider-$name-$verb"]=$sql;
 if (!isset($argv[1])) {
     $modes=array_merge(['post', 'already-ready', 'missing-db', 'csrf', 'get', 'state-only', 'records-only', 'tv-only','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-replacement-pending-index','missing-operator-dispatch-index','missing-scene-due-index','missing-canvas-source-index'],array_map(fn($table)=>'missing-'.$table,$newTables),array_keys($partialSpeech),$phoneContactModes,$operatorPolicyModes,$ownerPhoneModes,$musicModes);
+    array_push($modes,...array_keys($providerModes));
     $modes[]='missing-vp3_video_rough_cut_saves_v1';
     $modes[]='missing-vp3_video_exports_v1';
     foreach ($modes as $mode) {
@@ -171,6 +182,7 @@ if (!isset($argv[1])) {
 }
 
 $mode = $argv[1];
+$provider=isset($providerModes[$mode]);
 $phoneContacts=in_array($mode,$phoneContactModes,true);
 $operatorPolicies=in_array($mode,$operatorPolicyModes,true);
 $ownerPhones=in_array($mode,$ownerPhoneModes,true);
@@ -403,7 +415,7 @@ $missingShotList=in_array($mode,array_map(fn($table)=>'missing-'.$table,$shotTab
 $missingEventTable=str_starts_with($mode,'missing-')&&in_array(substr($mode,8),$eventTables,true);
 $missingReview=in_array($mode,array_map(fn($table)=>'missing-'.$table,$reviewTables),true);
 $missingTable=$missingReview||$missingEventTable||in_array($mode,['missing-vp3_companion_queue_views','missing-vp3_card_scan_emails','missing-vp3_contact_followup_drafts','missing-vp3_card_events','missing-vp3_event_card_scans','missing-vp3_contact_meeting_notes','missing-vp3_contact_card_backs','missing-vp3_companion_players','missing-vp3_contact_cards'],true)||(str_starts_with($mode,'missing-')&&in_array(substr($mode,8),$sharedListTables,true))||$missingShotList||$missingTrip||$missingRoughCut||$missingDeskTasks||$missingGithubCi||in_array($mode,['missing-phone_browser_account_settings_v1','missing-phone_return_schedules_v1','missing-phone_callback_reminder_receipts_v1','missing-phone_callback_dismissals_v1','missing-phone_caller_name_settings_v1'],true)||str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||$missingGithubChat||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
-$modern=in_array($mode,['already-ready','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-replacement-pending-index','missing-operator-dispatch-index','missing-scene-due-index','missing-canvas-source-index'],true)||$missingTable||isset($partialSpeech[$mode])||$phoneContacts||$operatorPolicies||$ownerPhones||$music;
+$modern=$provider||in_array($mode,['already-ready','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-replacement-pending-index','missing-operator-dispatch-index','missing-scene-due-index','missing-canvas-source-index'],true)||$missingTable||isset($partialSpeech[$mode])||$phoneContacts||$operatorPolicies||$ownerPhones||$music;
 $fixture->exec('CREATE TABLE ai_execution_ledger(id INTEGER PRIMARY KEY)');
 if($modern&&$mode!=='missing-ai-service-usage')$fixture->exec('ALTER TABLE ai_execution_ledger ADD COLUMN service_attempt_key TEXT');
 function vp3_ai_service_usage_ready_v1(PDO $pdo): bool
@@ -510,6 +522,7 @@ $calls = []; $dbCalls = 0; $flashes = []; $redirects = [];
 function db(): ?PDO { $GLOBALS['dbCalls']++; return $GLOBALS['mode'] === 'missing-db' ? null : $GLOBALS['fixture']; }
 function setting(...$args): string { return '1'; }
 function table_exists(string $name): bool {
+    if ($name==='music_hosting_batches_v1') return schema_metadata_table_exists($GLOBALS['fixture'],$name);
     if (!in_array($name, array_merge(['tv_watching_state_v1', 'tv_watching_records_v1','agent_reminders_v1','agent_reminder_occurrences_v1','agent_reminder_context_v1','agent_reminder_turns_v1'],$GLOBALS['newTables']), true)) return true;
     $q = $GLOBALS['fixture']->prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
     $q->execute([$name]); return (bool)$q->fetchColumn();
@@ -527,6 +540,11 @@ function migration_dependency(string $name, array $args): bool {
     return true;
 }
 
+// Keep legacy catalog metadata isolated, but use the actual provider
+// installers and column readers. Generic boolean stubs cannot inspect DDL.
+require_once dirname(__DIR__).'/includes/music-provider-v1.php';
+function music_song_metadata_v1_uuid(): string { return 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; }
+$fixture->exec('CREATE TABLE artist_catalog_albums_v181 (id INTEGER PRIMARY KEY)');
 $source = file_get_contents(getenv('VP3_UPGRADE_SOURCE') ?: dirname(__DIR__).'/upgrade.php');
 // Replace includes only; keep the real permission, CSRF, migration order, error handling and rendering.
 $source = preg_replace('/^\s*require(?:_once)?\s+[^;]+;\R/m', "\n", $source);
@@ -549,7 +567,12 @@ foreach ($functions as $name => $typed) {
 }
 
 $_SERVER['REQUEST_METHOD'] = (in_array($mode, ['get', 'state-only', 'records-only', 'tv-only','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-replacement-pending-index','missing-operator-dispatch-index','missing-scene-due-index','missing-canvas-source-index','phone-contacts-old-get','phone-contacts-ready-get','operator-policy-old-get','operator-policy-ready-get','owner-phone-old-get','owner-phone-ready-get'], true)||$missingTable||isset($partialSpeech[$mode])) ? 'GET' : 'POST';
-if($music)$_SERVER['REQUEST_METHOD']=str_ends_with($mode,'-get')?'GET':'POST';
+if($modern)music_provider_v1_install($fixture);
+if($provider){
+    $providerBefore=music_provider_v1_installation($fixture);
+    $fixture->exec($providerModes[$mode]);
+}
+if($music||$provider)$_SERVER['REQUEST_METHOD']=str_ends_with($mode,'-get')?'GET':'POST';
 // Reproduce the reported deployment: bootstrap does not supply a page-local PDO.
 $pdo = null;
 $phoneContactSchemaBefore=$phoneContacts?$fixture->query('SELECT type,name,sql FROM sqlite_master ORDER BY type,name')->fetchAll(PDO::FETCH_ASSOC):[];
@@ -564,7 +587,8 @@ $schemaVersionBefore=(int)$fixture->query('PRAGMA schema_version')->fetchColumn(
 $changesBefore=(int)$fixture->query('SELECT total_changes()')->fetchColumn();
 ob_start(); eval(preg_replace('/^<\?php\s*/', '', $source)); $html = ob_get_clean();
 function check(bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); }
-if($mode==='complete-get'||isset($partialSpeech[$mode])){
+if($provider)check($providerBefore===music_provider_v1_installation($fixture),'Upgrade changed the provider installation');
+if($mode==='complete-get'||isset($partialSpeech[$mode])||($provider&&$_SERVER['REQUEST_METHOD']==='GET')){
     check((int)$fixture->query('PRAGMA schema_version')->fetchColumn()===$schemaVersionBefore
         &&(int)$fixture->query('SELECT total_changes()')->fetchColumn()===$changesBefore,
         'Schema readiness GET must not change any database structure or records');
@@ -624,10 +648,17 @@ if($music){
         check($core!==false&&$platform!==false&&$core<$platform,'Phone contact POST must install CRM before platform owner storage');
         check(count($flashes)===1&&$redirects===['/admin/users.php'],'Phone contact upgrade did not finish normally');
     }
-} elseif (in_array($mode, ['post', 'already-ready'], true)) {
+} elseif ($provider && $_SERVER['REQUEST_METHOD']==='GET') {
+    check(!$complete&&$dbCalls===1&&$calls===[]&&str_contains($html,'Run Upgrade'),'Provider gap did not request a read-only upgrade: '.$mode);
+} elseif ($provider || in_array($mode, ['post', 'already-ready'], true)) {
     check($error === '', 'Upgrade POST failed: '.$error);
-    check($dbCalls === ($mode==='already-ready'?2:1) && $pdo === $fixture, 'Upgrade must acquire its connection before the first migration and reuse it for final readiness');
-    foreach (['social_feed_schema_v1', 'knowledge_r6_ensure_schema', 'knowledge_r7_ensure_schema', 'knowledge_r8_ensure_schema', 'workspace_native_schema_v1', 'artist_music_v185_ensure_schema'] as $name) check(in_array($name, $calls, true), 'Upgrade did not reach '.$name);
+    check($dbCalls === ($mode==='post'?1:2) && $pdo === $fixture, 'Upgrade must acquire its connection before the first migration and reuse it for final readiness');
+    $full=!in_array($mode,['already-ready','provider-reporting-post'],true);
+    if(!$full)check(!$calls&&(int)$fixture->query('SELECT total_changes()')->fetchColumn()===$changesBefore,
+        'Current and reporting-only upgrades must avoid owner backfills');
+    if($mode==='already-ready')check((int)$fixture->query('PRAGMA schema_version')->fetchColumn()===$schemaVersionBefore,
+        'Retrying an up-to-date upgrade ran DDL');
+    if($full)foreach (['social_feed_schema_v1', 'knowledge_r6_ensure_schema', 'knowledge_r7_ensure_schema', 'knowledge_r8_ensure_schema', 'workspace_native_schema_v1', 'artist_music_v185_ensure_schema'] as $name) check(in_array($name, $calls, true), 'Upgrade did not reach '.$name);
     check(table_exists('tv_watching_state_v1') && table_exists('tv_watching_records_v1') && reminder_ready_v1($fixture) && $complete, 'Upgrade skipped TV/reminder storage');
     foreach($newTables as $table)check(table_exists($table),'Upgrade skipped required table '.$table);
     foreach($shotTables as $table)check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Upgrade must not create shot plans or requests');
@@ -652,7 +683,7 @@ if($music){
     check((int)$fixture->query('SELECT COUNT(*) FROM agent_github_releases_v1')->fetchColumn()===0,'Upgrade must not create release reviews or trigger provider work');
     check(vp3_github_ci_ready_v1($fixture),'Upgrade skipped real GitHub CI snapshot storage');
     check((int)$fixture->query('SELECT COUNT(*) FROM agent_github_ci_insights_v1')->fetchColumn()===0,'Upgrade must not create CI snapshots or start collectors');
-    check(count(array_filter($calls,fn($call)=>$call==='agent_connections_install_v1'))===1,'Upgrade must use the canonical connection installer exactly once');
+    check(count(array_filter($calls,fn($call)=>$call==='agent_connections_install_v1'))===($full?1:0),'Only a full upgrade may run the canonical connection installer, exactly once');
     foreach($githubCallTables as $table)check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Upgrade must not create GitHub call consent, incidents or call requests in '.$table);
     foreach($githubChatTables as $table)check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Upgrade must not create GitHub Chat requests, watches, cards or deliveries in '.$table);
     check(vp3_profile_responses_ready_v1($fixture),'Upgrade skipped Profile response settings or owner requests');
@@ -676,7 +707,7 @@ if($music){
     check(vp3_youtube_watch_ready_v1($fixture), 'Upgrade skipped the YouTube watch time schema');
     check(vp3_youtube_playhead_ready_v1($fixture) && vp3_youtube_playlists_ready_v1($fixture), 'Upgrade skipped the YouTube resume or playlist schema');
     check(vp3_initiative_youtube_playlist_ready_v1($fixture), 'Upgrade skipped the pending YouTube report cache');
-    check(vp3_ai_service_usage_ready_v1($fixture) && in_array('ai_usage_accounting_v032_ensure_schema',$calls,true), 'Upgrade skipped AI service usage storage');
+    check(vp3_ai_service_usage_ready_v1($fixture) && in_array('ai_usage_accounting_v032_ensure_schema',$calls,true)===$full, 'Upgrade skipped AI service usage storage');
     check(vp3_coding_canvas_ready_v1($fixture), 'Upgrade skipped private Coding Canvas storage');
     check(VP3OperatorOwnerPhoneV1::ready($fixture),'Upgrade skipped private owner phone storage');
     check(vp3_phone_trip_guest_ready_v1($fixture)&&vp3_phone_trip_stop_history_ready_v1($fixture)
@@ -697,7 +728,7 @@ if($music){
     foreach (['vp3_hardware_builds_v1','vp3_hardware_sdk_events_v1','vp3_hardware_owned_orders_v1','vp3_hardware_owned_units_v1','vp3_hardware_owned_events_v1'] as $table)
         check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0, 'Upgrade invented a hardware build or SDK report');
     check((int)$fixture->query('SELECT COUNT(*) FROM vp3_profile_canvases_v1')->fetchColumn() === ($mode === 'post' ? 0 : 1), 'Upgrade opted an app in or discarded a saved Profile Canvas choice');
-    if ($mode === 'already-ready') check((int)$fixture->query('SELECT generation FROM vp3_profile_canvases_v1')->fetchColumn() === 3, 'Upgrade changed a saved Profile Canvas revision');
+    if ($mode !== 'post') check((int)$fixture->query('SELECT generation FROM vp3_profile_canvases_v1')->fetchColumn() === 3, 'Upgrade changed a saved Profile Canvas revision');
     check(vp3_profile_event_clock_ready_v1($fixture), 'Upgrade skipped forward Profile event time activation');
     check(profile_promotion_capture_ready_v1($fixture), 'Upgrade skipped immutable promotion and checkout-open evidence');
     check(count($flashes) === 1 && $redirects === ['/admin/users.php'], 'Successful upgrade did not finish normally');

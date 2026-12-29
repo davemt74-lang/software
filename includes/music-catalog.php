@@ -68,7 +68,7 @@ function music_catalog_check_song_revision(PDO $pdo,int $workspaceId,array $exis
 }
 
 /** Shared catalog/metadata writer for Add Track, the artist CMS and workspace. */
-function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,string $action,array $input,array $files=[],?MusicIntakeVerifiedAssetsV1 $staged=null,?Closure $onCreate=null): int
+function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,string $action,array $input,array $files=[],?MusicIntakeVerifiedAssetsV1 $staged=null,?Closure $onCreate=null,?Closure $resolveTrackArt=null): int
 {
     // Only the server-created, session-locked intake object can reach this seam.
     // Ordinary multipart callers still pass the existing upload provenance gate.
@@ -121,7 +121,7 @@ function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,
             $newCover=$staged!==null?$staged->store('artwork'):artist_media_v182_store_photo($files['cover_file']??[],$workspaceId);
         }
         $transaction=$staged!==null?[$staged,'transaction']:'music_catalog_transaction';
-        $result=$transaction($pdo,$workspaceId,function()use($pdo,$workspaceId,$user,$kind,$action,$input,$id,$title,$description,$genre,$visibility,$newAudio,$newCover,$requestKey,$payloadHash,$staged,&$replayed,$onCreate):int{
+        $result=$transaction($pdo,$workspaceId,function()use($pdo,$workspaceId,$user,$kind,$action,$input,$id,$title,$description,$genre,$visibility,$newAudio,$newCover,$requestKey,$payloadHash,$staged,&$replayed,$onCreate,$resolveTrackArt):int{
             // Current membership is checked under the workspace write lock, including replays.
             if($staged!==null)$user=$staged->currentUser($pdo,$workspaceId,$user);
             if(!music_workspace_resources_v330_can_manage($pdo,$workspaceId,$kind==='track'?'tracks':'albums',$user))throw new RuntimeException('Workspace access changed.',403);
@@ -163,6 +163,11 @@ function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,
                     $pdo->prepare('DELETE FROM artist_catalog_albums_v181 WHERE id=? AND workspace_id=?')->execute([$id,$workspaceId]);
                 }
             }else{
+                // A server-side publisher may create a scoped release and cover under this
+                // same workspace lock. Validate both resulting IDs as for any native save.
+                if($resolveTrackArt!==null&&$kind==='track'&&$existing===null){
+                    $input=array_intersect_key($resolveTrackArt(),['album_id'=>true,'cover_photo_id'=>true])+$input;
+                }
                 $photoId=artist_music_v185_validate_photo($pdo,$workspaceId,max(0,(int)($input['cover_photo_id']??$existing['cover_photo_id']??0)));
                 $published=!empty($input['is_published'])?1:0;
                 if($newCover!==''){

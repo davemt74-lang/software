@@ -13,6 +13,10 @@
   const id=()=>crypto.randomUUID(),join=(p,n)=>p?p+'/'+n:n;
   const name=p=>p.split('/').pop(),parent=p=>p.slice(0,Math.max(0,p.lastIndexOf('/')));
   const extension=p=>name(p).split('.').pop().toLowerCase();
+  // The Music reader owns these picks, including browser-suffixed recovery
+  // downloads. Never save a file handle, path or secret in the pairing store.
+  const musicName=p=>/(?:\.vp3[blrtu]?|^(?:recovery-secret|test-secret)(?: ?\(\d+\)| \d+)?\.txt|^publisher-root\.bin|^root)$/i.test(name(p).trim());
+  const musicPick=()=>({music:true,error:'Open private music and recovery files in Music.',chosen:false});
   const fail=msg=>{throw new Error(msg);};
   const validSegment=s=>{
     const v=String(s).normalize('NFC').trim();
@@ -45,6 +49,7 @@
     }
   }
   async function inspect(file){
+    if(musicName(file.name))return musicPick();
     const candidate=file.webkitRelativePath||file.name;
     try{
       const path=clean(candidate),ext=extension(path);
@@ -53,6 +58,9 @@
       if(file.size>maxFile)fail('Over the 256 MB file limit.');
       let bytes;
       try{bytes=new Uint8Array(await file.slice(0,512).arrayBuffer());}catch{fail('Cannot read this file. Check access and select it again.');}
+      // Also recognize renamed VP3M packages, listener backups, licenses and updates
+      // before computing a generic preview. Only Music can verify the copy.
+      if(/^VP3(?:M\r\n\x1a\n|[BLU]\x01\0\0\0)/.test(String.fromCharCode(...bytes.subarray(0,8))))return musicPick();
       if(!signature(ext,bytes))fail('File contents do not match the extension.');
       const type=formats[ext],kind=type.startsWith('application/')?(ext==='json'?'text':ext==='pdf'?'pdf':'document'):type.split('/')[0];
       return {path,kind,type,size:file.size,file,chosen:true};
@@ -258,6 +266,7 @@
         if(cmd.type==='recent')return commit(current,[{...row,opened:Date.now()}]);
         if(cmd.type!=='move')fail('Choose a file action.');
         const target=clean(join(dest,validSegment(cmd.name)));
+        if(row.kind!=='folder'&&musicName(target))fail('Choose a name outside the private Music formats.');
         if(row.kind!=='folder'&&(!name(target).includes('.')||extension(target)!==extension(row.path)))fail('Keep the original file extension.');
         if(dest===row.path||dest.startsWith(row.path+'/'))fail('A folder cannot contain itself.');
         if(entries.some(a=>a.id!==row.id&&a.path.toLowerCase()===target.toLowerCase()))fail('This name is already in use.');
@@ -363,6 +372,7 @@
     }
     async function fileFor(row){
       ready();
+      if(musicName(row.path))fail(musicPick().error);
       let blob;
       try{
         if(row.backend==='opfs'){
@@ -414,5 +424,5 @@
     end.setUint32(12,length,true);end.setUint32(16,offset,true);
     return new Blob([...local,...central,end],{type:'application/zip'});
   }
-  window.VP3LocalFilesV1=Object.freeze({open,inspect,allocate,measure,capacity,name,parent,childOf,join,archive});
+  window.VP3LocalFilesV1=Object.freeze({open,inspect,allocate,measure,capacity,name,parent,childOf,join,archive,musicName});
 })();

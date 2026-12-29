@@ -859,6 +859,7 @@ foreach ($chatPosts as $post) {
           <div>
             <span>Stonefellow</span>
             <h1>Player</h1>
+            <a class="chat-owned-player-link" href="<?= e(url('/vp3-player.php')) ?>" data-open-vp3 rel="noreferrer">Open .vp3</a>
             <p>Your signed-in music home: newest releases, albums, popular tracks and favorites.</p>
           </div>
 
@@ -2070,6 +2071,7 @@ foreach ($chatPosts as $post) {
       <div>
         <span>Up Next</span>
         <h2 id="chatQueueTitle">Queue</h2>
+        <a class="chat-owned-player-link" href="<?= e(url('/vp3-player.php')) ?>" data-open-vp3 rel="noreferrer">Open .vp3</a>
       </div>
       <div class="chat-drawer-header-actions">
         <button type="button" id="chatQueueClear">Clear</button>

@@ -22,6 +22,7 @@ $roles=array_keys(vp3_specialist_catalog_v1());
 sort($roles);
 
 require_once dirname(__DIR__).'/includes/agent-loop-v1.php';
+$full=in_array('--fresh-each',$argv,true);
 $stream=in_array('--stream',$argv,true);
 $mixed=in_array('--mixed',$argv,true);
 if($mixed){
@@ -59,14 +60,31 @@ if($stream){
             $pdo->exec('DELETE FROM agent_activity_state');
             $prior=$d;
         }
-        for($turn=0;$turn<7;$turn++){
+        // Optional release gate waits on the real worker clock, including idle readers.
+        $modeStart=time();
+        for($turn=0;$turn<($full&&!$visible?47:7);$turn++){
             if(!$visible||$turn)sleep(10);
             if($visible)$pdo->exec('UPDATE agent_activity_state SET last_heartbeat_at=NOW()');
             $result=$pass();
             scope_check($result['state']==='complete'&&$result['roles']===count($roles)+1,'Independent server turn committed');
+            if($full&&!$visible&&$turn>=6){
+                $current=$view();
+                $remaining=array_filter($roles,static fn($id)=>$current['roles'][$id]['inspections']<=$prior['roles'][$id]['inspections']);
+                if(!$remaining)break;
+                if($turn%6===0)fwrite(STDERR,'Waiting for fresh closed inspections · '.implode(',',$remaining).PHP_EOL);
+            }
         }
         $d=$view();
         $check($d,$visible);
+        if($full){
+            foreach($roles as $id){
+                $r=$d['roles'][$id];
+                scope_check($r['last_inspection']>=$modeStart&&$r['inspections']>($visible?0:$prior['roles'][$id]['inspections']),
+                    $id.' fresh native inspection in '.($visible?'open':'closed').' window');
+            }
+            scope_check(($d['roles']['ob1']['review_at']??0)>=$modeStart,'OB1 evaluated in this window');
+            fwrite(STDERR,'PASS '.($visible?'open':'closed').' · 28 fresh specialist inspections + OB1 · '.(time()-$modeStart).'s'.PHP_EOL);
+        }
         if(!$visible){
             foreach($d['roles'] as $id=>$r)scope_check($r['away_cycles']>0&&$r['cycles']>$prior['roles'][$id]['cycles'],
                 $id.' progressed without a Chat heartbeat');

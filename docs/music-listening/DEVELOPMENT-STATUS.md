@@ -2,6 +2,87 @@
 
 ## Current state
 
+[Phase 8 and 8A · Interactive editions](VP3-MUSIC-PHASE-8.md) adds protected
+extras, private bundles, optional upgrades, signed issues, recording history
+and a private cue trial. No public certification, wallet or production sale.
+Clean Windows 11 and physical iPhone checks remain open.
+
+[Phase 7 · Independent recovery](VP3-MUSIC-PHASE-7.md) adds a Windows x64
+development installer, a retained decoder, signed trust history, practice
+restores and assisted test replacements. Production sales remain disabled.
+Windows 11 hardware and phone qualification are still open.
+
+[Phase 6 · Personal Music](VP3-MUSIC-PHASE-6.md) adds separate local libraries,
+explicit device unlock, Companion Files routing, recoverable test assignments
+and a scoped offline launcher on the development branches. Phone pairing is
+unchanged. Physical iPhone, Android and USB qualification remains open.
+
+[Phase 5 · Private playback](VP3-PLAYER-PHASE-5.md) adds shared tabbed
+listening, authenticated on-demand playback and a standalone offline player.
+Physical iPhone checks remain open. Production sales stay disabled.
+
+[Phase 4 · Private distribution](VP3-DISTRIBUTION-PHASE-4.md) adds test orders,
+individual guest delivery and recovery, USB and QR runs, handoffs, counters
+and refund handling on both development branches. Both sites use one private
+test issuer. Production sales and live signing remain disabled.
+
+[Phase 3 · VP3 Builder](VP3-BUILDER-PHASE-3.md) adds private test editions,
+source checks and standalone offline review on both development branches.
+Sales, manufacturing and production signing stay disabled.
+
+[Phase 2 · VP3M 1.0](VP3M-PHASE-2.md) adds the paired reader, approved
+audio preparation, test-only factory packaging and cross-reader checks.
+The practice studio recognizes protected files and preserves them for
+the dedicated reader. Production sales and license issuance stay off.
+
+The [Phase 1 ownership agreement](VP3-OWNERSHIP-PHASE-1.md) covers both
+VP3 and Stoneward. Practice profiles and authenticated status checks are
+available. Sales, manufacturing and paid issuance remain disabled. Run the
+paired regression suite there before changing either ownership policy.
+
+The OB1 leadership development candidate uses scoped album metadata and aggregate
+sessions. The comparison ends at the previous UTC midnight with one full day
+for settlement. Keyset progress can cross that cutoff, while counts and sales
+pages stay tied to one period and one authorized grant. Stoneward waits for
+Cloud to advertise `album_pages` before sending its archive digest and explicit
+omissions. Upgrade Cloud first. A mismatched or incomplete page cannot establish
+a sales change. The two applications continue to support earlier album reports.
+
+The paired controller tests in `tests/agent-stoneward-leadership-v1.php` and
+`tests/stoneward-leadership-v1.php` exercise current Media proof, ordinary
+specialist work, album routing, permission loss, retry and closure. Stoneward's
+`tests/vp3-album-pages-v1.php --emit-pages` supplies synthetic rotation pages
+for the second test's `--pages` input. Live supplier and host behavior require
+separate confirmation.
+
+The catalog sync development build maps Stoneward releases, track order, direct
+song art and inherited album covers into the native VP3 catalog. See the
+[paired deployment instructions](../VP3-HOSTED-PLAYBACK.txt). Upgrade Cloud
+first. The paired fixture uses 43 synthetic recordings and tests the private
+activity card, reviewed catalog updates, and playback without local audio.
+Live artist acceptance is still pending.
+
+The hosted-streaming development build requires Database Upgrade on VP3 Cloud before
+the Stoneward update. Use the paired builds together. See
+[hosted playback](../../docs/VP3-HOSTED-PLAYBACK.txt) for activation, tests, recovery
+and private Media & Entertainment activity. Local audio files are retained.
+
+VP3 Connect 2.0 updates the artist approval flow on Cloud `789f8521b02f` and
+Stoneward `ac2be586328a`. Install Cloud first, run Database Upgrade and confirm
+`connection_v2_ready` in discovery. This adds request and binding tables and
+keeps existing registrations. Install both halves before starting a new request.
+Standard lets a manager approve an installation without an inbound site request.
+[Enhanced security](CONNECT-DOMAIN.md) verifies the domain during approval and
+at renewal. Existing verified sites require independent proof when reconnecting.
+Public artist details, campaign grants, the edition pilot and verified-domain
+attribution require that proof. Song publishing always requires an explicit grant.
+Personal listening and playback permissions remain independent.
+
+Local checks use separate SQLite and MariaDB databases, real PHP controllers,
+browser fixtures and controlled DNS and HTTPS responses. Live acceptance still
+requires a new sign-in from the hosted Stoneward admin. Keep the old pairing
+endpoint available for older clients.
+
 The latest open YouTube check-in in private Chat reads the owner's eligible VP3 playback history on demand.
 An owner can remember, edit or forget a viewing interest independently of playback recording. Continue watching
 uses the saved position. Suggestions use unplayed results from the same searches, with a visible reason or

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/agent-work-protocol-v1.php';
 require_once __DIR__.'/agent-initiative-fairness-v1.php';
+require_once __DIR__.'/agent-ob1-strategy-v13.php';
 
 /**
  * Pick only committed, due work from the same priority order as the existing
@@ -87,8 +88,16 @@ function vp3_response_execute_v1(PDO $pdo,array $user,int $agent,int $cid,string
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
         $claim=agent_job_claim_run_v1900($pdo,$live,$runId,'cloud',agent_worker_cloud_worker_id_v1910($owner),180);
         if(!$claim)return ['ok'=>true,'reason'=>'already_running'];
+        $claimedAt=microtime(true);
         if($dueRole!==null)vp3_initiative_fair_claim_v1($owner,(string)($claim['action']['capability_key']??''),$dueRole);
+        $beganAt=microtime(true);
         $result=vp3_initiative_execute_v1($pdo,$live,$claim,allowDelivery:$deliver);
+        if(is_file(__DIR__.'/ddd-windows-v10.php')){
+            require_once __DIR__.'/ddd-windows-v10.php';
+            vp3_ddd_observe_v10($owner,'jobs',$cid,$agent,$revision,(int)((microtime(true)-$beganAt)*1000),
+                $claim['action']['capability_key']??'',['ok'=>!empty($result['ok']),'origin'=>'continuation','cause'=>'requested']+
+                vp3_ddd_attempt_v13($claim,$result,$beganAt,$claimedAt,$dueRole??'ob1'));
+        }
         $step=($claim['action']['capability_key']??'')==='initiative.plan'?'assessment':'preparation';
         return ['ok'=>!empty($result['ok']),'reason'=>$result['reason']??'failed','step'=>$step,'run_id'=>$runId]
             +array_intersect_key($result['receipt']??[],['replacement_run_id'=>true]);
@@ -199,9 +208,16 @@ function vp3_response_waiting_candidate_v1(PDO $pdo):?array
     $due=vp3_initiative_job_due_sql_v1($pdo,dispatch:true);
     $tool="JSON_EXTRACT(CASE WHEN JSON_VALID(r.goal) THEN r.goal ELSE '{}' END,'$.tool')";
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$tool="JSON_UNQUOTE($tool)";
+    $deadline=agent_job_control_ready_v1900($pdo)?vp3_deadline_priority_sql_v9($pdo):'0';
+    // The ordinary pickup-age guard must not delay a verified imminent
+    // obligation behind an older job. Keep every due, lease and policy gate.
+    $stamp="JSON_EXTRACT(CASE WHEN JSON_VALID(r.goal) THEN r.goal ELSE '{}' END,'$._deadline_v9')";
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$stamp="JSON_UNQUOTE($stamp)";
+    $now=time();
+    $imminent="(($deadline)>=18 AND CAST($stamp AS SIGNED) BETWEEN ".($now+1)." AND ".($now+600).")";
     $filter="r.source_kind='agent_initiative' AND r.workflow_type='initiative' AND r.execution_target='cloud'
         AND r.capability_key IN ('initiative.plan','initiative.prepare') AND r.status='approved'
-        AND r.attempt_count=0 AND r.created_at<=$cutoff
+        AND r.attempt_count=0 AND (r.created_at<=$cutoff OR $imminent)
         AND COALESCE(r.lease_owner,'')='' AND $due
         AND COALESCE($tool,'') NOT IN ('chat.check_in','topic.research')";
     // Rotate owners, even if the oldest one is currently blocked or offline.
@@ -212,8 +228,10 @@ function vp3_response_waiting_candidate_v1(PDO $pdo):?array
     // A retired binding or hard hold can occupy an entire page. Always look
     // at the oldest page first, then rotate one extra bounded page on a miss.
     $window='initiative-waiting-jobs:'.$id;
-    $deadline=agent_job_control_ready_v1900($pdo)?vp3_deadline_priority_sql_v9($pdo):'0';
-    $fair="CASE WHEN ($deadline)>10 THEN ($deadline) ELSE 10 END DESC, ".vp3_initiative_fair_order_v1($pdo,$id,'1=1');
+    // Equal urgency preserves the reserved turn of a job that already
+    // reached pickup age. A newer imminent job may win on an earlier deadline.
+    $fair="CASE WHEN ($deadline)>10 THEN ($deadline) ELSE 10 END DESC,
+        CASE WHEN r.created_at<=$cutoff THEN 0 ELSE 1 END, ".vp3_initiative_fair_order_v1($pdo,$id,'1=1');
     $policies=[];
     foreach([0,max(32,agent_job_window_v2($window))] as $offset){
         $q=$pdo->prepare("SELECT r.id,r.agent_id,r.status,r.goal FROM agent_workflow_runs r
@@ -390,8 +408,13 @@ function vp3_response_queue_v1(PDO $pdo,array $user,int $agent,array $policy,int
         $wait=$reason==='due'&&$age!==null?$now-max($queued,$due):null;
         if($wait!==null)$oldest=max($oldest??0,$wait);
         $deadline=json_decode($run['goal'],true)['_deadline_v9']??null;
+        $nextPass??=vp3_strategy_next_pass_v13($now);
+        $timing=vp3_strategy_timing_v13($deadline,$now,max($nextPass,$due>$now?$due:0));
         $rows[]=['run_id'=>$id,'specialist'=>vp3_initiative_runtime_job_specialist_v1($run),
             'deadline_at'=>is_int($deadline)&&$deadline>0&&$deadline<100000000000?gmdate(DATE_ATOM,$deadline):null,
+            'priority_reason'=>$timing['priority_reason'],
+            'deadline_state'=>$timing['missed']?'missed':($timing['at_risk']?'at_risk':($timing['deadline_at']?'pending':'none')),
+            'next_review_at'=>$timing['next_review_at']?gmdate(DATE_ATOM,$timing['next_review_at']):null,
             'kind'=>$run['capability_key']==='initiative.plan'?'assessment':'preparation',
             'state'=>$run['status'],'reason'=>$reason,'attempts'=>(int)$run['attempt_count'],
             'age_seconds'=>$age,'due_seconds'=>$wait,'due_at'=>$due>$now?gmdate(DATE_ATOM,$due):null];
@@ -452,6 +475,18 @@ function vp3_response_timeline_v1(PDO $pdo,int $owner,int $agent,int $cid,array 
             $entry['finished_at']=$date($end);
             if($start>0)$entry['elapsed_seconds']=$end-$start;
             $data=json_decode((string)$action['result_json'],true);
+            if($state==='completed'&&$entry['kind']==='assessment'&&isset($data['ob1_leadership_v14'])){
+                require_once __DIR__.'/agent-ob1-leadership-v14.php';
+                $entry['leadership']=vp3_leadership_summary_v14($data['ob1_leadership_v14']);
+            }
+            if($state==='completed'&&$entry['kind']==='assessment'&&is_array($data['ob1_strategy_v13']??null)
+                &&($strategy=vp3_strategy_safe_v13($data['ob1_strategy_v13'])))
+                $entry['strategy']=array_diff_key($strategy,['case'=>true,'version'=>true]);
+            $deadline=json_decode((string)($run['goal']??''),true)['_deadline_v9']??null;
+            if(is_int($deadline)&&$deadline>0&&$deadline<100000000000){
+                $entry['deadline_at']=$date($deadline);
+                $entry['deadline_state']=$end>=$deadline?'missed':($state==='completed'?'finished_in_time':'incomplete');
+            }
             if($state==='completed'&&$entry['kind']==='preparation'){
                 $delivery=$data['initiative_delivery']??null;
                 $entry['delivery']=in_array($delivery,['pending','private','withheld'],true)?$delivery:'unverified';

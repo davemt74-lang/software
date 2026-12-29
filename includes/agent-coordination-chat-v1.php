@@ -7,26 +7,27 @@ function vp3_coordination_chat_origin_v1(PDO $pdo,array $user,array $principal,i
     require_once __DIR__.'/agent-initiative-followthrough-v1.php';
     require_once __DIR__.'/agent-coordination-work-v1.php';
     $origin=vp3_initiative_followthrough_origin_load_v1($pdo,$user,$principal,$conversation,$message);
-    vp3_coordination_chat_origin_current_v1($pdo,$origin);
+    $origin['site_refresh_v3']=vp3_coordination_chat_origin_current_v1($pdo,$origin);
     return $origin;
 }
 
-function vp3_coordination_chat_origin_current_v1(PDO $pdo,array $origin,?array $items=null): void
+function vp3_coordination_chat_origin_current_v1(PDO $pdo,array $origin,?array $items=null): ?array
 {
     $goal=$origin['goal'];
     if(($goal['tool']??null)!=='coordination.review'||($origin['state']['coordination_source_changed']??null)===true){
         throw new RuntimeException('Top of Mind finding changed.',409);
     }
     $work=$origin['result']['initiative_tool_result'];
-    if($items!==null){
+    if($items!==null&&!isset($origin['result']['initiative_site_intent'])){
         $revisions=vp3_coordination_saved_revisions_v1($goal,$work);
         $selected=array_intersect_key($items,$revisions);
         if(!array_diff_assoc($revisions,array_column($selected,'revision','ref'))){
             vp3_coordination_task_context_current_v1($pdo,$origin['user'],$goal,$selected);
-            return;
+            return null;
         }
     }
-    vp3_coordination_result_evidence_v1($pdo,$origin['user'],$goal['binding'],$goal,$work);
+    $evidence=vp3_coordination_result_evidence_v1($pdo,$origin['user'],$goal['binding'],$goal,$work,$origin['result']);
+    return $evidence[$goal['primary']]['site_refresh_v3']??null;
 }
 
 /** Apply the same live access check to saved Chat display and model history. */
@@ -149,7 +150,11 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
             if($report){
                 $saved=$origin['context'];
                 $draftId=$origin['result']['initiative_tool_result']['output']['gmail_reply_draft_id']??null;
-                if(is_string($draftId)){
+                if(isset($origin['site_refresh_v3'])){
+                    $row['message']=$origin['site_refresh_v3']['draft'];
+                    $saved['initiative_output']=$origin['site_refresh_v3']['output'];
+                    $row['context_json']=json_encode($saved,JSON_THROW_ON_ERROR);
+                }elseif(is_string($draftId)){
                     require_once __DIR__.'/agent-coordination-gmail-draft-v1.php';
                     try{$saved['actions']=[vp3_coordination_gmail_draft_action_v1($pdo,$origin['user'],$agent,$conversation,$draftId)];}
                     catch(RuntimeException $error){unset($saved['actions']);}

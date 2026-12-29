@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/commerce-edition-guard-v1.php';
 
 /** VP3 Profile Commerce v9.00 — public profile projection over canonical Commerce. */
 const VP3_PROFILE_COMMERCE_V900='profile-commerce-v900-20260912';
@@ -23,6 +24,7 @@ function profile_commerce_slug_v900(string $value): string
 function profile_commerce_visibility_v900(array $product): string
 {
     $meta=profile_commerce_metadata_v900($product);
+    if(commerce_edition_line_v1($product))return 'hidden';
     $visibility=strtolower(trim((string)($meta['profile_visibility']??'hidden')));
     return in_array($visibility,['public','hidden'],true)?$visibility:'hidden';
 }
@@ -171,6 +173,7 @@ function profile_commerce_publish_v900(PDO $pdo,int $ownerUserId,int $productId,
         if(profile_commerce_private_listing_draft_v900($product))throw new RuntimeException('This private listing draft cannot be published.');
         $visibility=strtolower(trim((string)($input['profile_visibility']??'hidden')));if(!in_array($visibility,['public','hidden'],true))$visibility='hidden';
         $bindingType=trim((string)($product['binding_type']??''));
+        if($visibility==='public')commerce_require_legacy_v1($product,$input);
         if($visibility==='public'&&$bindingType===''&&(string)($product['payment_mode']??'')!=='full')throw new RuntimeException('Generic Profile Commerce products must use full payment.');
         if($visibility==='public'&&(string)($product['fulfillment_type']??'')==='physical')throw new RuntimeException('Shipped physical products cannot be published until the shipping-address fulfillment adapter is installed.');
         $slug=profile_commerce_slug_v900((string)($input['profile_slug']??profile_commerce_public_slug_v900($product)));if($slug==='')throw new RuntimeException('Choose a valid profile product slug.');
@@ -192,9 +195,11 @@ function profile_commerce_generic_terms_v900(array $input): array
 function profile_commerce_save_generic_product_v900(PDO $pdo,int $ownerUserId,array $input): array
 {
     if($ownerUserId<1)throw new RuntimeException('Sign in to create a Commerce product.');
+    commerce_require_legacy_v1($input);
     if($pdo->inTransaction())profile_commerce_lock_owner_v900($pdo,$ownerUserId);
     $productId=max(0,(int)($input['product_id']??0));$existing=$productId?profile_commerce_owner_product_v900($pdo,$ownerUserId,$productId):null;
     if($productId&&(!$existing||trim((string)($existing['binding_type']??''))!==''))throw new RuntimeException('Bound fulfillment products are managed by their fulfillment workspace.');
+    if($existing)commerce_require_legacy_v1($existing);
     if($existing&&profile_commerce_private_listing_draft_v900($existing))throw new RuntimeException('Edit this private listing in the draft review.');
     $title=mb_strimwidth(trim((string)($input['title']??'')),0,190,'');if($title==='')throw new RuntimeException('Product title is required.');
     $description=mb_strimwidth(trim((string)($input['description']??'')),0,1000,'');

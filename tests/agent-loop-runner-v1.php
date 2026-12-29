@@ -82,7 +82,7 @@ FIXTURE);
         INSERT INTO agent_memory_items(id,user_id,user_agent_id) VALUES(1,8,81),(2,7,72),(3,7,73),(4,7,74),
             (5,1,NULL),(6,2,21),(7,1,11),(8,3,31),(9,4,41),(10,5,51),(11,6,61),(12,7,71),
             (13,7,82),(14,7,83);
-        UPDATE agent_memory_items SET is_active=0 WHERE id=2;
+        UPDATE agent_memory_items SET is_active=0 WHERE id=2 OR id>8;
         UPDATE agent_memory_items SET metadata_json='broken' WHERE id=3;
         UPDATE agent_memory_items SET metadata_json='{\"enabled\":false}' WHERE id=4;");
     $log=$root.'/log';
@@ -100,11 +100,13 @@ FIXTURE);
     loop_check(loop_wait(static fn()=>($receipt()['state']??'')==='complete'&&is_file($root.'/main'),6),
         'the real CLI clock and its local child run without a browser');
     loop_check(vp3_agent_loop_run_v1($db,'cron',$dir)['state']==='recent','fresh timer prevents a duplicate cron pass');
-    loop_check(loop_wait(static fn()=>($receipt()['cursor']??0)===8&&$receipt()['state']==='complete',14),
+    loop_check($receipt()['cursor']===8&&$receipt()['completed']===4,'fast scopes share the same bounded visit');
+    $firstAt=$receipt()['started'];
+    loop_check(loop_wait(static fn()=>($receipt()['started']??0)>$firstAt&&$receipt()['state']==='complete',14),
         'a second local turn runs while the main worker is busy');
     $rows=$db->query('SELECT * FROM observed ORDER BY rowid')->fetchAll(PDO::FETCH_ASSOC);
-    loop_check(array_column($rows,'agent')===[0,21,11,31]&&array_unique(array_column($rows,'origin'))===['timer']
-        &&$rows[2]['at']-$rows[0]['at']>=9&&$rows[2]['at']-$rows[0]['at']<=13,
+    loop_check(array_column($rows,'agent')===[0,21,11,31,0,21,11,31]&&array_unique(array_column($rows,'origin'))===['timer']
+        &&$rows[4]['at']-$rows[0]['at']>=9&&$rows[4]['at']-$rows[0]['at']<=13,
         'rotates opted-in scopes every ten seconds, skipping inactive, invalid and disabled policies');
     loop_check(file_get_contents($root.'/main')==="pass\n"&&!is_file($root.'/finished')
         &&vp3_worker_interval_read_v1($dir)['seconds']===300,'local turns cannot claim or accelerate the main interval');
@@ -119,6 +121,7 @@ FIXTURE);
     flock($lease,LOCK_EX);
     loop_check(vp3_agent_loop_run_v1($db,'cron',$dir)['state']==='busy','a concurrent worker yields without waiting');
     fclose($lease);
+    $db->exec("UPDATE agent_memory_items SET is_active=1 WHERE id>8");
     $recover=static function(int $limit=2)use($receipt,$checkpoint,$db,$dir){
         $old=$receipt();$old['started']=time()-60;
         vp3_agent_loop_save_cursor_v1($checkpoint,$old);
@@ -141,6 +144,18 @@ FIXTURE);
         'superseded and revoked turns never count as completed work');
     loop_check(vp3_agent_memory_scope_current_v410(['id'=>900])===1234&&$recover(1)['cursor']===5,
         'restores caller scope and wraps the cursor while respecting the owner limit');
+    // Three bounded passes under a backlog of distinct opted-in owners.
+    $db->exec('UPDATE agent_memory_items SET is_active=0');
+    foreach(range(101,124) as $i){
+        $db->exec("INSERT INTO users VALUES($i,1);INSERT INTO agent_memory_items(id,user_id,user_agent_id) VALUES($i,$i,$i)");
+    }
+    foreach(range(1,3) as $round){
+        $batch=$recover(8);
+        loop_check($batch['completed']===8&&$batch['attempted']===8&&!$batch['failed'],
+            "Contended rotation $round commits eight eligible owners");
+    }
+    loop_check($db->query('SELECT uid FROM observed WHERE uid>=101 ORDER BY rowid')->fetchAll(PDO::FETCH_COLUMN)===range(101,124),
+        'Three passes serve 24 active owners exactly once with no duplicate or starvation');
     loop_check(!str_contains(file_get_contents($log).file_get_contents($checkpoint),'secret payload'),
         'worker receipts and errors exclude raw source content');
 }finally{

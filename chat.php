@@ -127,6 +127,8 @@ $html = str_replace($chatScript,
     . '<script src="'.e(url('/ad-offer-chat.js?v='.substr(hash_file('sha256',__DIR__.'/ad-offer-chat.js'),0,12))).'"></script>'
     . '<script defer src="'.e(url('/chat-needs-answer-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-needs-answer-v1.js'),0,12))).'"></script>'
     . '<script defer src="'.e(url('/companion-remote-host.js?v='.substr(hash_file('sha256',__DIR__.'/companion-remote-host.js'),0,12))).'"></script>'
+    . '<link rel="stylesheet" href="'.e(url('/music-hosting-chat-v1.css?v='.substr(hash_file('sha256',__DIR__.'/music-hosting-chat-v1.css'),0,12))).'">'
+    . '<script src="'.e(url('/music-hosting-chat-v1.js?v='.substr(hash_file('sha256',__DIR__.'/music-hosting-chat-v1.js'),0,12))).'"></script>'
     . $chatScript, $html);
 $html = str_replace('</head>', '<link rel="manifest" href="'.e(url('/main-feed.webmanifest')).'">'
     . '<link rel="apple-touch-icon" href="'.e(url('/assets/phone-pwa/icon-180.png')).'"></head>', $html);
@@ -967,6 +969,7 @@ $runtime = $headerUiRuntime
          . '<script src="' . e(url('/chat-soundcheck.js?v=' . substr(hash_file('sha256', __DIR__ . '/chat-soundcheck.js'), 0, 12))) . '"></script>'
          . '<script>window.VP3_CONNECTED_GELATO_V1=' . json_encode([
              'endpoint'=>url('/api/connected-gelato-v1.php'),
+             'operationsEndpoint'=>url('/api/stoneward-operations-v1.php'),
              'csrf'=>csrf_token(),
              'ownerUserId'=>(int)$user['id'],
              'knowledgeUrl'=>url('/knowledge.php'),

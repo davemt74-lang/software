@@ -46,6 +46,7 @@ function music_film_grant(PDO $db,array $args): string
     $cap=music_film_amount($args['cap']??null,$quote);
     $expires=$args['expires']??0;
     $site=music_provider_v1_authorize_site($db,music_provider_v1_uuid($args['site']??''),music_provider_v1_now());
+    music_connect_v2_require_domain($site);
     if(!is_int($expires)||$expires<=time()||($args['workspace']??null)!==(int)$site['workspace_id']||
         ($args['origin']??null)!==$site['origin']||($args['environment']??null)!==$site['environment']||$site['environment']!=='production')
         throw new InvalidArgumentException('Verify the active production site, workspace and expiry.');
@@ -87,6 +88,7 @@ function music_provider_campaign_action(PDO $pdo,string $token,array $input): ar
         $installation=music_provider_v1_installation($pdo)['installation_id'];
         if(!hash_equals($site['token_hash'],hash('sha256',$token))||$installation!==($input['installation_id']??null)||$site['origin']!==($input['origin']??null))
             music_provider_v1_error('invalid_credential',401,'Check this site.');
+        music_connect_v2_require_domain($site);
         $out=['ok'=>true,'site'=>music_provider_v1_site_projection($site),'installation_id'=>$installation];
         if($action==='campaign.rehearse')return $out+['rehearsal'=>music_film_rehearse(is_string($input['case']??null)?$input['case']:'')];
         $grant=music_film_id($input['grant']??null);

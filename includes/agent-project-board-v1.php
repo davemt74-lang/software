@@ -32,7 +32,7 @@ function vp3_plan_create_v1(PDO $pdo,array $user,array $principal,int $cid,array
     foreach($preview['steps'] as $i=>$s){
         [$task,$key]=vp3_plan_task_v1($pdo,$user,$principal,$cid,$list,$id,$i,$s['label']);
         $p['steps'][]=['role'=>$s['role'],'stamp'=>$s['stamp'],'hours'=>$s['hours'],'due'=>$s['due'],
-            'task'=>$task,'key'=>$key,'done'=>0,'cost'=>0,'issue'=>'','revised'=>false,'used'=>false];
+            'step_id'=>$s['step_id'],'forecast_due'=>$s['due'],'task'=>$task,'key'=>$key,'done'=>0,'cost'=>0,'issue'=>'','revised'=>false,'used'=>false];
     }
     return $p;
 }
@@ -42,7 +42,7 @@ function vp3_plan_accept_v1(PDO $pdo,array $user,int $aid,int $cid,array &$s,arr
     $cost=$input['cost']??null;
     vp3_plan_require_v1(is_int($cost)&&$cost>=0&&$cost<=1000000000&&is_bool($input['revised']??null)&&is_bool($input['used']??false),422);
     $task=$s['task'];
-    $read=static fn()=>vp3_outcome_tasks_v1($pdo,$user,$aid,$cid,[$task])[$task]??null;
+    $read=static fn()=>vp3_outcome_tasks_v1($pdo,$user,$aid,$cid,[$task],true)[$task]??null;
     $original=$read();
     vp3_plan_require_v1($original&&$s['key']===vp3_plan_task_key_v1($original)&&in_array($original['status'],['open','in_progress','completed'],true));
     if($original['status']!=='completed'){
@@ -53,6 +53,7 @@ function vp3_plan_accept_v1(PDO $pdo,array $user,int $aid,int $cid,array &$s,arr
     }
     $after=$read();
     vp3_plan_require_v1($after&&$after['status']==='completed'&&vp3_plan_task_key_v1($after)===$s['key']);
+    if(isset($s['step_id']))$s['completion']=$after['completion'];
     $s['used']=$input['used']??false;$s['done']=$now;$s['cost']=$cost;$s['revised']=$s['revised']||$input['revised'];
 }
 
@@ -63,8 +64,31 @@ function vp3_plan_summary_view_v1(array $b,array $facts,array $roles,int $revisi
     $history=[];
     foreach($facts['history'] as $h)$history[]=array_intersect_key($h,array_flip(['kind','mode','closed','late','seconds','cost','changes','over']))
         +['firstPass'=>count(array_filter($h['clean'])),'total'=>count($h['roles'])];
-    return compact('revision','projects','history')+['missing'=>count($b['history'])-count($history),
+    return compact('revision','projects','history')+['releases'=>$facts['releases']??[]]+['missing'=>count($b['history'])-count($history),
         'kinds'=>VP3_PLAN_KINDS_V1,'modes'=>VP3_PLAN_MODES_V1,'blocks'=>VP3_PLAN_BLOCKS_V1];
+}
+
+// Only current, scoped reviews can be linked. The choice sent back to
+// the owner contains no metrics, credentials, audience or sales details.
+function vp3_plan_release_refs_v2(array $sites,string $scope):array
+{
+    $out=[];
+    foreach($sites as $site)foreach(vp3_site_cases_v1($site) as $key=>$case){
+        if($case['kind']!=='album_trend'||$case['state']!=='open'||!empty($case['album_hold'])
+            ||!in_array('media',$case['album_results']??[],true)
+            ||!is_string($case['album_title']??null)||trim($case['album_title'])===''
+            ||!is_string($case['episode']??null)||!preg_match('/^[a-f0-9]{64}$/D',$case['episode']))continue;
+        $ref=vp3_strategy_hash_v1([$scope,$key,$case['episode'],$case['revision']]);
+        $out[$ref]=mb_substr($case['album_title'],0,90).' · '.substr($key,0,10);
+    }
+    return $out;
+}
+
+function vp3_plan_releases_v2(PDO $pdo,array $user,int $aid,int $cid,string $scope,array $roles):array
+{
+    if(!isset($roles['media'],$roles['connected-sites']))return [];
+    require_once __DIR__.'/agent-stoneward-cases-v1.php';
+    return vp3_plan_release_refs_v2(vp3_site_case_views_v1($pdo,$user,$aid,$cid),$scope);
 }
 
 function vp3_plan_board_v1(PDO $pdo,array $user,int $aid,int $cid,string $scope,array $input):array
@@ -72,7 +96,7 @@ function vp3_plan_board_v1(PDO $pdo,array $user,int $aid,int $cid,string $scope,
     $uid=(int)$user['id'];$now=time();$op=$input['decision']??'review';
     $fields=['review'=>[],'preview'=>['spec'],'approve'=>['spec','token'],'forget'=>[],
         'pause'=>[],'resume'=>[],'abandon'=>[],'propose'=>['due'],'apply'=>['due','proposal'],'undo'=>[],
-        'draft'=>['step'],'block'=>['step','reason'],'resolve'=>['step'],'replace'=>['step'],'accept'=>['step','cost','revised','used']];
+        'reconfirm'=>['step','used'],'draft'=>['step'],'block'=>['step','reason'],'resolve'=>['step'],'replace'=>['step'],'accept'=>['step','cost','revised','used']];
     vp3_plan_require_v1(is_string($op)&&isset($fields[$op]),422);
     $write=!in_array($op,['review','preview','draft','propose'],true);
     $target=!in_array($op,['review','preview','approve','forget'],true);
@@ -89,16 +113,23 @@ function vp3_plan_board_v1(PDO $pdo,array $user,int $aid,int $cid,string $scope,
     $row=vp3_plan_read_v1($pdo,$uid,$aid,$scope,$write);$b=$row['body'];$revision=$row['revision'];
     vp3_plan_require_v1($op==='review'||($input['revision']??null)===$revision);
     $facts=vp3_plan_facts_v1($pdo,$user,$aid,$cid,$b);
+    if($op==='review'||isset($input['spec']['release_ref'])||array_filter($b['projects'],static fn($p)=>isset($p['spec']['release_ref'])))
+        $facts['releases']=vp3_plan_releases_v2($pdo,$user,$aid,$cid,$scope,$roles);
     if($op==='review')return vp3_plan_summary_view_v1($b,$facts,$roles,$revision,$now);
     if($op==='forget')$b['history']=[];
     elseif(!$target){
         vp3_plan_require_v1(is_array($input['spec']??null),422);
         $facts['priority']=vp3_pref_live_v1($pdo,$uid,$aid,$cid,$scope)['priority']??null;
+        $ref=$input['spec']['release_ref']??null;
+        vp3_plan_require_v1($ref===null||(is_string($ref)&&isset($facts['releases'][$ref])));
         $preview=vp3_plan_preview_v1($input['spec'],$roles,$facts,$now);
+        if($ref!==null)$preview['release']=$facts['releases'][$ref];
         if($op==='preview')return ['preview'=>$preview,'revision'=>$revision];
         vp3_plan_require_v1($preview['token']===($input['token']??null)&&count($b['projects'])<3);
         foreach($b['projects'] as $entry)vp3_plan_require_v1(vp3_task_list_key_v1($entry['spec']['goal'])!==vp3_task_list_key_v1($preview['spec']['goal']));
-        $id=bin2hex(random_bytes(16));$b['projects'][$id]=vp3_plan_create_v1($pdo,$user,$principal,$cid,$preview,$id,$now);
+        $id=$ref!==null?substr(vp3_strategy_hash_v1(['approved_release_project',$scope,$ref]),0,32):bin2hex(random_bytes(16));
+        vp3_plan_require_v1(!isset($b['projects'][$id])&&!in_array(hash('sha256',$id),array_column($b['history'],'id'),true));
+        $b['projects'][$id]=vp3_plan_create_v1($pdo,$user,$principal,$cid,$preview,$id,$now);
         if(!empty($preview['applied']))$b['projects'][$id]['preference']=$facts['priority']['run'];
     }else{
         $id=$input['id']??null;vp3_plan_require_v1(is_string($id)&&isset($b['projects'][$id]));
@@ -107,11 +138,30 @@ function vp3_plan_board_v1(PDO $pdo,array $user,int $aid,int $cid,string $scope,
         if($op==='abandon'){
             array_unshift($b['history'],vp3_plan_record_v1($id,$p,false,$facts['tasks'],$now));
             unset($b['projects'][$id]);
+        }elseif($op==='reconfirm'){
+            $i=$input['step']??null;
+            vp3_plan_require_v1(!$p['paused']&&is_int($i)&&!empty($view['steps'][$i]['can_reconfirm'])
+                &&is_bool($input['used']??null));
+            $s=&$p['steps'][$i];
+            $s['completion']=$facts['tasks'][$s['task']]['completion'];
+            $s['revised']=true;$s['used']=$input['used'];$s['done']=$now;
+            $p['undo']=null;$p['changes']++;
+            unset($s);
+            // An earlier approval cannot authorize an already-finished child
+            // under a changed prerequisite. Require fresh proof for each one.
+            $affected=[$i];
+            foreach($view['steps'] as $j=>$child){
+                if($j<=$i||!$child['done']||!isset($p['steps'][$j]['completion']))continue;
+                if($p['mode']!=='sequence'&&!array_intersect($affected,$child['needs']))continue;
+                $affected[]=$j;
+                $p['steps'][$j]['completion']=vp3_strategy_hash_v1(['needs_review',$p['steps'][$j]['completion'],$p['steps'][$i]['completion']]);
+            }
         }elseif(in_array($op,['pause','resume'],true)){
             vp3_plan_require_v1($p['paused']!==($op==='pause'));
             $p['paused']=$op==='pause';
         }else{
             vp3_plan_require_v1(!$p['paused']&&$view['status']!=='suspended');
+            if($view['evidence_missing'])vp3_plan_require_v1(!in_array($op,['propose','apply','undo'],true));
             if(in_array($op,['propose','apply'],true)){
                 $due=$input['due']??null;
                 vp3_plan_require_v1($due===null||is_int($due),422);
@@ -152,7 +202,7 @@ function vp3_plan_board_v1(PDO $pdo,array $user,int $aid,int $cid,string $scope,
                 }
                 unset($s);
                 if($op==='accept'&&!in_array(0,array_column($p['steps'],'done'),true)){
-                    $proof=vp3_outcome_tasks_v1($pdo,$user,$aid,$cid,array_column($p['steps'],'task'));
+                    $proof=vp3_outcome_tasks_v1($pdo,$user,$aid,$cid,array_column($p['steps'],'task'),true);
                     array_unshift($b['history'],vp3_plan_record_v1($id,$p,true,$proof,$now));
                     unset($b['projects'][$id]);
                 }
@@ -163,7 +213,7 @@ function vp3_plan_board_v1(PDO $pdo,array $user,int $aid,int $cid,string $scope,
     }
     $b['history']=array_slice($b['history'],0,18);
     $revision=vp3_personal_setting_store_v1($pdo,$uid,$aid,'directory','project_plans',$revision,$b);
-    return vp3_plan_summary_view_v1($b,vp3_plan_facts_v1($pdo,$user,$aid,$cid,$b),$roles,$revision,$now);
+    return vp3_plan_summary_view_v1($b,vp3_plan_facts_v1($pdo,$user,$aid,$cid,$b)+['releases'=>$facts['releases']??[]],$roles,$revision,$now);
 }
 
 // The worker may disclose progress categories only. It never reads a draft
@@ -176,8 +226,18 @@ function vp3_plan_summaries_v1(PDO $pdo,array $user,int $aid,int $cid,string $sc
     $roles=vp3_plan_roles_v1($pdo,$user,$aid,$cid,$scope,true);
     if(!isset($roles['tasks']))return [];
     $facts=vp3_plan_facts_v1($pdo,$user,$aid,$cid,$b);$items=[];
+    // Accepted on-request work needs no fresh execution. Verify its grant
+    // independently from the worker's proactive assignment pool.
+    foreach($b['projects'] as $p)foreach($p['steps'] as $s){
+        if(!$s['done']||!$s['used']||isset($roles[$s['role']]))continue;
+        $access=vp3_specialist_runtime_access_v1($pdo,$user,$s['role'],false);
+        if(!empty($access['allowed'])&&!empty($access['ready'])&&$access['activity_mode']==='on_request')
+            $facts['accepted_stamps'][$s['role']]=vp3_response_stamp_v1($scope,$access);
+    }
+    if(array_filter($b['projects'],static fn($p)=>isset($p['spec']['release_ref'])))
+        $facts['releases']=vp3_plan_releases_v2($pdo,$user,$aid,$cid,$scope,$roles);
     foreach($b['projects'] as $id=>$p){
-        if($p['paused']||array_diff(array_column($p['steps'],'role'),array_keys($roles)))continue;
+        if($p['paused'])continue;
         $v=vp3_plan_view_v1($id,$p,$facts,$roles,time());
         if($v['status']==='suspended')continue;
         $name=VP3_PLAN_KINDS_V1[$v['kind']];
@@ -186,7 +246,9 @@ function vp3_plan_summaries_v1(PDO $pdo,array $user,int $aid,int $cid,string $sc
         if($v['risks'])$summary.=$v['risks'][0].' ';
         if($i!==null)$summary.='Next · '.($v['steps'][$i]['state']==='review'?'review':'start').' step '.($i+1).' with '.$v['steps'][$i]['name'].'.';
         else $summary.='Review the blocker or request a new plan.';
-        $items[]=['id'=>hash('sha256',$id),'stage'=>$v['status'],'summary'=>$summary,'plan'=>true,
+        if(count($v['next'])>1)$summary.=' '.(count($v['next'])-1).' other independent steps ready.';
+        $material=vp3_strategy_hash_v1([$v['due'],array_map(static fn($s)=>[$s['step_id'],$s['due'],$s['state'],$s['wait']],$v['steps'])]);
+        $items[]=['material'=>$material,'id'=>hash('sha256',$id),'stage'=>$v['status'],'summary'=>$summary,'plan'=>true,
             'token'=>$v['token'],'priority'=>$v['risks']?-2:2];
     }
     $h=$facts['history'][0]??null;

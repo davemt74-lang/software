@@ -6,7 +6,7 @@ require_once __DIR__.'/agent-strategy-library-v1.php';
 // project data. It cannot supply a tool invocation, a grant or a result.
 const VP3_PLAN_KINDS_V1=[
     'launch'=>'Product launch','repair'=>'Repair','event'=>'Event','research'=>'Research',
-    'production'=>'Creative production','general'=>'General project'
+    'production'=>'Creative production','general'=>'General project','release'=>'Release campaign'
 ];
 const VP3_PLAN_BLOCKS_V1=['information'=>'Missing details','access'=>'Access needed','delay'=>'Waiting for work','funds'=>'Cost concern'];
 const VP3_PLAN_MODES_V1=['parallel'=>'Parallel preparation','sequence'=>'One step at a time'];
@@ -18,6 +18,8 @@ function vp3_plan_require_v1(bool $ok,int $status=409):void
 
 function vp3_plan_intent_v1(string $goal):string
 {
+    if(preg_match('/\b(album|song|recording|single|ep|music|vinyl)\b/iu',$goal)
+        &&preg_match('/\b(launch|campaign|promot(?:e|ion)|market(?:ing)?)\b/iu',$goal))return 'release';
     foreach(['launch'=>'launch|shop|store|product|listing|campaign|sell','repair'=>'repair|fix|plumber|maintenance|replace',
         'event'=>'event|birthday|party|workshop|conference|meeting|trip','production'=>'record|album|song|video|film|podcast|shoot',
         'research'=>'research|investigate|compare|evaluate|study'] as $k=>$words){
@@ -75,9 +77,49 @@ function vp3_plan_graph_v1(string $kind,array $extra):array
     return array_map(static fn($row)=>['label'=>$row[0],'needs'=>$row[1],'hours'=>$row[2],'roles'=>explode(' ',$row[3])],$rows);
 }
 
-function vp3_plan_input_v1(array $spec,int $now):array
+// V1 stays frozen for saved projects. A graph change needs a new version.
+// A declared specialist on a milestone is a planning preference, never access.
+function vp3_plan_nodes_v2(array $spec):array
 {
-    vp3_plan_require_v1(!array_diff(array_keys($spec),['kind','goal','extra','due','budget','mode','roles','context']),422);
+    $version=$spec['graph_version']??1;
+    vp3_plan_require_v1(in_array($version,[1,2],true));
+    $kind=$spec['kind'];$extra=$spec['extra'];
+    vp3_plan_require_v1($version===2||$kind!=='release');
+    $nodes=vp3_plan_graph_v1($kind,$extra);
+    if($version===2&&$kind==='release'){
+        $rows=[
+            ['Review the release, settled periods and track evidence',[],3,'media research'],
+            ['Identify the audience and compare promotion options',[0],5,'marketing research'],
+            ['Check supported sales and pressing constraints',[0],4,'commerce research'],
+            ['Verify current opportunities for this release',[0],4,'research planning'],
+            ['Prepare an artwork brief within permitted uses',[0],6,'image-generator brainstorm'],
+            ['Propose review dates with setup time and dependencies',[1,2,3,4],3,'planning tasks']
+        ];
+        $nodes=[];
+        foreach($rows as [$label,$needs,$hours,$roles])$nodes[]=compact('label','needs','hours')+['roles'=>explode(' ',$roles)];
+        foreach($extra as $label)$nodes[]=['label'=>$label,'needs'=>[0],'hours'=>4,'roles'=>['tasks','planning','research']];
+        $nodes[]=['label'=>'Verify the brief and decide whether to proceed','needs'=>range(1,count($nodes)-1),
+            'hours'=>2,'roles'=>['planning','research']];
+    }
+    vp3_plan_require_v1(count($nodes)<=10,422);
+    $custom=count($nodes)-1-count($extra);
+    foreach($nodes as $i=>&$node){
+        if($version===2&&$i>=$custom&&$i<count($nodes)-1){
+            foreach(vp3_specialist_catalog_v1() as $id=>$cap){
+                if(str_starts_with(mb_strtolower($node['label']),mb_strtolower($cap['label']).':')){
+                    $node['roles']=array_values(array_unique([$id,...$node['roles']]));
+                    break;
+                }
+            }
+        }
+        $node['step_id']=substr(vp3_strategy_hash_v1([$version,$kind,vp3_task_list_key_v1($node['label'])]),0,24);
+    }
+    return $nodes;
+}
+
+function vp3_plan_input_v1(array $spec,int $now,bool $saved=false):array
+{
+    vp3_plan_require_v1(!array_diff(array_keys($spec),['kind','goal','extra','due','budget','mode','roles','context','graph_version','release_ref']),422);
     $goal=$spec['goal']??null;$due=$spec['due']??null;$extra=$spec['extra']??[];$budget=$spec['budget']??null;
     $clean=static fn($v,$limit)=>is_string($v)&&trim($v)!==''&&mb_strlen($v)<=$limit&&!preg_match('/[\x00-\x1f\x7f]/u',$v);
     vp3_plan_require_v1($clean($goal,200)&&mb_strlen(trim($goal))>=4&&is_int($due)&&$due>$now&&$due<=$now+366*86400
@@ -89,16 +131,26 @@ function vp3_plan_input_v1(array $spec,int $now):array
     $context=$spec['context']??'routine';$mode=$spec['mode']??'auto';$roles=$spec['roles']??[];
     vp3_plan_require_v1(is_string($kind)&&isset(VP3_PLAN_KINDS_V1[$kind])&&is_string($mode)&&($mode==='auto'||isset(VP3_PLAN_MODES_V1[$mode]))
         &&in_array($context,['routine','unfamiliar'],true)&&is_array($roles)&&array_is_list($roles),422);
-    $graph=vp3_plan_graph_v1($kind,$extra);
+    $version=$saved?($spec['graph_version']??1):2;
+    vp3_plan_require_v1(!array_key_exists('graph_version',$spec)||$spec['graph_version']===2,422);
+    $shape=compact('kind','extra');
+    if($version===2)$shape['graph_version']=2;
+    if(array_key_exists('release_ref',$spec)){
+        vp3_plan_require_v1($version===2&&$kind==='release'&&is_string($spec['release_ref'])&&preg_match('/^[a-f0-9]{64}$/D',$spec['release_ref']),422);
+        $shape['release_ref']=$spec['release_ref'];
+    }
+    $graph=vp3_plan_nodes_v2($shape);
     vp3_plan_require_v1((!$roles||count($roles)===count($graph))&&count(array_unique(array_map('vp3_task_list_key_v1',array_column($graph,'label'))))===count($graph),422);
     foreach($roles as $k)vp3_plan_require_v1(is_string($k),422);
-    return compact('kind','goal','extra','due','budget','mode','roles','context');
+    return compact('kind','goal','extra','due','budget','mode','roles','context')+$shape;
 }
 
 function vp3_plan_cohort_v1(array $spec):string
 {
     // Never group arbitrary owner milestones merely because their counts agree.
-    return vp3_strategy_hash_v1([$spec['kind'],$spec['context'],array_map('vp3_task_list_key_v1',$spec['extra'])]);
+    $key=[$spec['kind'],$spec['context'],array_map('vp3_task_list_key_v1',$spec['extra'])];
+    if(isset($spec['graph_version']))$key[]=vp3_strategy_hash_v1(vp3_plan_nodes_v2($spec));
+    return vp3_strategy_hash_v1($key);
 }
 
 function vp3_plan_rank_v1(array $node,array $roles,array $load,array $history,int $i,string $preferred=''):array
@@ -127,22 +179,20 @@ function vp3_plan_rank_v1(array $node,array $roles,array $load,array $history,in
         'why'=>$options[$pick]['why']];
 }
 
-// Forward critical path with one lane per specialist. Backward pass leaves
+// Parallel steps can share an assignee. Backward scheduling leaves
 // each prerequisite a deadline before its earliest dependent must start.
 function vp3_plan_schedule_v1(array $steps,string $mode,int $now,int $due):array
 {
-    $finish=$prior=$deadlines=$deps=[];$last=null;
+    $finish=$deadlines=$deps=[];$last=null;
     foreach($steps as $i=>$s){
         if($s['done'])continue;
-        $k=$s['role']??'none';
         $wait=$s['needs'];
         if($mode==='sequence'&&$last!==null)$wait[]=$last;
-        if(isset($prior[$k]))$wait[]=$prior[$k];
         $deps[$i]=array_values(array_filter(array_unique($wait),static fn($j)=>isset($finish[$j])));
         $from=$now;
         foreach($deps[$i] as $j)$from=max($from,$finish[$j]);
         $finish[$i]=$from+$s['hours']*3600;
-        $deadlines[$i]=$due;$last=$prior[$k]=$i;
+        $deadlines[$i]=$due;$last=$i;
     }
     foreach(array_reverse(array_keys($finish)) as $i)foreach($deps[$i] as $j){
         $deadlines[$j]=min($deadlines[$j],$deadlines[$i]-$steps[$i]['hours']*3600);

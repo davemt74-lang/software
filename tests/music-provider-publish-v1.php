@@ -43,12 +43,18 @@ function provider_publish_test_server(&$process): string
     mkdir($public.'/api',0700,true);
     mkdir($public.'/includes',0700);
     $repo=dirname(__DIR__);
-    foreach(['music-provider-v1.php','music-provider-publish-v1.php','music-provider-media-v1.php'] as $name)
+    foreach(['music-provider-v1.php','music-provider-publish-v1.php','music-provider-media-v1.php','music-provider-artwork-v1.php'] as $name)
         copy($repo.'/api/'.$name,$public.'/api/'.$name);
     file_put_contents($public.'/includes/music-connected-artist.php',"<?php require_once ".var_export($repo.'/includes/music-connected-artist.php',true).";");
     file_put_contents($public.'/includes/music-provider-publish-v1.php',"<?php require_once ".var_export($repo.'/includes/music-provider-publish-v1.php',true).";");
     $boot="<?php\n".'define("STONEFELLOW_ROOT",dirname(__DIR__,2));'."\n".
         '$config='.var_export($config,true).";\n".'unset($_SERVER["HTTP_X_USER"]);$GLOBALS["musicSongTestUserId"]=0;'."\n";
+    if(db()->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
+        // The optional hosted test already checked this disposable database.
+        // Read credentials only from the CLI environment, never from the document root.
+        $boot.='$GLOBALS["musicSongTestConnection"]=new PDO(getenv("MUSIC_TEST_MYSQL_DSN"),getenv("MUSIC_TEST_MYSQL_USER"),getenv("MUSIC_TEST_MYSQL_PASSWORD"),
+            [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);'."\n";
+    }
     foreach(['/tests/fixtures/music-listening-v1.php','/includes/music-provider-v1.php','/includes/music-provider-http-v1.php'] as $name)
         $boot.='require_once '.var_export($repo.$name,true).";\n";
     file_put_contents($public.'/includes/music-provider-bootstrap-v1.php',$boot);
@@ -70,7 +76,7 @@ function provider_publish_test_server(&$process): string
 
 /** Use ordinary cURL encoding for JSON status and binary song submissions. */
 function provider_publish_test_post(array $fx,array $body,?string $path=null,int $expected=200,?string $code=null,
-    bool $provider=false,?string $bearer=null,bool $browser=false): array
+    bool $provider=false,?string $bearer=null,bool $browser=false,array $covers=[]): array
 {
     $url=$fx['base_url'].'/api/'.($provider?'music-provider-v1.php':'music-provider-publish-v1.php');
     $ch=curl_init($url);
@@ -79,8 +85,11 @@ function provider_publish_test_post(array $fx,array $body,?string $path=null,int
     if($bearer!=='')$headers[]='Authorization: Bearer '.$bearer;
     if($browser)$headers[]='Origin: '.$fx['site']['origin'];
     $json=json_encode(['protocol'=>MUSIC_PROVIDER_V1_PROTOCOL]+$body,JSON_THROW_ON_ERROR);
-    if($path===null)$headers[]='Content-Type: application/json';
-    curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$path===null?$json:['request'=>$json,'audio_file'=>new CURLFile($path)],
+    $form=['request'=>$json];
+    if($path!==null)$form['audio_file']=new CURLFile($path);
+    foreach($covers as $key=>$file)$form[$key]=new CURLFile($file);
+    if(count($form)===1)$headers[]='Content-Type: application/json';
+    curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>count($form)===1?$json:$form,
         CURLOPT_HTTPHEADER=>$headers,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>10,CURLOPT_PROXY=>'']);
     $response=curl_exec($ch);
     if($response===false)throw new RuntimeException('Test HTTP request failed. '.curl_error($ch));
@@ -219,6 +228,35 @@ function provider_publish_test_run(array $fx): void
     $check($inventory['total']>=2,true,'Missing publication inventory');
     $check(str_contains(json_encode($inventory),'stored_path'),false,'Storage path in inventory');
     provider_publish_test_post($fx,['snapshot'=>hash('sha256','old')]+$inv,null,409,'inventory_changed');
+    // Simulate withdrawn selections in the disposable workspace. Crossing the
+    // 500-song limit is a catalog pagination test, never an over-limit selection.
+    $fixtureIds=[];
+    $insert=db()->prepare('INSERT INTO music_provider_selections_v1(site_id,recording_id,position,selected_ms) VALUES(?,?,?,?)');
+    $remove=db()->prepare('DELETE FROM music_provider_selections_v1 WHERE site_id=? AND recording_id=?');
+    foreach([500,501] as $target){
+        db()->beginTransaction();
+        while(count($fixtureIds)+$inventory['total']<$target){
+            $key=music_song_metadata_v1_uuid();$fixtureIds[]=$key;
+            $insert->execute([$site['site_id'],$key,count($fixtureIds)+1,music_provider_v1_now()]);
+        }
+        db()->commit();
+        if(isset($priorStamp))provider_publish_test_post($fx,['snapshot'=>$priorStamp,'offset'=>100]+$inv,null,409,'inventory_changed');
+        $seen=[];$params=$inv;$pages=0;
+        do{
+            $chunk=provider_publish_test_post($fx,$params);
+            $check($chunk['total'],$target,'Paged inventory total changed');
+            $check(count($chunk['items'])<=100,true,'Oversize inventory page');
+            array_push($seen,...array_column($chunk['items'],'id'));
+            $priorStamp=$chunk['snapshot'];
+            $params=['offset'=>$chunk['next_offset'],'snapshot'=>$priorStamp]+$inv;
+            ++$pages;
+        }while($chunk['next_offset']!==null&&$pages<8);
+        $check(count(array_unique($seen)),$target,'Tombstones lost from paged inventory');
+        $check($pages,$target===500?5:6,'Incorrect page count');
+    }
+    db()->beginTransaction();
+    foreach($fixtureIds as $key)$remove->execute([$site['site_id'],$key]);
+    db()->commit();
     // Emulate a native public upload with no Stoneward receipt.
     db()->prepare('DELETE FROM music_provider_publications_v1 WHERE recording_id=?')->execute([$mp3Result['recording_id']]);
     $attach=['action'=>'publish.attach','grant_id'=>$fx['grant_id'],'confirmed'=>true,
@@ -239,6 +277,8 @@ function provider_publish_test_run(array $fx): void
     db()->prepare('UPDATE artist_catalog_tracks_v181 SET is_published=0 WHERE id=?')->execute([$result['catalog_track_id']]);
     $check(provider_publish_test_post($fx,$lookup)['publications'][$song['source_key']]['status'],'unavailable','Withdrawal not reflected');
 }
+
+if(defined('MUSIC_PROVIDER_PUBLISH_TEST_LIBRARY_ONLY'))return;
 
 $process=null;
 try{

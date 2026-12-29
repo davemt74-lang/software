@@ -120,11 +120,13 @@
       ['Legacy', coverage.legacy_sessions, data.availability?.legacy],
     ];
     for (const [label, value, availability] of badges) list.append(node('li', label + ': ' + (availability === 'available' ? integer(value) + ' sessions' : 'unavailable'), 'music-badge' + (availability === 'available' ? '' : ' warning')));
-    const flags = [['Partial observations', 'partial_sessions'], ['Unknown duration', 'unknown_duration_sessions'], ['Known previews', 'preview_sessions'], ['Staging', 'staging_sessions'], ['Unknown page', 'unknown_page_sessions'], ['Ongoing sessions', 'ongoing_sessions']];
+    const flags = [['Partial observations', 'partial_sessions'], ['Unknown duration', 'unknown_duration_sessions'], ['Owner previews', 'preview_sessions'], ['Site admin tests','site_test_sessions'],['Staging', 'staging_sessions'], ['Unknown page', 'unknown_page_sessions'], ['Ongoing sessions', 'ongoing_sessions']];
     for (const [label, key] of flags) if (count(coverage[key])) list.append(node('li', label + ': ' + integer(coverage[key]), 'music-badge warning'));
     if (coverage.unfinished_delivery_requests === null) list.append(node('li', 'Delivery accounting unavailable', 'music-badge warning'));
     else if (count(coverage.unfinished_delivery_requests)) list.append(node('li', 'Unfinished delivery records: ' + integer(coverage.unfinished_delivery_requests), 'music-badge warning'));
     target.append(list);
+    if (count(coverage.hosted_preview_sessions)) target.append(node('p', 'Guest previews · ' + integer(coverage.hosted_preview_starts) + ' starts · ' + time(coverage.hosted_preview_ms) + ' heard'));
+    if (count(coverage.test_starts)) target.append(node('p', 'Tests and private listening · ' + integer(coverage.test_starts) + ' starts · ' + integer(coverage.test_qualified) + ' qualified plays'));
     if (count(data.summary?.legacy_sessions)) target.append(node('p', 'Legacy history: ' + integer(data.summary.legacy_sessions) + ' sessions and ' + time(data.summary.legacy_listening_ms) + ' of historical listening. These are excluded from the measured totals above.'));
     for (const note of rows(coverage.notes)) target.append(node('p', note));
     if (data.options?.truncated) target.append(node('p', 'The song selector shows a limited catalog page. Open the Music Library to find other recordings; report totals include the full matching catalog.'));

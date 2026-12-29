@@ -26,14 +26,14 @@ foreach(array_keys($labels) as $r){
     $team[]=$e($r.'reads',$r,'inspection',4,['count'=>5]);
     if($r==='ob1')continue;
     $team[]=$e($r.'review',$r,'review',150,['status'=>'queued']);
-    $team[]=$e($r.'job',$r,'assignment',110,['status'=>'completed','parent'=>$id($r.'review'),'source'=>$id($r.'source')]);
+    $team[]=$e($r.'job',$r,'assignment',110,['status'=>'completed','parent'=>$id($r.'review'),'source'=>$id($r.'source'),'run'=>$r==='tasks'?37:38]);
     $team[]=$e($r.'work',$r,'outcome',90,['status'=>$r==='image-generator'?'image':'report',
         'parent'=>$id($r.'job'),'contributors'=>$r==='tasks'?['research','research','tasks','ob1']:['ob1']]);
 }
 $team[]=$e('new','tasks','finding',220,['source'=>$id('taskssource')]);
 $team[]=$e('to-research','research','handoff',200,['from'=>'tasks','status'=>'received','parent'=>$id('new')]);
 $team[]=$e('advice','tasks','comparison',140,['status'=>'changed','from'=>'research','original'=>'watch','next'=>'assign',
-    'parent'=>$id('tasksreview'),'link'=>$id('to-research')]);
+    'parent'=>$id('tasksreview'),'link'=>$id('to-research'),'source'=>$id('taskssource'),'advised_child'=>37]);
 $team[]=$e('no-change','tasks','comparison',145,['status'=>'changed','from'=>'gmail','original'=>'watch','next'=>'watch']);
 $team[]=$e('conflict','tasks','comparison',142,['status'=>'dissent','from'=>'gmail']);
 $team[]=$e('chance','tasks','opportunity',155,['status'=>'assigned']);
@@ -48,7 +48,7 @@ $check($report['total_events']===count($team)&&$t['checks']===29*80&&$t['inspect
     $t['completed']===28&&$t['advanced']===28&&$t['posts']===1&&$t['creative']===1,'All specialists and OB1, duplicate imports, separation of checks, posts and results');
 $check($o['reviewed']===28&&$o['assigned']===28&&$o['followed']===28&&$o['cross_assignments']===1&&
     $o['disagreements']===1&&$o['coverage_pct']===100.0&&$o['conversion_pct']===100.0&&$o['follow_pct']===100.0,'OB1 coverage, cross-assignment, dissent and follow-through');
-$check($t['collaborations']===28&&$t['contributions']===29&&$report['roles']['research']['contributions']===1&&
+$check($t['collaborations']===1&&$t['contributions']===1&&$report['roles']['research']['contributions']===1&&
     $report['roles']['ob1']['reviews']===28&&$t['reviews']===28&&$g['decisions_changed']===1&&$g['connections']===3&&
     $g['new_sources']===1&&$g['reused_sources']===1&&$t['shared']===1&&$t['received']===1,'Attribution without duplicate team credit, real peer changes and revision reuse');
 $check($t['engagement']===2&&$t['accepted']===1&&$t['useful']===1&&$t['calls']===4&&$t['measured']===3&&
@@ -162,3 +162,15 @@ $report=$reduce([
 ]);
 $check($report['ob1']['stalled']===1&&str_contains($report['warnings'][0]['why'],'lack task IDs'),
     'Role-only review evidence explicitly discloses lack of exact task linkage');
+foreach([3599,3600,3601] as $age){
+    $case=$reduce([
+        $e('older','canvas','assignment',$age,$queue+$project),
+        $e('sibling','canvas','assignment',3200,$queue+$project),
+        $e('seen-1','canvas','review',3100,$project),
+        $e('seen-2','canvas','review',2500,$project),
+        $e('seen-3','canvas','review',1500,$project),
+        $e('sibling-result','canvas','outcome',500,['parent'=>$id('sibling')]+$project),
+    ]);
+    $check($case['ob1']['stalled']===(int)($age>=3600)&&$case['team']['completed']===1,
+        'A sibling completion preserves the exact stalled item at '.$age.' seconds');
+}

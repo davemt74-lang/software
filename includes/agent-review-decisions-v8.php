@@ -95,8 +95,9 @@ function vp3_review_contract_v8(array $inputs):array
 /** Parse only the optional extension requested in this assessment. The original strict job validation
  * still runs on the entire remaining response. An absent review remains visibly unverified.
  */
-function vp3_review_split_v8(string $answer,array $input,?int $started=null,?int $now=null,?array &$statuses=null):array
+function vp3_review_split_v8(string $answer,array $input,?int $started=null,?int $now=null,?array &$statuses=null,?array &$nativeHolds=null):array
 {
+    $nativeHolds=[];
     $statuses=array_fill_keys(array_keys($input['review_contract']['roles']??[]),'missing');
     if(empty($input['review_contract']['roles'])||strlen($answer)>vp3_initiative_limits_v1()['max_plan_bytes'])return [$answer,[]];
     $raw=trim($answer);
@@ -110,7 +111,7 @@ function vp3_review_split_v8(string $answer,array $input,?int $started=null,?int
         $statuses=array_fill_keys(array_keys($statuses),'invalid_shape');
         return [$rest,[]];
     }
-    $out=[];$now??=time();
+    $out=$invalid=[];$now??=time();
     foreach($input['review_contract']['roles'] as $id=>$summary){
         if(!property_exists($reviews,$id))continue;
         $statuses[$id]='invalid_shape';
@@ -124,15 +125,24 @@ function vp3_review_split_v8(string $answer,array $input,?int $started=null,?int
         if($ref!==null&&!is_string($ref))continue;
         // A missing advisor must not discard a valid solo hold.
         $statuses[$id]='invalid_peer';
-        if($peer!==null&&(!is_string($peer)||!isset(VP3_REVIEW_DOMAINS_V8[$peer])))continue;
+        if($peer==='email')$r['peer']=$peer='gmail';
+        if($peer!==null&&(!is_string($peer)||!isset(VP3_REVIEW_DOMAINS_V8[$peer]))){
+            // Reconstruct a neutral solo inspection from current native facts.
+            // Do not salvage the model's intent, eligibility or peer claim.
+            if($ref!==null)$invalid[$id]=['depth'=>'routine','basis'=>'new_fact','preference'=>'default',
+                'alternative'=>'none','next'=>'review','source'=>$ref,'peer'=>null];
+            continue;
+        }
         $statuses[$id]='invalid_preference';
         if($r['preference']==='applied'&&empty($summary['customized'])&&empty($summary['learned_style']))continue;
         if($r['basis']==='preference'&&$r['preference']!=='applied')continue;
         if($r['basis']==='conflict'&&$r['next']!=='hold'){$r['depth']='verify';$r['next']='verify';}
         $statuses[$id]='invalid_source';
-        if($ref===null&&in_array($r['next'],['hold','verify'],true))continue;
+        if($ref===null&&(in_array($r['next'],['hold','verify','prepare'],true)
+            ||in_array($r['basis'],['new_fact','deadline','conflict','obligation'],true)))continue;
         $out[$id]=$r;
     }
+    if($invalid)$nativeHolds=vp3_review_vetoes_v2(vp3_peer_reviews_v8($invalid,$input,$started??$now,$now));
     $validated=vp3_peer_reviews_v8($out,$input,$started??$now,$now);
     foreach($validated as $id=>$review)$statuses[$id]='validated';
     return [$rest,$validated];
@@ -218,6 +228,9 @@ function vp3_review_safe_v8(array $rows):array
  * The caller retains the original full packet for validation and receipts. */
 function vp3_review_compact_v11(array $packet):array
 {
+    unset($packet['peer_proofs']);
+    foreach($packet['specialist_reports']??[] as $index=>$row)
+        if(($row['source_kind']??null)==='native_peer_review')unset($packet['specialist_reports'][$index]['source_revision']);
     $roles=$contracts=[];
     foreach($packet['specialists']??[] as $id=>$row){
         $cooperation=$row['cooperation']??null;
@@ -325,6 +338,8 @@ function vp3_review_latest_v8(PDO $db,array $user,array $policy,array $access,st
             catch(RuntimeException $error){continue;}
             if(!hash_equals($review['comparison']['authority'],hash('sha256',$peerEpoch.':'.$revision)))continue;
             unset($review['comparison']['authority'],$review['comparison']['origins']);
+            if(isset($review['comparison']['measurement']['device']))
+                $review['comparison']['measurement']['device']=substr($review['comparison']['measurement']['device'],0,12);
         }
         unset($review['fence'],$review['review_source'],$review['review_project'],$review['comparison']['link']);
         $ack=$received[$id][$epoch]??null;
@@ -335,7 +350,7 @@ function vp3_review_latest_v8(PDO $db,array $user,array $policy,array $access,st
         }
         $review['decision_validated']=isset($review['depth'],$review['inspection'],$review['comparison']);
         $trace=vp3_review_trace_safe_v2($review,$review['decision_validated'],$parentRuns);
-        unset($review['assignment_runs'],$review['subject_outcomes']);
+        unset($review['assignment_runs'],$review['subject_outcomes'],$review['advised_child']);
         $review+=$trace;
         if($review['outcome']==='no_assignment'){
             $review['no_assignment_reason']=match(true){

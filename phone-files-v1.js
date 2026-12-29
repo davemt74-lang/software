@@ -16,7 +16,19 @@
   window.VP3PhoneFilesV1=({get,request,icon,wallpaper,design})=>{
     const root=get('files'),api=window.VP3LocalFilesV1;
     if(!root||!api)return;
-    const {name,parent,join,childOf,measure}=api;
+    const {name,parent,join,childOf,measure,musicName}=api;
+    // Navigate without a pairing ID, source path, transfer token or selected
+    // bytes. The holder chooses their copy in the independent Music picker.
+    function musicLink(text='Open in Music'){
+      const a=make('a',text,'pf-download');
+      a.href='/assets/vp3-player/music.php';a.rel='noreferrer noopener';
+      return a;
+    }
+    function musicNotice(){
+      return box('pf-music',
+        hint('Albums and recovery items stay out of paired Files. Choose your .vp3 again in Music to play or keep it. Keep your recovery secret separate.'),
+        musicLink());
+    }
     const view=box('pf-view'),dialog=make('dialog'),panel=box('pf-panel'),status=hint('');
     const message=hint(''),title=make('h2');
     title.id='pf-title';dialog.setAttribute('aria-labelledby',title.id);
@@ -170,7 +182,7 @@
         }
       };
       search.oninput=()=>{query=search.value.trim();offset=100;browse();};
-      const head=box('pf-row',make('h1','Files'),btn('Export',()=>exportFolder(path),'pf-quiet'));
+      const head=box('pf-row',make('h1','Files'),musicLink('Music · .vp3'),btn('Export',()=>exportFolder(path),'pf-quiet'));
       head.lastChild.disabled=!db.available||!catalog.length||section==='session';
       status.textContent=note;
       view.replaceChildren(head,search,tabs,status);
@@ -210,7 +222,7 @@
     function manage(r){
       const temp=section==='session',group=current().filter(x=>childOf(x,r.path));
       show(name(r.path),hint((temp?'Use once':'Saved on this phone')+' · '+size(measure(group))));
-      if(!temp){
+      if(!temp&&(r.kind==='folder'||!musicName(r.path))){
         panel.append(btn(r.favorite?'Remove favorite':'Add to favorites',()=>mutate({type:'favorite',id:r.id},r.favorite?'Favorite removed.':'Added to Favorites.')),
           btn('Rename or move',()=>{
             const input=make('input');input.value=name(r.path);input.maxLength=180;input.setAttribute('aria-label','Name');
@@ -245,7 +257,11 @@
         input.onchange=async()=>{
           if(sheet!==token||!input.files.length)return;
           const files=Array.from(input.files);input.value='';
-          if(files.length>500){message.textContent='Select no more than 500 files at a time.';return;}
+          if(files.length>500){
+            if(files.some(file=>musicName(file.name)))show('Private music',musicNotice(),hint('Choose up to 500 other files at a time.'),btn('Choose other files',pick));
+            else message.textContent='Select no more than 500 files at a time.';
+            return;
+          }
           const step=progress('Checking files');
           try{
             const items=[];
@@ -260,19 +276,27 @@
       };
       source('Photo Library','photos');source('Browse files','files');
       if('webkitdirectory' in make('input'))source('Choose folder','folder');
+      panel.append(musicLink('Open .vp3 or USB album in Music'));
       panel.append(hint('If folders aren’t available, select multiple files in Browse files. Select again to refresh a folder.'),hint(locations));
       if(!db?.available)panel.append(hint(unavailable));
     }
-    function review(items,note=''){
+    function review(selection,note=''){
+      const items=selection.filter(item=>!item.music);
+      if(!items.length){
+        show('Private music',musicNotice(),btn('Choose other files',pick));
+        return;
+      }
       const summary=make('strong'),target=dest();
       const chosen=()=>items.filter(i=>i.chosen);
-      const token=show('Review selection',summary,hint('Use once ends on reload. Keep makes an independent local copy in '+(target||'My Files')+'.'));
+      const token=show('Review selection');
+      if(items.length!==selection.length)panel.append(musicNotice());
+      panel.append(summary,hint('Use once ends on reload. Keep makes an independent local copy in '+(target||'My Files')+'.'));
       message.textContent=note;
       const once=btn('Use once',()=>{
         const refs=chosen().map(r=>({...r,id:crypto.randomUUID(),temporary:true}));
         temporary.push(...api.allocate(temporary,refs,''));go('session','',count(refs.length)+' available until reload.');
       });
-      const keep=btn('Keep on this phone',()=>saveItems(chosen(),target,items),'pf-primary');
+      const keep=btn('Keep on this phone',()=>saveItems(chosen(),target,selection),'pf-primary');
       const update=()=>{
         const list=chosen();summary.textContent=count(list.length)+' selected · '+size(measure(list));
         once.disabled=!list.length;keep.disabled=!list.length||!db?.available;
@@ -328,6 +352,10 @@
     }
     async function exportFolder(target){
       const list=catalog.filter(r=>!target||childOf(r,target));
+      if(list.some(r=>r.kind!=='folder'&&musicName(r.path))){
+        show('Private music',hint('This folder contains a private Music item. Export other files individually.'),musicNotice());
+        return;
+      }
       const step=progress('Preparing ZIP');
       try{
         const zip=await api.archive(list,db.fileFor,step.signal,step.progress);
@@ -337,6 +365,7 @@
       }catch(e){if(step.token===sheet)show('Export unavailable',hint(e.message));}
     }
     async function preview(r){
+      if(musicName(r.path)){show('Private music',musicNotice());return;}
       const token=show(name(r.path),hint((r.temporary?'Use once · Until reload':'Saved on this phone')+' · '+size(r.size)));
       const file=r.temporary?r.file.slice(0,r.size,r.type):await db.fileFor(r);
       if(sheet!==token)return;

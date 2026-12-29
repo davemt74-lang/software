@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/agent-ob1-integrity-v13.php';
+
 
 require_once __DIR__.'/agent-initiative-v1.php';
 require_once __DIR__.'/agent-initiative-actions-v1.php';
@@ -70,6 +72,10 @@ function vp3_initiative_followthrough_attach_v1(PDO $pdo,array $user,int $agent,
         $root=vp3_initiative_followthrough_job_current_v1($pdo,$user,$decoded);
         if($root!==null)$context['initiative_followthrough']=vp3_initiative_followthrough_outcome_v1($root);
     }
+    if(($decoded['tool']??null)==='coordination.review'&&($context['initiative_output']['state']??null)==='needs_owner'){
+        require_once __DIR__.'/agent-coordination-work-v1.php';
+        $context['initiative_work']['question_v14']=vp3_coordination_identity_v14($decoded,$context['initiative_output']);
+    }
     $ref=vp3_initiative_followthrough_ref_v1((int)$user['id'],$agent,$cid,$run,$message,$text,$context,$hash);
     $state=['version'=>1,'reply_ref'=>$ref,'revision'=>1,'state'=>'open','goal_hash'=>$hash,
         'last_reply_message_id'=>0,'last_reply_hash'=>'','last_reply_explicit'=>false,'last_intent'=>'','focus'=>'','continuation_run_id'=>0,
@@ -106,7 +112,7 @@ function vp3_initiative_followthrough_sources_v1(PDO $pdo,array $user,array $pri
         require_once __DIR__.'/agent-coordination-work-v1.php';
         try{
             if(vp3_coordination_material_superseded_v1($pdo,$user,$goal,$result))throw new Vp3InitiativeSourcesChangedV1();
-            return vp3_coordination_result_evidence_v1($pdo,$user,$goal['binding'],$goal,$result['initiative_tool_result']??[]);
+            return vp3_coordination_result_evidence_v1($pdo,$user,$goal['binding'],$goal,$result['initiative_tool_result']??[],$result);
         }catch(RuntimeException $error){
             if($error instanceof PDOException||!in_array($error->getCode(),[403,409],true))throw $error;
             throw new Vp3CoordinationFollowthroughStaleV1('The information behind this finding changed.',409,$error);
@@ -258,7 +264,7 @@ function vp3_initiative_followthrough_origin_load_v1(PDO $pdo,array $user,array 
             ||(isset($state['followup_run_id'])&&(!is_int($state['followup_run_id'])||$state['followup_run_id']<0))
             ||(isset($state['followup_reminder_id'])&&(!is_int($state['followup_reminder_id'])||$state['followup_reminder_id']<0))
             ||(isset($state['followup_clarification'])&&(!is_string($state['followup_clarification'])||mb_strlen($state['followup_clarification'])>500))
-            ||!is_bool($state['last_reply_explicit']??null)||!in_array($state['last_intent']??null,['','none','discuss','advance','defer','decline','resolve'],true)
+            ||!is_bool($state['last_reply_explicit']??null)||!in_array($state['last_intent']??null,['','none','discuss','correct','advance','defer','decline','resolve'],true)
             ||(isset($state['interest_confirmed'])&&!is_bool($state['interest_confirmed']))
             ||!is_string($state['focus']??null)||mb_strlen($state['focus'])>300
             ||!is_int($state['continuation_run_id']??null)||$state['continuation_run_id']<0
@@ -385,7 +391,7 @@ function vp3_initiative_followthrough_load_v1(PDO $pdo,array $user,array $princi
                 ||($relation['revision']??null)!==($state['continuation_revision']??null)||($relation['reply_message_id']??null)!==($state['continuation_reply_message_id']??null)
                 ||($relation['reply_hash']??null)!==($state['continuation_reply_hash']??null)
                 ||($relation['root_run_id']??null)!==(int)$run['id']
-                ||($childGoal['sources']??null)!==vp3_initiative_followthrough_continuation_sources_v1($goal,$result)
+                ||($childGoal['sources']??null)!==vp3_initiative_followthrough_continuation_sources_v1($goal,$result,$state)
                 ||($childGoal['coordination_id']??null)!==($goal['coordination_id']??null)
                 ||($childGoal['tool']??null)!==vp3_initiative_followthrough_continuation_tool_v1($goal)||($childGoal['binding']['conversation_id']??null)!==$cid){
                 throw new RuntimeException('Private continuation binding changed.',409);
@@ -658,12 +664,13 @@ function vp3_initiative_followthrough_current_v1(PDO $pdo,array $user,array $pri
         'intent'=>$loaded['state']['last_intent'],'review_actions'=>$loaded['context']['initiative_work']['review_actions']??[],
         'continuation_status'=>$loaded['continuation']['status']??'',
         'child_execution_state'=>$loaded['continuation']['status']??'',
-        'private_completion'=>$loaded['continuation_result']!==null?['kind'=>'private_preparation',
+        'private_completion'=>$current['state']==='completed'&&$loaded['continuation_result']!==null?['kind'=>'private_preparation',
             'draft'=>mb_substr((string)($loaded['continuation_result']['initiative_draft']??''),0,1600)]:null,
         'continuation_blocked'=>$loaded['state']['last_intent']==='advance'&&$current['continuation_run_id']===0
             &&!isset($loaded['state']['canvas_improvement_requested'])
             &&!array_key_exists('interest_confirmed',$loaded['state'])&&!isset($loaded['meeting_research'])?'initiative_paused_or_not_current':'',
-        'deferred_without_schedule'=>$current['state']==='deferred',
+        'deferred_without_schedule'=>$current['state']==='deferred'&&$followupStatus===null,
+        'superseded_private_work'=>(!empty($loaded['state']['instruction_chain_v13'])||!empty($loaded['state']['instruction_review_v14']))&&$current['state']==='stale',
         'focus'=>$loaded['state']['focus'],'private_work_only'=>$domainAction===null||$domainAction['result']===null,'requires_domain_review'=>$domainAction===null||$domainAction['run']['status']==='approval_pending',
         'verified_private_completion'=>$loaded['continuation_result']!==null,'owner_reported_resolution'=>$current['state']==='owner_resolved']
         +(array_key_exists('interest_confirmed',$loaded['state'])?['interest_feedback'=>[
@@ -794,7 +801,7 @@ function vp3_curiosity_standalone_chat_request_v1(string $query): bool
 /** Preserve the exact Office question and next step when the report body exceeds the reply prompt budget. */
 function vp3_initiative_followthrough_proposal_text_v1(array $loaded): string
 {
-    $message=(string)$loaded['message']['message'];
+    $message=(string)($loaded['evidence'][$loaded['goal']['primary']??'']['site_refresh_v3']['draft']??$loaded['message']['message']);
     if(mb_strlen($message)<=2400)return $message;
     $output=$loaded['result']['initiative_tool_result']['output']??[];
     $suffix='';
@@ -1164,11 +1171,19 @@ function vp3_initiative_followthrough_continuation_tool_v1(array $goal): string
     return is_string($tool)&&(in_array($tool,['canvas.prepare','coordination.review'],true)||vp3_initiative_capability_definition_v1($tool))?$tool:'work.prepare_private';
 }
 
-function vp3_initiative_followthrough_continuation_sources_v1(array $goal,array $result): array
+function vp3_initiative_followthrough_continuation_sources_v1(array $goal,array $result,array $state=[]): array
 {
     if(($goal['tool']??null)!=='coordination.review')return $goal['sources'];
     require_once __DIR__.'/agent-coordination-work-v1.php';
-    return vp3_coordination_saved_revisions_v1($goal,$result['initiative_tool_result']??[]);
+    $sources=vp3_coordination_saved_revisions_v1($goal,$result['initiative_tool_result']??[]);
+    if(isset($state['continuation_site_revision'])){
+        $revision=$state['continuation_site_revision'];
+        if(!isset($result['initiative_site_intent'])||array_keys($sources)!==[$goal['primary']]
+            ||!str_starts_with($goal['primary'],'connected-sites:')||!is_string($revision)||!preg_match('/\A[a-f0-9]{64}\z/D',$revision))
+            throw new RuntimeException('The site review changed.',409);
+        $sources[$goal['primary']]=$revision;
+    }
+    return $sources;
 }
 
 /** Record the exact late reply for replay without granting any action or reusing withdrawn evidence. */
@@ -1287,6 +1302,10 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
             'revision'=>$ref['revision'],'text'=>vp3_initiative_followthrough_proposal_text_v1($loaded),
             'source_summaries'=>array_map(static fn(array $row):array=>['ref'=>$row['ref'],'title'=>$row['title']],array_values($loaded['evidence']))],
         'allowed_intents'=>['none','discuss','advance','defer','decline','resolve']];
+    if(($loaded['state']['continuation_run_id']??0)>0){
+        $prompt['allowed_intents'][]='correct';
+        $prompt['revision_guidance']='Use correct for changed instructions or restrictions, even if mixed with a question. This stops the old work and requires renewed direction. Use discuss for an explanation or a status request only. Never treat a correction or a date alone as action approval.';
+    }
     $eyesCheckin=($loaded['goal']['tool']??null)==='chat.check_in'&&vp3_live_context_eyes_visit_ref_v1($primary);
     if($eyesCheckin){
         $actionCatalog=$actionResources=[];
@@ -1319,7 +1338,11 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
     }
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $direct=$curiosity?vp3_curiosity_reply_intent_v1($query,$explicit,(string)($loaded['evidence'][$primary]['title']??'')):null;
-    if($curiosity&&$explicit&&vp3_curiosity_standalone_chat_request_v1($query)){
+    if(isset($loaded['result']['initiative_site_intent'])&&vp3_initiative_followthrough_short_v1($query)){
+        $choice=vp3_finding_disposition_v3(trim($query),true);
+        $decision=['intent'=>$choice,'focus'=>''];
+        if($choice==='discuss')$decision['clarification']=$prompt['coordination']['question'];
+    }elseif($curiosity&&$explicit&&vp3_curiosity_standalone_chat_request_v1($query)){
         $decision=['intent'=>'discuss','focus'=>'The Curiosity question remains open. Ask the owner to send the task request as a regular Chat message.',
             'clarification'=>$loaded['result']['initiative_tool_result']['output']['question']??''];
     }elseif($direct!==null&&!($curiosityGmail&&$direct==='resolve')){
@@ -1329,6 +1352,17 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
             vp3_initiative_model_v1($pdo,$loaded['user'],json_encode($prompt,JSON_THROW_ON_ERROR),'vp3.initiative-reply.v1',$loaded['agent_id']);
         try{$decision=vp3_tool_json_object_v1($answer,['intent','focus','action','action_decision','clarification','interest_confirmed','prepare_gmail_reply','prepare_canvas_improvement'],16000);}
         catch(InvalidArgumentException|JsonException $error){throw new Vp3InitiativeModelDiagnosticV1('invalid_response',null,$error);}
+    }
+    // A scoped restriction can stop work, never authorize it. Do not
+    // re-interpret a compound request as a permanent setting.
+    if($explicit&&($restriction=vp3_ob1_repeat_rule_v14($query,'UTC',time()))
+        &&in_array($restriction['intent'],$prompt['allowed_intents'],true)){
+        $decision=['intent'=>$restriction['intent'],'focus'=>''];
+    }
+    if(in_array('correct',$prompt['allowed_intents'],true)
+        &&($explicit||($decision['intent']??'none')!=='none')
+        &&vp3_ob1_revision_v13($query,$decision,($loaded['state']['continuation_run_id']??0)>0)){
+        $decision=['intent'=>'correct','focus'=>'Previous preparation superseded. Confirm the updated private work before continuing.'];
     }
     if($curiosity&&($decision['intent']??null)==='advance')$decision['intent']='resolve';
     if(!in_array($decision['intent']??'', $prompt['allowed_intents'],true)||!is_string($decision['focus']??null)||mb_strlen($decision['focus'])>300)throw new Vp3InitiativeModelDiagnosticV1('invalid_response');
@@ -1343,6 +1377,8 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
     $clarification=$decision['clarification']??'';
     if(!is_string($clarification)||mb_strlen($clarification)>500||($clarification!==''&&(($decision['intent']??null)!=='discuss'||($decision['action']??null)!==null)))throw new Vp3InitiativeModelDiagnosticV1('invalid_response');
     $intent=$decision['intent'];$focus=trim($decision['focus']);$rawAction=$decision['action']??null;$actionDecision=$decision['action_decision']??'none';
+    if(isset($loaded['result']['initiative_site_intent'])&&($rawAction!==null||$actionDecision!=='none'))
+        throw new Vp3InitiativeModelDiagnosticV1('invalid_response');
     $prepareGmailReply=$decision['prepare_gmail_reply']??false;
     if(array_key_exists('prepare_gmail_reply',$decision)&&(!is_bool($decision['prepare_gmail_reply'])
         ||($prepareGmailReply&&(!(($gmailReply&&$intent==='advance')||($curiosityGmail&&$intent==='resolve'))||$rawAction!==null||$actionDecision!=='none')))){
@@ -1400,14 +1436,72 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
         $state['state']=match($intent){'advance'=>'queued','defer'=>'deferred','decline'=>'declined','resolve'=>'owner_resolved',
             default=>in_array($loaded['state']['state'],['queued','completed'],true)?$loaded['state']['state']:'discussed'};
         if($intent!=='advance'&&$state['state']==='queued'&&in_array($loaded['continuation']['status']??'', ['failed','cancelled'],true))$state['state']='stale';
+        $repeat=false;
+        if($intent==='correct'){
+            $state['state']='stale';
+            $chain=$state['instruction_chain_v13']??[];
+            if(!$chain||end($chain)['id']<$state['continuation_reply_message_id'])
+                $chain[]=['id'=>$state['continuation_reply_message_id'],'digest'=>$state['continuation_reply_hash']];
+            if(count($chain)<13)$chain[]=['id'=>$userMessageId,'digest'=>$state['last_reply_hash']];
+            $state['instruction_chain_v13']=$chain;
+        }elseif($intent==='advance'&&$rawAction===null&&$actionDecision==='none'
+            &&in_array($loaded['state']['state'],['queued','completed'],true)
+            &&!in_array($loaded['continuation']['status']??'', ['failed','cancelled'],true)){
+            if(hash_equals($state['continuation_reply_hash'],hash('sha256',$query))){
+                $state['state']=$loaded['state']['state'];$repeat=true;
+            }elseif($loaded['state']['state']==='queued'){
+                // A different advance must not leave the old draft authorized.
+                $state['state']='stale';$repeat=true;
+                $chain=$state['instruction_chain_v13']??[];
+                if(count($chain)<13)$chain[]=['id'=>$state['continuation_reply_message_id'],'digest'=>$state['continuation_reply_hash']];
+                if(count($chain)<13)$chain[]=['id'=>$userMessageId,'digest'=>$state['last_reply_hash']];
+                $state['instruction_chain_v13']=$chain;
+            }else{
+                // A follow-on draft must keep earlier limits, even after a completed job.
+                $chain=$state['instruction_chain_v13']??[];
+                if(count($chain)<13)$chain[]=['id'=>$state['continuation_reply_message_id'],'digest'=>$state['continuation_reply_hash']];
+                $state['instruction_chain_v13']=$chain;
+            }
+        }
+        if($explicit&&in_array($intent,['defer','decline'],true)){
+            require_once __DIR__.'/agent-owner-decisions-v6.php';
+            $zone='';
+            if(vp3_owner_ready_v6($pdo)&&!empty($loaded['goal']['binding']['revision']))
+                $zone=vp3_owner_quiet_v6($pdo,vp3_role_scope_v3($loaded['user'],$loaded['goal']['binding']),time())['timezone'];
+            if(!$zone&&function_exists('user_calendar_default_timezone_v1300'))$zone=user_calendar_default_timezone_v1300($pdo,$loaded['user']);
+            if($restriction=vp3_ob1_repeat_rule_v14($query,$zone?:'UTC',time()))$state['repeat_rule_v14']=$restriction;
+        }
+        $needsReview=!empty($loaded['state']['instruction_review_v14']);
+        if(!$needsReview&&(!empty($state['instruction_chain_v13'])||$intent==='advance')){
+            $probe=$state;
+            $probe['continuation_reply_message_id']=$userMessageId+($state['state']==='stale'?1:0);
+            try{vp3_ob1_instructions_v13($pdo,(int)$user['id'],$cid,$probe,$state['state']==='stale'?'':$query);}
+            catch(RuntimeException $error){
+                if($error instanceof PDOException||$error->getCode()!==409)throw $error;
+                $needsReview=true;
+            }
+        }
+        if($needsReview){
+            // Retire the old proposal permanently. Ask on the first affected
+            // owner turn only, never prompt autonomously or infer approval.
+            if(empty($loaded['state']['instruction_review_v14']))
+                $state['followup_clarification']='Please restate the current instructions in a new request. I could not verify the earlier corrections.';
+            $state['instruction_review_v14']=true;
+            $state['state']='stale';
+            unset($state['instruction_chain_v13']);
+            $repeat=true;$actionDecision='cancel';$rawAction=null;
+        }
         $blocked='';
         $activeSlot=$loaded['state']['active_review_slot']??'action_run_id';
         $domainAction=$activeSlot==='followup_run_id'?($loaded['followup_action']??null):($loaded['domain_action']??null);$handledAction=false;
         $followupRequest=$rawAction!==null&&str_starts_with($rawAction['adapter'],'proposal.revisit.');
         $actionBinding['review_slot']=$followupRequest?'followup_run_id':'action_run_id';
-        if($domainAction!==null&&$domainAction['run']['status']==='approval_pending'){
+        if($needsReview){
             $handledAction=true;
-            if(!in_array($intent,['decline','resolve','defer'],true))$state['state']='discussed';
+            if(($domainAction['run']['status']??'')==='approval_pending')vp3_initiative_action_cancel_v1($pdo,$loaded,$domainAction);
+        }elseif($domainAction!==null&&$domainAction['run']['status']==='approval_pending'){
+            $handledAction=true;
+            if(!in_array($intent,['decline','resolve','defer','correct'],true))$state['state']='discussed';
             if($actionDecision==='revise'){
                 vp3_initiative_action_cancel_v1($pdo,$loaded,$domainAction);
                 vp3_initiative_action_prepare_v1($pdo,$loaded,$state,$actionBinding,$rawAction,$actionResources);
@@ -1415,7 +1509,7 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
             elseif($actionDecision==='approve'){
                 vp3_initiative_action_reviewed_v1($pdo,$loaded,$domainAction,$userMessageId);
                 vp3_initiative_action_apply_v1($pdo,$loaded,$state,$domainAction,$userMessageId,$query,$authority);
-            }elseif($actionDecision==='cancel'||in_array($intent,['decline','resolve'],true)){
+            }elseif($actionDecision==='cancel'||in_array($intent,['decline','resolve','correct'],true)){
                 vp3_initiative_action_cancel_v1($pdo,$loaded,$domainAction);
             }
         }elseif($rawAction!==null&&$followupRequest){
@@ -1432,6 +1526,7 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
             vp3_initiative_action_prepare_v1($pdo,$loaded,$state,$actionBinding,$rawAction,$actionResources);
         }elseif($actionDecision!=='none')throw new RuntimeException('That action review is no longer pending.',409);
         $canvasPolicy=null;
+        if($repeat)$handledAction=true;
         if($prepareCanvasImprovement&&!$handledAction){
             $state['state']='discussed';
             $policy=vp3_initiative_policy_v1($loaded['user'],$loaded['agent_id']);
@@ -1452,7 +1547,14 @@ function vp3_initiative_followthrough_reply_v1(PDO $pdo,array $user,array $princ
             else{
                 vp3_initiative_access_v1($pdo,$loaded['user'],$policy);
                 $state['continuation_revision']=$state['revision'];$state['continuation_reply_message_id']=$userMessageId;$state['continuation_reply_hash']=hash('sha256',$query);
-                $work=['binding'=>$policy,'sources'=>vp3_initiative_followthrough_continuation_sources_v1($loaded['goal'],$loaded['result']),
+                vp3_ob1_instructions_v13($pdo,(int)$user['id'],$cid,$state,$query);
+                // Bind this private read once, after the final locked recheck.
+                // A later count change cannot change an already queued job.
+                unset($state['continuation_site_revision']);
+                $primary=$loaded['goal']['primary']??'';
+                if(isset($loaded['evidence'][$primary]['site_refresh_v3']))
+                    $state['continuation_site_revision']=$loaded['evidence'][$primary]['revision'];
+                $work=['binding'=>$policy,'sources'=>vp3_initiative_followthrough_continuation_sources_v1($loaded['goal'],$loaded['result'],$state),
                     'canonical_sources'=>$loaded['goal']['canonical_sources']??[],
                     'capability_sources'=>vp3_initiative_capability_saved_source_map_v1($loaded['goal']),
                     'tool'=>vp3_initiative_followthrough_continuation_tool_v1($loaded['goal']),'primary'=>$loaded['goal']['primary']??array_key_first($loaded['goal']['sources']),
@@ -1519,6 +1621,8 @@ function vp3_initiative_followthrough_job_current_v1(PDO $pdo,array $user,array 
     if(!is_array($f)||!is_int($f['message_id']??null)||!is_int($f['revision']??null)||!is_int($f['reply_message_id']??null))throw new RuntimeException('Continuation binding changed.',409);
     $loaded=vp3_initiative_followthrough_load_v1($pdo,$user,$principal,(int)$binding['conversation_id'],$f['message_id'],$pdo->inTransaction());
     $s=$loaded['state'];
+    if(isset($loaded['result']['initiative_site_intent'])&&($goal['sources'][$goal['primary']]??null)
+        !==($loaded['evidence'][$goal['primary']]['revision']??null))throw new Vp3InitiativeSourcesChangedV1();
     if($expectedRunId!==null&&$s['continuation_run_id']!==$expectedRunId)throw new RuntimeException('Continuation job changed.',409);
     if($s['reply_ref']!==($f['reply_ref']??null)||($s['continuation_revision']??null)!==$f['revision']||($s['continuation_reply_message_id']??null)!==$f['reply_message_id']
         ||!in_array($s['state'],['queued','completed'],true)||(int)$loaded['run']['id']!==($f['root_run_id']??null))throw new RuntimeException('Continuation decision changed.',409);
@@ -1526,7 +1630,7 @@ function vp3_initiative_followthrough_job_current_v1(PDO $pdo,array $user,array 
     $q->execute([$f['reply_message_id'],(int)$binding['conversation_id'],(int)$user['id']]);$reply=$q->fetchColumn();
     if(!is_string($reply)||!is_string($s['continuation_reply_hash']??null)||!hash_equals($s['continuation_reply_hash'],hash('sha256',$reply))
         ||($f['reply_hash']??null)!==$s['continuation_reply_hash'])throw new RuntimeException('Continuation owner request changed.',409);
-    $loaded['continuation_owner_reply']=$reply;
+    $loaded['continuation_owner_reply']=vp3_ob1_instructions_v13($pdo,(int)$user['id'],(int)$binding['conversation_id'],$s,$reply);
     return $loaded;
 }
 
@@ -1554,7 +1658,7 @@ function vp3_initiative_followthrough_complete_v1(PDO $pdo,array $user,array $go
         $pdo->prepare('UPDATE chat_messages SET context_json=? WHERE id=? AND conversation_id=?')->execute([json_encode($context,JSON_THROW_ON_ERROR),$messageId,$loaded['conversation_id']]);
     }
     agent_workflow_event_v1400($pdo,(int)$user['id'],(int)$loaded['run']['id'],'initiative_private_completed','queued','completed','executor',
-        'The owner-selected private continuation completed with a canonical receipt.',['continuation_run_id'=>$runId,'reply_message_id'=>$state['last_reply_message_id']]);
+        'The owner-selected private continuation completed with a canonical receipt.',['continuation_run_id'=>$runId,'reply_message_id'=>$state['continuation_reply_message_id'],'latest_reply_message_id'=>$state['last_reply_message_id']]);
     return $outcome;
 }
 

@@ -1,0 +1,65 @@
+.vp3-host-card{box-sizing:border-box;max-width:580px;margin-top:10px;padding:16px;border-radius:14px;border:1px solid #91bde64f;background:linear-gradient(126deg,#132f48,#111e37);color:#f3f8ff;font-size:14px;line-height:1.5;overflow-wrap:anywhere;text-align:left}
+.vp3-host-card *{box-sizing:border-box}
+.vp3-host-card .vh-kicker{color:#94dedb;font-size:10px;letter-spacing:.12em;font-weight:700}
+.vp3-host-card .vh-heading,.vp3-host-card footer,.vp3-host-card li,.vp3-host-card .vh-latest:not([hidden]){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px}
+.vp3-host-card .vh-heading strong{font-size:20px;letter-spacing:-.02em}
+.vp3-host-card .vh-heading span,.vp3-host-card .vh-latest small,.vp3-host-card li small{font-size:12px;color:#9be1ca}
+.vp3-host-card .vh-live:before{content:"";display:inline-block;vertical-align:middle;height:10px;width:10px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;margin-right:6px;animation:vh-rotate 1s linear infinite}
+@keyframes vh-rotate{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.vp3-host-card .vh-live:before{animation:none}}
+.vp3-host-card .vh-counts{display:grid;grid-template-columns:repeat(3,1fr);margin:12px 0;padding:10px;background:#ffffff0c;border-radius:9px;text-align:center}
+.vp3-host-card .vh-counts strong{display:block;font-size:20px}
+.vp3-host-card .vh-counts span,.vp3-host-card footer{color:#c3d4e9;font-size:12px}
+.vp3-host-card .vh-counts div+div{border-left:1px solid #93afce38}
+.vp3-host-card summary,.vp3-host-card footer a{cursor:pointer;color:#9ed9ff;font-weight:600}
+.vp3-host-card summary{padding:4px 0}
+.vp3-host-card input{width:100%;background:#0e192f;color:#fff;border:1px solid #8bb9df75;border-radius:7px;padding:9px;font-size:16px}
+.vp3-host-card ol{margin:6px 0;padding:0}
+.vp3-host-card li{border-bottom:1px solid #93afce30;padding:7px 0}
+.vp3-host-card footer{margin-top:12px}
+.vp3-host-card .vh-art .vh-art{position:absolute;bottom:0;right:0;width:43%;height:43%;border:2px solid #14283e;border-radius:5px;font-size:12px}
+.vp3-host-card .vh-current,.vp3-host-card .vh-latest:not([hidden]){display:block;margin-top:8px;padding:10px;border-radius:10px;background:#ffffff0d}
+.vp3-host-card .vh-record,.vp3-host-card .vh-group>summary{display:grid;align-items:center;gap:5px 12px;width:100%;grid-template-columns:50px minmax(0,1fr) auto}
+.vp3-host-card .vh-art{display:grid;place-content:center;position:relative;width:50px;height:50px;color:#a5d0ee;border-radius:7px;background:#11243c;font-size:20px;overflow:hidden}
+.vp3-host-card .vh-art img{display:block;position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;border-radius:0;margin:0}
+.vp3-host-card .vh-text{display:grid;line-height:1.45;gap:2px}
+.vp3-host-card .vh-text strong{font-size:14px;letter-spacing:0;color:#fff}
+.vp3-host-card .vh-text span{color:#cfdef0;font-size:12px;font-weight:400}
+.vp3-host-card .vh-text .vh-source{color:#a8c3dd;font-size:11px}
+.vp3-host-card .vh-state{font-size:11px;color:#9be1ca;font-weight:600}
+.vp3-host-card .vh-tabs{display:flex;gap:6px;margin:6px 0 10px}
+.vp3-host-card .vh-tabs button{flex:1;min-height:40px;border:1px solid #8bb9df75;border-radius:8px;background:#12223c;color:#cae6fc;font:inherit;cursor:pointer}
+.vp3-host-card .vh-tabs [aria-pressed=true]{color:#0c273e;background:#abe1ff;font-weight:650}
+.vp3-host-card .vh-tabs button:disabled{cursor:default;opacity:.6}
+.vp3-host-card .vh-group{border-bottom:1px solid #93afce38;margin:0;padding:6px 0}
+.vp3-host-card .vh-group>summary:after{content:'+';font-size:18px}
+.vp3-host-card .vh-group[open]>summary:after{content:'−'}
+.vp3-host-card .vh-group ol{border-left:2px solid #93afce40;padding-left:10px}
+.vp3-host-card{container-type:inline-size;width:100%}
+@container (max-width:380px){
+  .vp3-host-card .vh-record{grid-template-columns:44px minmax(0,1fr);gap:2px 9px}
+  .vp3-host-card .vh-art{width:44px;height:44px}
+  .vp3-host-card .vh-state{grid-column:2}
+  .vp3-host-card .vh-tabs button{font-size:12px}
+}
+.vp3-host-card .vh-player{border:1px solid #95bde837;background:#0a182d87;padding:10px;border-radius:12px;margin-bottom:10px;color-scheme:dark}
+.vp3-host-card .vh-player .vh-latest{margin:0;padding:0;background:none}
+.vp3-host-card .vh-player audio{display:block;width:100%;min-width:0;max-width:100%;height:42px;margin:10px 0 0}
+.vp3-host-card .vh-queue:not([hidden]){display:grid;grid-template-columns:40px minmax(0,1fr) 40px;gap:6px;margin-top:10px}
+.vp3-host-card .vh-queue select,.vp3-host-card .vh-queue button,.vp3-host-card .vh-pick,.vp3-host-card .vh-playback-error button{background:#14273e;color:#cbf1ff;border:1px solid #92b6d04d;border-radius:9px;cursor:pointer;font:inherit;min-height:40px;padding:0 8px}
+.vp3-host-card .vh-queue select{width:100%;min-width:0;text-overflow:ellipsis;font-size:16px}
+.vp3-host-card .vh-queue button{font-size:24px;line-height:1}
+.vp3-host-card .vh-queue button:disabled{opacity:.38;cursor:default}
+.vp3-host-card .vh-pick{flex:none;width:40px;margin-left:5px;font-size:13px}
+.vp3-host-card .vh-pick[aria-current=true]{background:#92dfd8;color:#11283a}
+.vp3-host-card .vh-playback-error:not([hidden]){display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px;color:#ffc897}
+.vp3-host-card .vh-player [hidden]{display:none!important}
+.vp3-host-card li .vh-record{min-width:0}
+
+.vp3-host-card .vh-batch{display:flex;align-items:center;gap:.6rem;min-width:0;margin:.7rem 0}
+.vp3-host-card .vh-batch select{flex:1;min-width:0;max-width:100%;font:inherit;font-size:16px;background:#101d32;color:#ecf7ff;border:1px solid #54718a;border-radius:8px;padding:.5rem;text-overflow:ellipsis}
+.vp3-host-card .vh-history button{border:0;background:transparent;padding:.45rem 0;color:inherit;cursor:pointer;text-decoration:underline}
+.vp3-host-card .vh-history button:disabled{opacity:.45}
+.vp3-host-card .vh-history li{display:grid;overflow-wrap:anywhere;padding:.45rem 0}
+.vp3-host-card .vh-history span{font-size:.85em;opacity:.85}
+.vp3-host-card .vh-history>div:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:.5rem}
