@@ -75,3 +75,13 @@ jobs:
           node tests/ddd-pose-drafts-r7.mjs
           node tests/private-alerts-r7.mjs
           node tests/private-capture-r7.mjs
+      - name: Verify existing live camera sharing and receipts with synthetic video
+        run: |
+          node tests/phone-camera-e2e.mjs --receipts
+          node tests/phone-camera-e2e.mjs
+      - name: Check separate Main Feed and phone delivery with Chat open and closed
+        env:
+          VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=connection;charset=utf8mb4
+          VP3_TEST_MYSQL_USER: root
+          VP3_TEST_MYSQL_PASS: connection-fixture
+        run: node tests/alert-workers-v4.cjs --with-mysql
