@@ -4,7 +4,13 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {humanRig} from '../modules/ddd-rig-v1.js';
 import {openXR,faceControls,retarget,bodyNames,rigVersion,convertExpression,refitHead,motionCopy} from '../modules/ddd-gnm-r7.js';
-import {amplitude,checkIns} from '../modules/ddd-face-r7.js';
+import {amplitude,checkIns,faceInputSize} from '../modules/ddd-face-r7.js';
+assert.deepEqual(faceInputSize(400,500),[400,500]);
+assert.deepEqual(faceInputSize(3840,2160),[640,360]);
+assert.deepEqual(faceInputSize(2160,3840),[360,640]);
+assert.deepEqual(faceInputSize(960,1280),[480,640]);
+for(const pair of [[0,0],[92,130],[8000,300],[NaN,480],[640,Infinity]])
+ assert.equal(faceInputSize(...pair),null);
 const read=file=>readFile(new URL('../'+file,import.meta.url));
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const rig=humanRig(Uint8Array.from(await read('assets/ddd-human-v1.glb')).buffer);
@@ -169,6 +175,22 @@ try{
   for(const file of ['agent-eyes-core.js','agent-orb-adapter.js','agent-eyes.js'])await page.addScriptTag({url:base+file});
   await page.evaluate(()=>VP3AgentEyes.open('participants'));
   page.setDefaultTimeout(9500);
+  // A bad download must release the actual permission lease, even before binding.
+  useReal=false;
+  await page.click('[data-eyes-selfie]');
+  await page.click('dialog [data-face]:enabled');
+  await page.waitForFunction(()=>!mockStream.active&&!document.querySelector('.vp3-local-mirror'));
+  assert.deepEqual(await page.evaluate(()=>[calls.length,calls[0].audio,VP3AgentEyes.isLocalPreview()]),[1,false,false]);
+  useReal=true;
+  await page.evaluate(()=>{
+   calls.length=0;
+   window.openFrames=0;window.maxFrames=0;window.closedFrames=0;
+   const Frame=window.VideoFrame;
+   window.VideoFrame=class extends Frame{
+    constructor(source){super(source);maxFrames=Math.max(maxFrames,++openFrames)}
+    close(){closedFrames++;openFrames--;super.close()}
+   };
+  });
   await page.click('[data-eyes-selfie]');
   await page.click('dialog [data-face]:enabled');
   await page.click('dialog [data-calibrate]:enabled');
@@ -178,6 +200,27 @@ try{
   await page.waitForFunction(()=>!document.querySelector('.vp3-avatar-pair input').checked);
   await page.evaluate(()=>dispatchEvent(new Event('blur')));
   await page.waitForFunction(()=>!mockStream.active&&!document.querySelector('.vp3-avatar-pair'));
+  assert.deepEqual(await page.evaluate(()=>[openFrames,maxFrames,closedFrames>=3]),[0,1,true]);
+  // A resized frame arriving after Stop is closed without scheduling another frame.
+  await page.evaluate(()=>{
+   window.blank=false;window.VideoFrame=undefined;
+   const create=window.createImageBitmap.bind(window);
+   window.lateClosed=0;window.requests=0;
+   window.createImageBitmap=(src,options)=>{
+    if(!(src instanceof HTMLVideoElement))return create(src,options);
+    requests++;
+    return new Promise(resolve=>{window.deliverLate=()=>resolve({close(){lateClosed++}})});
+   };
+   VP3AgentEyes.open('participants');
+  });
+  await page.click('[data-eyes-selfie]');
+  await page.click('dialog [data-face]:enabled');
+  await page.waitForFunction(()=>!!window.deliverLate);
+  await page.click('dialog [data-stop]');
+  await page.evaluate(()=>deliverLate());
+  await page.waitForFunction(()=>lateClosed===1&&!mockStream.active);
+  assert.deepEqual(await page.evaluate(()=>[requests,VP3AgentEyes.isLocalPreview()]),[1,false]);
+  console.log('PASS model failure, single owned frame, Stop during capture and disposal of a late bitmap');
   console.log('PASS Agent Eyes camera with real landmarking, opt-in, subject loss, release and no microphone capture');
  }
  assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);

@@ -889,10 +889,12 @@
       if(lease.pose)window.dispatchEvent(new CustomEvent('vp3:agent-eyes-stopped',{detail:{capture_generation:generation}}));
     }
     function releaseLens(lease){
-      const track=lease.track;
+      const tracks=new Set([lease.track,...(lease.stream?.getTracks()||[])]);
+      lease.lensLife?.abort();lease.lensLife=null;
       lease.stream=null;lease.track=null;
+      for(const track of tracks){try{track?.stop()}catch{}}
+      lease.video.pause();
       lease.video.srcObject=null;
-      track?.stop();
     }
     function lensCurrent(lease){
       return lease.stream&&lease.stream===lease.video.srcObject&&lease.stream.getTracks().length===1&&
@@ -958,7 +960,10 @@
         let acquired;
         try{
           if(!ownsLens(lease)||!await adapter.cameraAllowed({allowHidden:false})||!ownsLens(lease))throw Error();
-          const request=navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing}},audio:false});
+          const videoOptions={facingMode:{ideal:facing}};
+          // Prefer a modest preview. The independent pose camera keeps its negotiated mode.
+          if(!scope)Object.assign(videoOptions,{width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}});
+          const request=navigator.mediaDevices.getUserMedia({video:videoOptions,audio:false});
           pendingCamera=request;
           try{acquired=await request}finally{if(pendingCamera===request)pendingCamera=null}
           const [track]=acquired.getVideoTracks();
@@ -966,11 +971,13 @@
               track.getSettings?.().displaySurface||!await adapter.cameraAllowed({allowHidden:false})||
               !ownsLens(lease))throw Error();
           lease.stream=acquired;lease.track=track;
+          lease.lensLife=new AbortController();
+          const lensOptions={signal:lease.lensLife.signal};
           const ended=()=>{if(lease.stream===acquired)finish('Camera disconnected.')};
-          track.addEventListener('ended',ended,options);
-          track.addEventListener('mute',ended,options);
-          acquired.addEventListener('addtrack',ended,options);
-          acquired.addEventListener('removetrack',ended,options);
+          track.addEventListener('ended',ended,lensOptions);
+          track.addEventListener('mute',ended,lensOptions);
+          acquired.addEventListener('addtrack',ended,lensOptions);
+          acquired.addEventListener('removetrack',ended,lensOptions);
           view.style.transform=(track.getSettings?.().facingMode||facing)==='user'?'scaleX(-1)':'none';
           view.srcObject=acquired;view.hidden=false;
           await view.play();
@@ -997,7 +1004,7 @@
         lens.disabled=face.disabled=true;
         message.textContent='Checking the local motion pack…';
         try{
-          const entry=new URL('modules/ddd-face-r7.js?v=1',localModuleRoot);
+          const entry=new URL('modules/ddd-face-r7.js?v=2',localModuleRoot);
           if(entry.origin!==location.origin)throw Error();
           const module=await import(entry);
           if(!valid())throw Error();
@@ -1009,9 +1016,7 @@
           q('[data-eyes-global-stop]').hidden=false;
           close();
         }catch{
-          if(!valid()||lease.face)return finish();
-          lens.disabled=face.disabled=false;
-          message.textContent='Face motion unavailable. Check the local MediaPipe pack. Selfie mirror still works.';
+          finish('Camera stopped. Face motion could not start. Check the local MediaPipe pack and try again.');
         }
       },options);
       pose.addEventListener('click',e=>{

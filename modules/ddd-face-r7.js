@@ -20,9 +20,14 @@ export async function faceTasks(signal){
  // First stored ZIP member in the exact pinned archive is face_detector.tflite.
  // Use a separate detector each frame, independent of the tracking ROI.
  let detector,tracker;
- const close=()=>{tracker?.close();detector?.close();tracker=detector=null};
+ const close=()=>{
+  signal.removeEventListener('abort',close);
+  const active=[tracker,detector];tracker=detector=null;
+  for(const task of active){try{task?.close()}catch{}}
+ };
  try{
   signal.throwIfAborted();
+  signal.addEventListener('abort',close,{once:true});
   detector=await FaceDetector.createFromOptions(files,{...base(bytes.slice(52,52+229746)),minDetectionConfidence:.42});
   signal.throwIfAborted();
   tracker=await FaceLandmarker.createFromOptions(files,{...base(bytes),numFaces:2,outputFaceBlendshapes:true,
@@ -35,7 +40,7 @@ export async function faceTasks(signal){
    if(frame.faceLandmarks?.length!==1)return null;
    const scores=faceControls(frame),p=frame.faceLandmarks[0],box=faces[0].boundingBox;
    const centre=p[1],span=Math.hypot(p[234].x-p[454].x,p[234].y-p[454].y);
-   const x=centre.x*input.width,y=centre.y*input.height;
+   const x=centre.x*(input.displayWidth??input.width),y=centre.y*(input.displayHeight??input.height);
    if(![span,x,y].every(Number.isFinite)||span<.14||x<box.originX||x>box.originX+box.width||
       y<box.originY||y>box.originY+box.height||[10,152,234,454].some(i=>!(p[i].x>.01&&p[i].x<.99&&p[i].y>.01&&p[i].y<.99)))return null;
    return {scores,x:centre.x,y:centre.y,span};
@@ -110,9 +115,24 @@ function draw(canvas,jaw,brow=0,blink=0,side=0){
  oval(60+side*6,78,15,Math.max(.2,jaw*15));
 }
 
-export async function attach({signal,video,dialog,valid,context,stop}){
- const tasks=await faceTasks(signal);
- if(!valid()){tasks.close();throw Error()}
+// Keep one closeable snapshot for both checks. Copying the live video into a
+// canvas on every tick can retain hundreds of MB of native backing surfaces.
+export function faceInputSize(width,height){
+ if(!Number.isInteger(width)||!Number.isInteger(height)||Math.min(width,height)<96)return null;
+ const scale=Math.min(1,640/Math.max(width,height),Math.sqrt((640*480)/(width*height)));
+ const w=Math.floor(width*scale),h=Math.floor(height*scale);
+ return Math.min(w,h)<96?null:[w,h];
+}
+
+export async function attach(options){
+ const tasks=await faceTasks(options.signal);
+ try{
+  if(!options.valid()||options.signal.aborted)throw Error();
+  return bindMotion(options,tasks);
+ }catch(error){tasks.close();throw error}
+}
+
+function bindMotion({signal,video,dialog,valid,context,stop},tasks){
  const card=document.createElement('section');
  card.className='vp3-avatar-pair';
  card.innerHTML='<div><figure><canvas data-you width="120" height="120"></canvas><figcaption>You</figcaption></figure><figure><canvas data-agent width="120" height="120"></canvas><figcaption>Agent</figcaption></figure></div>'+
@@ -121,7 +141,7 @@ export async function attach({signal,video,dialog,valid,context,stop}){
   '<div hidden data-offer><button type="button" data-explain>Explain that step?</button><button type="button" data-dismiss>Dismiss</button></div>';
  const q=s=>card.querySelector(s),you=q('[data-you]'),agent=q('[data-agent]'),prompt=q('[data-offer]'),label=q('label'),status=q('span'),calibrate=q('[data-calibrate]');
  const cues=checkIns({offer:on=>{prompt.hidden=!on}});
- const offscreen=document.createElement('canvas'),pixels=offscreen.getContext('2d',{willReadFrequently:true});
+ let nextAt=0,workMs=18;
  const options={signal};let locked=false,face=null,neutral=0,lastAt=0,seen=0,frame,raf,playback=null,highest=0,activity=0,epoch=0,micRevision=null,permission=0;
  const alive=()=>!signal.aborted&&valid()&&!document.hidden&&document.hasFocus();
  function reset(){
@@ -130,18 +150,29 @@ export async function attach({signal,video,dialog,valid,context,stop}){
   status.textContent='Center one face';calibrate.hidden=false;calibrate.disabled=true;draw(you,0);draw(agent,0);
  }
  function miss(){if(locked||seen)reset()}
- function read(time,metadata){
+ async function read(time,metadata){
   if(!alive()){stop();return}
   const t=metadata?.captureTime??metadata?.presentationTime??time;
   const age=performance.now()-t;
   if(age>220||age< -20||!Number.isFinite(t)||video.readyState<2||!video.videoWidth||t<=lastAt){miss();return}
-  const w=Math.min(video.videoWidth,512),h=Math.round(w*video.videoHeight/video.videoWidth);
-  if(w<96||h<96||h>1190){miss();return}
-  if(offscreen.width!==w||offscreen.height!==h){offscreen.width=w;offscreen.height=h}
-  pixels.fillStyle='#000';
-  pixels.fillRect(0,0,w,h);
-  pixels.drawImage(video,0,0,w,h);
-  const next=tasks.read(offscreen,t);
+  if(t<nextAt)return;
+  const size=faceInputSize(video.videoWidth,video.videoHeight);
+  if(!size){miss();return}
+  const [w,h]=size,started=performance.now();
+  let input,next;
+  try{
+   if(w===video.videoWidth&&h===video.videoHeight&&typeof VideoFrame==='function'){
+    try{input=new VideoFrame(video)}catch{} // Some browsers only support bitmap capture.
+   }
+   if(!input)input=await createImageBitmap(video,{resizeWidth:w,resizeHeight:h,resizeQuality:'low'});
+   if(!alive())return;
+   if((input.displayWidth??input.width)!==w||(input.displayHeight??input.height)!==h||
+       performance.now()-t>220){miss();return}
+   next=tasks.read(input,t);
+  }finally{input?.close()}
+  // Leave time for the UI and speech. Never queue a second acquisition.
+  workMs=.8*workMs+.2*(performance.now()-started);
+  nextAt=t+Math.max(28,Math.min(66,workMs*1.55));
   if(!alive()||!next||performance.now()-t>220){miss();return}
   if(face&&(t-lastAt>240||Math.hypot(face.x-next.x,face.y-next.y)>.28*face.span||Math.abs(face.span-next.span)>.26*face.span)){
    reset();return;
@@ -157,9 +188,11 @@ export async function attach({signal,video,dialog,valid,context,stop}){
  }
  const next=()=>{
   if(!alive()){stop();return}
-  frame=video.requestVideoFrameCallback((time,metadata)=>{
-   try{read(time,metadata)}catch{stop();return}
-   if(!signal.aborted)next();
+  frame=video.requestVideoFrameCallback(async(time,metadata)=>{
+   try{
+    await read(time,metadata);
+    if(!signal.aborted)next();
+   }catch{stop()}
   });
  };
  function paint(){
@@ -251,7 +284,7 @@ export async function attach({signal,video,dialog,valid,context,stop}){
  navigator.mediaDevices?.addEventListener('devicechange',stop,options);
  signal.addEventListener('abort',()=>{
   video.cancelVideoFrameCallback?.(frame);cancelAnimationFrame(raf);tasks.close();
-  playback=face=null;offscreen.width=offscreen.height=0;card.remove();
+  playback=face=null;card.remove();
  },{once:true});
  dialog.append(card);reset();next();paint();
  return Object.freeze({mic,turn,start,cancel:()=>{++epoch;playback=null;cues.reset();draw(agent,0)}});
