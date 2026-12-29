@@ -1,4 +1,4 @@
-// DDD Studio 01. This module has no path to the live camera, storage or the ROOM bus.
+// DDD Studio 01. The ordinary Cloud entry has no owner port or sensor permissions.
 const version=new URL(import.meta.url).search;
 const [{verifyStudio01,createStudioDraft},{replayStudio,approveStudio},{roomView}]=await Promise.all([
  import('./ddd-studio-reference-v1.js'+version),
@@ -97,9 +97,10 @@ function review(root,base,show,guard){
   buttons[0].focus({preventScroll:true});
  };
  reset();
+ return ()=>!original;
 }
 
-export async function openStudioTrial({signal,asset,valid}){
+export async function openStudioTrial({signal,asset,valid,ownerPort=null}){
  if(!valid())return;
  const dlg=document.createElement('dialog'),holder=document.createElement('div');
  dlg.setAttribute('aria-label','Studio 01 sample room');
@@ -108,7 +109,7 @@ export async function openStudioTrial({signal,asset,valid}){
  dlg.append(holder);
  const root=holder.attachShadow({mode:'open'});
  const life=new AbortController(),local=life.signal;
- let resolve,interval,timeout;
+ let resolve,interval,timeout,editor;
  const closed=new Promise(done=>{resolve=done});
  function close(){
   if(local.aborted)return;
@@ -132,7 +133,8 @@ export async function openStudioTrial({signal,asset,valid}){
  signal.addEventListener('abort',close,{signal:local,once:true});
  window.addEventListener('pagehide',close,{signal:local});
  dlg.addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation()},{signal:local});
- dlg.addEventListener('cancel',e=>{e.preventDefault();close()},{signal:local});
+ function dismiss(){ if(!editor||editor.dismiss())close() }
+ dlg.addEventListener('cancel',e=>{e.preventDefault();dismiss()},{signal:local});
  dlg.addEventListener('close',close,{signal:local});
  document.body.append(dlg);
  try{dlg.showModal()}catch(e){close();throw e}
@@ -157,8 +159,27 @@ export async function openStudioTrial({signal,asset,valid}){
   root.append(sheet);
   root.querySelector('.file').insertAdjacentHTML('afterbegin','<span class="simulated">Simulation</span>');
   root.querySelector('.screen').insertAdjacentHTML('beforeend',controls);
-  review(root,base,show,guard);
+  const moved=review(root,base,show,guard);
+  const entry=document.createElement('button');
+  entry.id='editRoom';entry.textContent='Edit room';
+  root.querySelector('#backBtn').before(entry);
+  root.querySelector('#backBtn').onclick=dismiss;
+  entry.onclick=async()=>{
+   if(!guard()||entry.disabled)return;
+   entry.disabled=true;
+   try{
+    const [api,css]=await Promise.all([import('./ddd-studio-editor-v1.js'+version),
+     read('modules/ddd-studio-editor-v1.css','text')]);
+    if(!guard())return;
+    sheet.textContent+='\n'+css;
+    editor=await api.editRoom({root,show,base,file,signal:local,guard,close,ownerPort,moved:moved()});
+   }catch{
+    if(guard()){entry.disabled=false;entry.textContent='Retry editor';
+     if(ownerPort)close()}
+   }
+  };
   root.querySelector('[data-case]').focus({preventScroll:true});
+  if(ownerPort)await entry.onclick();
  }catch{
   if(guard())status('Studio 01 could not be verified or displayed. Check the original sample and reload over HTTPS.');
  }finally{clearTimeout(timeout)}

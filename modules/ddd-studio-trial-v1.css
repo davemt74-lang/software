@@ -6,6 +6,8 @@
 }
 .trial header {grid-column:1/-1;min-height:0}
 .trial .file {gap:10px}
+.trial #editRoom {background:var(--accent);color:#052c28;padding:0 14px}
+@media(max-width:540px){.trial .simulated {display:none}.trial #editRoom{padding:0 9px}}
 .trial .simulated {border:1px solid #34665e;border-radius:20px;color:var(--accent);padding:5px 11px;font-size:12px}
 .trial main {container-type:size;min-width:0}
 .trial aside {

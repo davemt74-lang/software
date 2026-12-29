@@ -141,3 +141,7 @@ await import('./ddd-studio-browser-v1.mjs');
 // Phase 2 prepares only reviewed layouts, with no automatic storage or capture.
 await import('./ddd-studio-package-v1.mjs');
 await import('./ddd-studio-conflict-v1.mjs');
+// Local Studio 01 edit, motion and geometry-only interchange contracts.
+await import('./ddd-studio-motion-v1.mjs');
+await import('./ddd-studio-roomfile-v1.mjs');
+await import('./ddd-studio-edits-v1.mjs');

@@ -1,0 +1,14 @@
+# Keep reviewed Studio 01 assets byte-identical in Windows checkouts.
+/assets/ddd-room-v1/studio.glb binary
+/modules/ddd-room-motion-v1.js text eol=lf
+/modules/ddd-room-view-v1.js text eol=lf
+/modules/ddd-studio-editor-v1.css text eol=lf
+/modules/ddd-studio-editor-v1.js text eol=lf
+/modules/ddd-studio-edits-v1.js text eol=lf
+/modules/ddd-studio-motion-v1.js text eol=lf
+/modules/ddd-studio-package-v1.js text eol=lf
+/modules/ddd-studio-reference-v1.js text eol=lf
+/modules/ddd-studio-replay-v1.js text eol=lf
+/modules/ddd-studio-roomfile-v1.js text eol=lf
+/modules/ddd-studio-trial-v1.css text eol=lf
+/modules/ddd-studio-trial-v1.js text eol=lf
