@@ -129,5 +129,7 @@ jobs:
           python3 -m pip install --target "$RUNNER_TEMP/tools" imageio-ffmpeg==0.6.0
           ffmpeg=$(PYTHONPATH="$RUNNER_TEMP/tools" python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
           "$ffmpeg" -loglevel error -loop 1 -i portrait.jpg -vf scale=400:500 -frames:v 30 -r 30 -pix_fmt yuv420p -f yuv4mpegpipe test-stream-r7.y4m
+      - name: Verify buffer reuse and the process memory ceiling before endurance testing
+        run: VP3_MP_TEST_DIR="$RUNNER_TEMP/vision-samples" node tests/motion-sustained-r7.mjs 32
       - name: Exercise camera, hands, speech and release with a full HomeServer timing window
         run: VP3_MP_TEST_DIR="$RUNNER_TEMP/vision-samples" node tests/motion-sustained-r7.mjs 1030

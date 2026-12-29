@@ -1009,7 +1009,7 @@
         const startup=setTimeout(()=>finish('Camera stopped. Loading the local motion pack took too long.'),30000);
         lease.life.signal.addEventListener('abort',()=>clearTimeout(startup),{once:true});
         try{
-          const entry=new URL('modules/ddd-face-r7.js?v=3',localModuleRoot);
+          const entry=new URL('modules/ddd-face-r7.js?v=4',localModuleRoot);
           if(entry.origin!==location.origin)throw Error();
           const module=await import(entry);
           if(!valid())throw Error();

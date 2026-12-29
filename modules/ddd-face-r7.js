@@ -104,7 +104,7 @@ export function amplitude(pcm,rate,time){
  return end>i?clamp((Math.sqrt(sum/(end-i))-.008)*5):0;
 }
 function draw(canvas,jaw,brow=0,blink=0,side=0){
- const c=canvas.getContext('2d');
+ const c=canvas.getContext('2d',{willReadFrequently:true});
  c.clearRect(0,0,120,120);c.lineWidth=5;c.lineCap='round';
  c.strokeStyle=canvas.dataset.you!==undefined?'#8bead1':'#8fd5ff';
  const oval=(x,y,w,h)=>{c.beginPath();c.ellipse(x,y,w,h,0,0,Math.PI*2);c.stroke()};
@@ -141,7 +141,8 @@ function bindMotion({signal,video,dialog,valid,context,stop},tasks){
   '<div hidden data-offer><button type="button" data-explain>Explain that step?</button><button type="button" data-dismiss>Dismiss</button></div>';
  const q=s=>card.querySelector(s),you=q('[data-you]'),agent=q('[data-agent]'),prompt=q('[data-offer]'),label=q('label'),status=q('span'),calibrate=q('[data-calibrate]');
  const cues=checkIns({offer:on=>{prompt.hidden=!on}});
- let nextAt=0,workMs=18,sizeMisses=0;
+ let nextAt=0,workMs=18,sizeMisses=0,rgba=null,copySupported=true;
+ const copyOptions={format:'RGBA'};
  const options={signal};let locked=false,face=null,neutral=0,lastAt=0,seen=0,frame,raf,playback=null,highest=0,activity=0,epoch=0,micRevision=null,permission=0;
  const alive=()=>!signal.aborted&&valid()&&!document.hidden&&document.hasFocus();
  function reset(){
@@ -159,7 +160,7 @@ function bindMotion({signal,video,dialog,valid,context,stop},tasks){
   const size=faceInputSize(video.videoWidth,video.videoHeight);
   if(!size){stop('Camera stopped. Unsupported camera dimensions.');return}
   const [w,h]=size,started=performance.now();
-  let input,next;
+  let input,next,pixels;
   try{
    if(w===video.videoWidth&&h===video.videoHeight&&typeof VideoFrame==='function'){
     try{input=new VideoFrame(video)}catch{} // Some browsers only support bitmap capture.
@@ -173,8 +174,27 @@ function bindMotion({signal,video,dialog,valid,context,stop},tasks){
    }
    sizeMisses=0;
    if(performance.now()-t>220){miss();return}
-   next=tasks.read(input,t);
-  }finally{input?.close()}
+   // Two independent tasks can each retain a texture pool when they upload
+   // native video directly. Reuse a single CPU buffer and erase it on exit.
+   let source=input;
+   if(copySupported&&input.copyTo&&input.allocationSize&&input.visibleRect?.width===w&&
+      input.visibleRect.height===h&&!input.rotation&&!input.flip){
+    try{
+     if(input.allocationSize(copyOptions)!==w*h*4)throw Error();
+     if(rgba?.width!==w||rgba.height!==h)rgba=new ImageData(w,h);
+     pixels=rgba;
+     const layout=await input.copyTo(pixels.data,copyOptions);
+     if(layout.length!==1||layout[0].offset!==0||layout[0].stride!==w*4)throw Error();
+     source=pixels;
+    }catch{copySupported=false;rgba=null}
+   }
+   if(!alive())return;
+   if(performance.now()-t>220){miss();return}
+   next=tasks.read(source,t);
+  }finally{
+   pixels?.data.fill(0);
+   input?.close();
+  }
   // Leave time for the UI and speech. Never queue a second acquisition.
   workMs=.8*workMs+.2*(performance.now()-started);
   nextAt=t+Math.max(28,Math.min(66,workMs*1.55));
@@ -289,7 +309,7 @@ function bindMotion({signal,video,dialog,valid,context,stop},tasks){
  navigator.mediaDevices?.addEventListener('devicechange',stop,options);
  signal.addEventListener('abort',()=>{
   video.cancelVideoFrameCallback?.(frame);cancelAnimationFrame(raf);tasks.close();
-  playback=face=null;card.remove();
+  rgba?.data.fill(0);rgba=null;playback=face=null;card.remove();
  },{once:true});
  dialog.append(card);reset();next();paint();
  return Object.freeze({mic,turn,start,cancel:()=>{++epoch;playback=null;cues.reset();draw(agent,0)}});

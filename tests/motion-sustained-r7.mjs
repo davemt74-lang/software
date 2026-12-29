@@ -13,11 +13,19 @@ const video=resolve(staged,'test-stream-r7.y4m');
 const read=file=>readFile(new URL('../'+file,import.meta.url));
 const sha=data=>createHash('sha256').update(data).digest('hex');
 function resident(){
- // Linux CI runner. Include the Chromium shell as well as its children.
- const rss=execFileSync('ps',['-eo','comm=,rss='],{encoding:'utf8'}).trim().split('\n')
-   .map(l=>l.trim().split(/\s+/)).filter(([app])=>/^(chrome|chromium|headless_shell)/.test(app))
-   .map(([,value])=>Number(value)).filter(Number.isFinite);
- return {largest_kib:Math.max(0,...rss),total_kib:rss.reduce((a,b)=>a+b,0)};
+ // Restrict this Linux probe to the processes launched by the current test.
+ const entries=execFileSync('ps',['-eo','pid=,ppid=,comm=,rss=,args='],{encoding:'utf8',maxBuffer:4*1024*1024})
+   .split('\n').map(s=>s.trim().split(/\s+/));
+ const children=new Set([process.pid]);
+ for(let previous=0;previous!==children.size;){
+  previous=children.size;
+  for(const [pid,ppid] of entries)if(children.has(+ppid))children.add(+pid);
+ }
+ const processes=entries.filter(([pid,,app])=>children.has(+pid)&&/^(chrome|chromium|headless_shell)/.test(app))
+  .map(([pid,parent,,rss,...args])=>({pid:+pid,parent:+parent,kib:+rss,
+   role:args.find(a=>a.startsWith('--type='))?.slice(7)||'browser'}));
+ const rss=processes.map(p=>p.kib);
+ return {largest_kib:Math.max(0,...rss),total_kib:rss.reduce((a,b)=>a+b,0),processes};
 }
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-video-capture='+video]});
@@ -40,6 +48,7 @@ try{
   bad.push(path);return r.abort();
  });
  await page.goto(base);
+ console.log("IDLE",JSON.stringify(resident()));
  await page.evaluate(async()=>{
   window.m=await import('/modules/ddd-face-r7.js');
   window.life=new AbortController();
@@ -69,14 +78,14 @@ try{
    window.stat={ints:[],seen:0,display:0,age:[],gaps:0,frames:0};
    window.inFrame=false;
    HTMLVideoElement.prototype.requestVideoFrameCallback=function(callback){
-     return orig.call(this,(time,meta)=>{
+     return orig.call(this,async(time,meta)=>{
        stat.seen++;
        const t=performance.now();
        if(stat.last)stat.gaps+=Math.max(0,meta.presentedFrames-stat.last-1);
        stat.last=meta.presentedFrames;stat.ts=meta.captureTime??meta.presentationTime??time;
        stat.frames++;
        window.inFrame=true;
-       try {callback(time,meta)} finally {window.inFrame=false;stat.ints.push(performance.now()-t)}
+       try {await callback(time,meta)} finally {window.inFrame=false;stat.ints.push(performance.now()-t)}
      })
    };
    CanvasRenderingContext2D.prototype.clearRect=function(...args){
@@ -105,13 +114,15 @@ try{
     return f.landmarks.length===2&&f.landmarks.every(h=>h.length===21);
    };
    if(!handRead())throw Error('two-hand fixture failed');
-   window.framesOwned=0;window.peakOwned=0;window.retired=0;
+   window.copies=0;window.framesOwned=0;window.peakOwned=0;window.retired=0;
    const Native=VideoFrame;
    window.VideoFrame=class extends Native{
     constructor(source){super(source);peakOwned=Math.max(peakOwned,++framesOwned)}
+    async copyTo(...args){const l=await super.copyTo(...args);copies++;return l}
     close(){retired++;framesOwned--;super.close()}
    };
   });
+  console.log('HANDS',JSON.stringify(resident()));
   await page.click('[data-eyes-selfie]');
   await page.click('dialog [data-face]:enabled');
   await page.click('dialog [data-calibrate]:enabled');
@@ -124,6 +135,7 @@ try{
      return fn.call(this,x,y,w,h,...args);
     };
   });
+  console.log('BEFORE',JSON.stringify(resident()));
   const monitor=await page.context().newCDPSession(page);
   await monitor.send('Performance.enable');
   const memory=[];
@@ -173,20 +185,11 @@ try{
    clearInterval(handInterval);clearInterval(speaking);handsTask.close();handImage.close();
    const sec=(performance.now()-t)/1000, rate=n=>+(n/sec).toFixed(2);
    const p95=a=>+a.sort((x,y)=>x-y)[Math.floor(.95*a.length)]?.toFixed(2);
-   return {width:innerWidth,seconds:sec,peakOwned,retired,framesOwned,...assist,displayRAF:rate(stat.display),videoFPS:rate(stat.frames),solvedFPS:rate(stat.age.length),solved:stat.age.length,gaps:stat.gaps,age95:p95(stat.age),solve95:p95(stat.ints),calibrated:document.querySelector('.vp3-avatar-pair input')?.checked}
+   return {width:innerWidth,seconds:sec,peakOwned,retired,framesOwned,copies,...assist,displayRAF:rate(stat.display),videoFPS:rate(stat.frames),solvedFPS:rate(stat.age.length),solved:stat.age.length,gaps:stat.gaps,age95:p95(stat.age),solve95:p95(stat.ints),calibrated:document.querySelector('.vp3-avatar-pair input')?.checked}
   });
   clearInterval(watch);
+  console.log('AFTER',JSON.stringify(resident()));
   console.log('PROFILE',JSON.stringify(score));
-  assert.ok(score.seconds>=seconds&&score.solved>0&&score.peakOwned===1);
-  assert.equal(score.framesOwned,0);
-  assert.ok(score.hands>0&&score.speech>0&&score.shown>0);
-  assert.ok(memory.filter(n=>n>0).length>=Math.floor(seconds/12));
-  if(seconds>=900){
-    const median=a=>a.sort((x,y)=>x-y)[Math.floor(a.length/2)];
-    const growth=median(memory.slice(80,89))-median(memory.slice(4,13));
-    assert.ok(growth<=32*1024,'Sustained memory growth exceeded 32 MiB');
-    assert.ok(Math.max(...memory)<500*1024,'Chromium process exceeded 500 MiB');
-  }
   await page.evaluate(()=>{window.stopAt=performance.now();window.mockStream.getVideoTracks()[0].enabled=false});
   await page.waitForFunction(()=>!document.querySelector('.vp3-avatar-pair input')?.checked);
   await page.evaluate(()=>dispatchEvent(new Event('blur')));
@@ -194,6 +197,18 @@ try{
   assert.equal(await page.evaluate(()=>framesOwned),0);
   assert.ok(await page.evaluate(()=>!window.mockStream.active&&window.mockStream.getTracks().every(t=>t.readyState==='ended')&&calls.length===1&&!calls[0].audio));
   console.log('RELEASE',JSON.stringify(await page.evaluate(()=>({live:mockStream.active,framesOwned,peakOwned,retired,calls:calls.length,ms:performance.now()-stopAt}))));
+  console.log('CLOSED',JSON.stringify(resident()));
+  assert.ok(score.copies>0,'No CPU-backed frame reached the reader');
+  assert.ok(score.seconds>=seconds&&score.solved>0&&score.peakOwned===1);
+  assert.ok(score.framesOwned>=0&&score.framesOwned<=1); // A final copy can be in flight until Stop.
+  assert.ok(score.hands>0&&score.speech>0&&score.shown>0);
+  assert.ok(memory.filter(n=>n>0).length>=Math.floor(seconds/12));
+  assert.ok(Math.max(...memory)<500*1024,'Chromium process exceeded 500 MiB');
+  if(seconds>=900){
+    const median=a=>a.sort((x,y)=>x-y)[Math.floor(a.length/2)];
+    const growth=median(memory.slice(80,89))-median(memory.slice(4,13));
+    assert.ok(growth<=32*1024,'Sustained memory growth exceeded 32 MiB');
+  }
   console.log('PASS Agent Eyes camera with real landmarking, opt-in, disabled track, release and no microphone capture');
  }
  assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);

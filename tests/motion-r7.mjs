@@ -203,10 +203,14 @@ try{
   useReal=true;
   await page.evaluate(()=>{
    calls.length=0;
-   window.openFrames=0;window.maxFrames=0;window.closedFrames=0;
+   window.buffers=new Set();window.openFrames=0;window.maxFrames=0;window.closedFrames=0;
    const Frame=window.VideoFrame;
    window.VideoFrame=class extends Frame{
     constructor(source){super(source);maxFrames=Math.max(maxFrames,++openFrames)}
+    async copyTo(data,options){
+     buffers.add(data);
+     return super.copyTo(data,options);
+    }
     close(){closedFrames++;openFrames--;super.close()}
    };
   });
@@ -220,6 +224,8 @@ try{
   await page.evaluate(()=>dispatchEvent(new Event('blur')));
   await page.waitForFunction(()=>!mockStream.active&&!document.querySelector('.vp3-avatar-pair'));
   assert.deepEqual(await page.evaluate(()=>[openFrames,maxFrames,closedFrames>=3]),[0,1,true]);
+  assert.deepEqual(await page.evaluate(()=>[buffers.size,[...buffers].every(data=>data.every(value=>value===0))]),[1,true]);
+  console.log('PASS one reused face pixel buffer erased after capture');
   // Use real bitmaps. Emulate an implementation that ignores resize options.
   await page.evaluate(()=>{
    window.blank=false;
