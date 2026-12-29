@@ -14,7 +14,8 @@ async function verify(key,signature,message) {
     const pk=await crypto.subtle.importKey('raw',key,'Ed25519',false,['verify'])
     check(await crypto.subtle.verify('Ed25519',pk,signature,message))
 }
-async function statement(w,kind,pk) {
+// Callers supply the expected record domain and an independently authorized key.
+export async function statement(w,kind,pk) {
     check(list(4,w) && w[0]===kind && equal(w[1],(await digest(pk)).subarray(0,16)))
     await verify(pk,w[3],encode(['VP3/1/record',kind,w[1],w[2]],4194432))
     return w[2]

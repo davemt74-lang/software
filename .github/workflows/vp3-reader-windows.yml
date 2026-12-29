@@ -1,0 +1,26 @@
+name: VP3 offline reader Windows tests
+on:
+  push:
+    branches: [fix/connect-artist-verification]
+    paths:
+      - 'tools/vp3-reader/*.go'
+      - 'tools/vp3-reader/go.mod'
+      - '.github/workflows/vp3-reader-windows.yml'
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/vp3-reader
+      - name: Install and verify in a temporary Windows profile
+        working-directory: tools/vp3-reader
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: 'off'
+          CGO_ENABLED: '0'
+        run: go test -count=1 -v .

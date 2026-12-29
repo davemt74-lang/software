@@ -50,6 +50,13 @@ CREATE TABLE IF NOT EXISTS dispatch_events (
  event TEXT NOT NULL, ref TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS test_profiles (listener TEXT PRIMARY KEY, recipient TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS replacement_credentials (
+ listener TEXT NOT NULL REFERENCES test_profiles(listener), version INTEGER NOT NULL CHECK(version>1),
+ recipient TEXT UNIQUE NOT NULL, PRIMARY KEY(listener,version)
+);
+CREATE TABLE IF NOT EXISTS owner_assistance (
+ unit TEXT PRIMARY KEY REFERENCES units(id), recipient TEXT NOT NULL, proof TEXT NOT NULL, expires INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS guest_routes (
  unit TEXT PRIMARY KEY REFERENCES units(id), listener TEXT NOT NULL, recipient TEXT NOT NULL,
  generation INTEGER NOT NULL, verified INTEGER NOT NULL
@@ -59,8 +66,16 @@ CREATE TABLE IF NOT EXISTS challenges (
  recipient TEXT NOT NULL, answer TEXT NOT NULL, expires INTEGER NOT NULL, collector INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS challenge_deadline ON challenges(expires);
+CREATE TABLE IF NOT EXISTS assistance_challenges (
+ nonce TEXT PRIMARY KEY REFERENCES challenges(id) ON DELETE CASCADE, proof TEXT NOT NULL, version INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS deliveries (
  unit TEXT PRIMARY KEY, recipient TEXT NOT NULL, digest TEXT NOT NULL, bytes INTEGER NOT NULL, issued INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS delivery_replacements (
+ unit TEXT NOT NULL REFERENCES deliveries(unit), recipient TEXT NOT NULL, version INTEGER NOT NULL,
+ previous TEXT NOT NULL, digest TEXT, bytes INTEGER, issued INTEGER,
+ PRIMARY KEY(unit,version), UNIQUE(unit,recipient), UNIQUE(unit,previous)
 );
 SQL);
         Vp3Orders::install($this->db);
@@ -292,7 +307,7 @@ SQL);
                 'Select a collector kit in the active write job.',409);
         } else {
             $route=$u['kind']==='digital' ? $this->returnRoute($u) : null;
-            if ($route) {
+            if ($route && !$assigned) {
                 vp3d_check($route['listener']===$listener && hash_equals($route['recipient'],$recipient),
                     'Use the original listener backup to resume this delivery.',403);
             }
@@ -306,21 +321,133 @@ SQL);
             'Use the original listener backup to resume this delivery.',403);
     }
 
+    // A unit keeps its first delivery forever. A pending replacement has a
+    // recipient and a predecessor but no digest until its media is retained.
+    private function delivery(string $unit,string $recipient): ?array {
+        return $this->sql('SELECT digest, NULL AS previous FROM deliveries WHERE unit=? AND recipient=?
+            UNION ALL SELECT digest,previous FROM delivery_replacements WHERE unit=? AND recipient=?',
+            [$unit,$recipient,$unit,$recipient])->fetch() ?: null;
+    }
+
+    private function credential(string $listener,string $recipient): ?int {
+        $version=$this->sql('SELECT 1 FROM test_profiles WHERE listener=? AND recipient=?
+            UNION ALL SELECT version FROM replacement_credentials WHERE listener=? AND recipient=?',
+            [$listener,$recipient,$listener,$recipient])->fetchColumn();
+        return $version===false ? null : (int)$version;
+    }
+
+    // A replacement only covers the original sealed edition. Never drop a
+    // sidecar or reuse historical evidence bound to an earlier file digest.
+    private function checkReplacementInventory(string $unit): void {
+        $folder=$this->path($unit);
+        $message='Keep the original kit. Additional files or updates need review before replacement.';
+        $known=['factory.vp3','unit.private','review.html','snapshot.vp3t','root','index.json','personal.lock'];
+        $directories=[$folder];
+        vp3d_check(is_dir($folder) && !is_link($folder),$message,409);
+        foreach (new FilesystemIterator($folder) as $entry) {
+            vp3d_check(!$entry->isLink(),$message,409);
+            if ($entry->isFile() && in_array($entry->getFilename(),$known,true)) continue;
+            vp3d_check($entry->isDir() && preg_match('/^personal(?:-v[0-9]+)?$/D',$entry->getFilename()),$message,409);
+            $directories[]=$entry->getPathname();
+            foreach (new FilesystemIterator($entry->getPathname()) as $file) {
+                vp3d_check(!$file->isLink() && $file->isFile() &&
+                    in_array($file->getFilename(),['index.json','media.vp3'],true),$message,409);
+            }
+        }
+        foreach ($directories as $dir) {
+            $index=vp3b_read($dir.'/index.json');
+            vp3d_check(!array_intersect(['updates','approvedUpdates','sidecars','witness','proof','incident'],array_keys($index)) &&
+                !array_diff(array_keys($index['hashes'] ?? []),$dir===$folder?$known:['media.vp3']),$message,409);
+        }
+    }
+
+    private function supportable(array $u): void {
+        vp3d_check($u['kind']!=='collector' && $u['state']==='claimed' && $u['recipient'] && !$this->claimsPaused()
+            && $this->sql("SELECT 1 FROM test_positions p JOIN test_orders o ON p.order_id=o.id
+                WHERE o.id=? AND o.store=? AND o.edition=? AND p.unit=? AND o.settled IS NOT NULL
+                AND p.refund IS NULL AND (p.hold IS NULL OR p.hold='lost')",
+                [$u['order_id'],$this->store,$this->edition,$u['id']])->fetchColumn()
+            && !empty($this->delivery($u['id'],$u['recipient'])['digest']),
+            'This copy is unavailable for assisted replacement.',403);
+        $this->checkReplacementInventory($u['id']);
+    }
+
+    // Private test operator only. Approve after independently verifying the
+    // recipient through the original channel. No store role grants this action.
+    public function approveAssistance(string $unit,string $order): string {
+        vp3d_check(PHP_SAPI==='cli','Operator verification required.',403);
+        return $this->atomic(function () use ($unit,$order) {
+            $u=$this->unit($unit);
+            $this->supportable($u);
+            vp3d_check($u['order_id']===vp3b_hex($order),'Check the original order.',403);
+            $approval=bin2hex(random_bytes(32));
+            $this->sql('INSERT OR REPLACE INTO owner_assistance VALUES(?,?,?,?)',
+                [$unit,$u['recipient'],$this->token('operator-approval',$unit.$approval),time()+900]);
+            $this->audit('assistance-approved',$unit);
+            return $approval;
+        });
+    }
+
+    // Only returned after a successful owner challenge. An order number,
+    // service reference, invitation or personal file cannot recover this proof.
+    private function receipt(array $u): string {
+        return $this->token('owner-receipt',$u['id'].$u['recipient']);
+    }
+
+    public function assistance(array $b): array {
+        $u=$this->unit(vp3b_hex($b['unit'] ?? null));
+        $this->supportable($u);
+        $row=$this->sql('SELECT * FROM owner_assistance WHERE unit=? AND recipient=?',[$u['id'],$u['recipient']])->fetch();
+        $approval=$this->token('operator-approval',$u['id'].vp3b_hex($b['approval'] ?? null,64));
+        $receipt=vp3b_hex($b['receipt'] ?? null,64);
+        vp3d_check($row && $row['expires']>time() && hash_equals($row['proof'],$approval)
+            && hash_equals($this->receipt($u),$receipt),'Check both recovery proofs or request a fresh approval.',403);
+        $latest=(int)$this->sql('SELECT COALESCE(MAX(version),1) FROM replacement_credentials WHERE listener=?',
+            [$u['listener']])->fetchColumn();
+        return ['listener'=>$u['listener'],'version'=>$latest+1,
+            'canReuse'=>$latest>$this->credential($u['listener'],$u['recipient'])];
+    }
+
+    private function checkTarget(array $u,string $recipient,int $version,array $target): void {
+        $known=$this->credential($u['listener'],$recipient);
+        $current=$this->credential($u['listener'],$u['recipient']);
+        vp3d_check($current && $version>$current && ($known===$version ||
+            (!$known && $version===$target['version'] &&
+            !$this->sql('SELECT 1 FROM test_profiles WHERE recipient=? UNION ALL
+                SELECT 1 FROM replacement_credentials WHERE recipient=?',[$recipient,$recipient])->fetchColumn())),
+            'Use a new credential or the newer backup for this listener.',409);
+    }
+
     public function challenge(array $b,bool $collector=false): array {
         $unit=vp3b_hex($b['unit'] ?? null);
         $recipient=vp3b_hex($b['recipient'] ?? null,64);
         $listener=vp3b_hex($b['listener'] ?? null);
         $code=vp3b_text($b['code'] ?? '',90);
         $u=$this->unit($unit);
-        $this->eligible($u,$listener,$recipient,$code,$collector);
+        $replace=!$collector && ($b['replace'] ?? false)===true;
+        $version=$b['version'] ?? 1;
+        vp3d_check(is_int($version) && $version>=1,'Invalid credential version.');
+        if ($replace) {
+            $target=$this->assistance($b);
+            vp3d_check($listener===$target['listener'],'Check the original listener.',403);
+            $this->checkTarget($u,$recipient,$version,$target);
+        } else {
+            $this->eligible($u,$listener,$recipient,$code,$collector);
+            vp3d_check($version===($this->credential($listener,$recipient) ?? 1),'Check the credential version.',409);
+        }
         $this->sql('DELETE FROM challenges WHERE expires<=?',[time()]);
         vp3d_check((int)$this->sql('SELECT count(*) FROM challenges WHERE unit=?',[$unit])->fetchColumn()<25,
             'Too many attempts. Wait two minutes and retry.',429);
         $r=$this->worker('challenge',compact('unit','recipient'),static fn($_,$r)=>$r);
         $nonce=vp3b_id();
-        $answer=$this->token($u['state']==='reserved'?'preflight-proof':'proof',$nonce.vp3b_hex($r['expected'],64));
+        $purpose=$replace?'replacement-proof':($u['state']==='reserved'?'preflight-proof':'proof');
+        $answer=$this->token($purpose,$nonce.vp3b_hex($r['expected'],64));
         $this->sql('INSERT INTO challenges VALUES(?,?,?,?,?,?,?,?)',
             [$nonce,$unit,$u['generation'],$listener,$recipient,$answer,time()+120,(int)$collector]);
+        if ($replace) {
+            $this->sql('INSERT INTO assistance_challenges VALUES(?,?,?)',
+                [$nonce,$this->token('operator-approval',$unit.$b['approval']),$version]);
+        }
         $reply=['nonce'=>$nonce,'challenge'=>$r['challenge'],'title'=>$this->offer['title'],'unit'=>$unit,
             'preflight'=>$u['state']==='reserved'];
         if ($u['kind']==='usb') {
@@ -338,17 +465,41 @@ SQL);
         $code=vp3b_text($b['code'] ?? '',90);
         vp3d_check(($b['confirmed'] ?? null)===true && ($b['saved'] ?? null)===true,
             'Save recovery material and confirm this listener before assignment.');
-        $owner=$this->atomic(function () use ($nonce,$proof,$unit,$collector,$code) {
+        $owner=$this->atomic(function () use ($nonce,$proof,$unit,$collector,$code,$b) {
+            $replacement=$this->sql('SELECT * FROM assistance_challenges WHERE nonce=?',[$nonce])->fetch();
             $r=$this->sql('SELECT * FROM challenges WHERE id=? AND unit=?',[$nonce,$unit])->fetch();
             $this->sql('DELETE FROM challenges WHERE id=? AND unit=?',[$nonce,$unit]);
             $u=$this->unit($unit);
+            $purpose=$replacement?'replacement-proof':($u['state']==='reserved'?'preflight-proof':'proof');
             if (!$r || $r['expires']<=time() || (bool)$r['collector']!==$collector ||
-                !hash_equals($r['answer'],$this->token($u['state']==='reserved'?'preflight-proof':'proof',$nonce.$proof))) return null;
-            $this->eligible($u,$r['listener'],$r['recipient'],$code,$collector);
+                !hash_equals($r['answer'],$this->token($purpose,$nonce.$proof))) return null;
             vp3d_check($r['generation']===$u['generation'],'Start again with the current claim.',409);
-            $this->sql('INSERT OR IGNORE INTO test_profiles VALUES(?,?)',[$r['listener'],$r['recipient']]);
-            vp3d_check($this->sql('SELECT recipient FROM test_profiles WHERE listener=?',[$r['listener']])->fetchColumn()===$r['recipient'],
-                'The private listener does not match this recovery profile.',409);
+            if ($replacement) {
+                vp3d_check(!$collector && ($b['replace'] ?? false)===true && $r['listener']===$u['listener'],
+                    'Confirm this credential replacement.',403);
+                $target=$this->assistance($b);
+                $version=$replacement['version'];
+                $this->checkTarget($u,$r['recipient'],$version,$target);
+                vp3d_check($this->sql('DELETE FROM owner_assistance WHERE unit=? AND proof=?',
+                    [$unit,$replacement['proof']])->rowCount()===1,'Approval changed. Start again.',409);
+                $previous=$this->delivery($unit,$u['recipient'])['digest'];
+                if (!$this->credential($r['listener'],$r['recipient'])) {
+                    $this->sql('INSERT INTO replacement_credentials VALUES(?,?,?)',[$r['listener'],$version,$r['recipient']]);
+                }
+                $this->sql('INSERT INTO delivery_replacements(unit,recipient,version,previous) VALUES(?,?,?,?)',
+                    [$unit,$r['recipient'],$version,$previous]);
+                $this->sql('UPDATE units SET recipient=? WHERE id=?',[$r['recipient'],$unit]);
+                $this->audit('replacement-authorized',$unit,compact('version','previous'));
+                return $r['recipient'];
+            }
+            $this->eligible($u,$r['listener'],$r['recipient'],$code,$collector);
+            if (!$this->credential($r['listener'],$r['recipient'])) {
+                vp3d_check(!$this->sql('SELECT 1 FROM replacement_credentials WHERE recipient=?',[$r['recipient']])->fetchColumn(),
+                    'Credential belongs to another profile.',409);
+                $this->sql('INSERT OR IGNORE INTO test_profiles VALUES(?,?)',[$r['listener'],$r['recipient']]);
+                vp3d_check($this->credential($r['listener'],$r['recipient'])===1,
+                    'The private listener does not match this recovery profile.',409);
+            }
             if ($u['state']==='reserved') {
                 $fresh=$this->sql('INSERT OR IGNORE INTO guest_routes VALUES(?,?,?,?,?)',
                     [$unit,$r['listener'],$r['recipient'],$r['generation'],time()])->rowCount();
@@ -368,32 +519,62 @@ SQL);
         $folder=$this->path($unit);
         $result=vp3b_locked($folder.'/personal.lock',function () use ($unit,$folder,$owner) {
             $index=vp3b_read($folder.'/index.json');
-            $dest=$folder.'/personal';
-            $prior=$this->sql('SELECT digest FROM deliveries WHERE unit=?',[$unit])->fetchColumn();
+            $u=$this->unit($unit);
+            $version=$this->credential($u['listener'],$owner);
+            vp3d_check($version && $u['recipient']===$owner,'Resume with the current credential.',409);
+            $record=$this->delivery($unit,$owner);
+            $previous=$record['previous'] ?? null;
+            $dest=$folder.($previous?'/personal-v'.$version:'/personal');
+            $prior=$record['digest'] ?? null;
             if (!is_dir($dest)) {
                 vp3d_check(!$prior,'Restore the original personal copy before resuming.',409);
                 $args=['factory'=>$folder.'/factory.vp3','private'=>$folder.'/unit.private','unitDigest'=>$index['unitDigest'],
-                    'edition'=>$this->edition,'unit'=>$unit,'recipient'=>$owner,'version'=>1];
-                $this->worker('personal',$args,function ($job,$meta) use ($dest,$owner,$unit) {
+                    'edition'=>$this->edition,'unit'=>$unit,'recipient'=>$owner,'version'=>$version];
+                if ($previous) {
+                    $this->checkReplacementInventory($unit);
+                    $args['previous']=$previous;
+                }
+                $operation=$previous?'replace':($version===1?'personal':'assign-current');
+                $this->worker($operation,$args,function ($job,$meta) use ($dest,$owner,$unit,$version,$previous) {
                     vp3d_check($meta['edition']===$this->edition && $meta['unit']===$unit &&
                         $meta['digest']===hash_file('sha256',$job.'/media.vp3') &&
                         $meta['bytes']===filesize($job.'/media.vp3'),'Issue failed verification.',409);
-                    $this->retain($job,$dest,['media.vp3'],['recipient'=>$owner]+$meta);
+                    $this->retain($job,$dest,['media.vp3'],['recipient'=>$owner,'version'=>$version,'previous'=>$previous]+$meta);
                 });
             }
             $meta=vp3b_read($dest.'/index.json');
-            vp3d_check((!$prior || $prior===$meta['digest']) && $meta['recipient']===$owner && $meta['unit']===$unit && $meta['edition']===$this->edition &&
+            vp3d_check(($meta['version'] ?? 1)===$version && ($meta['previous'] ?? null)===$previous &&
+                (!$prior || $prior===$meta['digest']) && $meta['recipient']===$owner && $meta['unit']===$unit && $meta['edition']===$this->edition &&
                 hash_file('sha256',$dest.'/media.vp3')===$meta['digest'],'Restore the previously delivered file.',409);
-            return ['bytes'=>$meta['bytes'],'digest'=>$meta['digest'],'unit'=>$unit,'edition'=>$this->edition,
+            return ['version'=>$version,'bytes'=>$meta['bytes'],'digest'=>$meta['digest'],'unit'=>$unit,'edition'=>$this->edition,
                 'rootId'=>$index['rootId'],'children'=>$index['children']];
         });
         $this->atomic(function () use ($unit,$owner,$result,$collector) {
             if ($collector) vp3d_check(Vp3Production::writable($this,$unit),'Kit write is no longer active.',409);
-            $new=$this->sql('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?)',
-                [$unit,$owner,$result['digest'],$result['bytes'],time()])->rowCount();
-            $this->audit($new?'issued':'resumed',$unit,['digest'=>$result['digest']]);
+            vp3d_check($this->unit($unit)['recipient']===$owner,'Resume with the current credential.',409);
+            $previous=$this->delivery($unit,$owner)['previous'] ?? null;
+            if ($previous) {
+                $new=$this->sql('UPDATE delivery_replacements SET digest=?,bytes=?,issued=?
+                    WHERE unit=? AND recipient=? AND digest IS NULL',[$result['digest'],$result['bytes'],time(),$unit,$owner])->rowCount();
+            } else {
+                $new=$this->sql('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?)',
+                    [$unit,$owner,$result['digest'],$result['bytes'],time()])->rowCount();
+            }
+            vp3d_check($this->delivery($unit,$owner)['digest']===$result['digest'],'Restore the saved delivery.',409);
+            $this->audit($new?($previous?'replaced':'issued'):'resumed',$unit,['digest'=>$result['digest'],'version'=>$result['version']]);
         });
         return $result;
+    }
+
+    public function handoff(array $delivery): array {
+        return $this->atomic(function () use ($delivery) {
+            $unit=$delivery['unit'];
+            $u=$this->unit($unit);
+            vp3d_check($this->delivery($unit,$u['recipient'])['digest']===$delivery['digest'],
+                'Resume with the current credential.',409);
+            vp3d_cookie($unit,$this->ticket($unit,time()+900));
+            return $delivery+['receipt'=>$this->receipt($u)];
+        });
     }
 
     public function ticket(string $unit,int $expiry): string {
@@ -405,7 +586,8 @@ SQL);
     // without a range index retain the original full-file verification path.
     public function range(string $unit,string $path,string $digest): bool {
         $request=$_SERVER['HTTP_RANGE'] ?? null;
-        if (!$request || $path!==$this->path($unit).'/personal/media.vp3') return false;
+        if (!$request || dirname(dirname($path))!==$this->path($unit) || basename($path)!=='media.vp3' ||
+            !preg_match('/^personal(?:-v[0-9]+)?$/D',basename(dirname($path)))) return false;
         $meta=vp3b_read(dirname($path).'/index.json');
         if (!isset($meta['parts'])) return false;
         $size=$meta['bytes'];
@@ -473,9 +655,10 @@ SQL);
         vp3d_check(in_array($name,['media.vp3','review.html','root','snapshot.vp3t'],true),'File unavailable.',404);
         $dir=$this->path($unit);
         if ($name==='media.vp3') {
-            $digest=$this->sql('SELECT digest FROM deliveries WHERE unit=? AND recipient=?',[$unit,$row['recipient']])->fetchColumn();
-            vp3d_check($digest,'Delivery still pending.',409);
-            return [$dir.'/personal/media.vp3',$digest];
+            $record=$this->delivery($unit,$row['recipient']);
+            vp3d_check(!empty($record['digest']),'Delivery still pending.',409);
+            $folder=$record['previous']?'/personal-v'.$this->credential($row['listener'],$row['recipient']):'/personal';
+            return [$dir.$folder.'/media.vp3',$record['digest']];
         }
         $index=vp3b_read($dir.'/index.json');
         return [$dir.'/'.$name,$index['hashes'][$name]];

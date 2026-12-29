@@ -127,6 +127,20 @@ function claimPanel(root,api,collector,initial,done) {
         <label>Recovery secret<input class="secret" type="password" autocomplete="off" spellcheck="false"></label>
         <label class="retry-label">Saved retry file (optional)<input type="file" class="retry" accept=".vp3r"></label>
         <button class="recover">Restore locally</button></div>
+        <details class="assistance box" hidden>
+            <summary>Lost your listener credentials?</summary>
+            <p>First try your saved backup and secret offline. For a claimed copy, enter the unit ID above. A private test operator must separately verify you as the original recipient. A service code or purchase number cannot replace either proof.</p>
+            <label>Private owner receipt<input class="owner-receipt" type="password" autocomplete="off" spellcheck="false" maxlength="64"></label>
+            <label>One-use operator approval<input class="approval" type="password" autocomplete="off" spellcheck="false" maxlength="64"></label>
+            <p>Replacement changes online delivery for this unit only. Old offline kits still work. Keep every older backup until all your copies open with the new one.</p>
+            <button class="replace-owner">Prepare new credentials</button>
+            <details><summary>Already replaced another copy?</summary>
+                <p>Reuse that newer backup for the same listener across both stores.</p>
+                <label>Newer backup<input class="newer-backup" type="file" accept=".vp3b"></label>
+                <label>Separate secret<input class="newer-secret" type="password" autocomplete="off" spellcheck="false"></label>
+                <button class="reuse-owner">Use newer credentials</button>
+            </details>
+        </details>
         <p class="capacity"></p>
         <div class="identity" hidden>
         <small class="listener"></small><h3 class="album-title"></h3>
@@ -158,7 +172,11 @@ function claimPanel(root,api,collector,initial,done) {
     let owner,auth,reference,urls=[],verified=false,restored=false,closed=false;
     $('personal').hidden=!collector;
     $('transfer').hidden=collector;
-    $('retry-label').hidden=collector;
+    $('retry-label').hidden=$('assistance').hidden=collector;
+    function clearAssistance() {
+        for(const key of ['owner-receipt','approval','newer-backup','newer-secret']) $(key).value='';
+        $('assistance').open=false;
+    }
     function clearAuth() {
         owner=null;auth=null;reference=null;verified=restored=false;
         $('commit').hidden=false;
@@ -175,7 +193,7 @@ function claimPanel(root,api,collector,initial,done) {
         $('confirm-save').checked=false;
     }
     function reset() {
-        clearAuth();
+        clearAuth();clearAssistance();
         for(const key of ['backup','secret','retry']) $(key).value='';
         $('restore').hidden=true;
         $('personal').hidden=true;
@@ -217,22 +235,37 @@ function claimPanel(root,api,collector,initial,done) {
     }
     async function challenge() {
         if(closed) throw Error();
-        const result=await api('challenge',{...reference,recipient:owner.recipient,listener:owner.listener});
+        const result=await api('challenge',{...reference,recipient:owner.recipient,listener:owner.listener,version:owner.version});
         if(!collector) await capacity(result,$('capacity'));
         if(closed || result.unit!==reference.unit || result.challenge.unit!==reference.unit) throw Error('Check the delivery reference.');
         return {...result,started:Date.now()};
     }
-    async function setup(restoring) {
+    async function setup(restoring,replace=false) {
         clearAuth();
-        const retry=!collector && restoring && $('retry').files[0];
+        const retry=!collector && !replace && restoring && $('retry').files[0];
         if(!retry) reference=checkCode();
-        if(!collector && !restoring && reference.code.length===32) throw Error('Restore your existing backup to use just a unit ID.');
-        if(restoring && !$('backup').files.length) throw Error('Choose your backup file.');
+        if(!collector && !replace && !restoring && reference.code.length===32) throw Error('Restore your existing backup to use just a unit ID.');
+        const backup=$(replace?'newer-backup':'backup').files[0],secret=$(replace?'newer-secret':'secret');
+        if(restoring && !backup) throw Error('Choose your backup file.');
+        let target;
         try {
-            owner=restoring?await recoverGuest($('backup').files[0],$('secret').value.trim()):await createGuest();
-        } catch {
-            throw Error(restoring?'Check the backup and the separate recovery secret.':'Open this page in a browser with secure Web Crypto support.');
-        } finally { $('secret').value=''; }
+            if(replace) {
+                const receipt=$('owner-receipt').value.trim(),approval=$('approval').value.trim();
+                if(![receipt,approval].every(v=>/^[a-f0-9]{64}$/.test(v))) throw Error('Enter both private recovery proofs.');
+                reference={code:reference.unit,unit:reference.unit,receipt,approval,replace:true};
+                target=await api('assistance',reference);
+                if(closed) return;
+            }
+            try {
+                owner=restoring?await recoverGuest(backup,secret.value.trim()):await createGuest(target);
+            } catch {
+                throw Error(restoring?'Check the backup and the separate recovery secret.':'Open this page in a browser with secure Web Crypto support.');
+            }
+            if(replace && restoring && (!target.canReuse || target.listener!==owner.listener || owner.version<2)) {
+                owner=null;
+                throw Error('Choose a newer backup for this same listener.');
+            }
+        } finally { secret.value=''; }
         if(retry) {
             const saved=await readRetry(retry,owner);
             if(code.value && checkCode().unit!==saved.slice(0,32)) throw Error('That saved reference is for a different copy.');
@@ -242,23 +275,26 @@ function claimPanel(root,api,collector,initial,done) {
         try { auth=await challenge(); }
         catch(error) { owner=null; throw error; }
         restored=restoring;
-        verified=collector || !!retry || (restored && auth.assigned);
+        verified=collector || !!retry || (!replace && restored && auth.assigned);
         if(!verified) {
             setProfileFile('get-retry',await makeRetry(owner,reference));
             $('read-back').hidden=false;
             $('check-backup-label').hidden=$('check-secret-label').hidden=restored;
         }
-        $('commit').textContent=auth.preflight?'Verify return route':collector?'Seal offline kit':'Activate or resume';
+        clearAssistance();
+        $('commit').textContent=replace?'Confirm credential replacement':auth.preflight?'Verify return route':collector?'Seal offline kit':'Activate or resume';
         $('restore').hidden=true;
         $('identity').hidden=false;
         $('album-title').textContent=auth.title;
         $('usb-option').hidden=!auth.usb;
-        $('listener').textContent='Listener '+owner.listener;
+        $('listener').textContent='Listener '+owner.listener+' · Credential '+owner.version;
         setProfileFile('get-backup',owner.backup);
         setProfileFile('get-secret',owner.secret);
-        $('message').textContent='Your private key stays on this device.';
+        $('message').textContent=replace?'Check your saved files before replacement. If delivery is interrupted, use these credentials with the unit ID to resume.':'Your private key stays on this device.';
     }
-    code.oninput=clearAuth;
+    code.oninput=()=>{clearAuth();clearAssistance();};
+    $('replace-owner').onclick=()=>run(()=>setup(false,true));
+    $('reuse-owner').onclick=()=>run(()=>setup(true,true));
     $('new-profile').onclick=()=>run(()=>{
         $('restore').hidden=true;
         for(const key of ['backup','secret','retry']) $(key).value='';
@@ -297,6 +333,11 @@ function claimPanel(root,api,collector,initial,done) {
         auth=null;
         const result=await api('confirm',{...reference,nonce,answer,saved:true,confirmed:true});
         if(closed) return;
+        const replaced=reference.replace;
+        if(replaced) {
+            reference={unit:result.unit,code:result.unit};
+            $('commit').hidden=true;
+        }
         const delivery=$('delivery');
         delivery.hidden=false;
         if(result.preflight) {
@@ -321,7 +362,7 @@ function claimPanel(root,api,collector,initial,done) {
             <h2></h2><p>Keep your personal .vp3, root, snapshot and player with your listener backup. Store your recovery secret separately. The download session lasts 15 minutes. Your file has no renewal timer.</p>
             <div class="buttons"></div><p class="unit"></p><small class="file-hash"></small>`;
         delivery.querySelector('h2').textContent=$('album-title').textContent;
-        delivery.querySelector('.unit').textContent='Unit '+result.unit;
+        delivery.querySelector('.unit').textContent='Unit '+result.unit+' · Credential '+result.version;
         delivery.querySelector('.file-hash').textContent=result.bytes.toLocaleString()+' bytes · SHA-256 '+result.digest;
         const downloaded=new Set();
         let finish;
@@ -335,6 +376,15 @@ function claimPanel(root,api,collector,initial,done) {
             delivery.querySelector('.buttons').append(a);
         }
         if(!collector) {
+            const note=document.createElement('p');
+            note.textContent=(replaced?'Keep the earlier offline kit until you have tested this replacement. ':'')+
+                'Save your private receipt separately. It can help an operator verify a future replacement. Offline playback never requires it.';
+            const receipt=document.createElement('a');
+            receipt.className='download get-receipt';
+            receipt.download='owner-'+result.unit+'-v'+result.version+'.txt';
+            receipt.textContent='Save private receipt';
+            delivery.append(note,receipt);
+            setProfileFile('get-receipt',result.receipt);
             const play=document.createElement('button');
             play.className='primary play-owned';
             play.textContent='Open in .vp3 Player';

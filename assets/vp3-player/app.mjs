@@ -1,4 +1,5 @@
-import {headerOf,openAlbum} from '../vp3m/reader.mjs'
+import {openRecovery,recoveryPanel,restoreOptions,records} from './recovery.mjs'
+import {headerOf} from '../vp3m/reader.mjs'
 import {rangeSource} from '../vp3m/range-source.mjs'
 import {hex} from '../vp3m/wire.mjs'
 import {streamHash} from '../vp3m/stream-hash.mjs'
@@ -19,6 +20,8 @@ const create=(parent,type,value='')=>{
     return el
 }
 const messages={
+    history_required:'Keep the file. This signer needs independent proof for this exact copy from before the incident. Use the original player or request reissue.',
+    trust_history:'The signed update omits earlier trust history. Retain your verified reader.',
     phrase:'Use a local passphrase of at least 12 characters. Enter it twice and keep it separate from your recovery secret.',
     holder:'This library belongs to another listener. Use your own local passphrase.',
     duplicate:'This copy is already saved. Open My music to listen. Your first copy is unchanged.',
@@ -85,7 +88,19 @@ function revoke(urls) {
     for(const url of urls) URL.revokeObjectURL(url)
     urls.length=0
 }
+const recovery=recoveryPanel(proofs,fullHash,message)
+function mask(hide) {
+    document.body.classList.toggle('masked',hide)
+    $('conceal').setAttribute('aria-pressed',String(hide))
+    $('conceal').textContent=hide?'Show details':'Hide details'
+    $('concealed').hidden=!hide
+}
+$('conceal').onclick=()=>mask(!document.body.classList.contains('masked'))
 function clearSession() {
+    recovery.reset()
+    mask(false)
+    $('conceal').hidden=true
+    $('practice').hidden=false
     finishPicker()
     if(browse) {
         browse.controller.abort()
@@ -163,7 +178,9 @@ function manual(s) {
     s.manual=true
     $('manual').hidden=true
     $('credentials').hidden=false
-    $('trust').hidden=!!s.trust
+    $('updates').hidden=!!s.trust
+    $('practice').hidden=true
+    $('trust').hidden=!!s.trust||recovery.pinned
     $('trust').open=!s.trust
     $('explain').textContent='Use your listener backup and separate secret. Neither is sent to the store.'
     $('open').textContent='Use once'
@@ -192,7 +209,7 @@ async function select(file,unit=null) {
         if(!persist) $('intro').textContent='Use once · Keep the original file and backup. Use a private browser with local storage to keep an album.'
         if(s.factory) {
             $('intro').textContent='Activation needed'
-            $('credentials').hidden=$('trust').hidden=true
+            $('updates').hidden=$('credentials').hidden=$('trust').hidden=true
             $('claim').hidden=!online
             $('explain').textContent='Keep the encrypted factory file pending a claim, or activate online with its original insert. The issuer and album contents must still be verified at activation.'
             $('remember').checked=persist
@@ -259,7 +276,7 @@ async function retain(s,opts,opened) {
                 await local.slice(i,Math.min(i+1048576,pending.size)).arrayBuffer()
             await library.promote(s.vault,pending,{title:'USB album',artist:'Activation needed'},signal)
         } else {
-            const staged=await openAlbum(local,opts)
+            const staged=await openRecovery(local,opts)
             if(!staged.verify) throw Error(staged.info.status)
             const result=await staged.verify()
             if(result.info.status!=='usable'||!result.local) throw Error('incomplete')
@@ -313,14 +330,14 @@ async function unlock(s) {
             }
             return
         }
-        if(s.copy) Object.assign(opts,{device:s.copy.device,root:s.copy.root,snapshot:s.copy.snapshot})
+        if(s.copy) Object.assign(opts,{device:s.copy.device},await records(s.copy))
         else {
             if(!backup || backup.size>512 || !secret) throw Error('backup')
             opts.backup=new Uint8Array(await backup.arrayBuffer())
             opts.secret=secret
-            Object.assign(opts,s.trust || await proofs(files))
+            Object.assign(opts,s.trust?await records(s.trust):await restoreOptions(files,proofs))
         }
-        let result=await openAlbum(s.file,opts)
+        let result=await openRecovery(s.file,opts)
         if(!live(s)) return
         if(!result.verify) throw Error(result.info.status)
         if(s.unit && s.unit!==result.info.unit) throw Error('range_changed')
@@ -337,13 +354,16 @@ async function unlock(s) {
         const position=s.copy?.position
         $('backup').value=$('proof').value=''
         $('welcome').hidden=$('download').hidden=true
+        recovery.reset()
+        $('conceal').hidden=false
         $('album').hidden=$('close').hidden=footer.hidden=false
         $('format').textContent=(s.release[3]?.slice(0,4)||'')+' · '+s.edition[4]
         $('title').textContent=s.release[0]
         $('artist').textContent=s.release[1]
         const seconds=s.album.info.order.reduce((t,k)=>t+s.album.track(k).duration,0)
-        $('meta').textContent=s.tracks.length+(s.tracks.length===1?' track':' tracks')+' · '+clock(seconds)+' · '+(s.unit?'Online':'On device')
-        $('verification').textContent='Ownership checked · Audio checked as it plays'
+        $('meta').textContent=(result.info.profile?'MP3 · ':'')+s.tracks.length+(s.tracks.length===1?' track':' tracks')+' · '+clock(seconds)+' · '+(s.unit?'Online':'On device')
+        $('verification').textContent=result.info.recovery==='witness'?'Independent proof verified · Original copy':
+            result.info.recovery==='device'?'Existing device access · Retain your backup':'Ownership checked · Audio checked as it plays'
         $('verify').hidden=$('verify').disabled=false
         $('verify').textContent='Verify all'
         say('')
@@ -676,6 +696,7 @@ function render(s) {
 function showLibrary() {
     clearSession()
     browse={controller:new AbortController(),links:[]}
+    $('practice').hidden=true
     $('library').hidden=$('gate').hidden=false
     $('library-list').hidden=$('drop').hidden=$('library-actions').hidden=true
     $('privacy').hidden=$('delivery').hidden=$('erase').hidden=true
@@ -759,7 +780,7 @@ function toolsFor(b,card,copy) {
             if(!file||!key||key.size>512||!pass) throw Error('backup')
             const trust=await proofs([...proof.files])
             await library.compareBackup(copy,file,signal)
-            const reader=await openAlbum(file,{...trust,backup:new Uint8Array(await key.arrayBuffer()),
+            const reader=await openRecovery(file,{...await records(trust),backup:new Uint8Array(await key.arrayBuffer()),
                 secret:pass,hash:await fileHashes(file.size,fullHash),signal})
             if(!reader.verify) throw Error(reader.info.status)
             const result=await reader.verify()
@@ -874,6 +895,8 @@ document.addEventListener('visibilitychange',()=>{
         if(!document.hidden) returnTimer=setTimeout(finishPicker,1000)
         return
     }
+    if(document.hidden && session?.engine && !session.engine.paused) mask(true)
+    if(document.hidden && $('practice').open) recovery.reset()
     if(document.hidden && (browse || (session && (!session.engine || session.engine.paused)))) clearSession()
 })
 
@@ -941,4 +964,6 @@ if(online && location.hash==='#delivery') {
     } catch {}
 }
 clearSession()
-if(!online) $('offline-note').textContent='Offline player · Keep your previous working player until you have successfully opened the album here.'
+$('file').disabled=false
+$('practice').removeAttribute('inert')
+if(!online) $('offline-note').textContent=recovery.pinned?'Offline player · Signed test history included. Keep your earlier reader.':'Offline player · Keep your previous working player until you have successfully opened the album here.'

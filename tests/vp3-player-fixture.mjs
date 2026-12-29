@@ -42,7 +42,10 @@ const entries=[[publisher,'publisher',namespace],[purchase,'purchase',null],
     [distribution,'distribution',null],[evidence,'evidence',issuer]].map(([s,role,ns])=>[s.kid,s.pk,role,ns,'active'])
 const snapshot=encode(signed(identity,'trust',[1,1,100,entries])),trust=await installedTrust(identity.pk,snapshot)
 const owner=await createGuest()
-const targets=process.argv.includes('--phone')?[0,64,118,255,256]:
+const recovery=process.argv.includes('--recovery')
+const next=recovery?await createGuest({listener:owner.listener,version:2}):null
+const retired=encode(signed(identity,'trust',[1,2,155,entries.map(row=>[...row.slice(0,4),'retired'])]))
+const targets=recovery?['VP3','Stoneward','Later']:process.argv.includes('--phone')?[0,64,118,255,256]:
     process.argv.includes('--large')?[0,118,255]:[0]
 for(const target of targets) {
     const dir=path(base,String(target))
@@ -56,7 +59,7 @@ for(const target of targets) {
     const mp3=(frames,stride)=>[48000,2,frames,0,0,
         Array.from({length:Math.ceil(frames/64)},(_,i)=>[i*64,i*64*stride])]
     add(a,'mp3',signal,mp3(signal.length/768,768))
-    const frames=target?Math.floor((target*1048576-signal.length-235000)/960):84
+    const frames=!recovery&&target?Math.floor((target*1048576-signal.length-235000)/960):84
     const blank=Buffer.alloc(frames*960)
     for(let i=0;i<frames;i++) blank.set([255,251,228,0],i*960)
     add(b,'mp3',blank,mp3(frames,960))
@@ -66,7 +69,7 @@ for(const target of targets) {
     for(const [key,label] of [[cue1,'First'],[cue2,'Return']])
         add(key,'cues',encode(times.map((t,i)=>[t*48000,(times[i+1]||311)*48000,label+' · '+t+' seconds'])))
     add(cover,'png',artwork(384),[384,384,'Amber circle above concentric violet contours','Signal field'])
-    const release=['Signal Field','VP3 Listening Lab',null,'2026-12-29','en',0,cover,notes,[['Source','Test oscillator']]]
+    const release=[recovery?target+' · Signal Field':'Signal Field','VP3 Listening Lab',null,'2026-12-29','en',0,cover,notes,[['Source','Test oscillator']]]
     const ta=[id(),id()],tb=[id(),id()]
     const tracks=[[id(),...ta,1,1,'Rising Signal',null,a,[['lyrics','Lyrics','en',cue1]]],
         [id(),...tb,1,2,'Stillness',null,b,[['notes','Song notes','en',notes]]],
@@ -81,9 +84,11 @@ for(const target of targets) {
     const edition=await approveEdition(manifest,publisher,trust)
     const media=path(dir,'media.vp3')
     const out=await packFactory({environment:'test',unit,edition,sources,trust,distribution},path(dir,'factory.vp3'))
-    await out.savePersonal(media,{recipient:Buffer.from(owner.recipient,'hex'),version:1,issued:125,purchase})
+    const guest=target==='Later'?next:owner
+    if(recovery) await writeFile(path(dir,'current.vp3t'),retired)
+    await out.savePersonal(media,{recipient:Buffer.from(guest.recipient,'hex'),version:guest.version,issued:125,purchase})
     out.dispose()
-    for(const [name,data] of Object.entries({root:identity.pk,'snapshot.vp3t':snapshot,'backup.vp3b':owner.backup,
-        secret:owner.secret,unit:hex(unit)})) await writeFile(path(dir,name),data,{mode:0o600})
+    for(const [name,data] of Object.entries({root:identity.pk,'snapshot.vp3t':snapshot,'backup.vp3b':guest.backup,
+        secret:guest.secret,unit:hex(unit)})) await writeFile(path(dir,name),data,{mode:0o600})
     console.log('Generated',target,(await stat(media)).size,'bytes')
 }

@@ -4,6 +4,7 @@ The WebKit mobile profile is a simulation. It does not test physical audio,
 OS backgrounding, Bluetooth, cellular interruptions or a real iPhone.
 """
 import argparse
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
@@ -17,6 +18,7 @@ ROOT=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser()
 parser.add_argument('store',type=Path,nargs='?',default=ROOT)
 parser.add_argument('--engine',choices=['chromium','webkit'])
+parser.add_argument('--bundled',action='store_true',help='Require the embedded offline MP3 decoder')
 parser.add_argument('--sustain',action='store_true')
 args=parser.parse_args()
 
@@ -167,6 +169,40 @@ def controls(page,engine):
     print('PASS',engine,'single-frame 24 ms clip stopped at its signed end',flush=True)
 
 
+def mono(page,engine,folder):
+    # Exercise a second sample rate on the same output graph. This narrow
+    # decoder test uses the existing QA signal and an independent seek table.
+    file=folder/'mono.mp3'
+    if not file.exists():
+        subprocess.run(['ffmpeg','-v','error','-i',folder.parent/'marker.mp3','-t','15',
+            '-ac','1','-ar','44100','-c:a','libmp3lame','-q:a','3','-reservoir','0',
+            '-write_xing','0','-id3v2_version','0','-f','mp3',file],check=True)
+    script="""import {prepareAudio} from './tools/vp3m/prepare-audio.mjs'
+    import {openAsBlob} from 'node:fs'
+    const source=await openAsBlob(process.argv[1])
+    const {detail}=await prepareAudio(source,{approve:async o=>o.digest,trimStart:1105})
+    console.log(JSON.stringify(detail))"""
+    detail=json.loads(subprocess.check_output(['node','--input-type=module','-e',script,file],cwd=args.store))
+    assert detail[0:2]==[44100,1] and len(detail[5])>=2
+    page.set_input_files('input',file)
+    page.evaluate("""detail=>{
+        const file=document.querySelector('input').files[0]
+        const [rate,channels,frames,head,tail,seeks]=detail
+        const samples=frames*1152-head-tail
+        const track={rate,channels,samples,duration:samples/rate,detail}
+        audio.load({track:()=>track,async *audioFrom(id,start){
+            const [frame,offset]=seeks.findLast(([n])=>n<=Math.max(0,Math.floor((head+start)/1152)-10))
+            yield {data:new Uint8Array(await file.slice(offset).arrayBuffer()),discard:start+head-frame*1152}
+        }},'mono',11.75)
+        records.length=0
+    }""",detail)
+    page.click('button')
+    page.wait_for_function("audio.status==='ended'||audio.status==='error'")
+    assert page.evaluate("audio.status==='ended'&&audio.currentTime===audio.duration")
+    pitch(page.evaluate('records'),12)
+    print('PASS',engine,'44.1 kHz mono VBR after 48 kHz stereo, seek and true end',flush=True)
+
+
 def exercise(p,engine,folder):
     options={'executable_path':os.environ['CHROMIUM_EXECUTABLE']} if engine=='chromium' else {}
     browser=getattr(p,engine).launch(**options)
@@ -175,6 +211,8 @@ def exercise(p,engine,folder):
     errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
     sources={'/assets/vp3-player/audio.mjs':args.store/'assets/vp3-player/audio.mjs'}
+    if args.bundled:
+        sources['/assets/vp3-player/offline-decoder.mjs']=args.store/'assets/vp3-player/offline-decoder.mjs'
     sources.update({'/assets/vp3m/'+f.name:f for f in (args.store/'assets/vp3m').glob('*.mjs')})
     def serve(route):
         name=route.request.url.removeprefix('http://localhost')
@@ -188,6 +226,13 @@ def exercise(p,engine,folder):
     page.route('**/*',serve)
     page.goto('http://localhost/')
     page.set_input_files('input',[folder/f for f in ('media.vp3','root','snapshot.vp3t','backup.vp3b','secret')])
+    if args.bundled:
+        page.evaluate('''async () => {
+            const {installDecoder}=await import('/assets/vp3-player/audio.mjs')
+            const {decodeWindow}=await import('/assets/vp3-player/offline-decoder.mjs')
+            installDecoder(decodeWindow)
+            BaseAudioContext.prototype.decodeAudioData=()=>{throw Error('Unexpected native decoder')}
+        }''')
     duration,n=page.evaluate(BOOT)
     assert n==3 and 312<=duration<313,(duration,n)
     # WebKit's offline emulation also intercepts local file reads. Deny
@@ -201,6 +246,8 @@ def exercise(p,engine,folder):
     if args.sustain:
         sustained(page,engine)
     controls(page,engine)
+    if args.bundled:
+        mono(page,engine,folder)
     page.evaluate('audio.close()')
     browser.close()
     assert not errors,errors

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {spawnSync} from 'node:child_process'
+import {decodeWindow,verifyWindow} from '../assets/vp3-player/offline-decoder.mjs'
 import {prepareAudio} from '../tools/vp3m/prepare-audio.mjs'
 
 const sum = b => createHash('sha256').update(b).digest('hex')
@@ -59,6 +60,16 @@ for (const rate of [44100,48000]) for (const channels of [1,2]) for (const depth
         if (amplitude>peak) {peak=amplitude; pos=i}
     }
     assert.equal(pos,2500,'The audible impulse stays at the exact sample after one trim.')
+    const context={createBuffer(channels,length,sampleRate) {
+        const pcm=Array.from({length:channels},()=>new Float32Array(length))
+        return {numberOfChannels:channels,sampleRate,length,getChannelData:i=>pcm[i]}
+    }}
+    const offline=await decodeWindow(context,await source.arrayBuffer(),frames,hz,n)
+    assert.deepEqual([offline.length,offline.numberOfChannels,offline.sampleRate],[frames*1152,n,hz])
+    const lane=offline.getChannelData(0)
+    let strongest=head
+    for(let i=head;i<lane.length-tail;i++) if(Math.abs(lane[i])>Math.abs(lane[strongest])) strongest=i
+    assert.equal(strongest-head,2500,'Bundled playback keeps the signed impulse position.')
     master = bytes
 }
 assert.equal(receipts,8)
@@ -105,3 +116,22 @@ await assert.rejects(prepareAudio(tagged),/approval_required/)
 for (const answer of [true,null,sum(base)]) await assert.rejects(
     prepareAudio(tagged,{approve:async ()=>answer}),/approval_required/)
 console.log('PASS MP3 exact frames, strip ID3v1/ID3v2/APE, malformed inputs and explicit approval gates')
+
+// The recovery decoder must reject truncated, padded and mismatched packets.
+// No native fallback may reinterpret a failed window. A fresh call has a
+// fresh reservoir and a fresh bounded heap, even after an earlier error.
+const frame=()=>master.slice(0,768).buffer.slice(master.byteOffset,master.byteOffset+768)
+for(const bad of [[frame().slice(0,-1),1,48000,2],[frame(),2,48000,2],
+    [frame(),1,44100,2],[frame(),1,48000,1],[frame(),1,32000,2],
+    [new ArrayBuffer(1048577),1,48000,2],[new ArrayBuffer(768),1,48000,2],
+    [frame(),603,48000,2],[frame(),.5,48000,2]]) {
+    await assert.rejects(verifyWindow(...bad),{name:'EncodingError'})
+}
+const padded=new Uint8Array(769)
+padded.set(new Uint8Array(frame()))
+await assert.rejects(verifyWindow(padded.buffer,1,48000,2),{name:'EncodingError'})
+await verifyWindow(frame(),1,48000,2)
+const max=new Uint8Array(602*768)
+for(let i=0;i<602;i++) max.set(new Uint8Array(frame()),i*768)
+await verifyWindow(max.buffer,602,48000,2)
+console.log('PASS bundled mono and stereo impulse timing at both rates, rejection and recovery, single and longest windows')

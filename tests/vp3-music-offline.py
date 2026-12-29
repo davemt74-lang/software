@@ -86,9 +86,10 @@ def exercise(p,browser,engine,repository,fixture):
         assert page.evaluate('''async path=>(await navigator.serviceWorker.getRegistration(path)).scope''',host[1])==base+host[1]
         expected=['/assets/vp3-player/'+f for f in
             ['music.php','music-icon.php','music-icon.php?size=512','player.css','music.webmanifest',
-             'offline.mjs','app.mjs','audio.mjs','library.mjs','fast-hash.mjs','private-state.mjs']]
+             'offline.mjs','app.mjs','recovery.mjs','audio.mjs','library.mjs','fast-hash.mjs','private-state.mjs']]
+        expected+=['/assets/vp3m-guest.mjs']
         expected+=['/assets/vp3m/'+f+'.mjs' for f in
-            ['wire','trust','media','noble-edwards','owner','range-source','reader','schema','stream-hash']]
+            ['wire','trust','media','noble-edwards','owner','range-source','reader','recovery-trust','schema','stream-hash']]
         assert inventory(page)==sorted(expected)
         assert page.evaluate('''async()=>{
             const manifest=await (await fetch('music.webmanifest')).json()

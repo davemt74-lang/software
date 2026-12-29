@@ -118,7 +118,7 @@ function upload(label,accept) {
 function tracks() {
     return `<div class="buttons">${upload('Add audio','.mp3,.wav')}<button id="choose">From library</button>
       <small>${draft.tracks.length} / 40</small></div>
-      <p>MP3 or 16/24-bit PCM WAV at 44.1 or 48 kHz. Select the same files to resume an interrupted upload.</p>`+
+      <p>Add mono or stereo MP3 or 16/24-bit PCM WAV at 44.1 or 48 kHz. WAV becomes a 256 kb/s MP3. Keep your lossless master. Select the same files to resume an interrupted upload.</p>`+
     (draft.tracks.length ? draft.tracks.map((t,i)=>{
         const f=draft.files[t.source],p=f.preview;
         return `<article class="box"><div class="row"><span class="num">TRACK ${i+1}</span>${tools('tracks',i)}</div>
@@ -141,7 +141,7 @@ function notes() {
         draft.fields.map(([k,v],i)=>`<div class="box"><div class="pair">${field('Label','fields.'+i+'.0',k)}
         ${field('Value','fields.'+i+'.1',v)}</div><button data-remove="fields.${i}">Remove</button></div>`).join('')+
         `<button id="addField">Add detail</button><h2>Held extras</h2>
-        <p>Video, PDF booklets, playable stems and 3D models need a later player. List an extra here to prevent accidental approval without it.</p>`+
+        <p>VP3M 1.0 excludes lossless audio, playable stems, video, video captions, PDF booklets and 3D models. List an extra here to prevent accidental approval without it.</p>`+
         draft.deferred.map((v,i)=>`<div class="box">${field('Promised item','deferred.'+i+'.label',v.label)}<button data-remove="deferred.${i}">Remove hold</button></div>`).join('')+
         '<button id="hold">Add hold</button>';
 }
@@ -163,19 +163,33 @@ function sources() {
             }).join('')+`<button data-part="${sid}">Add part</button></article>`;
     }).join('');
 }
+// Inform the artist about the delivery bytes, including older saved previews.
+// The worker re-prepares and checks the approved digest and detail at build.
+function offlineProfile(preview) {
+    if(!Array.isArray(preview?.detail) || preview.detail.length!==6) return '';
+    const [rate,channels]=preview.detail;
+    if(![44100,48000].includes(rate) || ![1,2].includes(channels)) return '';
+    return 'MPEG-1 Layer III · '+rate/1000+' kHz · '+(channels===1?'mono':'stereo');
+}
 function review() {
     const missing=active().filter(s=>!draft.files[s].preview);
     const issues=[];
+    if(active().some(s=>draft.files[s].preview && !offlineProfile(draft.files[s].preview)))
+        issues.push('Replace incompatible audio in Tracks before approval.');
     if(!state.publish) issues.push('A publisher must approve this test edition.');
     if(!state.worker) issues.push('Configure a local packaging worker to continue.');
     if(!draft.tracks.length || (draft.kind==='single' && draft.tracks.length!==1)) issues.push('Check the track count for this format.');
     if(draft.deferred.length) issues.push('Resolve held extras in Liner notes.');
     const c=draft.candidate;
-    return `<h3>Check the delivery audio</h3><p>Listen before you approve. Only the prepared MP3 and selected extras go into the file.</p>`+
+    return `<h3>Check the delivery audio</h3><p>VP3M 1.0 · Offline playback</p>
+    <p>Listen before you approve. Only the prepared MP3, photos and text go into this edition.
+    Lossless masters, playable stems, video, video captions, PDF booklets and 3D models are excluded.
+    Record any promised extras in Liner notes to hold approval.</p>`+
     active().map(sid=>{
         const f=draft.files[sid],p=f.preview;
         return `<div class="box"><b>${escape(f.name)}</b>${p?`<div class="row"><small>${escape(p.quality)} · ${size(p.bytes)}</small>
-        <button data-play="${sid}">Listen</button></div><small>SHA-256 · ${escape(p.digest)}</small>`:'<p>Waiting for preparation</p>'}</div>`;
+        <button data-play="${sid}">Listen</button></div>
+        <small data-profile>${offlineProfile(p)||'Unsupported delivery audio'}</small><br><small>SHA-256 · ${escape(p.digest)}</small>`:'<p>Waiting for preparation</p>'}</div>`;
     }).join('')+(missing.length?'<button id="prepareAll" class="primary">Prepare all audio</button>':'')+
     issues.map(msg=>`<p>${msg}</p>`).join('')+
     (!issues.length && !missing.length ? `<label class="check"><input type="checkbox" id="rights">

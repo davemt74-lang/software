@@ -76,9 +76,15 @@ async function factory(job,directory) {
     }
 }
 
-async function personal(job,directory) {
+async function personal(job,directory,operation) {
     const unit=identifier(job.unit),edition=identifier(job.edition),pk=recipient(job.recipient)
-    check(job.version===1 && isAbsolute(job.factory) && (await lstat(job.factory)).isFile())
+    // Neither a retry nor a first-version job can request a replacement.
+    if(operation==='replace') {
+        check(Number.isSafeInteger(job.version) && job.version>1 && /^[0-9a-f]{64}$/.test(job.previous))
+    } else if(operation==='assign-current') {
+        check(Number.isSafeInteger(job.version) && job.version>1 && job.previous===undefined)
+    } else check(job.version===1 && job.previous===undefined)
+    check(isAbsolute(job.factory) && (await lstat(job.factory)).isFile())
     const {record,purchase,trust}=await openReservation(job)
     try {
         const result=await deliverReservedUnit({environment:job.environment,unit,edition,record,purchase,trust,
@@ -90,7 +96,7 @@ async function personal(job,directory) {
 
 async function main() {
     const [op,directory]=process.argv.slice(2)
-    check(['factory','personal','challenge'].includes(op) && isAbsolute(directory) &&
+    check(['factory','personal','challenge','replace','assign-current'].includes(op) && isAbsolute(directory) &&
         (await lstat(directory)).isDirectory())
     const input=join(directory,'input.json')
     const info=await lstat(input)
@@ -101,7 +107,7 @@ async function main() {
     const stage=await mkdtemp(join(directory,'.issuing-'))
     const promoted=[]
     try {
-        const result=op==='factory'?await factory(job,stage):await personal(job,stage)
+        const result=op==='factory'?await factory(job,stage):await personal(job,stage,op)
         for(const file of op==='factory'?['unit.private','root','snapshot.vp3t','review.html','factory.vp3']:['media.vp3']) {
             const destination=join(directory,file)
             await link(join(stage,file),destination)

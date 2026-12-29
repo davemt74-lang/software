@@ -5,6 +5,14 @@ const RATES=[0,32,40,48,56,64,80,96,112,128,160,192,224,256,320,0]
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n))
 function requireAudio(ok) { if(!ok) throw new Error('incomplete') }
 
+// The verified offline host installs its embedded decoder at startup.
+// Hosted players continue to use the browser's native decoder.
+let decodeWindow
+export function installDecoder(fn) {
+    if(decodeWindow || typeof fn!=='function') throw Error('unsupported')
+    decodeWindow=fn
+}
+
 // Decode frame-aligned windows. Each window starts at an independent reservoir
 // anchor and includes synthesis preroll. Only the new audible samples are
 // scheduled. A 400-frame seek gap, 10 priming frames, 192 playback frames and
@@ -61,7 +69,7 @@ async function* windows(album,id,track,position) {
             // one-frame clip only, repeat that verified frame in the decoder
             // input. The scheduled count still ends at the signed trim.
             let packet=pool.slice(from,cursor), decoded=frame-startFrame
-            if(decoded===1) {
+            if(!decodeWindow && decoded===1) {
                 const pair=new Uint8Array(packet.length*2)
                 pair.set(packet)
                 pair.set(packet,packet.length)
@@ -230,7 +238,7 @@ export class PrivateAudio extends EventTarget {
                 this.#stopAt(this.currentTime,'interrupted')
                 return
             }
-            if(this.#decoder?.sampleRate!==rate)
+            if(!decodeWindow && this.#decoder?.sampleRate!==rate)
                 this.#decoder=new OfflineAudioContext(channels,128,rate)
             this.#stream=windows(this.#album,this.#id,this.#track,this.#position)
             this.#timer=setInterval(()=>this.#time(),200)
@@ -251,10 +259,15 @@ export class PrivateAudio extends EventTarget {
                     return
                 }
                 const {encoded,frames,discard,count,start}=value
-                const pcm=await this.#decoder.decodeAudioData(encoded)
+                const {rate,channels}=this.#track
+                let pcm
+                if(decodeWindow) {
+                    try { pcm=await decodeWindow(this.#context,encoded,frames,rate,channels) }
+                    finally { new Uint8Array(encoded).fill(0) }
+                } else pcm=await this.#decoder.decodeAudioData(encoded)
                 if(epoch!==this.#epoch) return
-                const {rate}=this.#track
-                requireAudio(pcm.length===frames*FRAME && pcm.sampleRate===rate)
+                requireAudio(pcm.length===frames*FRAME && pcm.sampleRate===rate &&
+                    (!decodeWindow || pcm.numberOfChannels===channels))
                 const context=this.#context
                 const source=context.createBufferSource()
                 source.buffer=pcm

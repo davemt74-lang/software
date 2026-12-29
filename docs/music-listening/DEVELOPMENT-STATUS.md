@@ -2,6 +2,11 @@
 
 ## Current state
 
+[Phase 7 · Independent recovery](VP3-MUSIC-PHASE-7.md) adds a Windows x64
+development installer, a retained decoder, signed trust history, practice
+restores and assisted test replacements. Production sales remain disabled.
+Windows 11 hardware and phone qualification are still open.
+
 [Phase 6 · Personal Music](VP3-MUSIC-PHASE-6.md) adds separate local libraries,
 explicit device unlock, Companion Files routing, recoverable test assignments
 and a scoped offline launcher on the development branches. Phone pairing is

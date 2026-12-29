@@ -3,6 +3,7 @@
 import {spawn} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {pipeline} from 'node:stream/promises'
+import {verifyWindow} from '../../assets/vp3-player/offline-decoder.mjs'
 import {mp3Verifier} from '../../assets/vp3m/media.mjs'
 import {BLOCK, MAX, ENVELOPE, hex} from '../../assets/vp3m/wire.mjs'
 
@@ -152,6 +153,18 @@ async function describe(source, head, tail, wav) {
     // in the output but omit it here so FFmpeg never applies gapless trims.
     await ffmpeg(source.slice(infoSize),['-err_detect','explode','-f','mp3','-i','pipe:0','-map','0:a:0','-f','s16le'],
         (frames - Number(infoSize > 0)) * 1152 * channels * 2,false)
+    // Each signed seek is an independent reservoir anchor. Run the recovery
+    // decoder on every delivery frame before presenting these bytes for approval.
+    for(let i=0;i<seeks.length;i++) {
+        const [first,start]=seeks[i]
+        const [last,end]=seeks[i+1] || [frames,source.size]
+        const skip=i===0 && infoSize>0
+        if(last===first+Number(skip)) continue
+        const packet=await source.slice(skip?infoSize:start,end).arrayBuffer()
+        try { await verifyWindow(packet,last-first-Number(skip),rate,channels) }
+        catch { throw Error('codec_failed') }
+        finally { new Uint8Array(packet).fill(0) }
+    }
     return {detail, digest:new Uint8Array(hash.digest())}
 }
 

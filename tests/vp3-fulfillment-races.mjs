@@ -40,6 +40,11 @@ try {
         'save'=>$d->saveOffer($b['path']),
         'challenge'=>$d->challenge($b,$op==='collector'),
         'claim'=>$d->confirm($b,$op==='collector'),
+        'assistance'=>match ($op) {
+            'receipt'=>$d->token('owner-receipt',$b['unit'].$d->unit($b['unit'])['recipient']),
+            'approve'=>$d->approveAssistance($b['unit'],$b['order']),
+            'inspect'=>$d->assistance($b)
+        },
         'files'=>$d->sql('SELECT file_id FROM file_ids WHERE unit=? ORDER BY position',[$b['unit']])->fetchAll(PDO::FETCH_COLUMN),
         'summary'=>[
             'units'=>(int)$d->sql('SELECT count(*) FROM units')->fetchColumn(),
@@ -137,7 +142,7 @@ async function exercise(repo,{release,tracks}) {
     const approve=({job,signature})=>({job,signature,station})
     const guestA=await createGuest(),guestB=await createGuest()
     const challenge=(unit,code,owner,kind='standard')=>['challenge',kind,{unit,code,
-        recipient:owner.recipient,listener:owner.listener}]
+        recipient:owner.recipient,listener:owner.listener,version:owner.version}]
     async function claim(unit,code,owner,kind='standard') {
         const {nonce,challenge:payload}=await call(...challenge(unit,code,owner,kind))
         const answer=await answerGuest(owner,payload)
@@ -293,6 +298,85 @@ async function exercise(repo,{release,tracks}) {
     }
     assert.deepEqual(await summary(),{units:104,files:416,assigned:5,delivered:5,charged:3,issued:5})
     console.log('PASS',repo,'USB factory and paired QR, sealed offline collector kit, no duplicate units')
+
+    // A private operator cannot authorize a refund or a second collector claim.
+    // The test bridge obtains a holder receipt only for this fixture.
+    denied(await command('assistance','approve',{unit:d1.id,order:reserved.id}))
+    const proofs=async (unit,order)=>({unit,replace:true,
+        receipt:await call('assistance','receipt',{unit}),
+        approval:await call('assistance','approve',{unit,order})})
+    async function requestReplacement(auth,guest) {
+        const payload={...auth,listener:guest.listener,recipient:guest.recipient,version:guest.version}
+        const {nonce,challenge}=await call('challenge','standard',payload)
+        return ['claim','standard',{...auth,answer:await answerGuest(guest,challenge),nonce,saved:true,confirmed:true}]
+    }
+    const sidecar=join(dir,'stock',gift.unit,'personal','approved-update.vp3u')
+    await writeFile(sidecar,'future approved update')
+    denied(await command('assistance','approve',{unit:gift.unit,order:grant.id}))
+    assert.equal(await readFile(sidecar,'utf8'),'future approved update')
+    await rm(sidecar)
+    const stale=await proofs(gift.unit,grant.id)
+    const next=await call('assistance','inspect',stale)
+    assert.equal(next.version,2)
+    assert.equal(next.listener,resume.listener)
+    const left=await createGuest(next),right=await createGuest(next)
+    const staleRequest=await requestReplacement(stale,left)
+    const auth=await proofs(gift.unit,grant.id)
+    denied(await command(...staleRequest))
+    denied(await command('claim','standard',{...staleRequest[2],...auth}))
+    denied(await command('challenge','standard',{...auth,listener:other.listener,version:2,recipient:right.recipient}))
+    const candidates=await Promise.all([left,right].map(guest=>requestReplacement(auth,guest)))
+    const responses=await race(...candidates)
+    assert.equal(responses.filter(r=>!r.status).length,1)
+    const win=responses[0].status?1:0
+    const changed=ok(responses[win]),successor=[left,right][win]
+    denied(responses[1-win])
+    denied(await command(...candidates[win]))
+    denied(await command('assistance','inspect',auth))
+    denied(await command(...challenge(gift.unit,'',owner)))
+    assert.equal(changed.version,2)
+    assert.equal(changed.rootId,first.rootId)
+    assert.deepEqual(changed.children,first.children)
+    const path=await inspect(gift.unit,successor,changed)
+    const original=join(dir,'stock',gift.unit,'personal','media.vp3')
+    const archived=await readFile(original),current=await readFile(path)
+    assert.equal(sum(archived),first.digest)
+    assert.notEqual(changed.digest,first.digest)
+    assert.deepEqual(archived.subarray(0,-65536),current.subarray(0,-65536))
+    const stock=join(dir,'stock',gift.unit)
+    const trust={root:await readFile(join(stock,'root')),snapshot:await readFile(join(stock,'snapshot.vp3t'))}
+    for(const {readAlbum} of readers) {
+        for(const [file,profile,status] of [[original,owner,'usable'],[original,successor,'locked'],[path,owner,'locked']]) {
+            const album=await readAlbum(await openAsBlob(file),{...trust,...profile})
+            assert.equal(album.info.status,status)
+        }
+    }
+    const damaged=Buffer.from(current)
+    damaged[damaged.length-1]^=1
+    await writeFile(path,damaged)
+    denied(await command(...await claim(gift.unit,'',successor)))
+    await writeFile(path,current)
+    assert.deepEqual(await call(...await claim(gift.unit,'',successor)),changed)
+    console.log('PASS',repo,'one replacement wins, stale approvals fail, archive preserved, crossed keys locked, changed retry refused')
+
+    // Use the same replacement credential on a second unit. An interrupted
+    // issuance resumes with that credential and never asks for the proofs twice.
+    const second=await call(...await claim(q2.id,sheet.cards[42].code,owner))
+    const pair=await proofs(q2.id,reserved.id)
+    assert.equal((await call('assistance','inspect',pair)).canReuse,true)
+    const reuse=await requestReplacement(pair,successor)
+    const factory=join(dir,'stock',q2.id,'factory.vp3')
+    const locked=await readFile(factory)
+    await writeFile(factory,locked.subarray(0,-1))
+    denied(await command(...reuse))
+    denied(await command(...challenge(q2.id,'',resume)))
+    await writeFile(factory,locked)
+    const resumed=await call(...await claim(q2.id,'',successor))
+    assert.equal(resumed.version,2)
+    assert.equal(resumed.rootId,second.rootId)
+    assert.deepEqual(resumed.children,second.children)
+    await inspect(q2.id,successor,resumed)
+    console.log('PASS',repo,'partial replacement recovers after factory restoration using same backup across two units')
 }
 
 try {

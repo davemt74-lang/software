@@ -30,6 +30,10 @@ async function parse(file,options) {
     }
     check(root && snapshot,'trust_required')
     const trust=await installedTrust(root,snapshot,retained)
+    // Historical recovery must not reinstate withdrawn recording statements.
+    // An override is accepted only as a signed successor of the core trust.
+    const evidenceTrust=options.evidenceSnapshot ?
+        await installedTrust(root,options.evidenceSnapshot,snapshot) : trust
     const signed=await read(48,directory+64)
     const indexBytes=signed.subarray(0,directory),seal=signed.subarray(directory)
     await trust.seal(header,indexBytes,seal)
@@ -46,6 +50,12 @@ async function parse(file,options) {
     await trust.record(record,'edition',record[2][1])
     check(equal(license.editionHash,await digest(encode(record))))
     const {assets,storage,tracks}=validateIndex(index,factory,mediaStart)
+    // Only describe an authenticated VP3M 1.0 inventory. Unknown required
+    // codecs or tabs stop at validateIndex. A profile never authorizes playback
+    // by itself, nor does it attest to bytes not yet read from a provisional file.
+    const audio=assets.filter(row=>row[1]==='mp3').map(row=>row[4])
+    const values=i=>[...new Set(audio.map(detail=>detail[i]))].sort((a,b)=>a-b)
+    const profile={format:'VP3M 1.0',audio:'MPEG-1 Layer III',rates:values(0),channels:values(1)}
     let seq=1, cursor=mediaStart
     const order=tracks.map(row=>hex(row[0]))
     const sound=new Map(tracks.map(t=>[hex(t[0]),hex(t[7])]))
@@ -94,7 +104,7 @@ async function parse(file,options) {
             const w=decode(raw,65536)
             check(list(4,w))
             try {
-                const fact=await trust.record(w,'fact',w[2]?.[2])
+                const fact=await evidenceTrust.record(w,'fact',w[2]?.[2])
                 return validateFact(fact,index,aid)
             } catch { return null }
         }
@@ -185,7 +195,7 @@ async function parse(file,options) {
 
     function view(status,digests={},cues={},facts=[],evidenceUnavailable=[]) {
         active()
-        const info={status,unit:hex(index[1]),order:order.slice(),damaged:[...damaged],
+        const info={status,profile:structuredClone(profile),unit:hex(index[1]),order:order.slice(),damaged:[...damaged],
             digests,cues,evidenceUnavailable,rights:3,generation:trust.generation}
         const content={edition:record[2],children:index[3],
             facts:facts.filter(f=>Object.hasOwn(digests,hex(f[6])))}

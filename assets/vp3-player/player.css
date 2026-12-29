@@ -1,3 +1,14 @@
+#practice label,#updates label,#rotation label{display:block;margin:14px 0}
+#practice button:not(.main),#coverage,#conceal,#concealed{color:var(--green)}
+#practice p,#updates p,#preserve p,#coverage-list{font-size:14px;line-height:1.5;margin:12px 0}
+#coverage-list{padding-left:22px}
+#rotation input{width:100%;font:14px monospace}
+#rotation a{display:flex}
+#concealed{margin-top:15vh;text-align:center}
+body.masked #album,body.masked footer .playing{display:none}
+body.masked .footer-inner{display:flex;justify-content:center}
+body.masked .transport{flex:1}
+@media(max-width:535px){header:has(#conceal:not([hidden])) .brand span{display:none}}
 :root{color-scheme:dark;--bg:#0d1112;--panel:#161c1c;--line:#2e3735;--fg:#f2f4ee;--dim:#a3afaa;--green:#c4f5a3;--amber:#ffca88;--width:1120px;font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg);font-size:16px}
 *{box-sizing:border-box}
 [hidden]{display:none!important}

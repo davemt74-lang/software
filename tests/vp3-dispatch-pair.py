@@ -434,6 +434,78 @@ def browser_check(browser,brand,sites,temp):
         assert not errors,errors
         print('PASS',brand,'USB signed job, service reference, mismatched file refusal and local assembly,',
               len(locked),'local bytes +',len(final)-len(locked),'downloaded bytes',flush=True)
+        # The service slip and file cannot authorize replacement in a clean
+        # browser. Proofs are separately held by the owner and test operator.
+        owner_receipt=download(page,'.get-receipt','receipt.txt').decode()
+        uid=card['unit']
+        assert len(owner_receipt)==64
+        media_url=vp3+'/vp3-claim.php?unit='+uid+'&name=media.vp3'
+        def approval(order):
+            proc=subprocess.run(['php','tools/vp3-recovery.php','--recipient-verified',uid,order],
+                                cwd=ROOT if is_vp3 else STORE,text=True,capture_output=True,timeout=20)
+            return proc.stdout.strip()
+        assert not approval(new_id())
+        token=approval(paid['id'])
+        assert len(token)==64
+        buyer=browser.new_context(viewport={'width':390,'height':844})
+        new=buyer.new_page()
+        new.set_default_timeout(25000)
+        new.on('pageerror',lambda e:errors.append(str(e)))
+        def support(**body):
+            return new.request.post(vp3+'/vp3-claim.php',data=dict(action='assistance',unit=uid,**body),
+                                    headers={'X-VP3-Claim':'private-test'})
+        assert new.request.get(media_url).status==403
+        assert support(receipt=owner_receipt,approval='0'*64).status==403
+        assert support(receipt='1'*64,approval=token).status==403
+        assert support(receipt=owner_receipt,approval=card['voucher']).status==422
+        assert support(receipt=hashlib.sha256(final).hexdigest(),approval=token).status==403
+        new.goto(vp3+'/vp3-claim.php')
+        new.fill('.claim-code',uid)
+        new.click('.own-device')
+        new.click('.assistance > summary')
+        new.fill('.owner-receipt',owner_receipt)
+        new.fill('.approval',token)
+        new.click('.replace-owner')
+        expect(new.locator('.listener')).to_contain_text('Credential 2')
+        narrow(new)
+        before=db.execute('select listener,recipient from units where id=?',(uid,)).fetchone()
+        assert before[0] in new.locator('.listener').inner_text()
+        download(new,'.get-backup','v2.vp3b')
+        new_secret=download(new,'.get-secret','v2.txt').decode().strip()
+        download(new,'.get-retry','v2.vp3r')
+        new.set_input_files('.check-backup',dest/'v2.vp3b')
+        new.fill('.check-secret',new_secret)
+        new.set_input_files('.check-retry',dest/'v2.vp3r')
+        new.click('.test-recovery')
+        expect(new.locator('.check-status')).to_contain_text('checked locally')
+        new.check('.confirm-save')
+        new.click('.commit')
+        expect(new.locator('.delivery')).to_contain_text('Credential 2',timeout=30000)
+        renewed=download(new,'.delivery a[download="media.vp3"]','v2.vp3')
+        assert renewed!=final and renewed.startswith(locked) and len(renewed)==len(final)
+        assert new.request.get(media_url,headers={'Range':'bytes=-65536'}).body()==renewed[-65536:]
+        assert page.request.get(media_url).status==403
+        assert support(receipt=owner_receipt,approval=token).status==403
+        after=db.execute('select listener,recipient from units where id=?',(uid,)).fetchone()
+        assert before[0]==after[0] and before[1]!=after[1]
+        row=db.execute('select version,previous,digest from delivery_replacements where unit=?',(uid,)).fetchone()
+        assert row==(2,hashlib.sha256(final).hexdigest(),hashlib.sha256(renewed).hexdigest())
+        assert (temp/'register'/'stock'/uid/'personal'/'media.vp3').read_bytes()==final
+        new.reload()
+        new.click('.own-device')
+        new.click('.restore-profile')
+        new.set_input_files('.backup',dest/'v2.vp3b')
+        new.fill('.secret',new_secret)
+        new.set_input_files('.retry',dest/'v2.vp3r')
+        new.click('.recover')
+        expect(new.locator('.identity')).to_be_visible()
+        new.check('.confirm-save')
+        new.click('.commit')
+        expect(new.locator('.delivery')).to_be_visible()
+        assert new.request.get(media_url).body()==renewed
+        assert not errors,errors
+        buyer.close()
+        print('PASS',brand,'two independent recovery proofs, replacement, prior ticket denial and identical retry',flush=True)
         usb.close()
         db.close()
     except Exception:

@@ -183,6 +183,9 @@ async function exercise(brand,publish,n,target=0) {
         assert.equal((await read(good,{...options,secret:'0'.repeat(64)})).info.status,'locked')
         assert.equal(opened.info.status,'usable')
         assert.equal(opened.info.unit,hex(unit))
+        assert.deepEqual(opened.info.profile,{
+            format:'VP3M 1.0',audio:'MPEG-1 Layer III',rates:[48000],channels:[2]
+        })
         assert.deepEqual(opened.info.order,tracks.map(t=>hex(t[0])))
         assert.equal(opened.content.children.length,n===1?0:n)
         assert.equal(opened.content.facts.length,1)

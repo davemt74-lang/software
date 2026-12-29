@@ -30,7 +30,9 @@ try {
             'Send the public listener reference and proof only.',400);
         $unit=vp3b_hex($b['unit'] ?? null);
         $d=vp3d_open_unit($unit);
-        if (($b['action'] ?? '')==='challenge') {
+        if (($b['action'] ?? '')==='assistance') {
+            echo vp3b_encode($d->assistance($b));
+        } elseif (($b['action'] ?? '')==='challenge') {
             // Reveal the frozen rendition size only after the normal invitation
             // check. All personal copies have a fixed-size listener envelope.
             $challenge=$d->challenge($b);
@@ -40,7 +42,7 @@ try {
         } else {
             vp3d_check(($b['action'] ?? '')==='confirm','Select an activation step.');
             $delivery=$d->confirm($b);
-            if (empty($delivery['preflight'])) vp3d_cookie($unit,$d->ticket($unit,time()+900));
+            if (empty($delivery['preflight'])) $delivery=$d->handoff($delivery);
             echo vp3b_encode($delivery);
         }
         exit;
@@ -71,6 +73,8 @@ try {
 <header><div class="wrap row"><strong class="logo"><i aria-hidden="true"></i> VP3</strong><span class="overline">Private test</span></div></header>
 <main class="wrap" id="guest"><h1>Save your edition.</h1>
 <p>You can listen offline after activation. No VP3 account or recurring check-in is required.</p>
+<p>Standard digital, QR and USB editions need an online first claim. If the issuer closes before activation, an unopened copy may be lost. Sealed collector kits use their included offline materials.</p>
+<p>This player accepts VP3M 1.0 personal .vp3 singles, EPs and albums with MP3 audio. Keep your personal file, reader, trusted root, snapshot and matching .vp3b backup. Store its secret separately. Losing a required item can prevent recovery after shutdown.</p>
 <p>Already have a personal file? <a class="download" href="/vp3-player.php" rel="noreferrer">Open in Music</a> Choose Use once for a temporary session and supply your own unlock.</p>
 <div id="claim-app"></div></main>
 </body></html>

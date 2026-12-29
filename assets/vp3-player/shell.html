@@ -16,10 +16,12 @@
     </div>
     <div class="actions">
         <a id="download" href="/vp3-player.php?offline=1" download hidden>Save offline player</a>
+        <button id="conceal" aria-pressed="false" hidden>Hide details</button>
         <button id="close" class="outline" hidden>Close album</button>
     </div>
 </header>
 <main>
+<p id="concealed" hidden>Private listening · Album details are hidden. Close the album before handing over this device.</p>
 <section id="welcome">
     <div class="sleeve" aria-hidden="true">
         <div class="label"><span>VP3M</span><span>01</span></div>
@@ -47,7 +49,7 @@
         <button id="delivery" class="main" hidden>Play from this delivery</button>
         <div id="drop">
             <label class="pick" for="file"><span id="pick-label">Choose .vp3 file</span>
-            <input id="file" type="file"></label>
+            <input id="file" type="file" disabled></label>
             <small id="file-note">or drop it here</small>
         </div>
         <section id="restore" hidden>
@@ -61,6 +63,13 @@
                 <p>Use the trusted root and snapshot from the original delivery. Choose both files together.</p>
                 <label>Root and snapshot<input id="proof" type="file" multiple></label>
                 <small id="proof-state"></small>
+            </details>
+            <details id="updates">
+                <summary>Updated verification records</summary>
+                <p>Use signed records from a trusted source. Retain the newest reader and records. Offline readers cannot discover later incidents.</p>
+                <label>Newer signed snapshot<input id="latest" type="file"></label>
+                <label>Incident statement<input id="incident" type="file"></label>
+                <label>Independent proof for this exact copy<input id="receipt" type="file"></label>
             </details>
             <div id="save-option">
                 <label class="check"><input type="checkbox" id="remember"> Keep on this phone</label>
@@ -81,6 +90,40 @@
             <button id="erase" hidden>Forget previous player access</button>
         </div>
         <small id="offline-note">To listen offline, keep the player, personal file, verification files and recovery items. Keep your secret separate.</small>
+        <details id="practice" inert>
+            <summary>Test a recovery kit</summary>
+            <p>Check personal albums from both stores together. This reads every protected item without using saved access. A service code, factory card or login cannot replace a backup.</p>
+            <label>Personal .vp3 files<input id="kit-files" type="file" multiple></label>
+            <label id="kit-trust">Trusted root and original snapshot<input id="kit-proof" type="file" multiple></label>
+            <details>
+                <summary>Additional verification</summary>
+                <p>For a known incident, check one affected file at a time with its own proof.</p>
+                <label>Newer signed snapshot<input id="kit-latest" type="file"></label>
+                <label>Incident statement<input id="kit-incident" type="file"></label>
+                <label>Independent proof<input id="kit-receipt" type="file"></label>
+            </details>
+            <label>Owner backup (.vp3b)<input id="kit-backup" type="file"></label>
+            <label>Separate secret<input id="kit-secret" type="password" autocomplete="off" maxlength="80" spellcheck="false"></label>
+            <button class="main" id="practice-run">Test selected copies</button>
+            <p id="coverage" role="status"></p>
+            <ol id="coverage-list"></ol>
+            <button class="outline" id="rotate" hidden>Create a backup with a new secret</button>
+            <div id="rotation" hidden>
+                <p>Save the replacement separately. Record this secret elsewhere. Test it on all copies before retiring an old backup. Old kits still work.</p>
+                <label>New secret<input type="password" id="new-secret" readonly autocomplete="off"></label>
+                <button id="reveal">Show secret</button>
+                <a id="save-backup" download="Owner-reprotected.vp3b">Save new backup</a>
+            </div>
+            <button id="clear-kit">Clear recovery test</button>
+        </details>
+        <details id="preserve">
+            <summary>What to keep</summary>
+            <!--READER-->
+            <p id="reader-mode"></p>
+            <p>Keep two copies of your personal files, verified reader, public records and matching owner backups in separate places. Keep secrets apart. Someone with a complete kit can play every matching album. If both stores close, a lost last key or an unclaimed card may be unrecoverable.</p>
+            <p>VP3M 1.0 supports MP3 at 44.1 or 48 kHz, mono or stereo, text, timed lyrics, JPEG, PNG and recording statements. Keep any separately offered originals, lossless files, booklets or video with their own compatible player.</p>
+            <p>Use once has no listening history. Names can still appear in operating system file lists. This player sends no album to chat, analytics or external services. Online delivery requests the chosen file from its store.</p>
+        </details>
         <details id="privacy" hidden>
             <summary>Shared device and privacy</summary>
             <p>Use once on a borrowed device. Close and lock before handing it back. Removing a download keeps other copies intact. A reset erases every private Music library on this browser, including saved positions and old player access. Back up all purchases first.</p>
