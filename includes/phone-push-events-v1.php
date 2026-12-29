@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 /** Canonical sources for PS5C.4. A paired phone is never a general owner inbox.
  * These reads run under the delivery core's owner/device locks. They neither
@@ -9,6 +10,7 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
 {
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now
         ||!is_int($source['expires_epoch']??null)||($source['expires_epoch']<=$now && !($opening&&in_array($source['type']??null,['agent_item','draft_bundle','owner_notice'],true))))return null;
+    if(!vp3_cloud_alert_fields_r7($source)||vp3_home_alert_kind_r7((string)($source['id']??'')))return null;
     $type=$source['type']??null;$id=$source['id']??null;$revision=$source['revision']??null;
     if($type==='owner_feed'||($type==='test'&&isset($source['grant_id']))){
         require_once __DIR__.'/owner-phone-alerts-v1.php';
@@ -287,6 +289,7 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
         // A repeat delivery can arrive after the original worker has already exited.
         if((int)$event['client_observed_epoch']>0 || (int)$event['opened_epoch']>0)$empty['already_seen']=true;
         $source=vp3_phone_push_delivery_event_source_v1($event);
+        if(!vp3_cloud_alert_fields_r7($source)||vp3_home_alert_kind_r7($source['id']))return ['preview_result'=>'unavailable'];
         $type=$source['type'];
         $mode=vp3_phone_lock_screen_mode_v1($current);
         if ($mode==='private') return $empty+['preview_result'=>'private'];

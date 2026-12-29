@@ -146,13 +146,13 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
  const metrics=()=>attempt&&{...attempt,source:poseSource,stage:poseStage};
  const say=text=>{lastMessage=text;onChange()};
  function camera(){
-  const state=eyes()?.diagnostics?.()||{};
-  return {starting:state.state==='starting',active:!!eyes()?.isActive?.()||state.startup?.state==='ready'||!!eyes()?.motionSource?.(),
+  const state=eyes()?.diagnostics?.()||{},poseOnly=!!eyes()?.isPoseCamera?.(signal);
+  return {poseOnly,starting:state.state==='starting',active:poseOnly||!!eyes()?.isActive?.()||state.startup?.state==='ready'||!!eyes()?.motionSource?.(),
    generation:state.capture_generation,cameraStage:state.startup?.stage,cameraMs:state.startup?.elapsed_ms};
  }
  const getSource=()=>{
   if(signal.aborted||document.hidden||!allowed())return null;
-  const src=eyes()?.motionSource?.(),c=src?.context;
+  const src=eyes()?.poseSource?.(signal)||eyes()?.motionSource?.(),c=src?.context;
   return src?.capture_id && c && c.owner_user_id===owner && c.agent_id===agent && c.conversation_id===conversation ?src:null;
  };
  function off(message='',stage='off',reason='stopped'){
@@ -224,7 +224,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
   try{
    let pose;
    for(const [name,dir] of poseSources(local)){
-    if(sameOriginOnly&&(!dir||new URL(dir,location.href).origin!==location.origin))continue;
+    if((sameOriginOnly||src.pose_only)&&(!dir||new URL(dir,location.href).origin!==location.origin))continue;
     if(!active())break;
     poseSource=name;poseStage='runtime';
     if(name==="local")void verify(false);
@@ -363,7 +363,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
  function release(){
   off('','off',document.hidden?'hidden':'released');
   const s=camera();
-  if(owned!=null&&s.generation===owned&&(s.active||s.starting))void eyes()?.stop();
+  if(s.poseOnly||(owned!=null&&s.generation===owned&&(s.active||s.starting)))void eyes()?.stop();
   owned=null;
  }
  window.addEventListener('vp3:agent-eyes-started',onChange,{signal});

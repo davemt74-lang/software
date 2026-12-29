@@ -83,6 +83,19 @@ if (!$user) redirect(url('/login.php'));
           </div>
         </section>
 
+        <section class="hs-card" id="hsProtectionR7" aria-labelledby="hsProtectionTitle">
+          <div class="hs-card-head"><div>
+            <small>Private records · View locked</small>
+            <h2 id="hsProtectionTitle">Data Protection &amp; Recovery</h2>
+            <p>Open Setup &amp; Diagnostics on your HomeServer to check storage or verify a backup. On a phone, use an approved client with permission to view recovery status.</p>
+          </div></div>
+          <dl class="hs-info-grid">
+            <div><dt>Protection status</dt><dd>Unknown</dd></div>
+            <div><dt>Backup coverage</dt><dd>Private</dd></div>
+            <div><dt>Restore controls</dt><dd>Local owner only</dd></div>
+          </dl>
+        </section>
+
         <?php $eyesCardClass="hs-card";$eyesCardSite="";require __DIR__."/includes/tracky-agent-eyes-card-v1g4.php"; ?>
         <script src="<?= e(url("/tracky-agent-eyes-v1g4.js")) ?>" defer></script>
 

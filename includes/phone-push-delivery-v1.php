@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/cloud-alert-wake-v1.php';
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 require_once __DIR__.'/phone-transactions-v1.php';
 
@@ -238,6 +239,7 @@ function vp3_phone_push_delivery_source_v1(array $source,int $now):array
         &&(!array_key_exists('grant_id',$source)||in_array($source['type']??null,['test','owner_feed','agent_item','draft_bundle','owner_notice','task_reminder','shared_list'],true)&&is_string($source['grant_id'])&&preg_match('/^[a-f0-9]{32}$/D',$source['grant_id'])===1)
         &&in_array($source['type']??null,['test','owner_feed','approval','owner_notice','private_chat','agent_request','agent_item','draft_bundle','location_visit','owner_location','owner_arrival','owner_trip','owner_trip_dest','owner_trip_here','owner_trip_delay','owner_trip_eta','media_review','mix_review','capture_task','task_reminder','shared_list'],true)
         &&is_string($source['id']??null)&&preg_match('/^[A-Za-z0-9._:-]{1,96}$/D',$source['id'])===1
+        &&!vp3_home_alert_kind_r7($source['id'])
         &&is_int($source['revision']??null)&&$source['revision']>0&&$source['revision']<=9007199254740990
         &&is_int($source['expires_epoch']??null)&&$source['expires_epoch']>$now&&$source['expires_epoch']<=$now+86400);
     // Reject malformed owner references before lookup, deduplication or queue

@@ -60,7 +60,8 @@ try{
       diagnostics:{round_trip_verified:true,last_roundtrip_at:"2026-01-14T02:03:04Z"}};
     if(name==='api/ddd-connections-v1.php'){
       return route.fulfill({json:{ok:true,owner:7,hardware:{state:'Unavailable'},checked:stamp(0),
-        home:{...shared,state:'Connected',saved:true,brain:true,installed:'2.4.0',seen,update:'Update available'}}});
+        home:{...shared,state:'Connected',saved:true,brain:true,installed:'2.4.0',seen,update:'Update available',
+              protection:{state:'Protected',title:'HIDDEN-R7-MARKER',zero_loss_certified:true}}}});
     }
     return route.fulfill({json:{ok:true,status:{...shared,connection_state:'connected',transport:'vp3_https',
       paired:true,installed_version:'2.4.0',latest_release:{version:'2.5.0'},update_available:true,agent_brain_ready:true,
@@ -77,7 +78,7 @@ try{
   await page.evaluate(async()=>{
     const ddd=await import('/chat-ddd-live-v1.js');
     window.canvas=ddd.mount(document.querySelector('#panel'),{
-      live:()=>true,specialists:[['research','Research']],csrf:'test',conversationId:2,connections:{owner:7,url:'/api/ddd-connections-v1.php'}
+      live:()=>true,specialists:[['research','Research']],csrf:'test',conversationId:2,agentId:3,connections:{owner:7,url:'/api/ddd-connections-v1.php'}
     });
   });
   await page.waitForFunction(()=>document.getElementById('hsAvailability').textContent==='Uncertain');
@@ -120,6 +121,23 @@ try{
   await page.locator('#hsTestConnection').click();
   await page.waitForFunction(()=>document.getElementById('hsAlert').textContent.includes('Cloud → HomeServer → Cloud verified'));
   assert.deepEqual(operations.filter(([,action])=>!['read','status'].includes(action)),[['api/homeserver-connection-v1200.php','test_connection']]);
+  const locked=await page.locator('#hsProtectionR7').innerText();
+  assert.match(locked,/Unknown/);assert.match(locked,/Local owner only/);
+  await page.evaluate(()=>canvas.update({signals:new Map([['research',{state:'idle',label:'Idle',intensity:0}]]),summary:[],clock:{now:Date.now()}}));
+  await page.locator('[data-do="home"]').first().click({force:true});
+  await page.locator('.ddd-connection-body').getByText('Data Protection & Recovery').waitFor();
+  const details=await page.locator('.ddd-connection-body').innerText();
+  assert.match(details,/Protection status/);assert.match(details,/Unknown/);
+  assert.doesNotMatch(details,/HIDDEN-R7-MARKER|Protected/);
+  assert.doesNotMatch(await page.evaluate(()=>canvas.connectionReport()),/HIDDEN-R7-MARKER/);
+  await page.locator('.ddd-connection-body').evaluate(body=>new Promise(resolve=>{
+    const dialog=body.closest('dialog');
+    dialog.addEventListener('close',()=>resolve(),{once:true});
+    dialog.close();
+  }));
+  await page.locator('[data-do="hardware"]').first().click({force:true});
+  await page.locator('.ddd-connection-body').getByText('Data Protection & Recovery').waitFor();
+  assert.match(await page.locator('.ddd-connection-body').innerText(), /Local owner only/);
   await page.evaluate(()=>canvas.destroy());
   assert.deepEqual(errors,[]);
   console.log('PASS real Settings, Chat and DDD views, late Chat, stale status, wake, denied read, database fault, expiry and one owner test');

@@ -83,7 +83,8 @@ function vp3_home_draft_r7(array $scope, string $returnUrl): never
 <div id="thread" role="log" aria-label="Recent plain text from Main Feed and local drafts"></div>
 <section class="editor">
   <label for="text">Draft for HomeServer</label>
-  <textarea id="text" rows="3" maxlength="6000" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" translate="no" placeholder="Type a private draft" disabled></textarea>
+  <p id="voice-locked">Voice is off. This tab cannot use your microphone or read replies aloud.</p>
+  <textarea id="text" aria-describedby="voice-locked" rows="3" maxlength="6000" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" translate="no" placeholder="Type a private draft" disabled></textarea>
   <div class="tools">
     <label class="attach">Add image<input id="image" type="file" accept="image/png,image/jpeg,image/webp" disabled></label>
     <button id="clear" type="button" disabled>Discard</button>

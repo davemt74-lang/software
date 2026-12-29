@@ -17,6 +17,12 @@ on:
       - 'includes/*-r7.php'
       - 'modules/ddd-editor-v1.*'
       - 'tests/*-r7.*'
+      - 'private-speech-r7.js'
+      - 'phone-camera-*.js'
+      - 'agent-eyes.js'
+      - 'phone-service-worker-v1.js'
+      - 'main-feed-worker-v1.js'
+      - 'includes/*push*.php'
 permissions:
   contents: read
 jobs:
@@ -55,6 +61,7 @@ jobs:
           php tests/connection_lifecycle.php
           php tests/homeserver-status-r7.php
           php tests/workspace_sync_v1.php
+          php tests/private-alerts-r7.php
       - name: Exercise status displays and existing client contracts
         run: |
           npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
@@ -66,3 +73,5 @@ jobs:
           node tests/homeserver-chat-device-code-v1.mjs
           node tests/chat-home-r7.mjs
           node tests/ddd-pose-drafts-r7.mjs
+          node tests/private-alerts-r7.mjs
+          node tests/private-capture-r7.mjs

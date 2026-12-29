@@ -20,7 +20,8 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   const stopKey = 'vp3-phone-camera-stop:' + location.pathname;
   try { pendingStop = JSON.parse(sessionStorage.getItem(stopKey)); } catch {}
   const ready = () => deviceId && !document.hidden && navigator.onLine !== false && inScope();
-  const supported = () => window.isSecureContext && navigator.mediaDevices?.getUserMedia && window.RTCPeerConnection && window.VP3PhoneCameraICE?.gather;
+  const localSupported = () => window.isSecureContext && !!navigator.mediaDevices?.getUserMedia;
+  const supported = () => localSupported() && window.RTCPeerConnection && window.VP3PhoneCameraICE?.gather;
   const valid = camera => camera && inScope(camera) && camera.device_id === deviceId && typeof camera.session_id === 'string'
     && Number.isFinite(camera.expires_at) && camera.expires_at * 1000 > Date.now()
     && ['requested','sharing','answered'].includes(camera.state);
@@ -47,7 +48,8 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       'Preview the camera here or share video with the owner’s private editor, Agent Chat, and tracking map.';
     if (app && expanded && opening) message = 'Waiting for camera permission…';
     if (app && expanded && preparing) message = 'Connecting to the private editor…';
-    if (app && expanded && !supported()) message = 'Open Camera in a secure browser with camera and WebRTC access.';
+    if (app && expanded && !localSupported()) message = 'Open Camera in a secure browser with camera access.';
+    else if (app && expanded && !supported() && !preview && !opening && !notice) message = 'Local preview is available. Sharing requires WebRTC.';
     if (app) {
       element('-title').textContent = current?.state === 'requested' && !run ? 'Camera request' : 'Camera';
       back.hidden = !expanded && (!!current || !notice);
@@ -55,11 +57,13 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       lens.hidden = !expanded || !!run || !!opening || !!preparing || (!!current && current.state !== 'requested');
       lens.textContent = facing === 'environment' ? 'Rear camera' : 'Front camera';
       lens.setAttribute('aria-label',lens.textContent + '. Switch camera');
-      lens.disabled = !ready() || !supported();
+      lens.disabled = !ready() || !localSupported();
       local.hidden = !expanded || !!preview || !!run || !!preparing || (!!current && current.state !== 'requested');
-      local.disabled = !ready() || !supported() || !!opening;
+      local.disabled = !ready() || !localSupported() || !!opening;
       mode.hidden = !expanded || video.hidden;
       mode.dataset.sharing = String(!!run?.granted);
+      video.dataset.previewOnly = String(!!preview || !!run && !run.granted);
+      video.dataset.frontMirror = String(!!preview && facing === 'user');
       mode.textContent = run?.granted ? (run.mic ? 'Shared privately · Mic on' : 'Shared privately') : 'Local preview';
       if (audioStatus) {
         const message = run?.askingMic ? 'Waiting for microphone permission…' : (run?.micError || '');
@@ -73,7 +77,9 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     start.hidden = (!current && !expanded) || (!!current && current.state !== 'requested') || !!run;
     start.disabled = !ready() || !supported() || !!preparing || !!opening || !!pendingStop;
     decline.hidden = !current || current.state !== 'requested' || !!run;
-    stop.hidden = !run && (!current || current.state === 'requested');
+    const localOnly=app && !run && !!(opening || preview || preparing);
+    stop.hidden = !localOnly && !run && (!current || current.state === 'requested');
+    if (app) stop.textContent=localOnly?'Stop preview':'Stop Sharing';
   }
 
   function saveStop(item) {
@@ -97,7 +103,10 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   function stopPreview() {
     opening = null;
     preparing = null;
-    if (preview) preview.getTracks().forEach(track => track.stop());
+    if (preview) {
+      if (mic) mic.checked=false;
+      preview.getTracks().forEach(track => track.stop());
+    }
     preview = null;
     if (!run) { video.srcObject = null; video.hidden = true; }
   }
@@ -129,7 +138,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     returnTarget?.focus();
   }
   async function localPreview() {
-    if (!expanded || !ready() || run || opening || preparing || (!!current && current.state !== 'requested') || !supported()) return null;
+    if (!expanded || !ready() || run || opening || preparing || (!!current && current.state !== 'requested') || !localSupported()) return null;
     stopPreview();
     const attempt = {};
     opening = attempt;
@@ -139,7 +148,9 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing}},audio:false});
       if (opening !== attempt || !ready() || !expanded) { stream.getTracks().forEach(t => t.stop()); return null; }
       const [track] = stream.getVideoTracks();
-      if (!track || track.readyState !== 'live') { stream.getTracks().forEach(t => t.stop()); throw Error(); }
+      if (!track || track.readyState !== 'live' || track.getSettings?.().displaySurface || stream.getTracks().length!==1) { stream.getTracks().forEach(t => t.stop()); throw Error(); }
+      const actual=track.getSettings?.().facingMode;
+      if (actual==='user'||actual==='environment') facing=actual;
       preview = stream;captureFailed=false;
       track.addEventListener('ended',() => {
         if (preview === stream) { stopPreview(); notice = 'Camera disconnected. Tap Preview to try again.'; render(); }
@@ -488,6 +499,9 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   }
   async function startCamera() {
     if (!ready() || !supported() || run || opening || preparing || pendingStop) return;
+    if(window.VP3AgentEyes?.isLocalPreview?.()){
+      notice='Stop the mirror or pose camera before sharing.';render();return;
+    }
     if (app && (expanded || valid(current))) open();
     if (!current && expanded) {
       // Capture only after a holder tap, and disclose the destination before transmitting video.
@@ -521,7 +535,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       if (!stillCurrent(r)) { stream.getTracks().forEach(t => t.stop()); return; }
       r.stream = stream;
       const [track] = stream.getVideoTracks();
-      if (!track || track.readyState !== 'live' || stream.getTracks().length !== 1) throw new Error('No usable camera');
+      if (!track || track.readyState !== 'live' || track.getSettings?.().displaySurface || stream.getTracks().length !== 1) throw new Error('No usable camera');
       track.addEventListener('ended',() => { if (run === r) end('The camera disconnected. Sharing stopped.'); },{once:true});
       if (mic?.checked) await applyMic(r);
       if (!stillCurrent(r)) return;
@@ -561,6 +575,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   }
 
   async function poll() {
+    if (!ready() && (run || opening || preview || preparing)) suspend();
     if (run && !valid(current)) end('The camera request expired. Sharing stopped.');
     if (!ready() || polling || preparing) return;
     const stamp = revision;
@@ -603,6 +618,11 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   }
   document.addEventListener('visibilitychange',() => { if (document.hidden) suspend(); else void poll(); });
   window.addEventListener('pagehide',suspend);
+  window.addEventListener('vp3:camera-stop-all',()=>{
+    if (run) end('Camera sharing stopped.');
+    else if (opening || preview || preparing) { stopPreview();notice='Preview stopped.';render(); }
+    if (mic) mic.checked=false;
+  });
   window.addEventListener('offline',()=>{ if (run) interrupt(run); else suspend(); });
   let networkType=navigator.connection?.type;
   navigator.connection?.addEventListener?.('change',()=>{
@@ -627,7 +647,12 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     });
   }
   start.addEventListener('click',startCamera);
-  stop.addEventListener('click',() => { if (run || valid(current)) end('Camera sharing stopped.'); });
+  stop.addEventListener('click',() => {
+    if (!run && (preview || opening || preparing)) {
+      stopPreview();notice='Preview stopped.';render();return;
+    }
+    if (run || valid(current)) end('Camera sharing stopped.');
+  });
   decline.addEventListener('click',() => {
     if (!valid(current) || current.state !== 'requested' || run) return;
     if (!expanded || !preview && !opening) { end('Camera request declined.'); return; }
@@ -642,6 +667,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   window.addEventListener('vp3:phone-recording-draft-restored',()=>{if(app){open();void poll();}});
   setInterval(poll,2000);
   function health() {
+    if(preview&&!run)return 'preview';
     if(!supported())return 'unsupported';
     if(run?.offered) {
       if(run.frozen)return 'frozen';
@@ -651,7 +677,6 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       return viewing(run)?'sharing':'waiting';
     }
     if(opening||preparing||run)return 'starting';
-    if(preview)return 'preview';
     if(current?.state==='requested')return 'requested';
     return captureFailed?'error':'idle';
   }

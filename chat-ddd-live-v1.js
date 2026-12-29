@@ -2214,13 +2214,22 @@ export function mount(panel,options) {
     for(const [name,value] of rows)list.append(el('dt','',name),el('dd','',value||'Not reported'));
     return list;
   }
+  function protectionSummary(body){
+    // The ordinary Cloud connection only reports contact. Protected status
+    // belongs to the separately approved client, never the diagnostics export.
+    body.append(el('h4','ddd-group-title','Data Protection & Recovery'),
+      facts([['Protection status','Unknown'],['Backup coverage','Private'],['Restore controls','Local owner only']]),
+      el('p','ddd-caption','Open Setup & Diagnostics on your HomeServer or use a trusted client with permission to view recovery status.'));
+  }
   function describeConnection(){
     const body=detail.querySelector('.ddd-connection-body');
     if(!body||!connectionPanel)return;
     const data=links[connectionPanel];
     body.replaceChildren();
     if(data.state==='Unavailable'){
-      body.append(el('p','ddd-next','Connection records are unavailable. Refresh to try again.'));return;
+      body.append(el('p','ddd-next','Connection records are unavailable. Refresh to try again.'));
+      protectionSummary(body);
+      return;
     }
     if(connectionPanel==='home'){
       body.append(facts([['Connection record',data.identity],['Availability',data.state],['Transport',data.transport],
@@ -2254,6 +2263,7 @@ export function mount(panel,options) {
       }
       body.append(connectionLink(data.manage,'Open My hardware'));
     }
+    protectionSummary(body);
   }
   async function refreshConnections(){
     if(!options.connections||!options.live())return;

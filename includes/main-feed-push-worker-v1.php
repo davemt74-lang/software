@@ -8,7 +8,7 @@ require_once __DIR__.'/agent-notification-text-v1.php';
 function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,int $now,bool $preview=false):?string
 {
     $context=json_decode((string)$post['context_json'],true,24);
-    if(!is_array($context))return null;
+    if(!is_array($context)||!vp3_cloud_alert_fields_r7($context))return null;
     if(($context['source']??'')==='paired_phone_agent'){
         if($post['role']!=='user'||(int)$post['user_id']!==(int)$user['id'])return null;
         // The owner reply has the same source marker. Only an actual inbound turn qualifies.

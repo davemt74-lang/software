@@ -28,3 +28,5 @@ button:disabled{opacity:.45;cursor:default}
 #status{overflow-wrap:anywhere;min-height:21px}
 @media(max-width:450px),(max-height:590px){main{padding-inline:12px;gap:9px}button,.attach{padding:0 11px;font-size:13px}header a{font-size:13px}.privacy{padding:10px 12px}.privacy p,#status{font-size:13px}}
 @media(max-height:490px){main{height:auto;min-height:100dvh}#thread{max-height:32vh}}
+
+#voice-locked{margin:0;font-size:.82rem;line-height:1.35;color:inherit}

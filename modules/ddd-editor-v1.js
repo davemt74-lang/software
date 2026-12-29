@@ -166,7 +166,7 @@ function editorHTML(embedded){
  <div class="bar top"><select id="view" aria-label="Viewing angle">${Object.keys(views).map(x=>'<option>'+x+'</option>').join('')}<option disabled>Orbit</option></select>
  <button id="orbit" aria-pressed="false">360°</button><button id="home" title="Reset view" aria-label="Reset view">⌖</button>
  <button id="xray" aria-pressed="false">X-ray</button><button id="joints" aria-pressed="true">Joints</button></div>
- <div class="bar low"><button id="camera">${eyeIcon} <span></span></button><button id="pipe" role="switch" aria-checked="false"></button><button hidden id="mask">Outline</button></div>
+ <div class="bar low"><button id="camera">${eyeIcon} <span></span></button><button id="selfie" hidden title="Preview without recognition">Mirror</button><button id="pipe" role="switch" aria-checked="false"></button><button hidden id="mask">Outline</button></div>
  <div id="feedback"><p id="status" role="status"></p></div></section>
  <aside>
  <div class="group modes"><button data-clip="Idle">Idle</button><button data-clip="Walk">Walk</button><button data-clip="Run">Run</button></div>
@@ -410,6 +410,7 @@ export function studio(config){
   $('result').textContent=diagnostics(s);
   const text=s.starting||s.busy?'Cancel start':s.active?'Stop camera':embedded?'Start Agent Eyes camera':'Start camera';
   $('camera').querySelector('span').textContent=text;
+  $('selfie').hidden=s.active||s.starting||s.busy||!eyes()?.openMirror;
   $('pipe').textContent=s.waiting?'Cancel load':'MediaPipe '+(s.enabled?'On':'Off');
   $('pipe').setAttribute('aria-checked',String(s.enabled));
   $('mask').hidden=!s.enabled;$('mask').setAttribute('aria-pressed',String(wantMask));
@@ -434,6 +435,13 @@ export function studio(config){
    mappedCount=data.pairs.length;
    dirty=true;return camPose;
   }});
+ async function selfie(event){
+  const current=()=>!signal.aborted&&!suspended&&live()&&(opened||!config.paused());
+  if(!current()||$('selfie').hidden)return;
+  const started=await eyes()?.openMirror?.(event,{signal,live:current,enablePose:()=>{if(current())pipe()}});
+  if(!started&&current())say('Camera unavailable. Check permissions and the active Chat.');
+  return started;
+ }
  function pipe(){
   if(!body.status().enabled){
    if(body.status().active){playing=false;cameraView('Front');view.xray=false;wantMask=true}
@@ -598,7 +606,7 @@ export function studio(config){
   add:()=>storePose(false),replace:()=>storePose(true),
   save:()=>download(new Blob([pack(keys)],{type:'application/json'}),'VP3-poses.json'),
   export:()=>download(rig.exportAnimation(keys),'VP3-animation.glb'),
-  import:()=>$('file').click(),camera:()=>void body.toggleCamera(),pipe,
+  import:()=>$('file').click(),camera:()=>void body.toggleCamera(),selfie,pipe,
   mask:()=>{wantMask=!wantMask;if(wantMask)cameraView('Front');showStatus()}};
  for(const [id,fn] of Object.entries(actions))listen($(id),'click',fn);
  listen($('file'),'change',async()=>{
@@ -641,7 +649,7 @@ export function studio(config){
    return owned
   }
  };
- return {open,close,pipe,roomMotion,camera:()=>void body.toggleCamera(),mask:actions.mask,view:cameraView,metrics:body.metrics,
+ return {open,close,selfie,pipe,roomMotion,camera:()=>void body.toggleCamera(),mask:actions.mask,view:cameraView,metrics:body.metrics,
   choose:name=>{choose(name,false);animating=true},
   suspend:value=>{suspended=value;if(value){body.release();if(opened)close()}dirty=true},
   haltTracking:()=>body.off()};

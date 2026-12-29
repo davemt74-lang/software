@@ -38,7 +38,9 @@
     const sections=[
       {id:'participants',label:'Participants',content:`
         <p data-eyes-status role="status">Camera is off.</p>
-        <div class="vp3-eyes-actions"><button type="button" data-eyes-start>Start camera</button><button type="button" data-eyes-stop disabled>Stop camera</button></div>
+        <div class="vp3-eyes-actions"><button type="button" data-eyes-selfie>Selfie mirror</button><button type="button" data-eyes-start>Start camera</button><button type="button" data-eyes-stop disabled>Stop camera</button></div>
+        <button type="button" data-eyes-global-stop hidden>Stop all cameras</button>
+        <p>Selfie mirror uses video only. Start camera enables participant detection and recognition for approved profiles.</p>
         <div class="vp3-eyes-camera" hidden><video muted playsinline></video><div class="vp3-eyes-boxes"></div></div>
         <p data-eyes-people role="status" hidden>No participants in view.</p>
         <p data-eyes-recognition-status role="status" hidden></p>
@@ -280,7 +282,7 @@
     for(const key of ['follow','mirror']){const input=q(`[data-eyes-${key}]`),pref=`vp3:eyes:${key}:${adapter.ownerKey}`;try{input.checked=localStorage.getItem(pref)!=='off';}catch(_){}input.addEventListener('change',()=>{try{localStorage.setItem(pref,input.checked?'on':'off');}catch(_){}draw(currentRows);});}
     const pauseHidden=q('[data-eyes-pause-hidden]'),pauseKey=`vp3:eyes:pause-hidden:${adapter.ownerKey}`;
     try{pauseHidden.checked=localStorage.getItem(pauseKey)!=='off';}catch(_){}
-    const cameraAllowed=()=>adapter.cameraAllowed({allowHidden:!pauseHidden.checked});
+    const cameraAllowed=()=>adapter.cameraAllowed({allowHidden:!pauseHidden.checked,source:stream});
     pauseHidden.addEventListener('change',()=>{try{localStorage.setItem(pauseKey,pauseHidden.checked?'on':'off');}catch(_){}if(pauseHidden.checked&&document.hidden)void stop('Camera stopped while this page is hidden.');});
     function setText(node,text){if(node.textContent!==text)node.textContent=text;}
     const say=text=>setText(status,String(text));
@@ -346,6 +348,8 @@
     q('[data-eyes-photo-refresh]').addEventListener('change',async()=>{const id=q('[data-eyes-profile]').value,p=profiles.find(p=>String(p.id)===id),enabled=q('[data-eyes-photo-refresh]').checked;if(!p?.embeddings?.length)return;try{await adapter.setEyesPhotoRefresh({id,enabled,isCurrent:()=>q('[data-eyes-profile]').value===id});await loadProfiles();enrollmentSay(enabled?'Weekly photo refresh enabled for this participant.':'Automatic photo refresh disabled.');}catch(error){savedPortraits();enrollmentSay(String(error.message||'Photo preference could not be saved.'));}});
     function cameraIndicator(active){
       for(const node of [camera,peopleStatus,speakerStatus,legend])node.hidden=!active;
+      q('[data-eyes-selfie]').disabled=active;
+      q('[data-eyes-global-stop]').hidden=!active;
       if(!active)q('[data-eyes-recognition-status]').hidden=true;
       const root=document.querySelector('.vp3-orb-root');if(root)root.dataset.eyesActive=String(active);
       if(active)renderLiveParticipants();
@@ -868,7 +872,138 @@
       }catch(error){if(current())say(String(error.message||'Your name could not be saved. Please try again.'));return false;}
       finally{savingIntroduction=false;}
     }
+    // The mirror owns a single camera track. Keep it completely outside the
+    // participant pipeline, including startup, history, Pinch and scene capture.
+    let mirror=null;
+    function closeMirror(reason='Camera is off.'){
+      const lease=mirror;
+      if(!lease)return;
+      mirror=null;
+      lease.life.abort();
+      clearInterval(lease.guard);
+      releaseLens(lease);
+      lease.dialog.close();lease.dialog.remove();
+      q('[data-eyes-start]').disabled=false;q('[data-eyes-stop]').disabled=true;q('[data-eyes-global-stop]').hidden=true;
+      say(reason);
+      if(lease.pose)window.dispatchEvent(new CustomEvent('vp3:agent-eyes-stopped',{detail:{capture_generation:generation}}));
+    }
+    function releaseLens(lease){
+      const track=lease.track;
+      lease.stream=null;lease.track=null;
+      lease.video.srcObject=null;
+      track?.stop();
+    }
+    function lensCurrent(lease){
+      return lease.stream&&lease.stream===lease.video.srcObject&&lease.stream.getTracks().length===1&&
+        lease.stream.getVideoTracks()[0]===lease.track&&lease.track?.readyState==='live'&&!lease.track.muted&&
+        !lease.track.getSettings?.().displaySurface;
+    }
+    const lensContext=()=>adapter.liveSensoryContext?.()||adapter.voiceTurnContext?.();
+    function ownsLens(lease){
+      if(!lease||mirror!==lease||document.hidden||lease.life.signal.aborted)return false;
+      if(lease.context&&!sameChat(lease.context,lensContext()))return false;
+      if(lease.owner!==adapter.ownerKey||lease.account!==window.STONEFELLOW_CHAT||
+          lease.profile!==window.STONEFELLOW_CHAT?.profileId)return false;
+      return !lease.scope||lease.scope.live();
+    }
+    function poseSource(scope){
+      const lease=mirror;
+      if(!lease?.pose||lease.scope.signal!==scope||!ownsLens(lease)||!document.hasFocus()||!lease.context||!lensCurrent(lease)||lease.video.readyState<2)return null;
+      const track=lease.track;
+      return {capture_id:lease.id,context:{...lease.context},image_aspect:lease.video.videoWidth/lease.video.videoHeight,
+        frame_rate:track.getSettings?.().frameRate||30,pose_only:true};
+    }
+    async function openMirror(event,scope=null){
+      if(!(event instanceof MouseEvent)||!event.isTrusted||!event.eventPhase||event.type!=='click'||stream||starting||mirror||pendingCamera||document.hidden||
+          !document.hasFocus()||scope?.signal.aborted||!window.isSecureContext||!navigator.mediaDevices?.getUserMedia)return false;
+      const context=lensContext();
+      if((scope||adapter.isMainChat?.())&&!context)return false;
+      const dialog=document.createElement('dialog');
+      dialog.className='vp3-local-mirror';dialog.setAttribute('aria-label','Selfie mirror');
+      dialog.innerHTML=`<header><strong>Selfie mirror</strong><button type="button" data-stop>Stop camera</button></header>
+        <video playsinline muted disablepictureinpicture disableremoteplayback aria-label="Local preview"></video>
+        <div role="status"></div><footer><button type="button" data-switch disabled>Switch lens</button>
+        <button type="button" data-pose disabled hidden>Use for pose only</button></footer>`;
+      const view=dialog.querySelector('video'),message=dialog.querySelector('[role=status]');
+      const lens=dialog.querySelector('[data-switch]'),pose=dialog.querySelector('[data-pose]');
+      view.muted=true;
+      const lease=mirror={dialog,video:view,context:context?{...context}:null,owner:adapter.ownerKey,
+        account:window.STONEFELLOW_CHAT,profile:window.STONEFELLOW_CHAT?.profileId,scope,
+        stream:null,track:null,pose:false,id:crypto.randomUUID(),life:new AbortController()};
+      const options={signal:lease.life.signal};
+      const finish=reason=>{if(mirror===lease)closeMirror(reason)};
+      document.body.append(dialog);
+      try{dialog.showModal()}catch{finish();return false}
+      q('[data-eyes-start]').disabled=true;q('[data-eyes-stop]').disabled=false;
+      // Discard any pending enrollment. A lens switch can never enroll a face.
+      pendingEnrollment=false;q('[data-eyes-consent]').checked=false;
+      dialog.querySelector('[data-stop]').addEventListener('click',()=>finish(),options);
+      dialog.addEventListener('cancel',()=>finish(),options);
+      dialog.addEventListener('close',()=>{if(!lease.pose)finish()},options);
+      scope?.signal.addEventListener('abort',()=>finish(),options);
+      lease.guard=setInterval(()=>{
+        if(!ownsLens(lease)||(!lease.pose&&!dialog.open)||(lease.stream&&!lensCurrent(lease)))return finish();
+        if(lease.stream)void Promise.resolve(adapter.cameraAllowed({source:lease.stream})).then(ok=>{
+          if(!ok)finish('Camera stopped because another local camera opened.');
+        }).catch(()=>finish());
+      },400);
+      let facing='user';
+      async function acquire(){
+        lens.disabled=pose.disabled=true;
+        releaseLens(lease);view.hidden=true;
+        message.textContent='Waiting for camera permission…';
+        let acquired;
+        try{
+          if(!ownsLens(lease)||!await adapter.cameraAllowed({allowHidden:false})||!ownsLens(lease))throw Error();
+          const request=navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing}},audio:false});
+          pendingCamera=request;
+          try{acquired=await request}finally{if(pendingCamera===request)pendingCamera=null}
+          const [track]=acquired.getVideoTracks();
+          if(!ownsLens(lease)||!track||track.readyState!=='live'||acquired.getTracks().length!==1||
+              track.getSettings?.().displaySurface||!await adapter.cameraAllowed({allowHidden:false})||
+              !ownsLens(lease))throw Error();
+          lease.stream=acquired;lease.track=track;
+          const ended=()=>{if(lease.stream===acquired)finish('Camera disconnected.')};
+          track.addEventListener('ended',ended,options);
+          track.addEventListener('mute',ended,options);
+          acquired.addEventListener('addtrack',ended,options);
+          acquired.addEventListener('removetrack',ended,options);
+          view.style.transform=(track.getSettings?.().facingMode||facing)==='user'?'scaleX(-1)':'none';
+          view.srcObject=acquired;view.hidden=false;
+          await view.play();
+          if(!ownsLens(lease)||!lensCurrent(lease))throw Error();
+          message.textContent='Only you can see this preview. Microphone, recognition, recording and sharing are off.';
+          lens.disabled=false;
+          if(scope&&lease.context?.conversation_id>0){pose.hidden=false;pose.disabled=false}
+          return true;
+        }catch{
+          acquired?.getTracks().forEach(track=>track.stop());
+          finish('Mirror unavailable. Check camera access and try again.');
+          return false;
+        }
+      }
+      lens.addEventListener('click',e=>{
+        if(!e.isTrusted||lens.disabled||!ownsLens(lease)||lease.pose)return;
+        facing=facing==='user'?'environment':'user';void acquire();
+      },options);
+      pose.addEventListener('click',e=>{
+        if(!e.isTrusted||!scope||pose.disabled||!ownsLens(lease)||!lensCurrent(lease)||lease.pose)return;
+        lease.pose=true;dialog.close();q('[data-eyes-global-stop]').hidden=false;
+        say('Pose camera active. Recognition and microphone are off.');
+        window.dispatchEvent(new CustomEvent('vp3:eyes-diagnostics-changed'));
+        scope.enablePose();
+      },options);
+      return acquire();
+    }
+    q('[data-eyes-selfie]').addEventListener('click',async e=>{
+      if(!await openMirror(e)&&!mirror&&!stream&&!starting)
+        say(pendingCamera?'Waiting for the previous camera request.':'Mirror unavailable. Check camera permissions and the active Chat.');
+    });
+    q('[data-eyes-global-stop]').addEventListener('click',()=>window.dispatchEvent(new Event('vp3:camera-stop-all')));
+    window.addEventListener('vp3:camera-stop-all',()=>void stop());
+    document.addEventListener('freeze',()=>closeMirror());
     async function stop(reason='Camera is off.'){
+      if(mirror){closeMirror(reason);return}
       sessionWork?.controller.abort();photoEnrollment?.abort();
       if(recognitionTest?.improvement?.kind==='face'){finishImprovement(recognitionTest);setTestStatus('face',reason);}
       if(recognitionTest?.facePending)completeFaceTest(recognitionTest,reason);
@@ -1018,7 +1153,7 @@
       finally{clearTimeout(deadline);refreshing=false;if(!terminal&&!document.hidden)finish('deferred','Photo refresh stopped before confirmation. Check the gallery before retrying.');}
     }
     async function start(source='integration'){
-      if(starting||stream)return;if(document.hidden)return;
+      if(starting||stream||mirror)return;if(document.hidden)return;
       starting=true;const token=++generation;q('[data-eyes-start]').disabled=true;q('[data-eyes-stop]').disabled=false;
       profileCheckedAt=-Infinity;nextProfileCheck=0;
       captureId=crypto.randomUUID();presenceCaptureBinding=adapter.liveSensoryContext?.()||null;
@@ -1045,6 +1180,7 @@
           return request;
         });
         if(token!==generation){acquired.getTracks().forEach(t=>t.stop());return;}
+        if(acquired.getTracks().length!==1||acquired.getTracks()[0].kind==='audio'||acquired.getTracks()[0].getSettings?.().displaySurface)throw Error('Invalid camera source.');
         stream=acquired;acquired=null;lastMotionVideoTime=-1;cameraIndicator(true);for(const track of stream.getTracks()){
           track.addEventListener('ended',()=>{if(token===generation)void stop('Camera disconnected.');},{once:true});
           track.addEventListener('mute',()=>{if(token===generation){clearPresence();draw([]);}});
@@ -1123,12 +1259,12 @@
       }catch(error){enrollmentSay(String(error.message||'Visual recognition could not be turned off.'));}
       finally{revokingVisual.delete(id);showSampleStatus();}
     });
-    const hide=()=>{if(document.hidden){closeRecognitionTest();if(pauseHidden.checked)void stop('Camera stopped while this page is hidden.');}};document.addEventListener('visibilitychange',hide);
+    const hide=()=>{if(document.hidden){closeMirror();closeRecognitionTest();if(pauseHidden.checked)void stop('Camera stopped while this page is hidden.');}};document.addEventListener('visibilitychange',hide);
     const clearHidden=()=>{if(document.hidden)clearPresence();};document.addEventListener('visibilitychange',clearHidden);
     window.addEventListener('blur',clearPresence);
     window.addEventListener('vp3:chat-context-ready',settleInitialCapture);
     window.addEventListener('stonefellow:chat-context-changing',event=>{
-      creativePhotos?.close();closeRecognitionTest();clearPresence();if(adapter.isMainChat?.()!==true)return;
+      closeMirror();creativePhotos?.close();closeRecognitionTest();clearPresence();if(adapter.isMainChat?.()!==true)return;
       if(event.detail?.initialRestore===true&&chatRuntime()?.isInitialRestorePending?.()===true&&sameIdentity(chatIdentity(),pendingCaptureBinding)&&!pendingCaptureBinding.conversation_id)return;
       cameraStartedAt=null;
       startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null,last_failure:null,recovery_result:'not_attempted'};startupScope=null;
@@ -1144,6 +1280,10 @@
     // Body tracking shares the authorized camera and serialized inference queue.
     // Never issue another media request or expose coordinates in diagnostics.
     function detectBodyFrame(id,signal,process){
+      if(mirror){
+        if(signal.aborted||!id||poseSource(mirror.scope?.signal)?.capture_id!==id)return null;
+        return process(mirror.video);
+      }
       const source=motionSource(),work=sessionWork;
       if(!work||!source||source.capture_id!==id||signal.aborted)return null;
       return queued(work,work.controller.signal,()=>{
@@ -1204,7 +1344,7 @@
       window.VP3EyesShoot=window.VP3Photographer.mount({adapter,source,snapshot,start,stop,preview:()=>stream,active:()=>!!stream||starting,
         launch,closeEyes:close});
     }
-    window.VP3AgentEyes={motionSource,detectMotionFrame,detectBodyFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,open,openGallery,toggle:()=>panel.hidden?open('participants',true):close(),stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
+    window.VP3AgentEyes={openMirror,isLocalPreview:()=>!!mirror,isPoseCamera:scope=>!!mirror?.pose&&mirror.scope.signal===scope,poseSource,motionSource,detectMotionFrame,detectBodyFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,open,openGallery,toggle:()=>panel.hidden?open('participants',true):close(),stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>void boot(),{once:true});else void boot();
 })();

@@ -8,7 +8,7 @@ window.VP3PhoneSceneCapture = function(request) {
   const current = job => jobs.get(job.key) === job && device?.id === job.device && device?.generation === job.generation;
   function frame(job) {
     const video=job.video;
-    if (!current(job) || video.dataset.sceneSource !== job.id || !video.videoWidth || !video.videoHeight || video.readyState<2) return null;
+    if (!current(job) || video.dataset.previewOnly==='true' || video.dataset.sceneSource !== job.id || !video.videoWidth || !video.videoHeight || video.readyState<2) return null;
     const canvas=document.createElement('canvas');
     // The endpoint accepts at most 100,000 characters including the data URL.
     // High-detail camera frames can exceed that limit even at a modest size.
@@ -49,7 +49,7 @@ window.VP3PhoneSceneCapture = function(request) {
     if (!device || (live?.id===session && live.stream===stream)) return;
     endLive();
     const video=document.getElementById('phone-camera-preview');
-    if(!video)return;
+    if(!video||video.dataset.previewOnly==='true')return;
     const job=live=start('live',session,video);
     const started=performance.now();
     job.stream=stream;

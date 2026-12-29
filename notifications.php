@@ -18,7 +18,7 @@ if ($openId > 0) {
     );
     $stmt->execute([$openId, (int)$user['id']]);
     $notification = $stmt->fetch();
-    if ($notification) {
+    if ($notification && vp3_cloud_alert_notice_r7($notification)) {
         $notification=notification_profile_projection_pa4b($pdo,$user,$notification);
         mark_notification_read($openId, (int)$user['id']);
         $target = trim((string)$notification['target_url']);
@@ -55,7 +55,7 @@ $stmt = $pdo->prepare(
      LIMIT 200'
 );
 $stmt->execute([(int)$user['id']]);
-$notifications = array_map(static fn(array $row):array=>notification_profile_projection_pa4b($pdo,$user,$row),$stmt->fetchAll());
+$notifications = array_map(static fn(array $row):array=>notification_profile_projection_pa4b($pdo,$user,$row),vp3_cloud_alert_rows_r7($stmt->fetchAll()));
 
 $notice = flash('notification_notice');
 $error = flash('notification_error');

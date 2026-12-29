@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/phone-transactions-v1.php';
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 require_once __DIR__.'/phone-push-vapid-cache-v1.php';
 require_once __DIR__.'/phone-push-transport-v1.php';
@@ -45,8 +46,8 @@ function vp3_phone_push_worker_fence_v1(PDO $pdo,array $subscription,array $vapi
         // caption when the installed app wakes without its foreground cookie.
         if (vp3_phone_lock_screen_mode_v1($ctx['device'])!=='private') {
             $preview=vp3_phone_push_bound_caption_v1($pdo,$ctx['device'],$event,$now);
-            $wire['display']=$preview['activity_preview']??null;
-            if (empty($wire['display']['title']) || empty($wire['display']['body'])) {
+            $wire['display']=vp3_cloud_wire_caption_r7($preview);
+            if ($wire['display']===null) {
                 // Keep an incomplete caption out of transport. Recheck this source on retry.
                 throw new RuntimeException('Notification caption unavailable.');
             }
