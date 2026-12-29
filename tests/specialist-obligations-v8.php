@@ -59,6 +59,16 @@ $scope=vp3_role_scope_v3($one,$binding);
 scope_check($ok&&$run>0,'First private calendar preparation admitted');
 prepare_work_v8($run,'CONFIDENTIAL preparation. Do not share.');
 $prior=vp3_review_proof_v8($pdo,$scope,$run);
+$calendarReceipt=$prior['result'];
+scope_check(vp3_review_calendar_draft_v8($calendarReceipt)&&isset($calendarReceipt['initiative_tool_result']['preparation_history_revision']),
+    'An empty decision history is guarded on a calendar draft');
+unset($calendarReceipt['initiative_tool_result']['preparation_history_revision']);
+scope_check(vp3_review_calendar_draft_v8($calendarReceipt),'A pre-upgrade draft remains readable');
+$calendarReceipt['initiative_tool_result']['preparation_history_revision']='invalid';
+scope_check(!vp3_review_calendar_draft_v8($calendarReceipt),'Malformed history guards are rejected');
+$calendarReceipt=$prior['result'];
+$calendarReceipt['initiative_tool_result']['extra']='unexpected';
+scope_check(!vp3_review_calendar_draft_v8($calendarReceipt),'Ancillary private data cannot be admitted to a summary');
 scope_check(!scope_messages()&&$prior['result']['initiative_delivery']==='private','A private completion has no message');
 scope_check(request_work(true)===[false,null,null]&&count(scope_runs(1,17,'initiative.prepare'))===1,
     'The same preparation can support an outstanding request without a repeat inference');

@@ -164,7 +164,7 @@ function vp3_initiative_runtime_job_phase_v1(array $run): string
 
 /** Retain the exact action and its current attempt, independent of newer preparations. */
 function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agentId,array $policy,bool $completedOnly,bool $hasPausedAt,
-    ?string $opportunityLane=null,int $exactRun=0): array
+    ?string $opportunityLane=null,int $exactRun=0,bool $assignmentsOnly=false): array
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $value=static function(string $key)use($sqlite):string{
@@ -181,6 +181,11 @@ function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agen
     $filter=$completedOnly?" AND r.status='completed' AND a.status='completed'
         AND a.completed_at IS NOT NULL AND a.completed_at<=UTC_TIMESTAMP()":'';
     if($exactRun>0)$filter.=' AND r.id=?';
+    // Filter the executive projection before the bounded history window.
+    // Idle and discovery turns have no assignment and must not displace one.
+    // Receipt equality and each child binding are still verified by the caller.
+    if($assignmentsOnly)$filter.=" AND COALESCE($lane,'')='' AND JSON_EXTRACT(
+        CASE WHEN JSON_VALID(a.result_json) THEN a.result_json ELSE '{}' END,'$.ob1_assignment_run_ids[0]') IS NOT NULL";
     $order=$completedOnly?'a.completed_at DESC,r.id DESC':
         "COALESCE(CASE r.status
             WHEN 'completed' THEN a.completed_at WHEN 'failed' THEN a.completed_at

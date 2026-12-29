@@ -75,31 +75,55 @@ function sw_ops_decide(PDO $db,int $owner,array $in):void {
            ->execute([$live,time(),music_provider_v1_json($s),$next,$sid,$g]);
     });
 }
-function sw_ops_series(PDO $db,array $r,int $from,int $until,int $sent=0):array {
-    $q=$db->prepare('SELECT event_type,COUNT(*) FROM music_provider_ops_events_v1 WHERE site_id=? AND grant_id=? AND occurred>=? AND occurred<? GROUP BY event_type');
-    $args=[$r['site_id'],$r['grant_id'],$from,$until];$q->execute($args);
-    $counts=array_map('intval',$q->fetchAll(PDO::FETCH_KEY_PAIR));
-    $q=$db->prepare("SELECT detail FROM music_provider_ops_events_v1 WHERE site_id=? AND grant_id=? AND occurred>=? AND occurred<? AND event_type IN ('purchase','invoice','refund') ORDER BY occurred LIMIT 20001");
-    $q->execute($args);$money=[];$n=0;
-    while($line=$q->fetchColumn()){
-        $e=json_decode($line,true,8,JSON_THROW_ON_ERROR);$k=$e['currency'];
-        $money[$k]??=['purchase'=>0,'refund'=>0,'invoice'=>0];
-        $money[$k][$e['type']]+=$e['amount'];++$n;
-    }
-    // Avoid presenting a truncated monetary total as complete.
+// Share one indexed, grant-scoped aggregation across the visible reporting periods.
+// Periods may overlap (daily and weekly) and each has its own correction boundary.
+function sw_ops_periods(PDO $db,array $r,array $windows):array {
+    if(!$windows)return [];
+    if(count($windows)>9)throw new InvalidArgumentException('Too many report periods.');
+    $periods=$sql=$args=$scoped=[];
     $coverage=sw_ops_state($r)['coverage']??[];
-    $partial=[];
-    foreach(sw_ops_scopes($r['scopes']) as $scope){
-        $c=$coverage[$scope]??null;
-        if(!$c||$c['from']>$from||$c['through']<$until)$partial[]=$scope;
+    $scopes=sw_ops_scopes($r['scopes']);
+    foreach($scopes as $scope)array_push($scoped,...(SW_OP_EVENTS[$scope]??[]));
+    foreach($windows as $key=>[$from,$until,$sent]){
+        $partial=[];
+        foreach($scopes as $scope){
+            $c=$coverage[$scope]??null;
+            if(!$c||$c['from']>$from||$c['through']<$until)$partial[]=$scope;
+        }
+        $sql[]='SELECT '.count($sql).' AS idx, CAST(? AS SIGNED) AS first_at, CAST(? AS SIGNED) AS end_at, CAST(? AS SIGNED) AS sent_at';
+        array_push($args,$from,$until,$sent);
+        $periods[$key]=['start'=>$from,'end'=>$until,'counts'=>[],'money'=>[],'partial'=>$partial,'corrected'=>0];
     }
-    if($n>20000){$partial[]='store';$money=[];}
-    $corrected=0;
-    if($sent){
-        $q=$db->prepare('SELECT MAX(received) FROM music_provider_ops_events_v1 WHERE site_id=? AND grant_id=? AND occurred>=? AND occurred<? AND received>?');
-        $q->execute([...$args,$sent]);$corrected=(int)$q->fetchColumn();
+    if(!$scoped)return $periods;
+    $windowsSql=implode(' UNION ALL ',$sql);
+    $types=implode(',',array_fill(0,count($scoped),'?'));
+    $currency="JSON_EXTRACT(e.detail,'$.currency')";
+    if($db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$currency="JSON_UNQUOTE($currency)";
+    $q=$db->prepare("SELECT w.idx,e.event_type,$currency AS ccy,COUNT(*) AS qty,
+            SUM(CAST(JSON_EXTRACT(e.detail,'$.amount') AS SIGNED)) AS minor_units,
+            MAX(CASE WHEN w.sent_at>0 AND e.received>w.sent_at THEN e.received ELSE 0 END) AS corrected
+        FROM ($windowsSql) w JOIN music_provider_ops_events_v1 e ON e.occurred>=w.first_at AND e.occurred<w.end_at
+        WHERE e.site_id=? AND e.grant_id=? AND e.occurred>=? AND e.occurred<? AND e.event_type IN ($types)
+        GROUP BY w.idx,e.event_type,$currency ORDER BY w.idx,e.event_type,ccy");
+    $q->execute([...$args,$r['site_id'],$r['grant_id'],min(array_column($windows,0)),max(array_column($windows,1)),...$scoped]);
+    $keys=array_keys($windows);
+    while($line=$q->fetch(PDO::FETCH_ASSOC)){
+        $period=&$periods[$keys[(int)$line['idx']]];
+        $type=$line['event_type'];$ccy=$line['ccy'];
+        $period['counts'][$type]=($period['counts'][$type]??0)+(int)$line['qty'];
+        $period['corrected']=max($period['corrected'],(int)$line['corrected']);
+        if(in_array($type,['purchase','refund','invoice'],true)){
+            if(!is_string($ccy)||!preg_match('/^[A-Z]{3}$/D',$ccy)||$line['minor_units']===null)
+                throw new RuntimeException('Invalid monetary aggregate.');
+            $period['money'][$ccy]??=['purchase'=>0,'refund'=>0,'invoice'=>0];
+            $period['money'][$ccy][$type]=(int)$line['minor_units'];
+        }
+        unset($period);
     }
-    return ['start'=>$from,'end'=>$until,'counts'=>$counts,'money'=>$money,'partial'=>array_values(array_unique($partial)),'corrected'=>$corrected];
+    return $periods;
+}
+function sw_ops_series(PDO $db,array $r,int $from,int $until,int $sent=0):array {
+    return sw_ops_periods($db,$r,[[$from,$until,$sent]])[0];
 }
 function sw_ops_marker(PDO $db,array $row,array $feed,string $key,array $window,int $now):void {
     $pair=[$row['site_id'],$row['grant_id'],$key];
@@ -174,29 +198,27 @@ function sw_ops_views(PDO $db,int $owner,bool $details=false,?int $feedId=null,b
         $ctl=sw_ops_state($row);
         $snap=json_decode($row['snapshot']??'{}',true,10,JSON_THROW_ON_ERROR);
         $settings=json_decode($row['schedule_json']??'null',true);
-        $status=match(true){
-            $row['access_state']==='pending'=>'pending',
-            !$row['last_seen']=>'awaiting',
-            min((int)$row['last_seen'],(int)$row['verified_to'])<$now-2100=>'stale',
-            !empty($snap['incomplete'])||!empty($snap['pending'])=>'partial',
-            default=>'current'
-        };
+        $status=sw_ops_status($row,$snap,$now);
         $item=['site_id'=>$sid,'grant'=>$grant,'workspace'=>(int)$site['workspace_id'],'revision'=>(int)$site['revision'],
             'origin'=>$site['origin'],'scopes'=>$row['scopes'],'status'=>$status,'settings'=>$settings,
             'pending'=>(int)($snap['pending']??0),'oldest'=>(int)($snap['oldest']??0),'metrics'=>$snap['metrics']??[],
             'incomplete'=>sw_ops_uncertain($snap,sw_ops_scopes($row['scopes'])),
             'pending_scopes'=>$ctl['pending']??[],'request_seq'=>$ctl['request']??0,'coverage'=>$ctl['coverage']??[],
-            'worker'=>$ctl['last_worker']??0,'source'=>$snap['run_source']??'legacy','retry'=>(int)$row['retry_at'],
-            'live_pending'=>(bool)$row['live_pending'],'releases'=>$snap['releases']??[],
+            'worker'=>$ctl['last_worker']??0,'attempt'=>(int)($snap['metrics']['worker_at']??0),
+            'manual'=>(int)($ctl['last_manual']??0),'first'=>(int)($ctl['first_verified']??0),'source'=>$snap['run_source']??'legacy','retry'=>(int)$row['retry_at'],
+            'live_pending'=>(bool)$row['live_pending'],'releases'=>array_map(static fn($g)=>array_diff_key($g,['album_source'=>true]),$snap['releases']??[]),
             'pending_by_scope'=>$snap['pending_by_scope']??[],
             'verified'=>(int)$row['verified_to'],'contact'=>(int)$row['last_seen'],
             'duplicates'=>(int)$row['repeat_count'],'next'=>(int)$row['next_due'],'approved'=>(int)$row['approved'],
             'last_event'=>(int)$row['last_event'],'sequence'=>(int)$row['seq'],'reports'=>[]];
         if($status==='pending'){$out[]=$item;continue;}
-        $cases=$status==='stale'?sw_ops_cases($row,$snap,[],true):($ctl['cases']??[]);
+        $cases=sw_ops_current_cases($db,$row,$snap,$ctl,$now);
         $item['cases']=array_values(array_filter($cases,static fn($case)=>empty($case['uncertain'])&&
             ($status==='stale'||!in_array($case['scope'],$item['incomplete'],true))));
-        if($forAgent){$out[]=$item;continue;}
+        if($forAgent){
+            $item['uncertain']=array_column(array_filter($cases,static fn($c)=>!empty($c['uncertain'])),'key');
+            $out[]=$item;continue;
+        }
         if($details)$item['previous']=array_intersect_key($ctl['last_complete']??[],array_flip($item['incomplete']));
         if(!$row['scopes']){$out[]=$item;continue;}
         $item['recent']=[];
@@ -209,10 +231,13 @@ function sw_ops_views(PDO $db,int $owner,bool $details=false,?int $feedId=null,b
             foreach($q as $e)$item['recent'][]=array_intersect_key(json_decode($e['detail'],true),array_flip(['type','at','label','amount','currency']));
         }
         usort($item['recent'],static fn($a,$b)=>$b['at']<=>$a['at']);
-        $q=$db->prepare('SELECT * FROM music_provider_ops_reports_v1 WHERE site_id=? AND grant_id=? ORDER BY sent DESC LIMIT 8');
+        $q=$db->prepare('SELECT * FROM music_provider_ops_reports_v1 WHERE site_id=? AND grant_id=? ORDER BY sent DESC,report_key DESC LIMIT 9');
         $q->execute($args);
         $reports=$q->fetchAll(PDO::FETCH_ASSOC);
-        if($feedId&&$settings['live']&&!in_array('live',array_column($reports,'report_key'),true)){
+        // Reserve the live card separately so it never displaces a scheduled period.
+        $hasLive=in_array('live',array_column($reports,'report_key'),true);
+        if(!$hasLive)$reports=array_slice($reports,0,8);
+        if($feedId&&$settings['live']&&!$hasLive){
             $q=$db->prepare("SELECT * FROM music_provider_ops_reports_v1 WHERE site_id=? AND grant_id=? AND report_key='live'");
             $q->execute($args);if($live=$q->fetch(PDO::FETCH_ASSOC))$reports[]=$live;
         }
@@ -224,11 +249,17 @@ function sw_ops_views(PDO $db,int $owner,bool $details=false,?int $feedId=null,b
             $q->execute([...$args,...array_column($reports,'report_key')]);
             foreach($q as $change)$changes[$change['report_key']]=$change;
         }
+        $windows=[];
+        if($details||$feedId)foreach($reports as $report){
+            if($report['report_key']==='live'||($feedId&&(int)$report['conversation_id']!==$feedId))continue;
+            $windows[$report['report_key']]=[(int)$report['window_start'],(int)$report['window_end'],(int)$report['sent']];
+        }
+        $periods=sw_ops_periods($db,$row,$windows);
         foreach($reports as $report){
             $live=$report['report_key']==='live';
             if(($live&&!$settings['live'])||($feedId&&(int)$report['conversation_id']!==$feedId))continue;
             $info=['id'=>(int)$report['message_id'],'key'=>$report['report_key'],'sent'=>(int)$report['sent'],'due'=>(int)$report['due']];
-            if(!$live&&($details||$feedId))$info['period']=sw_ops_series($db,$row,(int)$report['window_start'],(int)$report['window_end'],(int)$report['sent']);
+            if(!$live&&($details||$feedId))$info['period']=$periods[$report['report_key']];
             if(isset($info['period'],$changes[$report['report_key']])){
                 $change=$changes[$report['report_key']];
                 $info['period']['corrected']=(int)$change['updated'];
@@ -265,12 +296,15 @@ function sw_ops_diagnostics(PDO $db,int $owner,array $test=[]):array {
     $windows=$db->prepare("SELECT run_source,COUNT(*) AS batches,SUM(accepted) AS accepted,SUM(duplicates) AS duplicates,
         MAX(pending) AS peak,MAX(received-source_at) AS lag,SUM(CASE WHEN incomplete<>'' THEN 1 ELSE 0 END) AS partials
         FROM music_provider_ops_receipts_v2 WHERE site_id=? AND grant_id=? AND received>=? AND received<? GROUP BY run_source");
+    $delays=$db->prepare("SELECT COUNT(*) AS qty, MAX(received-occurred) AS elapsed,
+        SUM(CASE WHEN occurred>received THEN 1 ELSE 0 END) AS skew
+        FROM music_provider_ops_events_v1 WHERE site_id=? AND grant_id=? AND received>=? AND received<?");
     $sent=$db->prepare("SELECT MAX(sent) FROM music_provider_ops_reports_v1 WHERE site_id=? AND grant_id=? AND sent>=? AND sent<?");
     foreach(sw_ops_views($db,$owner,false,null,true) as $s){
         $pair=[$s['site_id'],$s['grant']];
         $sent->execute([...$pair,0,time()+1]);
         $item=array_intersect_key($s,array_flip(['origin','workspace','status','pending','oldest','verified','contact','duplicates','next','sequence',
-            'incomplete','worker','source','retry','live_pending','pending_by_scope','coverage']))
+            'incomplete','worker','first','manual','attempt','approved','source','retry','live_pending','pending_by_scope','coverage']))
             +['delivery'=>(int)$sent->fetchColumn(),'activity'=>$s['last_event'],'windows'=>[],
               'open_cases'=>count(array_filter($s['cases']??[],static fn($c)=>$c['state']==='open'))];
         foreach($runs as $name=>$run){
@@ -280,9 +314,16 @@ function sw_ops_diagnostics(PDO $db,int $owner,array $test=[]):array {
             $sent->execute($args);
             $window=['mode'=>$run['mode'],'delivery'=>(int)$sent->fetchColumn(),'worker'=>0,'manual'=>0,'legacy'=>0,
                 'accepted'=>0,'duplicates'=>0,'peak'=>0,'lag'=>0,'partials'=>0,'joined'=>$s['approved']>$from];
+            $delays->execute($args);
+            $delay=$delays->fetch(PDO::FETCH_ASSOC);
+            $window['event_count']=(int)$delay['qty'];
+            $window['event_lag']=$delay['elapsed']!==null&&$delay['elapsed']>=0?(int)$delay['elapsed']:null;
+            $window['clock_skew']=(int)$delay['skew'];
+            $window['accepted_by_source']=['worker'=>0,'manual'=>0,'legacy'=>0];
             $windows->execute($args);
             foreach($windows->fetchAll(PDO::FETCH_ASSOC) as $data){
                 $window[$data['run_source']]=(int)$data['batches'];
+                $window['accepted_by_source'][$data['run_source']]=(int)$data['accepted'];
                 foreach(['accepted','duplicates','partials'] as $key)$window[$key]+=(int)$data[$key];
                 foreach(['peak','lag'] as $key)$window[$key]=max($window[$key],(int)$data[$key]);
             }
@@ -297,17 +338,25 @@ function sw_ops_feed(PDO $db,array $user,int $agent,int $cid,string $etag):array
         (function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null))return [[], ''];
     $owner=(int)$user['id'];$feed=vp3_main_feed_v1($db,$owner,false);
     if(!$feed||$cid!==$feed['conversation_id']||$agent!==$feed['agent_id'])return [[], ''];
-    $q=$db->prepare("SELECT o.site_id,o.site_revision,o.workspace_id,o.owner_id,o.grant_id,o.scopes,o.seq,o.schedule_json,o.last_seen,o.verified_to,
+    $q=$db->prepare("SELECT o.site_id,o.site_revision,o.workspace_id,o.owner_id,o.grant_id,o.scopes,o.seq,o.schedule_json,o.access_state,o.approved,o.last_seen,o.verified_to,o.snapshot,
         (SELECT MAX(r.message_id) FROM music_provider_ops_reports_v1 r WHERE r.grant_id=o.grant_id AND r.site_id=o.site_id AND r.conversation_id=?) AS newest
         FROM music_provider_ops_v1 o WHERE o.owner_id=? AND o.access_state='active' ORDER BY o.offered DESC,o.site_id");
     $q->execute([$cid,$owner]);$versions=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $snapshot){
         if(!$snapshot['newest'])continue;
         try{sw_ops_identify($db,$snapshot,$owner);}catch(MusicProviderV1Exception){continue;}
+        $snapshot['albums']=sw_ops_album_stamp($db,$snapshot);
+        $snap=json_decode($snapshot['snapshot']??'{}',true,10,JSON_THROW_ON_ERROR);
+        unset($snapshot['snapshot']);
+        // Only actual transitions invalidate quiet data. Authorization is always live.
+        $now=time();$metrics=$snap['metrics']??[];
+        $snapshot['status']=sw_ops_status($snapshot,$snap,$now);
+        $snapshot['worker_due']=max((int)($snap['last_worker']??0),(int)$snapshot['approved'])<$now-2700;
+        $snapshot['renewal_due']=($metrics['credential_expires']??0)<$now+604800;
         $versions[]=$snapshot;
     }
     if(!$versions)return [[], ''];
-    $version=hash('sha256',music_provider_v1_json([$cid,$versions,intdiv(time(),60)]));
+    $version=hash('sha256',music_provider_v1_json([$cid,$versions]));
     if($version===$etag)return [null,$version];
     $cards=[];
     foreach(sw_ops_views($db,$owner,false,$cid) as $site){

@@ -111,10 +111,10 @@ function vp3_attention_first_v8(PDO $db,array $scope,array $keys,array $native,i
     return $first;
 }
 
-function vp3_attention_busy_v8(PDO $db,array $user,int $conversation,bool $askingQuestion=false):bool
+function vp3_attention_busy_v8(PDO $db,array $user,int $conversation,bool $askingQuestion=false,?array &$observation=null):bool
 {
-    if(!schema_metadata_table_exists($db,'agent_activity_state'))return false;
     $observation=null;
+    if(!schema_metadata_table_exists($db,'agent_activity_state'))return false;
     vp3_initiative_presence_v1($db,$user,$conversation,true,$observation);
     // Let the current spoken reply finish before asking a new question.
     // Existing reports and alert deliveries keep their own timing.

@@ -58,7 +58,8 @@ function vp3_loop_load_v1(PDO $db,array $scope,array $epochs):array
         if(!isset($epochs[$id])||($r['authority']??null)!==$epochs[$id])unset($state['roles'][$id]);
     }
     foreach($state['exchanges'] as $key=>$link){
-        if(!isset($state['roles'][$link['from']],$state['roles'][$link['to']]))unset($state['exchanges'][$key]);
+        if(!isset($state['roles'][$link['from']],$state['roles'][$link['to']])
+            ||(isset($link['site_proof'])&&!isset($state['roles']['connected-sites'])))unset($state['exchanges'][$key]);
     }
     // Directives and route preferences are never transferable across grants.
     if(isset($state['management'])){
@@ -114,9 +115,13 @@ function vp3_loop_targets_v1(array $state,array $rows,array $epochs,array $work,
 {
     $inbox=$siteInbox=[];
     foreach($state['exchanges']??[] as $e){
-        if(!$e['completed']&&isset($e['site_proof'])&&$e['at']>$now-VP3_LOOP_WINDOW_V1
-            &&$e['site_proof']===($rows[$e['to']]['site_route']['proof']??null))$siteInbox[$e['to']]=true;
-        if(!$e['completed']&&$e['at']>$now-VP3_LOOP_WINDOW_V1)$inbox[$e['to']]=true;
+        if($e['completed'])continue;
+        if(isset($e['site_proof'])){
+            $route=$rows['connected-sites']['site_routes'][$e['site_key']??'']??null;
+            if(empty($route['covered'])||$route['proof']!==$e['site_proof'])continue;
+            $siteInbox[$e['to']]=true;
+        }elseif($e['at']<=$now-VP3_LOOP_WINDOW_V1)continue;
+        $inbox[$e['to']]=true;
     }
     $order=$urgent=$targets=[];
     $priority=$state['management']['priority']??[];
@@ -133,21 +138,33 @@ function vp3_loop_targets_v1(array $state,array $rows,array $epochs,array $work,
         $early=$coverage==='ready'&&empty($row['scan_v7'])&&empty($row['review_offset']);
         $due=$nativeDue||($early&&$attempt+($active?60:180)<=$now);
         $directed=isset($priority[$id])&&$priority[$id]['until']>$now&&$attempt<=$priority[$id]['at'];
-        $due=$due||($early&&$directed);
+        $first=(int)($prior['urgent_since']??0);
+        if($first<=$attempt||$first<=$now-VP3_LOOP_WINDOW_V1||$first>$now)$first=0;
+        $due=$due||($early&&($directed||$first));
         $facts=$counts+['coverage'=>$coverage,'due'=>$due,'inbox'=>(int)isset($inbox[$id]),
             'finished'=>!empty($prior['running'])&&!$counts['running']];
         $rule=vp3_loop_rule_v1($id,$facts);
         if(!$nativeDue&&(!$early||(!$rule['inspect']&&!$freshWork)))continue;
         $targets[$id]=['stamp'=>$row['stamp'],'epoch'=>$epochs[$id],'attempt'=>$attempt];
         $order[$id]=[$attempt,$id];
-        if($directed||$siteDue||isset($inbox[$id])||$freshWork||$counts['expired']||$facts['finished'])
-            $urgent[$id]=[$directed?0:1,$attempt,$id];
+        if($directed||$siteDue||isset($inbox[$id])||$freshWork||$counts['expired']||$facts['finished']||$first){
+            // Preserve the first eligible instant even when a short pass
+            // exhausts its budget before reserving this reader.
+            $urgent[$id]=[$first?:$now,$directed?0:1,$siteDue?0:1,$attempt,$id];
+            $targets[$id]['urgent_since']=$first?:$now;
+        }
     }
     asort($order);asort($urgent);
-    $limit=min(VP3_REVIEW_BATCH_V2,2+min(2,count($urgent))+(count($order)>12?2:0));
-    $picks=array_slice($urgent,0,intdiv($limit,2),true)+$order;
+    // Every slice includes oldest checks. A busy peer cannot repeatedly
+    // consume all of a short pass, and a quiet owner can drain all due work.
     $out=[];
-    foreach(array_slice($picks,0,$limit,true) as $id=>$_)$out[$id]=$targets[$id];
+    while($order){
+        $picks=array_slice(array_slice($urgent,0,intdiv(VP3_REVIEW_BATCH_V2,2),true)+$order,0,VP3_REVIEW_BATCH_V2,true);
+        foreach($picks as $id=>$_){
+            $out[$id]=$targets[$id];
+            unset($urgent[$id],$order[$id]);
+        }
+    }
     return $out;
 }
 
@@ -165,18 +182,18 @@ function vp3_loop_presence_v1(PDO $db,array $live,int $cid):string
 /** One outstanding request per cause and direction. A later revision supersedes
  * the old request, and a replay of an unchanged observation cannot start a chain. */
 function vp3_loop_send_v1(array &$state,string $from,string $to,string $kind,string $reason,int $at,int $count,
-    string $version,int $baseline=0,?string $siteProof=null):void
+    string $version,int $baseline=0,?string $siteProof=null,?string $siteKey=null):?string
 {
-    if(!isset($state['roles'][$from],$state['roles'][$to])||vp3_loop_purpose_v1($from,$to)==='')return;
+    if(!isset($state['roles'][$from],$state['roles'][$to])||vp3_loop_purpose_v1($from,$to)==='')return null;
     $id=substr(vp3_role_hash_v3([$state['scope'],$from,$to,$kind,$state['roles'][$from]['authority'],
         $state['roles'][$to]['authority'],$version]),0,12);
-    if(isset($state['exchanges'][$id]))return;
+    if(isset($state['exchanges'][$id]))return null;
     if(!empty($state['management']['guards'])&&$kind!=='request'){
         require_once __DIR__.'/ob1-management-v1.php';
-        if(vp3_mgmt_stop_echo_v1($state,$from,$to,$kind,$version,$at))return;
+        if(vp3_mgmt_stop_echo_v1($state,$from,$to,$kind,$version,$at))return null;
     }
     foreach($state['exchanges'] as &$old){
-        if($old['from']===$from&&$old['to']===$to&&$old['kind']===$kind&&!$old['completed']){
+        if(($old['site_key']??null)===$siteKey&&$old['from']===$from&&$old['to']===$to&&$old['kind']===$kind&&!$old['completed']){
             $old['completed']=$at;$old['outcome']='withdrawn';
         }
     }
@@ -188,7 +205,12 @@ function vp3_loop_send_v1(array &$state,string $from,string $to,string $kind,str
     $origin=$kind!=='request'&&$revision!==''?vp3_role_hash_v3([$state['scope'],$from,$revision]):'';
     $state['exchanges'][$id]=compact('id','from','to','kind','reason','at','count','baseline','origin')+
         ['received'=>0,'completed'=>0,'outcome'=>'pending'];
-    if($siteProof!==null)$state['exchanges'][$id]['site_proof']=$siteProof;
+    if($siteProof!==null)$state['exchanges'][$id]+=['site_proof'=>$siteProof,'site_key'=>$siteKey];
+    if($from==='ob1'&&$kind==='request'){
+        $state['exchanges'][$id]+=['decision'=>match($reason){'expired_work'=>'recover','queued_work'=>'advance',default=>'inspect'},
+            'decision_at'=>$at,'decision_reason'=>$reason];
+    }
+    return $id;
 }
 
 function vp3_loop_role_v1(string $epoch):array
@@ -223,14 +245,14 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
     $management=$state['management']??null;
     $state=['scope'=>$scope,'conversation_id'=>$scope[2],'began'=>$state['began']??$now,'presence'=>$presence,
         'at'=>$now,'origin'=>$origin,'cycles'=>1+($state['cycles']??0),'roles'=>$state['roles']??[],
-        'exchanges'=>$state['exchanges']??[]];
+        'exchanges'=>$state['exchanges']??[],'site_seen'=>$state['site_seen']??[]];
     if(is_array($management))$state['management']=$management;
     $roles=&$state['roles'];
     foreach($epochs as $id=>$epoch)$roles[$id]??=vp3_loop_role_v1($epoch);
     $team=vp3_review_workload_v1([])+['reports'=>0,'found'=>0,'changed'=>false,'due'=>false,'finished'=>false];
     $pending=[];
     foreach($state['exchanges'] as $key=>$x){
-        if($x['at']<=$now-VP3_LOOP_WINDOW_V1){unset($state['exchanges'][$key]);continue;}
+        if($x['at']<=$now-VP3_LOOP_WINDOW_V1&&($x['completed']||!isset($x['site_proof']))){unset($state['exchanges'][$key]);continue;}
         if(!$x['completed'])$pending[$x['to']]=($pending[$x['to']]??0)+1;
     }
     $changedSources=[];
@@ -275,14 +297,14 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
             $version=$newReport?'report:'.$latest:'source:'.$proof.':'.$r['changes'];
             if($changed&&!$found){
                 foreach($state['exchanges'] as &$shared){
-                    if($shared['from']===$id&&$shared['kind']==='finding'&&!$shared['completed']){
+                    if(!isset($shared['site_proof'])&&$shared['from']===$id&&$shared['kind']==='finding'&&!$shared['completed']){
                         $shared['completed']=$now;$shared['outcome']='withdrawn';
                     }
                 }
                 unset($shared);
             }
             $count=$newReport?1:$found;
-            vp3_loop_send_v1($state,$id,'ob1',$kind,$why,$now,$count,$version);
+            if(empty($row['site_only'])||$newReport)vp3_loop_send_v1($state,$id,'ob1',$kind,$why,$now,$count,$version);
             // A site-only inspection has its own scoped route. Do not fan out into unrelated default peers.
             foreach(!empty($row['site_only'])&&!$newReport?[]:$decision['peers'] as $peer){
                 vp3_loop_send_v1($state,$id,$peer,$kind,$why,$now,$count,$version,
@@ -319,10 +341,20 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
         if($x['completed'])continue;
         $to=$x['to'];$from=$x['from'];
         if($to==='ob1'){
-            // A routing decision is a local receipt, never a model read.
-            $x['received']=$x['completed']=$now;$x['outcome']=$ob['action'];$ob['received']++;
+            // Disposition belongs to this input. An unrelated team's expired
+            // job must never turn a source clearance into a recovery order.
+            // This is a local receipt. Only the journal can prove assessment.
+            $x['received']=$x['completed']=$now;$ob['received']++;
+            $x['decision_reason']=$x['reason'];$x['decision_at']=$now;
+            $x['outcome']=$x['decision']=match($x['reason']){
+                'cleared_source'=>'verify','new_report'=>'coordinate',
+                'changed_source'=>isset($x['site_proof'])?'inspect':'compare',
+                default=>'watch',
+            };
+            if(!empty($x['site_resolved']))$x['recovered_at']=$now;
             continue;
         }
+        if(isset($x['held_since']))continue;
         if(!isset($rows[$to])||($from!=='ob1'&&!isset($rows[$from]))){
             $x['completed']=$now;$x['outcome']='withdrawn';continue;
         }
@@ -332,7 +364,7 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
         $read=$roles[$to]['last_inspection'];
         $attempt=(int)$rows[$to]['attempt_epoch'];
         if($x['received']&&$attempt>$x['baseline']&&$attempt>=$x['at']&&$read>=$attempt&&empty($rows[$to]['lease'])){
-            if(isset($x['site_proof'])&&empty($rows[$to]['site_route']['verified'])){
+            if(isset($x['site_proof'])&&empty($rows['connected-sites']['site_routes'][$x['site_key']]['verified'])){
                 $roles[$to]['inbox']++;continue;
             }
             $x['outcome']=match(isset($x['site_proof'])?'ready':$roles[$to]['coverage']){
@@ -340,14 +372,21 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
                 'limited','queue_only'=>'partial',default=>'unavailable',
             };
             $x['completed']=$now;
+            if(isset($x['site_proof'])){
+                $x['decision_at']=$now;
+                $x['decision']=!empty($x['site_resolved'])?'verify':'compare';
+                $x['decision_reason']=!empty($x['site_resolved'])?'cleared_source':'peer_input';
+                if(!empty($x['site_resolved']))$x['recovered_at']=$now;
+            }
         }else $roles[$to]['inbox']++;
     }
     unset($x);
-    // Retain outstanding requests before completed history. The graph has
-    // at most 28 x (2 directions x 2 causes + 1 coordinator request) pending.
+    // History is bounded separately from active assignments. Never evict
+    // an unfinished specialist request to keep a more recent receipt.
     uasort($state['exchanges'],static fn($a,$b)=>[(int)!!$a['completed'],-$a['at'],$a['id']]
         <=>[(int)!!$b['completed'],-$b['at'],$b['id']]);
-    $state['exchanges']=array_slice($state['exchanges'],0,192,true);
+    $limit=max(192,count(array_filter($state['exchanges'],static fn($link)=>!$link['completed'])));
+    $state['exchanges']=array_slice($state['exchanges'],0,$limit,true);
     return $state;
 }
 
@@ -369,12 +408,21 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
         vp3_site_case_routes_v1($rows,$sites);
     }
     $targets=vp3_loop_targets_v1($prior,$rows,$epochs,$jobs,$now);
-    $claims=$targets?vp3_review_reserve_v2($db,$live,$policy,[],[],false,$targets):[];
-    $accepted=vp3_review_discover_v2($db,$live,$policy,$claims,[]);
-    if($claims){
+    // Claim only a single bounded slice at a time, never speculatively.
+    // Leave room in the runner budget for committing and the next owner.
+    $deadline=hrtime(true)+($origin==='timer'?700000000:350000000);
+    $claimed=$accepted=[];
+    foreach(array_chunk($targets,VP3_REVIEW_BATCH_V2,true) as $i=>$slice){
+        if($i&&hrtime(true)>=$deadline)break;
+        $claims=vp3_review_reserve_v2($db,$live,$policy,[],[],false,$slice);
+        if(!$claims)continue;
+        $claimed+=$claims;
+        $accepted+=vp3_review_discover_v2($db,$live,$policy,$claims,[]);
+    }
+    if($claimed){
         $rows=vp3_loop_observations_v1($db,$scope,$grants,$epochs);
         // The inspection can span a scope withdrawal or new site revision.
-        if($sites&&array_intersect(array_keys($claims),['connected-sites','commerce','media','marketing']))
+        if(isset($rows['connected-sites'])&&array_intersect(array_keys($claimed),['connected-sites','commerce','media','marketing']))
             $sites=vp3_site_loop_views_v1($db,$live,$scope);
         vp3_site_case_routes_v1($rows,$sites);
     }
@@ -382,6 +430,13 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
     $journal=vp3_loop_journal_v1($db,$scope,$epochs,$now);
     $presence=vp3_loop_presence_v1($db,$live,$scope[2]);
     $next=vp3_loop_reduce_v1($prior,$scope,$epochs,$rows,$jobs,$journal,$presence,$now,$origin);
+    foreach($next['roles'] as $id=>&$role){
+        $urgent=$targets[$id]['urgent_since']??$role['urgent_since']??0;
+        if($urgent>$now-VP3_LOOP_WINDOW_V1&&$urgent>($rows[$id]['attempt_epoch']??0)&&!isset($accepted[$id]))
+            $role['urgent_since']=$urgent;
+        else unset($role['urgent_since']);
+    }
+    unset($role);
     $result=vp3_initiative_followthrough_transaction_v1($db,static function()use(
         $db,$live,$policy,$epochs,$scope,$prior,$next,$accepted
     ){
@@ -472,17 +527,32 @@ function vp3_agent_loop_diagnostics_v1(PDO $db,array $user,int $agent,int $cid,i
         foreach(['at','next','cycles','waiting','running','expired','paused','found','inbox','sent','received',
             'inspections','blocked','changes','away_cycles','last_change','last_inspection','last_ob1'] as $k)
             $role[$k]=max(0,(int)$r[$k]);
+        if(!empty($r['urgent_since']))$role['urgent_since']=max(0,(int)$r['urgent_since']);
         $check=$trace['checks'][$id]??null;
         if($check)$role+=['review_at'=>$check['at'],'review_state'=>$check['state']]+
             (isset($state['roles'][$check['peer']??''])?['review_peer'=>$check['peer']]:[]);
         $out['roles'][$id]=$role;
     }
+    $out['decisions']=['routed'=>0,'held'=>0,'inspected'=>0,'verified_recovery'=>0,'deferred'=>max(0,(int)($state['site_deferred']??0))];
     $outcomes=['pending','received','changed','unchanged','partial','unavailable','withdrawn'];
     foreach($state['exchanges'] as $link){
-        if(!preg_match('/^[a-f0-9]{12}$/D',$link['id'])||$link['at']<=$now-VP3_LOOP_WINDOW_V1
+        if(!preg_match('/^[a-f0-9]{12}$/D',$link['id'])||($link['at']<=$now-VP3_LOOP_WINDOW_V1&&($link['completed']||!isset($link['site_proof'])))
             ||!in_array($link['kind'],['report','finding','request'],true)||!isset($labels[$link['reason']])
             ||(!isset($labels[$link['outcome']])&&!in_array($link['outcome'],$outcomes,true)))continue;
         $e=array_intersect_key($link,array_flip(['id','from','to','reason','kind','outcome']));
+        if(isset($labels[$link['decision']??''],$labels[$link['decision_reason']??''])){
+            $e['decision']=$link['decision'];$e['decision_reason']=$link['decision_reason'];
+            $e['decision_at']=max(0,(int)$link['decision_at']);
+            if(!empty($link['held_since'])){
+                $e['held_since']=max(0,(int)$link['held_since']);$out['decisions']['held']++;
+            }elseif($link['outcome']!=='withdrawn'){
+                ++$out['decisions']['routed'];
+                if(in_array($link['outcome'],['changed','unchanged'],true))++$out['decisions']['inspected'];
+                if(!empty($link['recovered_at'])){
+                    $e['recovered_at']=(int)$link['recovered_at'];++$out['decisions']['verified_recovery'];
+                }
+            }
+        }
         $e['purpose']=isset($link['site_proof'])?'Recheck the assigned site evidence at its current revision.':vp3_loop_purpose_v1($link['from'],$link['to']);
         foreach(['at','received','completed','count'] as $k)$e[$k]=(int)$link[$k];
         if($offers&&isset($offers[$offer=vp3_loop_offer_key_v1($scope,$link['id'])])){

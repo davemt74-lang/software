@@ -91,6 +91,11 @@ scope_check($tasks['posted']===1&&$tasks['replies']===1&&$tasks['feedback']===1&
     'One post across two projections, one reply despite repeated events and one explicit feedback action');
 scope_check($tasks['completed']===1&&$tasks['retries']===1&&$tasks['started']===1&&$tasks['pickup_seconds']==5,
     'Receipt outcomes and actual first pickup time remain distinct');
+scope_check($tasks['p95_pickup_seconds']===5&&$tasks['pickup_samples']===1
+    &&$data['roles']['ob1']['fresh_at']===null,'Pickup includes sample count. OB1 reviews stay distinct from specialist reads');
+scope_check($data['routing']['routed']>0&&count($data['routing']['trail'])<=12
+    &&!preg_match('/[a-f0-9]{32}|site_proof|site_key|authority/',json_encode($data['routing'])),
+    'Anonymous decisions include no source identities');
 scope_check($team['tokens']===200&&$tasks['calls']===1&&$tasks['latency_ms']==51&&$tasks['cost_micros']===500
     &&$tasks['tokens_per_result']==200&&$data['roles']['ob1']['tokens']===null,'Only authorized and correctly attributed usage counts');
 scope_check($tasks['push_queued']===1&&$tasks['push_attempted']===1&&$tasks['push_accepted']===1&&$tasks['push_displayed']===1

@@ -694,6 +694,12 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
                 return $brief;
             }
         }
+        $episode=vp3_coordination_site_episode_v1($route,$items[$primary]);
+        if($handoff&&$episode&&vp3_coordination_site_asked_v1($pdo,$user,$binding,$candidate['id'],$primary,$episode)){
+            $record('already_handled',$route['specialist'],$primary);
+            if($skipped==='no_candidate')$skipped='handoff_already_handled';
+            continue;
+        }
         if($handoff&&vp3_coordination_other_chat_delivered_v1($pdo,$user,
             ['binding'=>$binding,'primary'=>$primary,'coordination_route'=>$route],
             ['evidence_revisions'=>[$primary=>$items[$primary]['revision']],'state'=>$route['action']==='ask'?'needs_owner':'watching'])){

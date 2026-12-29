@@ -126,6 +126,18 @@ function agent_workflow_public_json_v1400(string $json,bool $storeInitiativeDraf
             if($storeInitiativeDraft&&is_string($value)&&mb_strlen($value)<=8000)$safe[$key]=$value;
             continue;
         }
+        if($key==='initiative_site_episode'){
+            if($storeInitiativeDraft&&($decoded['initiative_delivery']??null)==='delivered'
+                &&is_string($value)&&preg_match('/^[a-f0-9]{64}$/D',$value))$safe[$key]=$value;
+            continue;
+        }
+        if($key==='initiative_question_hold'){
+            if($storeInitiativeDraft){
+                require_once __DIR__.'/agent-work-protocol-v1.php';
+                if($hold=vp3_agent_protocol_hold_v1($decoded))$safe[$key]=$hold;
+            }
+            continue;
+        }
         if($key==='storage_diagnostic'){
             // Keep initiative database evidence for the scoped DDD reader only.
             if($storeInitiativeDraft&&is_array($value)){

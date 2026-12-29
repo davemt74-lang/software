@@ -1581,9 +1581,11 @@ function vp3_initiative_result_current_v1(PDO $pdo,array $user,array $binding,ar
     if(($goal['tool']??null)==='work.prepare_private'&&isset($toolResult['preparation_history_revision'])){
         require_once __DIR__.'/agent-initiative-engagement-memory-v1.php';
         $evidence??=vp3_initiative_work_sources_v1($pdo,$user,$binding,$goal);
-        $history=vp3_initiative_preparation_history_v1($pdo,$user,$binding,$evidence);
+        $history=vp3_initiative_preparation_history_v1($pdo,$user,$binding,$evidence,$currentRevision);
         if(!is_string($toolResult['preparation_history_revision'])
-            ||!hash_equals($toolResult['preparation_history_revision'],vp3_initiative_preparation_history_revision_v1($history))){
+            ||(!hash_equals($toolResult['preparation_history_revision'],$currentRevision)
+                // In-flight preparations made before source-scoped revisions.
+                &&!hash_equals($toolResult['preparation_history_revision'],vp3_initiative_preparation_history_revision_v1($history)))){
             throw new Vp3InitiativeSourcesChangedV1();
         }
     }
@@ -1680,6 +1682,8 @@ function vp3_initiative_presence_v1(PDO $pdo,array $user,int $cid,bool $requireQ
 /** Keep the private preparation receipt and its eventual Chat delivery atomic. */
 function vp3_initiative_delivery_result_v1(PDO $pdo,int $owner,array $row,array $result): void
 {
+    if(($result['initiative_delivery']??'')!=='pending'||($result['initiative_delivery_reason']??null)!=='question_spacing')
+        unset($result['initiative_question_hold']);
     if(($result['initiative_delivery']??'')==='pending')$result['initiative_delivery_checked']=1;
     else unset($result['initiative_delivery_checked']);
     $json=agent_workflow_json_v1400($result);
@@ -1980,7 +1984,7 @@ function vp3_initiative_deliver_pending_scoped_v1(PDO $pdo,array $user): bool
                         $failureReason='rule_changed';
                         vp3_coordination_route_current_v1($pdo,$live,$goal,$evidence);
                         $failureReason=vp3_coordination_native_presentation_owned_v1($goal,$evidence)?'native_presentation':'duplicate';
-                        if(!vp3_coordination_should_report_v1($pdo,$live,$goal,(int)$row['run_id'],$result['initiative_tool_result'],$evidence,$spaced)){
+                        if(!vp3_coordination_should_report_v1($pdo,$live,$goal,(int)$row['run_id'],$result['initiative_tool_result'],$evidence,$spaced,$hold)){
                             throw new RuntimeException('Top of Mind delivery changed.',409);
                         }
                     }else{
@@ -2006,11 +2010,17 @@ function vp3_initiative_deliver_pending_scoped_v1(PDO $pdo,array $user): bool
                         $result['initiative_delivery_reason']='meeting_changed';
                     }elseif($coordination&&$spaced){
                         $result['initiative_delivery_reason']='question_spacing';
+                        if($hold!==null)$result['initiative_question_hold']=$hold;
+                        else unset($result['initiative_question_hold']);
                     }elseif(vp3_initiative_suggestion_delivery_ready_v1($pdo,$live,$goal,(int)$row['run_id'])){
                         if(($goal['coordination_route']['specialist']??null)==='media')vp3_media_chat_record_v1($pdo,$live,$goal);
                         $result['initiative_message_id']=vp3_initiative_report_v1($pdo,$live,$cid,$draft,$evidence,(int)$row['run_id'],$result['initiative_tool_result']??[],$meetingPrep);
                         vp3_initiative_suggestion_record_v1($pdo,$live,$goal,$result['initiative_message_id'],$evidence);
                         $result['initiative_delivery']='delivered';
+                        if($coordination&&empty($goal['followthrough'])&&empty($goal['coordination_work'])){
+                            $episode=vp3_coordination_site_episode_v1($goal['coordination_route']??[],$evidence[$goal['primary']]??[]);
+                            if($episode)$result['initiative_site_episode']=$episode;
+                        }
                         agent_workflow_event_v1400($pdo,$owner,(int)$row['run_id'],'initiative_reported','completed','completed','system',
                             'Private preparation delivered to the linked Chat.',['message_id'=>$result['initiative_message_id']]);
                         $delivered=true;
@@ -2395,7 +2405,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             if($sources)vp3_initiative_work_sources_v1($pdo,$currentUser,$binding,$payload,changes:$changes,original:$evidence);
             $checkLease();
         };
-        $preparationHistory=[];
+        $preparationHistory=[];$historyRevision=null;
         $creativeFeedback=[];$direction=[];
         if($planning){
             $direction=vp3_education_direction_v1($pdo,$live,$binding,vp3_discovery_read_v1($pdo,$live,$binding));
@@ -2404,15 +2414,16 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }
         if(!$planning&&($payload['tool']??null)==='work.prepare_private'&&$continuation===null&&$revisit===null){
             require_once __DIR__.'/agent-initiative-engagement-memory-v1.php';
-            $preparationHistory=vp3_initiative_preparation_history_v1($pdo,$live,$binding,$evidence);
+            $preparationHistory=vp3_initiative_preparation_history_v1($pdo,$live,$binding,$evidence,$historyRevision);
         }
-        $beforeInference=$planning||$verifyBeforeInference||$specialistReports||$preparationHistory
+        $beforeInference=$planning||$verifyBeforeInference||$specialistReports||$historyRevision!==null
             ?static function()use($verifySources,&$specialistReports,$pdo,&$live,$binding,&$specialistAuthority,$reportOnly,$checkLease,&$readReports,
-                $preparationHistory,$evidence,$planning,$creativeFeedback,$direction,&$sourcePreflightPassed,&$sourcePreflightBlocked,$changes,$stage,$payload):void{
+                $historyRevision,$evidence,$planning,$creativeFeedback,$direction,&$sourcePreflightPassed,&$sourcePreflightBlocked,$changes,$stage,$payload):void{
                 try{
                     $verifySources();
                     if($planning)vp3_initiative_check_guidance_v2($pdo,$live,$binding,$evidence,$creativeFeedback,$direction);
-                    if($preparationHistory&&vp3_initiative_preparation_history_v1($pdo,$live,$binding,$evidence)!==$preparationHistory){
+                    if($historyRevision!==null)vp3_initiative_preparation_history_v1($pdo,$live,$binding,$evidence,$currentRevision);
+                    if($historyRevision!==null&&!hash_equals($historyRevision,$currentRevision)){
                         throw new Vp3InitiativeSourcesChangedV1('specialist_history');
                     }
                     if($reportOnly!==null)vp3_initiative_specialist_report_only_v1($pdo,$live,$binding,$reportOnly);
@@ -2817,7 +2828,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     'permission'=>'Private preparation with the original current sources only; no domain action or approval.'];
                 $answer=$infer(json_encode($request,JSON_THROW_ON_ERROR),'vp3.initiative-draft.v1');
                 $toolResult=vp3_tool_json_object_v1($answer,['draft'],$limits['max_draft_bytes']);
-                if($preparationHistory)$toolResult['preparation_history_revision']=vp3_initiative_preparation_history_revision_v1($preparationHistory);
+                if($historyRevision!==null)$toolResult['preparation_history_revision']=$historyRevision;
             }else{
                 $job=['tool'=>$tool,'primary'=>$payload['primary']??array_key_first($sources),'refs'=>array_keys($sources),
                     'focus'=>$payload['focus'],'report'=>$payload['report']];
@@ -3053,6 +3064,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 $toolResult['output']['playlist_run_id']=$runId;
             }
             $delivery=empty($payload['report'])?'private':'pending';$messageId=0;
+            $hold=null;$episode=null;
             $deliveryReason=$delivery==='private'?'private':null;
             $transcriptDeferred=false;
             if($coordination){
@@ -3072,7 +3084,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     vp3_coordination_gmail_draft_store_v1($pdo,$live,$payload,$evidence,$gmailReplyDraft);
                 }
                 vp3_coordination_queue_work_v1($pdo,$live,$payload,(int)$run['id'],$toolResult);
-                if(!vp3_coordination_should_report_v1($pdo,$live,$payload,(int)$run['id'],$toolResult,$evidence,$spaced)){
+                if(!vp3_coordination_should_report_v1($pdo,$live,$payload,(int)$run['id'],$toolResult,$evidence,$spaced,$hold)){
                     $delivery='private';
                     $deliveryReason=vp3_coordination_native_presentation_owned_v1($payload,$evidence)?'native_presentation'
                         :(in_array($payload['coordination_route']['action']??null,['ask','report'],true)?'duplicate':'private');
@@ -3111,6 +3123,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 $messageId=vp3_initiative_report_v1($pdo,$live,$cid,$draft,$evidence,(int)$run['id'],$toolResult,$meetingPrep);
                 vp3_initiative_suggestion_record_v1($pdo,$live,$payload,$messageId,$evidence);
                 $delivery='delivered';
+                if($coordination&&empty($payload['followthrough'])&&empty($payload['coordination_work']))
+                    $episode=vp3_coordination_site_episode_v1($payload['coordination_route']??[],$evidence[$payload['primary']]??[]);
                 $failurePhase='commit';
             }
             $receipt=agent_worker_cloud_result_v1910($pdo,$live,$claim,true,'Private preparation completed.',
@@ -3119,6 +3133,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     +$cloudProof
                     +(isset($payload['replaces_run_id'])?['replaces_run_id'=>$payload['replaces_run_id']]:[])
                     +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[])
+                    +($delivery==='pending'&&$deliveryReason==='question_spacing'&&$hold!==null?['initiative_question_hold'=>$hold]:[])
+                    +($episode!==null?['initiative_site_episode'=>$episode]:[])
                     +($deliveryReason!==null?['initiative_delivery_reason'=>$deliveryReason]:[]));
             if(!isset($payload['followthrough'])&&!isset($payload['followup'])
                 &&($officeEntry||!empty($toolResult['output']))){

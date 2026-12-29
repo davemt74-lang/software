@@ -73,7 +73,8 @@ function metrics(mode,from,to){
   const totals=Object.fromEntries([...counts,'tokens','cost_micros'].map(key=>
     [key,Object.values(rows).reduce((n,row)=>n+(row[key]??0),0)]));
   Object.assign(totals,{latency_ms:1450,tokens_per_result:closed?1800:900,pickup_seconds:12,success_pct:100,last_at:to-30});
-  return {start:from,end:to,roles:rows,totals,issues:[],partial:false,unlinked_assistant:4};
+  return {start:from,end:to,roles:rows,totals,routing:{routed:1,deferred:0,recovered:0,carry_in:0,
+    trail:[{from:'ob1',to:'commerce',assigned:from+120,decided:from+123,decision:'verify',reason:'new_report'}]},issues:[],partial:false,unlinked_assistant:4};
 }
 function run(mode,minutes=30){
   const closed=mode==='closed';
@@ -248,6 +249,10 @@ async function exercise(browser,width,height){
     await refresh();
     await tab('Chat open').click();
     await roleRows();
+    assert.match(await modal.innerText(),/Fresh inspections/);
+    await modal.locator('details[data-key="routing-open"] summary').click();
+    assert.match(await modal.innerText(),/Specialist report awaiting review/);
+    await modal.locator('details[data-key="routing-open"] summary').click();
     await shot('open');
     const primary=modal.locator('details[data-key=ob1]');
     await primary.locator('summary').click();

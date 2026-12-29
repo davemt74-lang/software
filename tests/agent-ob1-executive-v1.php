@@ -143,6 +143,14 @@ $reviewed=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($reviewPla
     },null,false);
 canvas_pipeline_check($reviewed['ok']&&vp3_ob1_executive_cycle_v1($pdo,$owner,$binding)['assessment_run_id']===$failedPlan,
     'An idle follow-up assessment does not erase unfinished older specialist work');
+// Nine later idle assessments used to push the previous blocker off the agenda.
+for($i=0;$i<9;$i++){
+    $idle=$enqueue('idle-'.$i);
+    $review=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($idle),static fn()=>'{"jobs":[]}',null,false);
+    if(!$review['ok'])throw new RuntimeException('Idle assessment failed');
+}
+canvas_pipeline_check(vp3_ob1_executive_cycle_v1($pdo,$owner,$binding)['assessment_run_id']===$failedPlan,
+    'Nine newer idle assessments leave the outstanding assignment visible');
 $retry=$enqueue('delayed');
 $pdo->prepare('UPDATE agent_workflow_runs SET next_attempt_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',time()+60),$retry]);
 canvas_pipeline_check(!vp3_ob1_assessment_pending_v1($pdo,$owner,$binding),

@@ -23,6 +23,8 @@ function sw_ops_wake(PDO $db,int $owner):void
 const VP3_SITE_CASES_V1=[
     'vinyl_blocked'=>['vinyl','commerce','Vinyl production blocker','high','Check the hold and the latest production stage before promising a date.'],
     'vinyl_demand'=>['vinyl','marketing','Vinyl requests','normal','Compare verified requests with available fulfillment capacity. A request is not a sale.'],
+    'purchases'=>['store','commerce','Purchase activity','normal','Compare verified purchases by currency. Keep invoices and refunds separate.'],
+    'membership'=>['audience','marketing','Membership activity','normal','Review verified subscription changes against complete periods.'],
     'commerce_review'=>['store','commerce','Store review','high','Reconcile the affected store records. Keep orders, invoices and paid sales separate.'],
     'playback'=>['music','media','Playback availability','high','Verify the affected public streams without starting playback or changing recordings.'],
     'hosting'=>['music','media','Catalog hosting','normal','Compare hosted copies with the verified catalog before relying on VP3 streaming.'],
@@ -95,12 +97,27 @@ function vp3_site_case_sources_v1(array $sites,?array $refs,string &$coverage):a
             if(!$selected($key))continue;
             [, ,$title,$priority,$check]=VP3_SITE_CASES_V1[$case['kind']];
             $resolved=$case['state']==='resolved';
+            $held=!empty($case['hold_question']);
+            $question=$case['question']??match($case['kind']){
+                'vinyl_blocked'=>'Should I check the fulfillment stage and outstanding paid pressing lines?',
+                'vinyl_demand'=>'Would you like me to compare open requests with verified production capacity?',
+                'playback'=>'Should I compare playback starts, failures and stalls against the previous complete window?',
+                'hosting'=>'Should I check which hosted copies still need verification?',
+                'audience'=>'Would you like a comparison with the previous complete signup period?',
+                'membership'=>'Should I compare activations and cancellations with the previous period?',
+                'purchases'=>'Would you like a purchase comparison by currency?',
+                'commerce_review'=>'Should I reconcile the affected store records before you decide?',
+                default=>'Should I check the last scheduled worker run and reporting coverage?',
+            };
+            $episode=$case['episode']??null;
+            if(!is_string($episode)||!preg_match('/^[a-f0-9]{64}$/D',$episode))$episode=$case['revision'];
             $ref='connected-sites:'.$key;
             $items[$ref]=vp3_coordination_source_item_v1($ref,'connected-sites','Stoneward · '.$title.($resolved?' · Resolved':''),
                 $case['summary'],$resolved?'The issue has cleared. Retire the previous follow-up.':$check,
-                $resolved?'':'Would you like a closer review of '.strtolower($title).'?', '',
-                $case['state'],$resolved?'normal':$priority,[$case['kind'],$case['state'],$case['revision']])
-                +['trigger'=>'stoneward_activity','history_only'=>$resolved,'site_case'=>true,'case_ref'=>$origins[$case['kind']]];
+                $resolved||$held?'':$question, '',
+                $case['state'],$resolved?'normal':$priority,[$case['kind'],$case['state'],$case['revision'],$episode,$held])
+                +['trigger'=>'stoneward_activity','history_only'=>$resolved,'site_case'=>true,'site_episode'=>$episode,
+                    'hold_question'=>$held,'case_ref'=>$origins[$case['kind']]];
         }
     }
     return $items;
@@ -155,62 +172,140 @@ function vp3_site_case_page_v1(PDO $db,array $scope,string $role,array $page):ar
     return [$state,$cases+$reports,$next,[...$proof,...array_keys($cases)],$complete];
 }
 
-function vp3_site_loop_views_v1(PDO $db,array $user,array $scope):array
+function vp3_site_loop_views_v1(PDO $db,array $user,array $scope):?array
 {
     try{return vp3_site_case_views_v1($db,$user,$scope[1],$scope[2]);}
     catch(Throwable $error){
         if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('initiative.site_review_failed',['error_class'=>get_class($error)]);
-        return [];
+        return null; // A read fault cannot prove a withdrawal.
     }
 }
 
-/** Annotate a single loop pass in memory. A timestamp or an unrelated inspection is not a receipt. */
-function vp3_site_case_routes_v1(array &$rows,array $sites):void
+/** Keep grouped native reads for bounded source pages. Split the verified
+ * revision into distinct assignments. Never delegate a grant or case data. */
+function vp3_site_case_routes_v1(array &$rows,?array $sites):void
 {
-    if(!isset($rows['connected-sites']))return;
-    $origin=vp3_site_case_reports_v1($sites,'connected-sites');
-    if(!$origin)return;
+    if(!isset($rows['connected-sites'])||$sites===null)return;
+    $hub=&$rows['connected-sites'];
+    $hub['site_scopes']=$hub['site_uncertain']=$hub['site_routes']=[];
     $receipts=static function(array $row):array{
         if(!in_array($row['coverage']??'',['ready','limited'],true))return [];
         $pages=$row['source_pages']??[];
-        return $pages?end($pages)['keys']:[];
+        return $pages?array_flip(end($pages)['keys']):[];
     };
-    $keys=$receipts($rows['connected-sites']);
-    $missing=array_diff_key($origin,array_flip($keys));
-    if($missing)$rows['connected-sites']['site_due']=true;
-    elseif(!array_diff($keys,array_keys($origin)))$rows['connected-sites']['site_only']=true;
-    foreach(['commerce','marketing','media'] as $peer){
-        if(!isset($rows[$peer]))continue;
-        $needed=vp3_site_case_reports_v1($sites,$peer);
-        if(!$needed)continue;
-        $seen=$receipts($rows[$peer]);
-        $verified=!array_diff(array_keys($needed),$seen);
-        if($verified&&!array_diff($seen,array_keys($needed))&&$rows[$peer]['found']===count($needed))$rows[$peer]['site_only']=true;
-        // Require every delegated group at the identical revision in the Connected Sites review.
-        if(array_intersect(array_column($needed,'source_revision'),array_column($missing,'source_revision')))continue;
-        $rows[$peer]['site_route']=['proof'=>vp3_role_hash_v3(array_keys($needed)),'verified'=>$verified,
-            'count'=>array_sum(array_column($needed,'open_cases'))+array_sum(array_column($needed,'resolved_cases'))];
+    $checked=[];
+    foreach(['connected-sites','commerce','marketing','media'] as $role){
+        if(!isset($rows[$role]))continue;
+        $keys=$receipts($rows[$role]);
+        $reports=vp3_site_case_reports_v1($sites,$role);
+        foreach($reports as $digest=>$report){
+            $kind=substr($report['source_kind'],strlen('stoneward_'));
+            $checked[$role][$kind]=isset($keys[$digest]);
+        }
+        if(!$reports)continue;
+        if($role==='connected-sites'&&array_diff_key($reports,$keys))$hub['site_due']=true;
+        if(!array_diff_key($reports,$keys)&&!array_diff_key($keys,$reports)
+            &&($role==='connected-sites'||$rows[$role]['found']===count($reports)))$rows[$role]['site_only']=true;
+    }
+    foreach($sites as $site){
+        if($site['status']==='pending')continue;
+        $ids=[];
+        foreach(explode(',',$site['scopes']) as $scope){
+            $id=vp3_role_hash_v3([$site['site_id'],$site['grant'],$scope]);
+            $ids[$scope]=$id;
+            $hub['site_scopes'][$id]=in_array($scope,$site['incomplete']??[],true)
+                ||!in_array($site['status'],['current','partial'],true);
+        }
+        foreach($site['uncertain']??[] as $key)$hub['site_uncertain'][$key]=true;
+        foreach(vp3_site_cases_v1($site) as $key=>$case){
+            $kind=$case['kind'];
+            [, $peer, ,$priority]=VP3_SITE_CASES_V1[$kind];
+            $target=$peer??'ob1';
+            $proof=vp3_role_hash_v3([$key,$case['state'],$case['revision']]);
+            $covered=!empty($checked['connected-sites'][$kind]);
+            $hub['site_routes'][$key]=['peer'=>$target,'proof'=>$proof,'scope'=>$ids[$case['scope']],
+                'covered'=>$covered,'verified'=>$covered&&(!$peer||!empty($checked[$peer][$kind])),
+                'resolved'=>$case['state']==='resolved','urgent'=>$priority==='high'&&$case['state']==='open'];
+        }
     }
 }
 
-/** An OB1 request is private work, not proof of a second independent source or a Chat post. */
+/** A missing grant or scope ends access immediately. A transient failure,
+ * partial dataset, or delayed origin receipt can only suspend an opaque key. */
+function vp3_site_case_hold_v1(array $hub,string $key,string $scope):bool
+{
+    if(!isset($hub['site_scopes']))return true;
+    if(!isset($hub['site_scopes'][$scope]))return false;
+    $route=$hub['site_routes'][$key]??null;
+    if($route)return !$route['covered'];
+    return $hub['site_scopes'][$scope]||isset($hub['site_uncertain'][$key]);
+}
+
+/** Reconcile prior assignments individually, including after a partial read.
+ * The deduplication index survives rotation of the 24-hour diagnostic history.
+ * Its contents are opaque and usable only while both role epochs still match. */
 function vp3_site_case_dispatch_v1(array &$state,array $rows,int $now):void
 {
+    $roles=$state['roles'];
+    $hub=$rows['connected-sites']??[];
+    $known=$state['site_seen']??[];
+    foreach($known as $key=>$item){
+        $peer=$item['peer'];
+        if(!isset($roles['connected-sites'],$roles[$peer])||
+            $item['fence']!==vp3_role_hash_v3([$roles['connected-sites']['authority'],$roles[$peer]['authority']])){
+            unset($known[$key]);continue;
+        }
+        if(vp3_site_case_hold_v1($hub,$key,$item['scope']))continue;
+        if(($hub['site_routes'][$key]['proof']??null)!==$item['proof'])unset($known[$key]);
+    }
+    $pending=0;
     foreach($state['exchanges'] as &$x){
         if(!isset($x['site_proof'])||$x['completed'])continue;
-        if(($rows[$x['to']]['site_route']['proof']??null)!==$x['site_proof']){
+        $key=$x['site_key']??'';
+        if(($known[$key]['proof']??null)!==$x['site_proof']){
             $x['completed']=$now;$x['outcome']='withdrawn';
+            $x['decision_reason']=isset($hub['site_routes'][$key])?'changed_source':'source_missing';
+            $x['decision_at']=$now;$x['decision']='blocked';
+            unset($x['held_since']);
+            continue;
+        }
+        $reader=$rows[$x['to']]??null;
+        if(!$reader||($reader['coverage']??'')==='unavailable'||vp3_site_case_hold_v1($hub,$key,$known[$key]['scope'])){
+            $x['held_since']??=$now;
+            $x['last_held']=$x['held_since'];
+            $x['decision']='watch';$x['decision_at']=$x['held_since'];
+            $x['decision_reason']=$reader&&isset($hub['site_scopes'])?'partial_source':'source_missing';
+            continue;
+        }
+        ++$pending;
+        if(isset($x['held_since'])){
+            unset($x['held_since']);
+            $x['decision']='inspect';$x['decision_reason']='peer_input';$x['decision_at']=$now;
+            // A read made while the case was hidden is never its receipt.
+            $x['baseline']=max($x['baseline'],(int)$rows[$x['to']]['attempt_epoch']);
+            $x['resumed_at']=$now;
         }
     }
     unset($x);
-    foreach($rows as $peer=>$row){
-        if(!isset($state['roles'][$peer]))continue;
-        $route=$row['site_route']??null;
-        $role=&$state['roles'][$peer];
-        if(!$route){unset($role['site_proof']);continue;}
-        if(($role['site_proof']??null)===$route['proof'])continue;
-        $role['site_proof']=$route['proof'];
-        vp3_loop_send_v1($state,'ob1',$peer,'finding','changed_source',$now,$route['count'],
-            'site:'.$route['proof'].':'.$state['cycles'],(int)$row['attempt_epoch'],$route['proof']);
+    $routes=$hub['site_routes']??[];
+    uasort($routes,static fn($a,$b)=>$b['urgent']<=>$a['urgent']);
+    $state['site_deferred']=0;
+    foreach($routes as $key=>$route){
+        $peer=$route['peer'];
+        if(isset($known[$key]))continue;
+        if(!$route['covered']||!isset($roles[$peer])||($peer!=='ob1'&&!isset($rows[$peer]))||($peer!=='ob1'&&$pending>=40)){
+            ++$state['site_deferred'];continue;
+        }
+        $from=$peer==='ob1'?'connected-sites':'ob1';
+        $reason=$route['resolved']?'cleared_source':'changed_source';
+        $id=vp3_loop_send_v1($state,$from,$peer,'finding',$reason,$now,1,
+            'site:'.$route['proof'].':'.$state['cycles'],(int)($rows[$peer]['attempt_epoch']??0),$route['proof'],$key);
+        if($id===null){++$state['site_deferred'];continue;}
+        $state['exchanges'][$id]+=['decision'=>'inspect','decision_reason'=>$reason,'decision_at'=>$now,
+            'site_resolved'=>$route['resolved']];
+        $known[$key]=['proof'=>$route['proof'],'scope'=>$route['scope'],'peer'=>$peer,
+            'fence'=>vp3_role_hash_v3([$roles['connected-sites']['authority'],$roles[$peer]['authority']])];
+        if($peer!=='ob1')++$pending;
     }
+    $state['site_seen']=$known;
 }

@@ -286,10 +286,11 @@ async function runNativeLoop(){
     console.log('PASS native DDD · '+presence+' · '+loop.cycles+' cycles · 29 roles · '+loop.exchanges.length+' handoffs');
   };
   await start();
-  const worker=spawn(process.env.VP3_PHP_BINARY||'php',['tests/agent-loop-v1.php','--stream'],
+  const strict=process.argv.includes('--fresh-each');
+  const worker=spawn(process.env.VP3_PHP_BINARY||'php',['tests/agent-loop-v1.php','--stream',...(strict?['--fresh-each']:[])],
     {cwd:new URL('../',import.meta.url),stdio:['pipe','pipe','inherit']});
   const done=new Promise(resolve=>{worker.once('error',resolve);worker.once('close',resolve);});
-  const timeout=setTimeout(()=>worker.kill('SIGKILL'),200000);
+  const timeout=setTimeout(()=>worker.kill('SIGKILL'),strict?650000:200000);
   const lines=createInterface({input:worker.stdout,crlfDelay:Infinity})[Symbol.asyncIterator]();
   const checkpoint=async()=>{
     for(;;){
@@ -313,6 +314,7 @@ async function runNativeLoop(){
     }
     for(const [role,row] of Object.entries(first.roles)){
       const next=second.roles[role];
+      if(strict&&role!=='ob1')assert.ok(next.inspections>row.inspections&&next.last_inspection>first.at,role+' fresh source read after browser exit');
       assert.ok(next.cycles>row.cycles&&next.away_cycles>row.away_cycles,'Background checks for '+role);
     }
     const previous=new Set(first.exchanges.map(x=>x.id));

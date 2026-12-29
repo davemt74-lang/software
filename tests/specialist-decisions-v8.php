@@ -182,8 +182,11 @@ foreach($catalog as $id=>$definition){
 }
 $blocked=array_values(array_filter($ids,static fn($id)=>!vp3_starter_ask_capable_v8($id,$rules)));
 sort($blocked);
-scope_check(count($catalog)===13&&$triggers===53&&$combos===212&&$blocked===['annotation','github','operator'],
-    '53 triggers, 212 choices, three roles without Ask, one match per authorized Report');
+scope_check(count($catalog)===13&&$triggers===54&&$combos===216
+    &&$catalog['connected-sites']['triggers']['stoneward_activity']['default']==='watch'
+    &&$catalog['connected-sites']['triggers']['stoneward_activity']['actions']===['watch','ask','report']
+    &&$blocked===['annotation','github','operator'],
+    '54 triggers, 216 choices including Stoneward, three roles without Ask, one match per authorized Report');
 foreach($ids as $id){
     if(!isset($catalog[$id]))continue;
     $onlyWatch=['rules'=>[$id=>array_fill_keys(array_keys($catalog[$id]['triggers']),'watch')]];

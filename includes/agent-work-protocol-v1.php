@@ -31,9 +31,25 @@ function vp3_agent_protocol_post_v1(PDO $db,int $owner,int $agent,int $chat,int 
         throw new RuntimeException('Private Chat receipt did not match the intended post.',503);
 }
 
+/** A timing detail for an existing gate. No message or user-provided data. */
+function vp3_agent_protocol_hold_v1(array $result):?array
+{
+    if(($result['initiative_delivery']??'')!=='pending'||($result['initiative_delivery_reason']??'')!=='question_spacing')return null;
+    $hold=$result['initiative_question_hold']??null;
+    if(!in_array($hold['reason']??null,['quiet','composing','voice_playback','voice_turn','voice_preview','chat_request','question_spacing'],true)
+        ||!is_int($hold['next']??null)||$hold['next']<1||$hold['next']>4102444800)return null;
+    return ['reason'=>$hold['reason'],'next'=>$hold['next']];
+}
+
+function vp3_agent_protocol_hold_next_v1(array $result):int
+{
+    return vp3_agent_protocol_hold_v1($result)['next']??0;
+}
+
 /** No provider or model strings cross the diagnostic boundary. */
 function vp3_agent_protocol_reason_v1(array $result):?string
 {
+    if($hold=vp3_agent_protocol_hold_v1($result))return $hold['reason'];
     $reason=$result['initiative_delivery_reason']??null;
     return in_array($reason,['private','native_presentation','duplicate','question_spacing','transcript_history',
         'transcript_pacing','specialist_report','result_unavailable','meeting_changed','source_changed',

@@ -15,7 +15,7 @@ const SW_OP_EVENTS = [
 ];
 const SW_OP_METRICS = [
     'health'=>['db_ok','storage_ok','free_mb','pending_migrations','site_errors_24h','worker_at','credential_expires','build'],
-    'music'=>['published','selected','hosted','hosting_pending','hosting_review','unavailable','linked','stream_attempts','stream_starts','stream_failures','stream_stalls','stream_p95_ms','stream_window_start'],
+    'music'=>['published','selected','hosted','hosting_pending','hosting_review','unavailable','linked','stream_attempts','stream_starts','stream_failures','stream_stalls','stream_p95_ms','stream_window_start','stream_progress'],
     'audience'=>['accounts','verified_accounts','active_subscribers'],
     'store'=>['store_live','open_orders','low_stock','support_open','item_units'],
     'vinyl'=>['requests_open','production_open','paid_blocked','vinyl_units','vinyl_threshold','releases_omitted']
@@ -152,7 +152,7 @@ function sw_ops_receive(PDO $db,array $auth,array $body):array {
            ($body['expected_workspace_id']??null)!==(int)$site['workspace_id']||$site['origin']!==($body['origin']??null))
            music_provider_v1_error('connection_conflict',409,'Refresh the artist connection.');
         $owner=sw_ops_owner($db,$site);
-        $base=['ops_version'=>2,'ok'=>true,'installation_id'=>$installation,'site'=>music_provider_v1_site_projection($site),'grant'=>$grant];
+        $base=['ops_version'=>2,'album_keys'=>true,'quality_progress'=>true,'ok'=>true,'installation_id'=>$installation,'site'=>music_provider_v1_site_projection($site),'grant'=>$grant];
         $row=sw_ops_row($db,$sid,$grant);
         if(!$row){
             if($body['events']||$body['metrics']||isset($body['requested_scopes'])||($body['enabled']&&!$scopes))sw_ops_bad();
@@ -223,7 +223,7 @@ function sw_ops_receive(PDO $db,array $auth,array $body):array {
             $last=$now;$additions[]=$event;
         }
         $prior=json_decode($row['snapshot']??'{}',true);
-        if($row['last_seen']&&min((int)$row['last_seen'],(int)$row['verified_to'])<$now-2100)
+        if(sw_ops_status($row,$prior,$now)==='stale')
             $control['cases']=sw_ops_cases($row,$prior,[],true)+($control['cases']??[]);
         if($additions)sw_ops_corrections($db,$pair,$additions,$seq,$now);
         sw_ops_record($db,$row,$body,$snap,$control,$now,$duplicates);

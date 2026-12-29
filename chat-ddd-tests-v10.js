@@ -25,6 +25,7 @@ const fields={
   dismissed:'Dismissed',snoozed:'Snoozed',prior_feedback:'Feedback on older work',
   ready_checks:'Ready checks',queue_only:'Queue only',unconfigured:'Unconfigured',
   plan_started:'Plans started',prepare_started:'Preparations started',max_pickup_seconds:'Longest pickup (s)',
+  p95_pickup_seconds:'P95 pickup (s)',pickup_samples:'Pickup samples',
   changed_handoffs:'Handoffs with changes',unchanged_handoffs:'Unchanged handoffs',partial_handoffs:'Partial handoffs'
 };
 const highlights=['findings','validated','outputs','proactive','requested','held_decisions','positive','declined'];
@@ -35,14 +36,16 @@ const descriptions={
   expired_work:'Work lease expired',changed_source:'Source changed',cleared_source:'No items remain',
   new_report:'Specialist report awaiting review',peer_input:'Peer requested a check',step_finished:'Work step finished',
   queued_work:'Task waiting',active_work:'Task in progress',review_due:'Check due',paused_work:'Tasks paused',
-  no_change:'No new evidence or pending work',composing:'Busy Chat',quiet:'Quiet hours',deferred:'Deferred',
-  awaiting_evidence:'Waiting for evidence',question_spacing:'Question spacing',other_hold:'Other hold'
+  no_change:'No new evidence or pending work',composing:'Unsent draft',voice_playback:'Voice playback',voice_turn:'Voice conversation',
+  voice_preview:'Voice preview',chat_request:'Active Chat request',quiet:'Quiet hours',deferred:'Deferred',
+  awaiting_evidence:'Waiting for evidence',question_spacing:'Recent related question',other_hold:'Other hold'
 };
 const explain=key=>descriptions[key]||String(key||'unknown').replaceAll('_',' ');
 function detail(row){
   if(!row.eligible)return explain(row.availability||'access_unavailable');
   const facts=[],o=row.observation,v=row.review;
   if(o)facts.push(explain(o.reason)+' at '+date(o.at)+(o.next?' · Next evaluation due '+date(o.next):''));
+  if(row.fresh_at)facts.push('Last source inspection '+date(row.fresh_at));
   if(v)facts.push('OB1 · '+explain(v.outcome)+(v.basis?' · '+explain(v.basis)+' · '+explain(v.next):' · decision unverified')+' at '+date(v.at));
   const holds=Object.entries(row.hold_reasons||{}).map(([k,n])=>explain(k)+' × '+n);
   if(holds.length)facts.push('Holds · '+holds.join(', '));
@@ -109,6 +112,36 @@ function proof(r){
   }
   return facts;
 }
+function decisionSummary(r){
+  const roles=Object.entries(r.metrics.roles).filter(([id,row])=>id!=='ob1'&&row.eligible);
+  const inspected=roles.filter(([,row])=>row.inspections>0).length;
+  const missing=roles.filter(([,row])=>row.inspections===0);
+  const complete=roles.filter(([,row])=>row.ready_checks>0).length;
+  const m=r.metrics,q=m.routing;
+  const lines=[Number.isFinite(m.totals.inspections)?
+    'Fresh inspections '+inspected+' / '+roles.length+' specialists · Full reads '+complete+
+    ' · OB1 validated reviews '+val(m.totals,'validated'):'Fresh inspections unavailable'];
+  if(missing.length)lines.push('No fresh inspection recorded · '+missing.map(([,row])=>row.label).join(', '));
+  if(q)lines.push('Routing decisions '+q.routed+' · Deferred '+q.deferred+' · Verified source recoveries '+q.recovered+
+    ' · Carried in '+q.carry_in+(q.retained_only?' · Recent history only':''));
+  return lines;
+}
+function decisionDetails(r){
+  const {routing:q,roles}=r.metrics;
+  if(!q)return [];
+  const label=id=>roles[id]?.label||'Unavailable';
+  const lines=['Local routing decisions are separate from model reviews. A completed check can leave a business issue open.'];
+  for(const item of q.trail||[]){
+    lines.push([label(item.from)+' → '+label(item.to),date(item.assigned),
+      item.received?'Received '+date(item.received):'',
+      item.decided?explain(item.decision)+' · '+explain(item.reason)+' · '+date(item.decided):'',
+      item.held?(item.on_hold?'Waiting for evidence since ':'Previously held ')+date(item.held):'',
+      item.finished?'Check finished '+date(item.finished):'',item.outcome?explain(item.outcome):'',
+      item.recovered?'Source recovery verified '+date(item.recovered):''].filter(Boolean).join(' · '));
+  }
+  if(q.omitted)lines.push(q.omitted+' earlier routes omitted from this list.');
+  return lines;
+}
 function activity(r){
   const m=r.metrics,t=m.totals;
   const roles=Object.values(m.roles).filter(x=>x.eligible);
@@ -141,7 +174,7 @@ function summary(data){
     lines.push('',modes[r.mode]+' · '+r.outcome+' · '+r.minutes+' min · '+date(r.start)+' – '+date(r.end),
       ...proof(r),...warnings(r));
     if(!r.metrics)continue;
-    lines.push('Measured through '+date(r.metrics.end)+' · '+activity(r),
+    lines.push(...decisionSummary(r),...decisionDetails(r),'Measured through '+date(r.metrics.end)+' · '+activity(r),
       ['Role',...Object.values(fields),'Last observation and holds'].join(' | '));
     for(const row of [{...r.metrics.totals,label:'Total',eligible:true},...Object.values(r.metrics.roles)]){
       lines.push(row.label+' | '+(row.eligible?Object.keys(fields).map(k=>val(row,k)).join(' | '):'Unavailable')+' | '+detail(row));
@@ -246,7 +279,17 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
         el('p','ddt-dates',date(r.start)+' – '+date(r.end)),
         el('p','ddt-facts',proof(r).join('\n')));
       for(const warning of warnings(r))block.append(el('p','ddt-warn',warning));
-      if(r.metrics)block.append(el('p','ddt-info',activity(r)+' · Measured through '+date(r.metrics.end)));
+      if(r.metrics){
+        block.append(el('p','ddt-info',decisionSummary(r).join('\n')),
+          el('p','ddt-caption',activity(r)+' · Measured through '+date(r.metrics.end)));
+        const steps=decisionDetails(r);
+        if(steps.length){
+          const trail=el('details','ddt-more');trail.dataset.key='routing-'+r.mode;trail.open=expanded.has(trail.dataset.key);
+          trail.append(el('summary','','OB1 decision history · '+modes[r.mode]));
+          for(const step of steps)trail.append(el('p','ddt-role-note',step));
+          block.append(trail);
+        }
+      }
     }
     if(runs.length===(compare?2:1)&&runs.every(r=>r.metrics)){
       const rows=runs.map(r=>r.metrics.totals);
@@ -290,7 +333,8 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     }
     return handoffs.concat((d?.siteChecks||[]).flatMap(s=>[
       ['Current site · '+s.origin+' · Workspace '+s.workspace+' · '+s.status,
-      'Last Stoneward worker receipt '+date(s.worker),'Source '+s.source,'Open issues '+s.open_cases,
+      'Approved '+date(s.approved),'First verified '+date(s.first),'Scheduled attempt '+date(s.attempt),
+      'Last manual sync '+date(s.manual),'Last Stoneward worker receipt '+date(s.worker),'Source '+s.source,'Open issues '+s.open_cases,
       s.retry?'Retry eligible '+date(s.retry):'',s.live_pending?'Live card queued':'','Contact '+date(s.contact),'Verified through '+date(s.verified),
       'Sequence '+s.sequence,'Pending '+s.pending,'Oldest '+date(s.oldest),'Duplicates suppressed '+s.duplicates,
       'Last event '+date(s.activity),'Next report '+date(s.next),'Last delivery '+date(s.delivery),
@@ -299,7 +343,10 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
         s.origin+' · Chat '+w.mode+(name==='running'?' so far':'')+(w.joined?' · Joined mid-test':''),
         w.worker+' worker batches',w.manual+' manual',w.legacy?w.legacy+' unknown source':'',
         w.accepted+' accepted events',w.duplicates+' repeated',w.partials+' partial batches',
-        'Peak queue '+w.peak,'Max sync delay '+w.lag+'s','Last card created '+date(w.delivery)
+        w.accepted_by_source?'Accepted by worker '+w.accepted_by_source.worker+' / manual '+w.accepted_by_source.manual+' / legacy '+w.accepted_by_source.legacy:'',
+        'Peak queue '+w.peak,'Max sync delay '+w.lag+'s',
+        Number.isFinite(w.event_lag)?'Oldest event at receipt '+w.event_lag+'s ('+w.event_count+' events)':'No event delay sample',
+        w.clock_skew?w.clock_skew+' events ahead of server clock':'','Last card created '+date(w.delivery)
       ].filter(Boolean).join(' · '))
     ]));
   }

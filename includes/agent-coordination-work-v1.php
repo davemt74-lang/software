@@ -428,7 +428,12 @@ function vp3_coordination_item_route_v1(array $settings,array $item): array
         $canonical=vp3_coordination_route_v1($settings,'marketing',['promotion_period']);
         if($canonical['action']==='watch')return ['specialist'=>'profile','trigger'=>$trigger,'action'=>'watch'];
     }
-    return vp3_coordination_route_v1($settings,$item['specialist'],is_string($trigger)?[$trigger]:[]);
+    $route=vp3_coordination_route_v1($settings,$item['specialist'],is_string($trigger)?[$trigger]:[]);
+    // Demand is still real during a paid fulfillment hold. Preserve the
+    // observation and any explicit Report policy, but defer the sales ask.
+    if($trigger==='stoneward_activity'&&!empty($item['site_case'])&&!empty($item['hold_question'])
+        &&$route['action']==='ask')$route['action']='watch';
+    return $route;
 }
 
 /** Only canonical membership connects a task to its current parent list report. */
@@ -873,10 +878,49 @@ function vp3_coordination_other_chat_delivered_v1(PDO $pdo,array $user,array $go
     return false;
 }
 
+/** Receipts store the exact episode, separately from constantly changing counts.
+ * A fresh episode following verified recovery can ask again. Never suppress
+ * a report, a different release, or an owner-requested follow-up this way. */
+function vp3_coordination_site_episode_v1(array $route,array $item):?string
+{
+    if(($route['specialist']??'')!=='connected-sites'||($route['trigger']??'')!=='stoneward_activity'
+        ||($route['action']??'')!=='ask'||empty($item['site_case'])||!empty($item['history_only']))return null;
+    $episode=$item['site_episode']??null;
+    return is_string($episode)&&preg_match('/^[0-9a-f]{64}$/D',$episode)?$episode:null;
+}
+
+function vp3_coordination_site_asked_v1(PDO $pdo,array $user,array $binding,string $id,string $primary,string $episode):bool
+{
+    // Filter before limiting. A sequence of revised private reads cannot
+    // displace the one delivered request that established this episode.
+    $agent=vp3_initiative_binding_agent_v1($binding);
+    $agentWhere=$agent>0?'r.agent_id=?':'r.agent_id IS NULL';
+    $json="CASE WHEN JSON_VALID(a.result_json) THEN a.result_json ELSE '{}' END";
+    $expr="JSON_EXTRACT($json,'$.initiative_site_episode')";
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$expr="JSON_UNQUOTE($expr)";
+    $q=$pdo->prepare("SELECT r.id,r.goal,r.status,r.source_key FROM agent_workflow_runs r
+        JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
+        WHERE r.owner_user_id=? AND $agentWhere AND r.source_kind='agent_initiative' AND r.source_key=?
+        AND r.status='completed' AND r.capability_key='initiative.prepare'
+        AND a.status='completed' AND $expr=? ORDER BY r.id DESC LIMIT 4");
+    $q->execute([(int)$user['id'],...($agent>0?[$agent]:[]),'coordination:'.$id,$episode]);
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $prior=json_decode($row['goal'],true);
+        if(!is_array($prior)||($prior['binding']['conversation_id']??0)!==$binding['conversation_id']
+            ||!vp3_coordination_handoff_matches_primary_v1($prior,$primary,'ask')
+            ||isset($prior['followthrough'])||isset($prior['coordination_work']))continue;
+        $receipt=vp3_coordination_verified_run_v1($pdo,$user,$row);
+        if(($receipt['initiative_site_episode']??null)===$episode
+            &&vp3_coordination_chat_projection_v1($pdo,$user,$binding,$row,$receipt)!==null)return true;
+    }
+    return false;
+}
+
 /* Only the same matter can hold a follow-up. Independently actionable questions can coexist.
  * Keep an unanswered revision tied to its own reply, not the latest user turn. */
-function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,int $now,?array $user=null,array $evidence=[]): string
+function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,int $now,?array $user=null,array $evidence=[],?array &$hold=null): string
 {
+    $hold=null;
     if(($goal['tool']??null)!=='coordination.review'||($output['state']??null)!=='needs_owner'
         ||empty($output['question'])||isset($goal['followthrough'])||isset($goal['followup'])||isset($goal['coordination_work']))return 'ready';
     $scope=$goal['binding'];
@@ -886,8 +930,24 @@ function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,in
     $urgent=vp3_attention_coordination_v8($pdo,$user,$goal,$output,$evidence,$now);
     if($user!==null){
         if((int)$user['id']!==$owner)return 'question_spacing';
-        if(vp3_owner_ready_v6($pdo)&&vp3_owner_quiet_v6($pdo,vp3_role_scope_v3($user,$scope),$now)['active'])return 'question_spacing';
-        if(vp3_attention_busy_v8($pdo,$user,(int)$scope['conversation_id'],true))return 'question_spacing';
+        if(vp3_owner_ready_v6($pdo)){
+            $quiet=vp3_owner_quiet_v6($pdo,vp3_role_scope_v3($user,$scope),$now);
+            if($quiet['active']){
+                $time=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($quiet['timezone']));
+                [$h,$m]=array_map('intval',explode(':',$quiet['end']));
+                $until=$time->setTime($h,$m);
+                if($until<=$time)$until=$until->modify('+1 day');
+                $hold=['reason'=>'quiet','next'=>$until->getTimestamp()];
+                return 'question_spacing';
+            }
+        }
+        if(vp3_attention_busy_v8($pdo,$user,(int)$scope['conversation_id'],true,$signal)){
+            // A changed signal can release this earlier. Otherwise eligibility
+            // must be checked again when the last 90-second heartbeat expires.
+            $hold=['reason'=>in_array($signal['busy_reason'],['draft','typed_draft','restored_draft'],true)
+                ?'composing':$signal['busy_reason'],'next'=>$now+91-$signal['age_seconds']];
+            return 'question_spacing';
+        }
     }
     require_once __DIR__.'/agent-initiative-engagement-status-v1.php';
     $epoch=vp3_initiative_db_wall_epoch_sql_v1($pdo,'m.created_at');
@@ -901,7 +961,7 @@ function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,in
           AND $source='agent_initiative' AND $state='open' AND $needs='needs_owner'
           AND ($epoch+0)<=?+0 ORDER BY m.id DESC LIMIT 80");
     $query->execute([$owner,$scope['conversation_id'],$now-604800,$now]);
-    $pending=false;
+    $pending=0;
     $normalize=static fn(string $text):string=>mb_strtolower(rtrim(preg_replace('/\s+/u',' ',trim($text))??$text,'.!?'),'UTF-8');
     $revisions=$output['evidence_revisions']??[];
     foreach($query->fetchAll(PDO::FETCH_ASSOC) as $row){
@@ -923,14 +983,15 @@ function vp3_coordination_question_gate_v1(PDO $pdo,array $goal,array $output,in
         $same=!empty($prior['situation_id'])&&$prior['situation_id']===($output['situation_id']??null);
         $related=$same||($primary!==''&&isset($before[$primary]))||!$before||!$revisions;
         // An unrelated open question never consumes this subject's turn.
-        if(!$urgent&&$related&&$age<300)$pending=true;
+        if(!$urgent&&$related&&$age<300)$pending=max($pending,(int)$row['posted_epoch']+300);
     }
+    if($pending)$hold=['reason'=>'question_spacing','next'=>$pending];
     return $pending?'question_spacing':'ready';
 }
 
-function vp3_coordination_should_report_v1(PDO $pdo,array $user,array $goal,int $runId,array $work,array $evidence,?bool &$spaced=null): bool
+function vp3_coordination_should_report_v1(PDO $pdo,array $user,array $goal,int $runId,array $work,array $evidence,?bool &$spaced=null,?array &$hold=null): bool
 {
-    $spaced=false;
+    $spaced=false;$hold=null;
     $output=$work['output'];
     if(vp3_coordination_native_presentation_owned_v1($goal,$evidence))return false;
     if(isset($goal['followthrough']))return true;
@@ -938,6 +999,8 @@ function vp3_coordination_should_report_v1(PDO $pdo,array $user,array $goal,int 
     $action=$goal['coordination_route']['action']??null;
     if($action!=='report'&&($action!=='ask'||$output['state']!=='needs_owner'))return false;
     if(($evidence[$goal['primary']]['legacy_delivered']??false)===true)return false;
+    $episode=vp3_coordination_site_episode_v1($goal['coordination_route']??[],$evidence[$goal['primary']]??[]);
+    if($episode&&vp3_coordination_site_asked_v1($pdo,$user,$goal['binding'],$goal['coordination_id'],$goal['primary'],$episode))return false;
     if($action==='ask'&&isset($goal['coordination_response_revision'])){
         require_once __DIR__.'/agent-coordination-finding-feedback-v1.php';
         if(vp3_coordination_finding_feedback_v1($pdo,$user,$goal['binding'],$evidence[$goal['primary']],answeredOnly:true)!==null)return false;
@@ -992,7 +1055,7 @@ function vp3_coordination_should_report_v1(PDO $pdo,array $user,array $goal,int 
     if($pendingMaterial||($latestMaterial!==null&&(vp3_coordination_material_same_v1($goal,$latestMaterial['goal'])
         ||($latestMaterial['goal']['coordination_material']['observed_at']??0)>($goal['coordination_material']['observed_at']??0))))return false;
     if(vp3_coordination_other_chat_delivered_v1($pdo,$user,$goal,$output))return false;
-    $gate=vp3_coordination_question_gate_v1($pdo,$goal,$output,time(),$user,$evidence);
+    $gate=vp3_coordination_question_gate_v1($pdo,$goal,$output,time(),$user,$evidence,$hold);
     $spaced=$gate==='question_spacing';
     return $gate!=='duplicate';
 }

@@ -127,6 +127,14 @@ function operations_test(array $fixture):void {
     $diag=sw_ops_diagnostics($db,11,['runs'=>['open'=>['mode'=>'open','start'=>$now-4,'end'=>$now-2],
         'closed'=>['mode'=>'closed','start'=>$now-2,'end'=>$now-1]]])[0]['windows'];
     $check([$diag['open']['worker'],$diag['open']['manual'],$diag['closed']['worker'],$diag['closed']['manual']],[1,1,1,0],'Independent closed window excludes manual sync');
+    $check($diag['open']['accepted_by_source'],['worker'=>1,'manual'=>0,'legacy'=>0],'Event origins remain distinct');
+    $check($diag['closed']['accepted_by_source']['worker'],0,'A batch alone never implies new events');
+    $db->prepare('UPDATE music_provider_ops_events_v1 SET received=? WHERE site_id=? AND grant_id=? AND event_id=?')->execute([$now-2,$id,$grant,$late['id']]);
+    $eventTime=$db->prepare('SELECT received,occurred FROM music_provider_ops_events_v1 WHERE site_id=? AND grant_id=? AND event_id=?');
+    $eventTime->execute([$id,$grant,$late['id']]);
+    [$received,$occurred]=$eventTime->fetch(PDO::FETCH_NUM);$eventTime->closeCursor();
+    $delayed=sw_ops_diagnostics($db,11,['runs'=>['sample'=>['mode'=>'open','start'=>$received,'end'=>$received+1]]])[0]['windows']['sample'];
+    $check($delayed['event_lag']>=$received-$occurred,true,'Late event age measured from actual source time');
     $retain=['store','vinyl'];
     $trim=['seq'=>9,'requested_scopes'=>$retain,'request_seq'=>1,'metrics'=>['open_orders'=>1],'incomplete'=>[],
         'pending'=>0,'pending_by_scope'=>[],'events'=>[]]+$batch;
@@ -187,6 +195,40 @@ function operations_test(array $fixture):void {
     $db->exec('UPDATE music_provider_ops_v1 SET retry_at=1 WHERE retry_at IS NOT NULL');
     sw_ops_worker($db);
     $check((int)$db->query("SELECT COUNT(*) FROM music_provider_ops_reports_v1 WHERE report_key='live'")->fetchColumn(),1,'Healthy thirteenth live-only site progresses');
+    // Exercise the real feed with eight histories per site. A quiet repeat must
+    // validate grants and skip all period assembly. No personal fixtures.
+    $sites=sw_ops_views($db,11,false,null,true);
+    $dates=$db->prepare("UPDATE music_provider_ops_v1 SET scopes='store',last_seen=?,verified_to=? WHERE site_id=? AND grant_id=?");
+    $marker=$db->prepare("INSERT INTO music_provider_ops_reports_v1(site_id,grant_id,report_key,window_start,window_end,due,sent,message_id,conversation_id)
+        VALUES (?,?,?,?,?,?,?,?,?)");
+    $receipt=$db->prepare("INSERT INTO music_provider_ops_events_v1(site_id,grant_id,event_id,occurred,received,event_type,detail)
+        VALUES(?,?,?,?,?,?,?)");
+    $periodCount=0;
+    foreach($sites as $index=>$site){
+        $pair=[$site['site_id'],$site['grant']];
+        $dates->execute([$now,$now,...$pair]);
+        foreach(['USD','EUR'] as $unit){
+            $receipt->execute([...$pair,hash('sha256',$unit),$now-2,$now,'purchase',
+                json_encode(['type'=>'purchase','at'=>$now-2,'amount'=>$index+1,'currency'=>$unit])]);
+        }
+        for($w=0;$w<8;$w++){
+            $marker->execute([...$pair,'period-'.$w,$now-2-$w,$now-1,$now-1,$now-1,10000+$periodCount++,2]);
+        }
+        if(!in_array($index,[0,9,50],true))continue;
+        $before=hrtime(true);
+        [$cards,$version]=sw_ops_feed($db,$owner,0,2,'');
+        $built=hrtime(true);
+        $check(sw_ops_feed($db,$owner,0,2,$version)[0],null,'Quiet history stays unchanged');
+        $done=hrtime(true);
+        $periods=array_values(array_filter($cards,static fn($c)=>isset($c['period'])));
+        $check(count($periods),$periodCount,'All authorized historical periods');
+        foreach($periods as $card){
+            $expected=intdiv($card['id']-10000,8)+1;
+            $check($card['period']['money']['USD']['purchase'],$expected,'Separate grant and USD total');
+            $check($card['period']['money']['EUR']['purchase'],$expected,'Separate grant and EUR total');
+        }
+        printf("PASS %d sites · %d historical cards · rebuild %.1f ms · unchanged %.1f ms\n",$index+1,$periodCount,($built-$before)/1e6,($done-$built)/1e6);
+    }
     sw_ops_install($db);
     $check(sw_ops_ready($db),true,'Schema re-install preserves reports');
 

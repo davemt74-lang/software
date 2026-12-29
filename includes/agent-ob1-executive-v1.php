@@ -207,8 +207,8 @@ function vp3_ob1_executive_cycle_v1(PDO $pdo,array $user,array $binding): ?array
 {
     if(!agent_job_engine_schema_ready_v1900($pdo))return null;
     $fallback=null;
-    foreach(array_slice(vp3_initiative_runtime_assessment_rows_v1($pdo,(int)$user['id'],
-        vp3_initiative_binding_agent_v1($binding),$binding,true,false),0,8) as $row){
+    foreach(vp3_initiative_runtime_assessment_rows_v1($pdo,(int)$user['id'],
+        vp3_initiative_binding_agent_v1($binding),$binding,true,false,assignmentsOnly:true) as $row){
         $goal=json_decode((string)$row['goal'],true);
         if(isset($goal['opportunity_lane']))continue;
         $assessment=vp3_initiative_runtime_assessment_v1($row);
