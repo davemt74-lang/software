@@ -1806,6 +1806,18 @@ async function runStandard(){
     await camera.click();await locator('[data-initiative-debug-close]').click();
   });
   await suite('Connected equipment and Chat model choices',async check=>{
+    // Use a tiny same-origin stand-in. The simulator is installed separately.
+    let arcReads=0, arcAvailable=true;
+    await page.route(origin+'/vp3-arc.php?*',route=>{
+      arcReads++;
+      assert.equal(new URL(route.request().url()).searchParams.get('owner'),'7');
+      return arcAvailable ? route.fulfill({contentType:'text/html',body:
+        '<!doctype html><html data-arc-ready><body><button id="arc-exit">Close ARC</button></body></html>'}) :
+        route.fulfill({status:404,body:'Unavailable'});
+    });
+    const arc=locator('dialog.vp3-arc-window'),launchArc=locator('.ddd-arc-launch');
+    const exitArc=page.frameLocator('.vp3-arc-window iframe').locator('#arc-exit');
+    const xxx=async()=>{for(let i=0;i<3;i++)await page.keyboard.press('x');};
     let owned=false,connected=true,bad=false,inventories=0;
     const connectedHtml=html.replace('</body>',
       '<link rel="stylesheet" href="/coding-canvas-sidebar-v1.css"><div hidden data-chat-model-owner="7"><span>Agent Chat</span><button id="vp3AgentChatModel">Automatic</button></div>'+
@@ -1857,7 +1869,13 @@ async function runStandard(){
     await pressStatus('home');await inside.getByText('Update available').waitFor();
     check((await inside.innerText()).includes('1.4.1')&&await inside.locator('a').getAttribute('href')===origin+'/settings-homeserver.php','installed version and latest release');
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/server.png'});
+    check(!await launchArc.count(),'no simulator in HomeServer');
     await click('dismiss');await pressStatus('hardware');await inside.getByText('Audio starter kit').waitFor();
+    check(await launchArc.isVisible()&&!arcReads,'ARC has a separate lazy launcher');
+    await launchArc.click();await exitArc.waitFor();
+    check(await arc.evaluate(d=>d.open&&d.clientWidth===innerWidth&&d.clientHeight===innerHeight),'full screen ARC');
+    await exitArc.click();await arc.waitFor({state:'detached'});
+    check(await panel.isVisible()&&await inside.isVisible(),'return to Hardware');
     check((await inside.locator('a.ddd-product').evaluateAll(all=>all.map(n=>n.getAttribute('href')))).join()===origin+'/shop.php?item=kit,'+origin+'/chat.php?hardware_store=1&hardware_item=camera','actual product destinations');
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/store.png'});
     owned=true;await locator('[data-refresh-connections]').click();await inside.getByText('1.2.3').waitFor();
@@ -1868,7 +1886,16 @@ async function runStandard(){
     check(await panel.evaluate(n=>n.scrollWidth<=n.clientWidth+1 && n.getBoundingClientRect().right<=innerWidth),'phone modal fit');
     bad=true;await locator('[data-refresh-connections]').click();await inside.getByText(/records are unavailable/).waitFor();
     check(!await inside.locator('a').count(),'failed read never offers products');
+    check(await launchArc.isVisible()&&arcReads===1,'device refresh leaves the launcher intact');
     bad=false;await click('dismiss');await click('expand');await locator('[data-initiative-debug-close]').click();
+    await locator('#chatInput').focus();await xxx();
+    check(!await arc.count()&&await locator('#chatInput').inputValue()==='xxx','preserve typing');
+    await locator('#chatAgentBriefButton').focus();await xxx();await exitArc.waitFor();
+    check(arcReads===2&&await arc.evaluate(d=>d.clientWidth===innerWidth),'mobile shortcut launches directly');
+    await exitArc.press('Escape');await arc.waitFor({state:'detached'});
+    arcAvailable=false;await xxx();await arc.getByText(/unavailable/).waitFor();
+    await arc.getByRole('button',{name:'Close'}).click();await arc.waitFor({state:'detached'});
+    check(arcReads===3&&!await dashboard.isVisible(),'uninstalled simulator can be dismissed without loading DDD');
     const picker=locator('#vp3AgentChatModel'),menu=locator('.vp3-model-menu');
     await picker.click();await menu.getByText('large:14b',{exact:true}).click();
     const selection=()=>page.evaluate(()=>VP3ChatModelV1.selection());
@@ -1878,7 +1905,7 @@ async function runStandard(){
     connected=false;await picker.click();await menu.getByText('Offline',{exact:true}).waitFor();
     check(!await menu.getByText('small:7b',{exact:true}).count()&&await menu.getByText('Cloud example',{exact:true}).isVisible(),'remove stale inventory, keep Cloud');
     await menu.getByText('Automatic',{exact:true}).click();assert.equal(await selection(),null);
-  });
+  },18);
   assert.deepEqual(errors,[]);
   console.log('DDD_LIVE=PASS ('+sections.length+' sections, '+sections.reduce((n,s)=>n+s[1],0)+' checks)');
 }

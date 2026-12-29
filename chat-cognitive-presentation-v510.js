@@ -3351,7 +3351,7 @@
       current.visual = mount(current.panel, {
         get conversationId() { return current.conversationId; }, agentId: pageAgent,
         specialists: debugSpecialists, live, recoveryEvidence, failureRows:debugWorkflowFailureRows, assessmentChanges, keySettings:cfg.debugKeySettings,
-        connections:cfg.connections,csrf:cfg.csrf,connectionChanged:()=>{if(live())updateInitiativeDebug();},
+        openArcSimulator, connections:cfg.connections,csrf:cfg.csrf,connectionChanged:()=>{if(live())updateInitiativeDebug();},
         assetIssue(name) {
           if(!live()||!['portrait','icons'].includes(name))return;
           current.assetIssues.add(name);
@@ -3622,9 +3622,69 @@
     void refreshInitiativeDebug(current);
   }
 
+  // Both entry points use a single on-demand, same-origin document. Its private
+  // installation is independent of the store catalog and the Chat asset bundle.
+  let arcDialog = null;
+  function openArcSimulator() {
+    if (arcDialog || initiativeDebugConversation() === null || !cfg.debugCanvas) return;
+    const url = new URL('vp3-arc.php', new URL(cfg.debugCanvas, location.href));
+    if (url.origin !== location.origin) return;
+    url.searchParams.set('owner', String(pageChatOwner));
+    const modal = document.createElement('dialog');
+    modal.className = 'vp3-arc-window';
+    modal.setAttribute('aria-label', 'VP3 ARC simulator');
+    const wait = document.createElement('div');
+    wait.className = 'vp3-arc-wait';
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.textContent = 'Opening VP3 ARC…';
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.textContent = 'Close';
+    const frame = document.createElement('iframe');
+    frame.title = 'VP3 ARC simulator';
+    frame.allow = "camera 'none'; microphone 'none'; geolocation 'none'";
+    frame.src = url.href;
+    wait.append(status, back);
+    modal.append(wait, frame);
+    const close = () => {
+      if (arcDialog !== modal) return;
+      arcDialog = null;
+      modal.close();
+      modal.remove();
+    };
+    back.addEventListener('click', close);
+    modal.addEventListener('cancel', event => {event.preventDefault(); close();});
+    modal.addEventListener('keydown', event => event.stopPropagation());
+    frame.addEventListener('load', () => {
+      if (arcDialog !== modal) return;
+      const doc = frame.contentDocument;
+      const exit = doc?.querySelector('html[data-arc-ready] #arc-exit');
+      if (!exit) {
+        wait.hidden = false;
+        status.textContent = 'VP3 ARC is unavailable. Check your sign-in and the simulator installation.';
+        back.focus();
+        return;
+      }
+      // Loading a saved setup replaces the iframe document.
+      exit.addEventListener('click', close);
+      doc.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || doc.querySelector('dialog[open]')) return;
+        event.preventDefault();
+        close();
+      });
+      wait.hidden = true;
+      if (!doc.querySelector('dialog[open]')) exit.focus({preventScroll:true});
+    });
+    arcDialog = modal;
+    modal.addEventListener('close', close, {once:true});
+    document.body.append(modal);
+    modal.showModal();
+  }
+
   function initiativeDebugShortcut(event) {
     if (cfg.initiativeRuntime !== true || !pageChatOwner || pageController.signal.aborted) return;
-    if (!['z','d'].includes(event.key) || event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey ||
+    if (!['z','d','x'].includes(event.key) || event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey ||
         event.altKey || event.shiftKey || event.composedPath().some(node => node instanceof Element &&
         (node.isContentEditable || node.matches('input, textarea, select, [role="textbox"]')))) {
       initiativeDebugKeys = 0;
@@ -3642,7 +3702,8 @@
     if (initiativeDebugKeys < 3) return;
     event.preventDefault();
     initiativeDebugKeys = 0;
-    if (initiativeDebug) closeInitiativeDebug(true);
+    if (event.key === 'x') openArcSimulator();
+    else if (initiativeDebug) closeInitiativeDebug(true);
     else openInitiativeDebug(conversationId);
   }
 
@@ -4578,6 +4639,7 @@
   }
 
   function clearPrivatePresentation() {
+    arcDialog?.close();
     state = null;
     clearLiveContext();
     activeVoiceThrough = 0;
@@ -4930,6 +4992,7 @@
     });
   }
   window.addEventListener('stonefellow:chat-context-changing', event => {
+    arcDialog?.close();
     noticeVoiceEpoch++;
     if (initiativeDebug?.starting && event.detail?.initialRestore===true && initiativeDebugConversation()===0) return;
     closeInitiativeDebug();
