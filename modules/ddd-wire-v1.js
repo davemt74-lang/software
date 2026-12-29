@@ -17,7 +17,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
   '<button type="button" data-viewfinder hidden aria-pressed="false" title="Show or hide a mirrored preview on this device">Preview</button></span>'+
   '<span><select aria-label="Wireframe animation" data-animation><option>Idle</option><option>Walk</option><option>Run</option><option disabled>Custom</option></select>'+
   '<select aria-label="Wireframe view" data-angle><option>Front</option><option>Three-quarter</option><option>Left</option><option>Back</option><option>Right</option><option>Overhead</option><option>Below</option><option>360°</option><option disabled selected>Orbit</option></select>'+
-  '<button type="button" data-editor>Pose Studio</button></span><div class="ddd-feedback"><small role="status"></small></div>';
+  '<button type="button" data-editor>Pose Studio</button><button type="button" data-studio01 aria-haspopup="dialog" title="Try the sample room without a camera">Studio 01</button></span><div class="ddd-feedback"><small role="status"></small></div>';
  const showMeters=startupMeters(bar.querySelector('.ddd-feedback'));
  const $=a=>bar.querySelector(a),camera=$('[data-camera]'),pipe=$('[data-pipe]'),clip=$('[data-animation]'),angle=$('[data-angle]'),editor=$('[data-editor]');
  const scope=new AbortController();
@@ -76,6 +76,32 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
   if(preview.getAttribute('aria-pressed')==='true')closePreview();
   else if(!preview.hidden)preview.setAttribute('aria-pressed','true');
  });
+ // The sample has no dependency on Agent Eyes, a mirror, pairing, or a scan.
+ const trial=$('[data-studio01]');
+ let attempt=0;
+ on(trial,'click',async()=>{
+  if(trial.disabled||signal.aborted||root.hidden||root.hasAttribute('data-history')||!options.live())return;
+  const account=window.STONEFELLOW_CHAT,owner=account?.userId,profile=account?.profileId;
+  const agent=options.agentId,chat=options.conversationId,cid=window.cid;
+  const valid=()=>!signal.aborted&&bar.isConnected&&!root.hidden&&!root.hasAttribute('data-history')&&options.live()&&
+   account===window.STONEFELLOW_CHAT&&owner===account?.userId&&profile===account?.profileId&&
+   agent===options.agentId&&chat===options.conversationId&&cid===window.cid;
+  trial.disabled=true;
+  trial.textContent='Opening…';
+  try{
+   const url=new URL(asset('modules/ddd-studio-trial-v1.js'),document.baseURI);
+   url.searchParams.set('trial','1');
+   if(attempt)url.searchParams.set('retry',attempt);
+   const {openStudioTrial}=await import(url.href);
+   if(valid())await openStudioTrial({asset,valid,signal});
+  }catch{
+   attempt=Date.now();
+   if(valid())$('small').textContent='Studio 01 did not load. Select Studio 01 to retry.';
+  }finally{
+   trial.disabled=false;
+   trial.textContent='Studio 01';
+  }
+ });
  on(room,'click',async()=>{
   if(room.disabled||room.hidden||signal.aborted)return;
   const api=window.VP3AgentEyes,id=api?.motionSource?.()?.capture_id;
@@ -84,6 +110,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
    const source=api?.motionSource?.(),ctx=source?.context;
    return !signal.aborted&&!root.hidden&&!root.hasAttribute('data-history')&&options.live()&&
      window.VP3AgentEyes===api&&!!id&&source?.capture_id===id&&ctx&&
+     !source.pose_only&&!api.isLocalPreview?.()&&
      owner>0&&(agent>0||options.agentId===0||options.agentId==='0')&&chat>0&&owner===Number(window.STONEFELLOW_CHAT?.userId)&&
      agent===Number(options.agentId)&&chat===Number(options.conversationId)&&
      ctx.owner_user_id===owner&&ctx.agent_id===agent&&ctx.conversation_id===chat

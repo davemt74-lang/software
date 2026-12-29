@@ -13,6 +13,8 @@ const assets = ['chat.css','chat-cognitive-presentation-v510.js','chat-cognitive
   'assets/ddd-human-v1.glb','modules/ddd-body-v1.js','modules/ddd-rig-v1.js','modules/ddd-editor-v1.js',
   'modules/ddd-wire-v1.js','modules/ddd-editor-v1.css',
   'modules/ddd-room-v1.js','modules/ddd-room-view-v1.js','modules/ddd-room-mesh-v1.js',
+  'modules/ddd-studio-trial-v1.js','modules/ddd-studio-trial-v1.css',
+  'modules/ddd-studio-reference-v1.js','modules/ddd-studio-replay-v1.js',
   'modules/ddd-room-motion-v1.js','assets/ddd-room-v1/studio.glb'];
 const body = new Map(await Promise.all(assets.map(async path => ['/'+path,await source(path)])));
 const catalog = (await source('includes/agent-specialist-catalog-v1.php')).toString().split('$rows = [')[1].split('];')[0];
@@ -761,7 +763,7 @@ async function runStandard(){
     const stage=locator('.ddd-stage'),before=await stage.boundingBox();
     const header=locator('.chat-initiative-debug.ddd > header');
     assert.ok(await header.isVisible(),'normal dashboard has its header');
-    const controls=locator('.ddd-motion :is([data-camera],[data-pipe],[data-animation],[data-angle],[data-editor]):visible');
+    const controls=locator('.ddd-motion :is([data-camera],[data-pipe],[data-animation],[data-angle],[data-editor],[data-studio01]):visible');
     const bubbles=locator('.ddd-bubble');
     const dimmed=()=>bubbles.evaluateAll(nodes=>nodes.length===4 && nodes.every(n=>Number(getComputedStyle(n).opacity)<1));
     await click('expand');await page.mouse.move(2,2);await draws();
@@ -776,7 +778,7 @@ async function runStandard(){
       assert.ok(await header.isHidden() && await locator('[data-do=expand]').isVisible() &&
         await dashboard.evaluate(el=>el.getBoundingClientRect().height>=innerHeight-1),
         'expanded ticker uses the full height and retains restore at '+width);
-      assert.equal(await controls.count(),5,'camera, tracking, motion, view and Pose Studio at '+width);
+      assert.equal(await controls.count(),6,'camera, tracking, motion, view, Pose Studio and Studio 01 at '+width);
       assert.equal(await locator('.ddd-metrics > :visible').count(),9,'status bar at '+width);
       check(view.overflow<=1 && view.height<=1 && !view.clipped && !view.overlap && view.joins===4 &&
         view.wires.length===3 && correct(view),'cards, controls and live icon connectors fit '+width+' '+JSON.stringify(view));
@@ -831,7 +833,7 @@ async function runStandard(){
     assert.ok(await header.isVisible() && await locator('[data-initiative-debug-copy]').isVisible(),'restore the header and its original actions');
     check(await locator('.ddd-replay').isVisible() && await locator('[data-do=motion]').isVisible() &&
       await locator('.ddd-tile span').first().isVisible() && await locator('.ddd-wave').first().isVisible(),'restore replay, names and waveforms');
-    check(await controls.count()===5 && await bubbles.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).opacity==='1')) &&
+    check(await controls.count()===6 && await bubbles.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).opacity==='1')) &&
       await wires()===3 && correct(await measure()),'restore full contrast and waveform connections');
   });
   await suite('Active specialist slider',async check=>{
@@ -1766,6 +1768,15 @@ async function runStandard(){
     const viewer=locator('dialog[aria-label="Agent Eyes room mesh"]');
     check(await room.isHidden(),'mapping is opt-in and requires a camera');
     const before=await page.evaluate(()=>[probe.starts,probe.frames,probe.loads]);
+    const trial=locator('dialog[aria-label="Studio 01 sample room"]');
+    await locator('.ddd-motion [data-studio01]').click();
+    await trial.getByText('Sample verified').waitFor();
+    await trial.locator('[data-case="desk"]').click();
+    await trial.locator('#apply').click();
+    check(await trial.getByText('Private draft').isVisible(),'isolated desk proposal in Studio 01');
+    await page.keyboard.press('Escape');await trial.waitFor({state:'detached'});
+    assert.deepEqual(await page.evaluate(()=>[probe.starts,probe.frames,probe.loads]),before);
+    check(await dashboard.isVisible()&&await room.isHidden(),'sample without camera, scan, inference or consent change');
     await camera.click();await room.waitFor();
     check(await room.isEnabled(),'camera unlocks mapping');
     await page.setViewportSize({width:390,height:844});
@@ -1802,7 +1813,7 @@ async function runStandard(){
       await page.evaluate(n=>probe.frames===n,captured),'chat boundary cancels before capture or upload');
     await page.evaluate(()=>probe.context.conversation_id=59);
     await camera.click();await locator('[data-initiative-debug-close]').click();
-  });
+  },12);
   await suite('Connected equipment and Chat model choices',async check=>{
     let owned=false,connected=true,bad=false,inventories=0;
     const connectedHtml=html.replace('</body>',

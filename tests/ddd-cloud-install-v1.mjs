@@ -132,3 +132,9 @@ for(const rule of ['text/javascript .mjs .js','application/wasm .wasm','applicat
 console.log('PASS indoor model, runtime, sample scene and room MIME types');
 await import('./ddd-room-mesh-v1.mjs');
 await import('./ddd-room-motion-v1.mjs');
+// The existing DDD job must also exercise the independent sample route.
+// Run the grader separately from the UI, including its denied-read checks.
+await import('./ddd-studio-reference-v1.mjs');
+await import('./ddd-studio-replay-v1.mjs');
+await import('./ddd-studio-isolation-v1.mjs');
+await import('./ddd-studio-browser-v1.mjs');

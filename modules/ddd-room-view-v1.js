@@ -1,6 +1,6 @@
 // Shared viewer for estimated geometry and the separately labelled sample scene.
 const {roomTracking}=await import('./ddd-room-motion-v1.js'+new URL(import.meta.url).search);
-export function roomView(root,file,paths,signal,close,openPhoto,motion){
+export function roomView(root,file,paths,signal,close,openPhoto,motion,trial=null){
  root.innerHTML=`<style>
 *{box-sizing:border-box}:host,.screen{display:block;height:100%;margin:0;background:#080f19;color:#e7f1fc;font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}.screen{display:flex;flex-direction:column;overflow:hidden;user-select:none;-webkit-user-select:none;--line:rgba(157,191,232,.19);--ink:#97abc3;--accent:#63f2d0}
 header,button,.bar,.file,.toolbar,.group,.legend,.dpad,summary{display:flex;align-items:center}header{min-height:62px;padding:0 clamp(15px,2.2vw,34px);background:#0b1320;border-bottom:1px solid var(--line);gap:15px}h1{font-size:16px;letter-spacing:-.24px;margin:0;font-weight:550}header b{font-size:18px;letter-spacing:-.5px;font-weight:750}.file{margin-left:auto}.divider{width:1px;height:21px;background:var(--line)}.logo{display:flex;align-items:center;gap:9px}.logo svg{width:30px;height:32px;color:var(--accent);stroke-width:1.32}
@@ -85,6 +85,15 @@ function array(i){let a=model.accessors[i],v=model.bufferViews[a.bufferView],t=(
 const {sin,cos,PI,abs,min,max,hypot}=Math,rad=PI/180,clamp=(a,l,h)=>Math.min(h,Math.max(l,a)),dot=(p,q)=>p[0]*q[0]+p[1]*q[1]+p[2]*q[2],plus=(p,q)=>p.map((n,i)=>n+q[i]),mul=(p,n)=>p.map(x=>x*n);
 let camMode=false;const sourceCam=scene.extras.camera;
 const capture=!!scene.extras.capture,hasAvatar=!capture||scene.extras.placed;
+let deskShift=0;
+if(trial){
+ if(capture||motion||openPhoto)throw Error('Expected a standalone sample.');
+ // The trial cannot start tracking, import a picture or export a draft.
+ $('#save').remove();
+ $('.screen').classList.add('trial');
+ $('h1').textContent='Studio 01';
+ $('.meta b').textContent='Original sample';
+}
 $('#backBtn').onclick=close;
 if(!close)$('#backBtn').hidden=true;
 if(openPhoto){$('#openFile').hidden=false;$('#openFile').onclick=openPhoto}
@@ -118,7 +127,7 @@ function camera(){
   let v=[x,y,z];if(!capture&&y>0&&x*D[0]>.0001&&z*D[2]>.0001)continue;
   minx=min(minx,dot(v,R));maxx=max(maxx,dot(v,R));miny=min(miny,dot(v,U));maxy=max(maxy,dot(v,U))
  }
- let tight=innerHeight<=560,small=W<=680;
+ let tight=(trial?H:innerHeight)<=560,small=W<=680;
  let head=tight?57:small?108:84,foot=tight?60:small?117:119;
  if(camMode){
   R=sourceCam.right;U=sourceCam.up;D=sourceCam.back;
@@ -214,7 +223,7 @@ function buildGPU(gl){
  precision highp float;
  in vec3 p;in vec2 uv;
  uniform vec3 dir,paint;
- uniform float ratio,fade;
+ uniform float ratio,fade,deskShift;
  uniform int style;
  uniform vec2 marker;
  out vec4 color;
@@ -237,7 +246,7 @@ function buildGPU(gl){
  if(style==5){float side=clamp(normal.y,-1.,1.);base=paint*(.38+1.16*diffuse)+vec3(.017,.031,.04)*side;}
  if(style==3){
   float contact=.46*exp(-min(3.-abs(p.x),2.25-abs(p.z))*4.7);
-  float ground=contact+.64*shade(vec2(-2.46,.53),vec2(.78,1.85))+.7*shade(vec2(-1.09,.58),vec2(.63,.56))+.59*shade(vec2(.31,-1.79),vec2(1.76,.79))+.82*shade(vec2(.167,-.95),vec2(.52,.54))+.4*shade(vec2(-1.54,-2.),vec2(.92,.54));
+  float ground=contact+.64*shade(vec2(-2.46,.53),vec2(.78,1.85))+.7*shade(vec2(-1.09,.58),vec2(.63,.56))+.59*shade(vec2(.31+deskShift,-1.79),vec2(1.76,.79))+.82*shade(vec2(.167,-.95),vec2(.52,.54))+.4*shade(vec2(-1.54,-2.),vec2(.92,.54));
   base*=clamp(1.-ground,.31,1.);
   base+=vec3(0.,.135,.104)*shade(marker,vec2(.71,.69));
   base*=1.-.62*shade(marker,vec2(.36,.21));
@@ -247,7 +256,7 @@ function buildGPU(gl){
  }`);
  gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pr));
  gl.useProgram(pr);const u=n=>gl.getUniformLocation(pr,n);
- const keys=Object.fromEntries(['right','up','dir','eyeHeight','offset','angle','cam','paint','ratio','style','marker','fade'].map(n=>[n,u(n)]));
+ const keys=Object.fromEntries(['right','up','dir','eyeHeight','offset','angle','cam','paint','ratio','style','marker','fade','deskShift'].map(n=>[n,u(n)]));
  function upload(type,v){let b=gl.createBuffer();gl.bindBuffer(type,b);gl.bufferData(type,v,gl.STATIC_DRAW);return b}
  for(let p of pieces){
   p.vao=gl.createVertexArray();gl.bindVertexArray(p.vao);
@@ -268,7 +277,7 @@ function buildGPU(gl){
   gl.viewport(0,0,cv.width,cv.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.uniform1f(keys.eyeHeight,camMode?sourceCam.height:-1);gl.uniform3fv(keys.right,R);gl.uniform3fv(keys.up,U);gl.uniform3fv(keys.dir,D);
   gl.uniform4f(keys.cam,scale*2/W,scale*2/H,CX*2/W-1,1-CY*2/H);
-  gl.uniform1f(keys.ratio,ratio);gl.uniform2fv(keys.marker,$('#person').checked?[px,pz]:[30,30]);
+  gl.uniform1f(keys.deskShift,deskShift);gl.uniform1f(keys.ratio,ratio);gl.uniform2fv(keys.marker,$('#person').checked?[px,pz]:[30,30]);
   gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.uniform1f(keys.fade,1);
   const pass=pieces.filter(p=>visible(p.meta));gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.,1.);
   for(let p of pass)if(!p.edge)drawOne(p);
@@ -434,7 +443,7 @@ root.addEventListener('keydown',e=>{
  if(e.key==='+'||e.key==='=')magnify(1.15);if(e.key==='-')magnify(.87)
  }
 },{signal});
-$('#save').onclick=()=>{
+if(!trial)$('#save').onclick=()=>{
  const m=JSON.parse(JSON.stringify(model));
  if(livePose){
   // Explicit GLB save uses just the visible joint transforms. No camera data or timeline.
@@ -500,4 +509,22 @@ const resize=new ResizeObserver(()=>draw());resize.observe(ctx);
 signal.addEventListener('abort',()=>{clearTimeout(ntimer);resize.disconnect();gl?.getExtension('WEBGL_lose_context')?.loseContext();root.replaceChildren()},{once:true});
 choose(capture?'Camera':'3D');
 
+if(trial){
+ // getPieces() and clearAt() use these arrays from the private parsed model.
+ // Never touch file, the frozen reference, or the ordinary Map room path.
+ return (layout,label)=>{
+  for(const {nodeIndex,position,block} of Object.values(layout.objects)){
+   const node=M[nodeIndex];
+   node.translation[0]=position[0];
+   if(block)node.extras.block[0]=block[0];
+  }
+  deskShift=layout.objects.desk.position[0]-trial.objects.desk.position[0];
+  if(!clearAt(px,pz,rot)){
+   [px,pz,rot]=scene.extras.pose;
+   note('Avatar returned to the start to clear the desk.');
+  }
+  $('.meta b').textContent=label;
+  draw();
+ };
+}
 }

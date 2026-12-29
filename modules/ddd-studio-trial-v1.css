@@ -1,0 +1,92 @@
+/* The lab shares the DDD renderer but never the camera controls. */
+.screen.trial {
+ display:grid;
+ grid-template-columns:minmax(0,1fr) clamp(288px,25vw,352px);
+ grid-template-rows:58px minmax(0,1fr);
+}
+.trial header {grid-column:1/-1;min-height:0}
+.trial .file {gap:10px}
+.trial .simulated {border:1px solid #34665e;border-radius:20px;color:var(--accent);padding:5px 11px;font-size:12px}
+.trial main {container-type:size;min-width:0}
+.trial aside {
+ display:flex;flex-direction:column;gap:18px;min-height:0;
+ background:#0d1827;border-left:1px solid var(--line);padding:clamp(16px,2vw,28px);
+}
+.trial aside h2 {margin:0 0 7px;font-size:21px;letter-spacing:-.5px;font-weight:630}
+.trial aside p {margin:0;color:#adbed1;font-size:14px;line-height:1.5}
+.trial .cases {display:grid;gap:8px}
+.trial .cases button {height:48px;justify-content:start;gap:12px;padding:0 15px;border:1px solid #2c4159;background:#122236}
+.trial .cases button:hover {border-color:#62978f}
+.trial .cases button[aria-pressed=true] {background:#123631;color:#8cffdf;border-color:#3db699}
+.trial .cases svg {width:20px;height:20px}
+.trial .review {padding-top:18px;border-top:1px solid var(--line)}
+.trial strong {display:block;font-size:15px;color:var(--accent);margin-bottom:5px}
+.trial [data-tone=attention] strong {color:#ffd38c}
+.trial .review button {width:100%;margin-top:15px;color:#02251c;background:var(--accent);height:40px}
+.trial .review button:hover {background:#a0ffe5}
+.trial .review button:focus-visible {outline:2px solid white;outline-offset:2px}
+.trial #discard {border:1px solid var(--line)}
+.trial .footnote {margin-top:auto;font-size:12px;color:#96adc6}
+@container (max-width:850px) {
+ .trial .legend {display:none}
+ .trial .meta {position:absolute;top:51px}
+ .trial .meta b {font-size:13px}
+ .trial .bar {position:static;transform:none}
+}
+@container (max-height:560px) {
+ .trial .top {top:8px}
+ .trial .bottom {bottom:10px}
+ .trial #guide,.trial .legend,.trial .meta {display:none}
+ .trial .bar {position:static;transform:none}
+ .trial .dpad {top:50%;transform:translateY(-50%);bottom:auto}
+ .trial .toolbar button,.trial .dpad button {height:32px}
+ .trial .toolbar,#layers summary,.trial .bar,.trial .dpad {padding:3px}
+ .trial .bar button {padding-inline:11px}
+ .trial #layers summary {height:38px;padding-inline:10px}
+}
+@media(max-height:670px){
+ .trial aside {gap:10px;padding:14px}
+ .trial .intro p,.trial .footnote {display:none}
+ .trial .cases button {height:39px}
+ .trial .review {padding-top:10px}
+ .trial .review button {margin-top:9px}
+}
+@media(max-width:930px) and (min-height:510px){
+ .screen.trial {grid-template-columns:100%;grid-template-rows:52px minmax(0,1fr) auto}
+ .trial aside {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:14px 16px max(15px,env(safe-area-inset-bottom));border-left:0;border-top:1px solid var(--line)}
+ .trial .intro,.trial .footnote {display:none}
+ .trial .cases {grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ .trial .cases button {justify-content:center;padding:3px 2px;gap:5px;white-space:normal;height:46px;font-size:12px}
+ .trial .review {grid-column:1/-1;grid-row:2;border-top:0;padding-top:0;min-height:65px}
+ .trial .review:has(button:not([hidden])) {padding-right:112px}
+ .trial .review p {font-size:13px;line-height:1.35}
+ .trial .review button {font-size:12px;width:fit-content;padding:0 15px;margin-top:10px;height:36px}
+ .trial #discard {grid-row:2;grid-column:2;align-self:end;height:36px;font-size:12px}
+ .trial aside:not(:has(.review button:not([hidden]))) .review {grid-column:1}
+ .trial h1 {display:block}
+ .trial header .logo b {display:none}
+}
+@media(max-width:470px) {
+ .trial .cases button {flex-direction:column;height:53px}
+ .trial aside {padding-inline:10px}
+ .trial .cases svg {width:17px;height:17px}
+ .trial .file {gap:3px}
+ .trial .simulated {font-size:11px;padding:4px 8px}
+ .trial .cases span {letter-spacing:-.2px}
+}
+@media(max-height:509px) {
+ .screen.trial {grid-template-rows:40px minmax(0,1fr);grid-template-columns:minmax(0,1fr) clamp(207px,37vw,305px)}
+ .trial aside {gap:7px;padding:8px 12px}
+ .trial .intro,.trial .footnote,.trial .toolbar,.trial .dpad {display:none}
+ .trial .cases {gap:4px}
+ .trial .cases button,.trial .review button,.trial #discard {font-size:12px;height:30px}
+ .trial .review p {font-size:12px;line-height:1.25}
+ .trial strong {font-size:13px;margin-bottom:3px}
+ .trial .review {padding-top:6px}
+ .trial .review button {margin-top:6px}
+ .trial h1 {display:block}
+ .trial .bar button {padding-inline:8px;min-width:27px}
+}
+@media(max-width:530px) and (max-height:509px){
+ .trial .bar,.trial #layers {display:none}
+}
