@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>VP3 × Stoneward · Offline album check</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#131918;color:#eef4ec;font:16px/1.5 system-ui,sans-serif}
+main{width:min(920px,92%);margin:4vh auto}header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{padding:10px 0 18px;border-bottom:1px solid #45534c}header b{letter-spacing:.04em}
+small,footer{font-size:13px;color:#b9c9bf}h1{font-size:clamp(28px,5vw,46px);line-height:1.1;margin:30px 0 10px;letter-spacing:-.035em}
+p{margin:7px 0 18px;color:#cdd7d0;max-width:72ch}button,select{font:inherit;color:inherit;padding:10px 16px;border:1px solid #617269;background:#26322e;border-radius:8px;max-width:100%;cursor:pointer}
+button{background:#b7f2ad;color:#172f21;font-weight:650}button:disabled{opacity:.55}
+nav{display:flex;flex-wrap:wrap;gap:10px;margin:24px 0}nav select{flex:1;min-width:min(100%,240px)}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+article{border:1px solid #405048;border-radius:14px;padding:20px;background:#1d2623}
+h2{font-size:21px;margin:0}output{font:600 13px system-ui;color:#b7f2ad}
+ol{padding:0;list-style:none;margin:15px 0}li{padding:9px 0;border-top:1px solid #3a4941;font-size:14px}
+code{font-size:12px;color:#b8cac0;overflow-wrap:anywhere}aside{padding:14px 0;color:#daf6d6}
+footer{border-top:1px solid #45534c;margin:20px 0;padding-top:14px}footer p{margin:0}
+@media(max-width:630px){section{grid-template-columns:1fr}button{flex:1}main{margin:1vh auto}}
+</style>
+<main>
+<header><b>VP3 &nbsp; × &nbsp; Stoneward</b><small>FORMAT 1.0 &nbsp; / &nbsp; PHASE 02</small></header>
+<h1>Will the album open offline?</h1>
+<p>Run the same check on two encrypted test albums. Each uses silent MP3 frames, a picture, text and timed cues. This file includes disposable test credentials. It makes no network requests.</p>
+<nav aria-label="Album tests">
+<select id="case" aria-label="Choose a check">
+<option value="normal">Restore both albums</option>
+<option value="local">Reopen with the local grant</option>
+<option value="wrong">Try a different owner key</option>
+<option value="device">Move a grant to another player</option>
+<option value="factory">Remove the owner license</option>
+<option value="photo">Damage the photo</option>
+<option value="seal">Damage the album signature</option>
+</select>
+<button id="run" disabled>Run check</button>
+</nav>
+<aside id="summary" role="status">Preparing the offline reader…</aside>
+<section id="cards"></section>
+<footer><p>Test copies only. The same silent recording appears more than once. Each position has its own ID. All changes stay in memory and disappear when you close this page.</p><small>VP3M 1.0 · No purchase or sign-in</small></footer>
+</main>
+<script>
+const input=/* TEST_INPUT */null
+const el=id=>document.getElementById(id)
+const summary=el('summary'),run=el('run'),cards=el('cards')
+const unpack=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0))
+const text=(element,tag,value)=>{const child=document.createElement(tag);child.textContent=value;element.append(child);return child}
+const hex=data=>Array.from(data,n=>n.toString(16).padStart(2,'0')).join('')
+const messages={
+ normal:['usable','Both albums should open with the same owner backup.'],
+ local:['usable','The original installation should reopen each album without the backup or secret.'],
+ wrong:['locked','A different secret should leave both albums locked.'],
+ device:['locked','A different installation key should leave both albums locked.'],
+ factory:['claim_needed','Each factory copy should require its own claim.'],
+ photo:['incomplete','The photo should fail verification. The independent audio should still open.'],
+ seal:['invalid','A damaged signature should stop the entire album.']
+}
+async function boot(){
+ if(!input||!crypto.subtle)throw Error()
+ const urls={}
+ for(const [name,source] of Object.entries(input.sources)){
+   const code=new TextDecoder().decode(unpack(source)).replace(/from '\.\/([a-z-]+\.mjs)'/g,(_,f)=>"from '"+urls[f]+"'")
+   urls[name]=URL.createObjectURL(new Blob([code],{type:'text/javascript'}))
+ }
+ const {readAlbum}=await import(urls['reader.mjs'])
+ const {newDeviceKey}=await import(urls['owner.mjs'])
+ const {digest}=await import(urls['trust.mjs'])
+ const device={key:await newDeviceKey(),player:crypto.getRandomValues(new Uint8Array(16))}
+ async function check(sample,mode){
+   const card=document.createElement('article')
+   cards.append(card)
+   const row=text(card,'div','');row.className='row'
+   text(row,'h2',sample.title)
+   const output=text(row,'output','Checking…')
+   const raw=unpack(sample.data),view=new DataView(raw.buffer)
+   if(hex(await digest(raw))!==sample.sha)throw Error()
+   const file=new Blob([raw]),factory=view.getUint32(20),start=112+view.getUint32(12)
+   const pins={root:unpack(sample.root),snapshot:unpack(sample.snapshot)}
+   let opts={...pins,backup:unpack(sample.backup),secret:sample.secret},target=file
+   if(mode==='normal') opts.device=device
+   if(mode==='wrong') opts.secret=(sample.secret[0]==='A'?'B':'A')+sample.secret.slice(1)
+   if(mode==='factory') target=file.slice(0,factory)
+   if(mode==='device'||mode==='local'){
+     const first=await readAlbum(file,{...opts,device})
+     if(!first.local)throw Error()
+     opts={...pins,device:{...device,...first.local,key:mode==='local'?device.key:await newDeviceKey()}}
+   }
+   if(mode==='seal'||mode==='photo'){
+     // Our generated file puts a single picture immediately before its fact.
+     if(mode==='seal')raw[start-1]^=1
+     else {
+       const good=await readAlbum(file,opts)
+       const inventory=good.content.edition[8]
+       raw[factory-inventory.at(-1)[2]-17]^=1
+     }
+     target=new Blob([raw])
+   }
+   const result=await readAlbum(target,opts)
+   const info=result.info
+   output.textContent=({usable:'Opened',incomplete:'Photo unavailable',locked:'Locked',invalid:'Rejected',claim_needed:'Claim required'})[info.status]||info.status
+   text(card,'small',target.size.toLocaleString()+' bytes')
+   const ok=info.status===messages[mode][0]
+   if(!ok)return false
+   if(info.order){
+      const list=text(card,'ol','')
+      for(const [i,k] of info.order.entries()){
+        const chunk=await result.audioFrom(k,0).next()
+        if(chunk.done||chunk.value.data[0]!==255)throw Error()
+        const li=text(list,'li','Track '+String(i+1).padStart(2,'0')+' · Silent source')
+        text(li,'br','');text(li,'code','Position  '+k.slice(0,12))
+      }
+      if(mode==='photo'&&info.damaged[0]!==hex(result.content.edition[5][6]))throw Error()
+      text(card,'small',Object.keys(info.digests).length+' of 5 assets verified')
+   } else {
+      text(card,'p','The reader withheld the track list and audio.')
+   }
+   return true
+ }
+ async function update(){
+    run.disabled=true;cards.replaceChildren()
+    const mode=el('case').value
+    summary.textContent=messages[mode][1]
+    let success=true
+    try{
+      for(const sample of input.albums)if(!await check(sample,mode))success=false
+      summary.textContent=(success?'2 of 2 passed. ':'Review needed. ')+messages[mode][1]
+    }catch{failure()}finally{run.disabled=false}
+ }
+ run.onclick=update
+ el('case').onchange=()=>{summary.textContent=messages[el('case').value][1];cards.replaceChildren()}
+ await update()
+}
+function failure(){summary.textContent='The reader could not complete the check. Open the saved HTML file in a current desktop browser.'}
+boot().catch(failure)
+</script>
+</html>

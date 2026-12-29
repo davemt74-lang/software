@@ -58,7 +58,7 @@ summary:focus-visible{outline:2px solid #96eedb;outline-offset:3px}
 <nav aria-label="Edition tools"><button class="active" aria-pressed="true" data-mode="open">Listen</button><button aria-pressed="false" data-mode="make">Create</button><button aria-pressed="false" data-mode="check">Verify a copy</button></nav>
 <form id="open" autocomplete="off">
 <label>Edition file<input type="file" accept=".vp3" required id="file"></label>
-<label>Separate recovery key<input type="file" accept=".key" required id="key"></label>
+<label>Separate key for VP3P practice editions<input type="file" accept=".key" id="key"></label>
 <button type="submit">Open edition</button>
 <details id="profile">
 <summary>Practice profile <span id="profile-state" role="status">Checking local storage…</span></summary>
@@ -145,7 +145,25 @@ async function practiceProfile(){
   }catch{state.textContent='Unavailable on this device'}
 }
 practiceProfile();
-const size=f=>assert(f&&f.size>37&&f.size<=max,'Choose a complete pilot edition up to 64 MiB.');
+// Read the framing before looking at a practice key or loading a whole file.
+// A recognizable VP3M header cannot establish authenticity or ownership.
+async function requirePilot(file){
+  assert(file,'Choose an edition file.');
+  const head=new Uint8Array(await file.slice(0,48).arrayBuffer());
+  if(hex(head.slice(0,4))==='5650334d'){
+    const damaged='Invalid VP3M framing. Keep the original and check the copy in a compatible reader.';
+    assert(head.length===48&&hex(head.slice(4,8))==='0d0a1a0a',damaged);
+    assert(hex(head.slice(8,12))==='01000000'&&!head.slice(40).some(Boolean),
+      'Unsupported VP3M version or feature. Keep this file for a compatible reader.');
+    const view=new DataView(head.buffer),directory=view.getUint32(12),end=view.getUint32(20);
+    assert(directory>=17&&directory<=4194320&&view.getUint32(16)===0&&
+      end>112+directory&&end<=268369920&&(file.size===end||file.size===end+65536),damaged);
+    if(file.size!==end)assert(hex(await file.slice(end,end+8).arrayBuffer())==='5650334c01000000',damaged);
+    throw new Error('VP3M 1.0 header detected. Use a compatible VP3M reader to verify this file. Practice keys only open VP3P editions.');
+  }
+  assert(magic.every((v,i)=>v===head[i]),'Unsupported file. This studio opens VP3P 1 practice editions.');
+  assert(file.size>37&&file.size<=max,'Choose a complete pilot edition up to 64 MiB.');
+}
 const bytes=async(...parts)=>new Uint8Array(await new Blob(parts).arrayBuffer());
 const aes=(key,op)=>crypto.subtle.importKey('raw',key,'AES-GCM',false,[op]);
 const algorithm=iv=>({name:'AES-GCM',iv,additionalData:magic});
@@ -202,7 +220,8 @@ async function make(){
   notice('Save both files before leaving this tab. Store the key separately and test playback in Listen.');
 }
 async function open(){
-  const file=one('file'),key=one('key');size(file);assert(key&&key.size===64);
+  const file=one('file'),key=one('key');await requirePilot(file);
+  assert(key&&key.size===64,'Choose the matching key for this VP3P practice edition.');
   const h=await key.text();assert(/^[a-f0-9]{64}$/.test(h));
   const data=await bytes(file);assert(magic.every((v,i)=>v===data[i]),'Unsupported pilot edition.');
   const raw=await crypto.subtle.decrypt(algorithm(data.slice(5,17)),await aes(new Uint8Array(h.match(/../g).map(x=>parseInt(x,16))),'decrypt'),data.subarray(17));
@@ -229,8 +248,10 @@ async function open(){
   el('player').hidden=false;select(0,false);notice('Edition opened on this device.');
 }
 async function check(){
-  const digest=async f=>{size(f);const b=await bytes(f);assert(magic.every((v,i)=>v===b[i]));return hex(await crypto.subtle.digest('SHA-256',b))};
-  const a=await digest(one('original')),b=await digest(one('copy'));
+  const original=one('original'),copy=one('copy');
+  await requirePilot(original);await requirePilot(copy);
+  const digest=async f=>hex(await crypto.subtle.digest('SHA-256',await bytes(f)));
+  const a=await digest(original),b=await digest(copy);
   assert(a===b,'Files differ. Replace the failed copy before delivery.');notice('All bytes match. Test the separate key in Listen. SHA-256 · '+a);
 }
 for(const [id,action] of Object.entries({make,open,check}))el(id).onsubmit=async event=>{

@@ -2,6 +2,11 @@
 
 ## Current state
 
+[Phase 2 · VP3M 1.0](VP3M-PHASE-2.md) adds the paired reader, approved
+audio preparation, test-only factory packaging and cross-reader checks.
+The practice studio recognizes protected files and preserves them for
+the dedicated reader. Production sales and license issuance stay off.
+
 The [Phase 1 ownership agreement](VP3-OWNERSHIP-PHASE-1.md) covers both
 VP3 and Stoneward. Practice profiles and authenticated status checks are
 available. Sales, manufacturing and paid issuance remain disabled. Run the
