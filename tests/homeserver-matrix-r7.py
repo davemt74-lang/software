@@ -5,8 +5,8 @@ Supply a disposable loopback MariaDB/MySQL via VP3_CONNECTION_MYSQL_{DSN,USER,PA
 Requires full local Git objects, the HomeServer Python environment, PHP and Node.
 No live deployment, customer pairing, physical certification or real model is involved.
 Revisions 0 and 1 are previous and candidate respectively. Success means the controlled
-probes ran and met the supported combinations. The retained-choice probe is separate.
-Never authorize dual rollback if retained_selection_on_dual_rollback is blocked_wrong_model.
+probes ran and met the supported combinations. Also require the older pair to reject
+both outstanding and newly submitted exact requests with the queue guard installed.
 """
 import argparse
 from contextlib import contextmanager, ExitStack
@@ -122,9 +122,14 @@ def native():
             elif "execute" in cmd:
                 r = cmd["execute"]
                 assert r["bearer_token"] == conn["app"]
-                assert r["operation"] in ("memory.read", "agent.chat")
-                reply = bridge.dispatch_remote_request(r["operation"], r["payload"], r["bearer_token"])
-                assert reply["ok"] and reply["status"] == 200, (r["operation"], reply["status"])
+                assert r["operation"] in ("memory.read", "agent.chat", "agent.infer.local")
+                try:
+                    reply = bridge.dispatch_remote_request(r["operation"], r["payload"], r["bearer_token"])
+                except bridge.RemoteBridgeError as exc:
+                    # The real HTTPS worker translates a dispatch refusal into a 400 receipt.
+                    reply = dict(status=400, ok=False, payload={"detail":str(exc)})
+                status=cmd.get("expect",200)
+                assert reply["ok"]==(status==200) and reply["status"]==status, (r["operation"], reply["status"])
                 emit(dict(request_id=r["request_id"], **reply))
             else:
                 caps = {"features":["agent.chat","agent.delegation.v1"],"inference":{"available":True}} if cmd["inventory"] else {}
@@ -255,6 +260,37 @@ def ask_phone(root, c, p, ids, caption):
     return json.loads(reply.stdout)
 
 
+def reserve_exact(cloud):
+    payload=dict(message="Synthetic stale selection",external_conversation_id="vp3:11",
+                 delegation={"name":"Test"},cloud_allowed=False,chat_model_v1=PICK)
+    inference=dict(messages=[dict(role="user",content="Reserved")],execution_r7=dict(provider="ollama",model=PICK))
+    return [ask(cloud,command="queue",operation=op,payload=body,transient=transient)["id"]
+            for op,body,transient in [("agent.chat",payload,False),("agent.infer.local",inference,True)]]
+
+
+def reject_on_legacy(host, legacy, expected):
+    def poll(receipts):
+        body=ask(host,inventory=True,pending=receipts)["poll"]
+        assert not body.get("executor_r7")
+        return ask(host,**ask(legacy,command="poll",body=body))
+
+    batch=poll([])
+    assert [r["request_id"] for r in batch["requests"]]==expected
+    receipts=[]
+    for job,status in zip(batch["requests"],(422,400),strict=True):
+        assert set(job["payload"])=={"_exact_model_r7"}
+        inner=job["payload"]["_exact_model_r7"]
+        assert (inner["chat_model_v1"] if status==422 else inner["execution_r7"]["model"])==PICK
+        assert "_inventory_proof" not in inner
+        receipts.append(ask(host,execute=job,expect=status))
+    for _ in range(2):
+        assert poll(receipts)==dict(requests=[],used=batch["used"]), "legacy provider ran or request was retried"
+    for r in receipts:
+        assert ask(legacy,command="refusal",id=r["request_id"],status=r["status"],
+                   transient=r["status"]==400)=={"refused":True}
+    return dict(chat=422,inference=400,provider_calls=0,replayed=2)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("homeserver",type=Path)
@@ -297,38 +333,32 @@ def main():
                         assert ask(proc,init=not c,**conn)=={"ready":True}
                         servers.append(proc)
                 assert conn==next_conn
+                if len(outcomes)==6:
+                    # Current Cloud queued both jobs. Both services then go back
+                    # to Phase 4 before either job is delivered.
+                    pending=reject_on_legacy(host,servers[0],outstanding)
                 for pair in tries:
                     c,p=map(int,pair)
                     row=exercise(host,servers[c],root,c,w,p)
                     print("PASS",c,w,p,row["selected_model"],file=sys.stderr,flush=True)
                     outcomes.append(row)
+                if len(outcomes)==6:
+                    for issuer,receiver in ((0,1),(1,0)):
+                        proof=ask(servers[issuer],command="proof")["proof"]
+                        assert ask(servers[receiver],command="cross_proof",proof=proof)=={"rejected":True}
+                    outstanding=reserve_exact(servers[1])
                 if len(outcomes)==9:
                     # The previous Cloud still has a real model proof issued while the new native
                     # host was active. Check that old pair separately, after the eight fresh reads.
-                    legacy=servers[0]
-                    before=ask(host,inventory=True,pending=[])["poll"]
-                    initial=ask(host,**ask(legacy,command="poll",body=before))["used"]
-                    payload=dict(message="Synthetic stale selection",external_conversation_id="vp3:11",
-                            delegation={"name":"Test"},cloud_allowed=False,chat_model_v1=PICK)
-                    req=ask(legacy,command="queue",operation="agent.chat",payload=payload)["id"]
-                    body=ask(host,inventory=True,pending=[])["poll"]
-                    next_batch=ask(host,**ask(legacy,command="poll",body=body))
-                    retained="withheld"
-                    if next_batch["requests"]:
-                        (job,)=next_batch["requests"]
-                        assert job["request_id"]==req and job["payload"]["chat_model_v1"]==PICK
-                        result=ask(host,execute=job)
-                        body=ask(host,inventory=True,pending=[result])["poll"]
-                        final=ask(host,**ask(legacy,command="poll",body=body))
-                        assert final["used"][:-1]==initial and not final["requests"]
-                        assert final["used"][-1] in (PICK,DEFAULT)
-                        retained="blocked_wrong_model" if final["used"][-1]!=PICK else "matched"
+                    stale=reject_on_legacy(host,servers[0],reserve_exact(servers[0]))
         assert len({(r["cloud"],r["windows_source"],r["phone"]) for r in outcomes})==8
         assert outcomes[0]==outcomes[-1]
-        print("Retained exact choice after both reversions:", retained, file=sys.stderr)
+        print("PASS outstanding and resubmitted exact requests refused after both reversions",file=sys.stderr)
         emit(dict(revisions=dict(cloud=cs,windows_source=ws,phone_assets=phone_hashes),
                   scope="source-only loopback, PHP relay over pipes, synthetic model, simulated phone worker",
-                  rows=outcomes[:-1],rollback=outcomes[-1],retained_selection_on_dual_rollback=retained,physical=False,release_authorized=False))
+                  rows=outcomes[:-1],rollback=outcomes[-1],retained_selection_on_dual_rollback="refused",
+                  rollback_guard=dict(installed=True,cross_version_proofs_refused=2,pending=pending,resubmitted=stale),
+                  physical=False,release_authorized=False))
 
 
 if __name__=="__main__":

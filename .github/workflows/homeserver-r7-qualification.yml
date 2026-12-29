@@ -71,6 +71,7 @@ jobs:
           php tests/connection_lifecycle.php
           php tests/homeserver-status-r7.php
           php tests/homeserver-worker-r7.php
+          php tests/homeserver-model-rollback-r7.php
           php tests/workspace_sync_v1.php
           php tests/private-alerts-r7.php
       - name: Exercise status displays and existing client contracts

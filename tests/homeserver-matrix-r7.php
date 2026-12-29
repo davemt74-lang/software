@@ -43,6 +43,9 @@ if($connection['init']){
         VALUES(1,?,'active',?,UTC_TIMESTAMP())")->execute([$device,hash('sha256',$sessionToken)]);
 }else{
     $pdo->exec("USE $name");
+    require_once 'includes/homeserver-model-rollback-r7.php';
+    demand(!HomeServerModelRollbackR7::ready($pdo),'absent guard must block rollback');
+    demand(HomeServerModelRollbackR7::install($pdo)===0&&HomeServerModelRollbackR7::ready($pdo),'installed queue guard');
 }
 $session=homeserver_https_v1300_authenticate($sessionToken,$device);
 send_response(['ready'=>true]);
@@ -58,13 +61,42 @@ while (($line=fgets(STDIN))!==false) {
         $choices=vp3_chat_local_choices_v1($session,$view,$raw['chat_selection_v1']??null);
         if ($choices) $saved=array_column($choices,'proof','model');
         send_response(['offered'=>array_column($choices??[],'model')]);
+    }elseif($op['command']==='proof'){
+        send_response(['proof'=>$saved['second:b']]);
+    }elseif($op['command']==='cross_proof'){
+        try{
+            homeserver_https_v1300_queue(1,'agent.chat',['chat_model_v1'=>'second:b','_inventory_proof'=>$op['proof']]);
+            throw new LogicException('accepted stale proof');
+        }catch(RuntimeException $error){
+            demand($error->getCode()===409,'choice refresh required');
+        }
+        send_response(['rejected'=>true]);
     }elseif($op['command']==='queue'){
         $payload=$op['payload'];
         if(isset($payload['chat_model_v1'])){
             $payload['_inventory_proof']=$saved[$payload['chat_model_v1']]??throw new LogicException('No prior model choice');
         }
-        $id=homeserver_https_v1300_queue(1,$op['operation'],$payload);
+        $id=homeserver_https_v1300_queue(1,$op['operation'],$payload,$op['transient']??false);
         send_response(['id'=>$id]);
+    }elseif($op['command']==='refusal'){
+        $q=$pdo->prepare('SELECT status,response_status,transient_context,payload_json FROM homeserver_https_requests
+            WHERE public_id=? AND user_id=1 AND device_id=?');
+        $q->execute([$op['id'],$device]);
+        $row=$q->fetch();
+        demand($row&&$row['status']==='failed'&&(int)$row['response_status']===$op['status'],'explicit refusal');
+        demand((bool)$row['transient_context']===$op['transient'],'inference scope');
+        if($op['transient']){
+            demand($row['payload_json']==='{}','transient input scrubbed');
+            try{
+                homeserver_https_v1300_wait_transient($op['id'],1,$session,2000);
+                throw new LogicException('unexpected transient response');
+            }catch(RuntimeException $error){
+                demand($error->getCode()===$op['status'],'transient failure');
+            }
+            $q->execute([$op['id'],$device]);
+            demand(!$q->fetch(),'transient receipt scrubbed');
+        }
+        send_response(['refused'=>true]);
     }elseif($op['command']==='result'){
         $id=$op['id'];
         $q=$pdo->prepare("SELECT status FROM homeserver_https_requests WHERE public_id=?");

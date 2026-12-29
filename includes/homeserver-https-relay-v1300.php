@@ -392,6 +392,13 @@ function homeserver_https_v1300_poll(array $session,array $body): array
         foreach($rows as $row){
             $payload=json_decode((string)$row['payload_json'],true);if(!is_array($payload))$payload=[];
             $deadline=[];
+            // The stored envelope has no top-level message(s). A rolled-back
+            // relay can forward it, but a legacy receiver cannot run it.
+            $wrapped=in_array($row['operation'],['agent.chat','agent.infer.local'],true)
+                &&array_key_exists('_exact_model_r7',$payload);
+            if($wrapped){
+                $payload=count($payload)===1&&is_array($payload['_exact_model_r7'])?$payload['_exact_model_r7']:[];
+            }
             // Old receivers ignore unknown model fields. Never deliver an exact request
             // to a receiver that can silently substitute its configured default.
             $exact=($row['operation']==='agent.infer.local'&&array_key_exists('execution_r7',$payload))
@@ -408,7 +415,7 @@ function homeserver_https_v1300_poll(array $session,array $body): array
                     continue;
                 }
             }
-            if($exact&&(!$decisionOwnerActive||($body['executor_r7']??false)!==true)){
+            if(($wrapped&&!$exact)||($exact&&(!$decisionOwnerActive||($body['executor_r7']??false)!==true))){
                 $pdo->prepare("UPDATE homeserver_https_requests SET status='expired',payload_json='{}' WHERE public_id=? AND status='queued'")->execute([$row['public_id']]);
                 continue;
             }
@@ -460,10 +467,17 @@ function homeserver_https_v1300_queue(int $userId,string $operation,array $paylo
     if(in_array($operation,['action.approve','action.deny'],true)){
         return homeserver_decision_r7_reserve($pdo,$session,$operation,$payload);
     }
+    if(in_array($operation,['agent.chat','chat','agent.infer.local'],true)&&array_key_exists('_exact_model_r7',$payload))
+        throw new RuntimeException('The model request envelope is reserved for the relay.',409);
+    if($operation==='chat'&&array_key_exists('chat_model_v1',$payload))
+        throw new RuntimeException('An explicit model requires the standard chat request.',409);
     if($operation==='agent.chat'&&array_key_exists('chat_model_v1',$payload)){
         require_once __DIR__.'/homeserver-model-inventory-v1.php';
         vp3_chat_verify_local_v1($userId,$session,$payload['chat_model_v1'],$payload['_inventory_proof']??null);
         unset($payload['_inventory_proof']);
+        $payload=['_exact_model_r7'=>$payload];
+    }elseif($operation==='agent.infer.local'&&array_key_exists('execution_r7',$payload)){
+        $payload=['_exact_model_r7'=>$payload];
     }
     $last=!empty($session['last_seen_at'])?strtotime((string)$session['last_seen_at'].' UTC'):false;
     if(!$last||(time()-$last)>VP3_HOMESERVER_HTTPS_ONLINE_SECONDS)throw new RuntimeException('HomeServer is offline.');

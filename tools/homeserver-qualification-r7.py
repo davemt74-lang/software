@@ -17,6 +17,9 @@ CLOUD = Path(__file__).resolve().parents[1]
 CLOUD_FILES = (
     "upgrade.php", "includes/homeserver-release-inventory-r7.php",
     "includes/homeserver-readiness-r7.php", "includes/homeserver-worker-r7.php",
+    "includes/homeserver-https-relay-v1300.php", "includes/homeserver-model-inventory-v1.php",
+    "includes/homeserver-model-rollback-r7.php",
+    "tools/homeserver-model-rollback-r7.php",
     "contracts/connected-devices", "phone-service-worker-v1.js", "phone-app.webmanifest",
     "assets/mediapipe", "modules/ddd-gnm-r7.js", "modules/ddd-face-r7.js", "chat.js",
 )
@@ -26,7 +29,7 @@ NATIVE_FILES = (
     "contracts/vision/desktop-r7.json", "contracts/vision/windows-cpu.lock.json",
     "contracts/vision/gnm_worker.py", "app/services/vp3_reader_r7.py",
     "app/services/music_recovery_r7.py", "app/services/backup_protection.py",
-    "app/services/backups.py", "app/services/restore_runtime.py",
+    "app/services/backups.py", "app/services/restore_runtime.py", "app/services/remote_bridge.py",
 )
 MODES = (("not_offered","legacy_model_observed"),
          ("held_without_rerouting","verified_receipt"))
@@ -94,9 +97,16 @@ def matrix(data, revisions):
     check(set(seen)==set(product(range(2),repeat=3)), "missing combinations")
     check(data["rollback"]==seen[0,0,0], "unverified return to baseline")
     status = data["retained_selection_on_dual_rollback"]
-    check(status in ("withheld","matched","blocked_wrong_model"), "missing stale choice result")
+    check(status=="refused","a legacy pair must not execute selected models")
+    guard=data["rollback_guard"]
+    check(guard["installed"] is True,"missing queue guard")
+    check(guard["cross_version_proofs_refused"]==2,"stale inventory proof")
+    for case in ("pending","resubmitted"):
+        observed=guard[case]
+        check(observed==dict(chat=422,inference=400,provider_calls=0,replayed=2)
+              and all(type(n) is int for n in observed.values()),"unverified model refusal")
     return dict(verified=len(seen), ordinary_rollback=True, retained_selection=status,
-                dual_rollback_allowed=False)
+                guarded_model_rollback_tested=True, dual_rollback_allowed=False)
 
 
 def timing(lines, revisions, kind):
@@ -154,8 +164,7 @@ def report(native, inputs):
     holds = ["physical recovery and power trials", "release artifacts and downgrade protection",
              "production workload and queue age", "independent reader and both store suites",
              "clean offline installation and real hardware", "separate owner approval"]
-    if evidence["mysql"]["retained_selection"]=="blocked_wrong_model":
-        holds.append("dual rollback with retained model selection")
+    holds.append("verify retained queue guard and drain receipts on the target before dual rollback")
     if any(evidence[k]["misses"] for k in ("baseline","combined")):
         holds.append("controlled timing miss")
     return dict(format="vp3.r7.source-qualification.v1", created=datetime.now(timezone.utc).isoformat(),

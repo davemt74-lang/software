@@ -19,13 +19,16 @@ def fixture():
                                            projected_once=1+w,after_revocation=0,send_attempts=1)))
     return dict(rows=rows, rollback=copy.deepcopy(rows[0]), physical=False,
                 release_authorized=False, revisions=copy.deepcopy(versions),
-                retained_selection_on_dual_rollback="blocked_wrong_model")
+                retained_selection_on_dual_rollback="refused",rollback_guard=dict(installed=True,cross_version_proofs_refused=2,
+                    pending=dict(chat=422,inference=400,provider_calls=0,replayed=2),
+                    resubmitted=dict(chat=422,inference=400,provider_calls=0,replayed=2)))
 
 
 class Evidence(unittest.TestCase):
-    def test_dual_downgrade_blocked(self):
+    def test_guarded_source_rehearsal_cannot_authorize_production_downgrade(self):
         result = check["matrix"](fixture(), versions)
         self.assertEqual(result["verified"],8)
+        self.assertTrue(result["guarded_model_rollback_tested"])
         self.assertFalse(result["dual_rollback_allowed"])
 
     def test_reject_bad_inputs(self):
@@ -43,6 +46,13 @@ class Evidence(unittest.TestCase):
             ("not restored",lambda d:d["rollback"].update(home_record="missing")),
             ("authority",lambda d:d.update(release_authorized=True)),
             ("mislabel",lambda d:d.update(physical=True)),
+            ("legacy fallback",lambda d:d.update(retained_selection_on_dual_rollback="blocked_wrong_model")),
+            ("guard missing",lambda d:d["rollback_guard"].update(installed=False)),
+            ("cross-version proof",lambda d:d["rollback_guard"].update(cross_version_proofs_refused=1)),
+            ("pending choice",lambda d:d["rollback_guard"]["pending"].update(provider_calls=1)),
+            ("legacy retry",lambda d:d["rollback_guard"]["resubmitted"].update(chat=200)),
+            ("inference fallback",lambda d:d["rollback_guard"]["pending"].update(inference=200)),
+            ("replay missing",lambda d:d["rollback_guard"]["resubmitted"].update(replayed=0)),
         ):
             with self.subTest(key=key):
                 data = fixture()
