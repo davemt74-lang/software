@@ -700,6 +700,8 @@ function vp3_review_read_slice_v12(PDO $pdo,array $user,array $policy,array $cla
                 // reader may still submit work to OB1, but it gets no claim of full domain coverage.
                 $results[$id]=vp3_review_result_v2($id,['coverage'=>[$id=>'queue_only'],'items'=>[]]);
             }
+            if(function_exists('vp3_album_review_v3'))
+                vp3_album_review_v3($pdo,$user,$policy,$id,$claim,$results[$id]);
         }catch(Throwable $error){
             $results[$id]=vp3_review_result_v2($id,[]);
             $results[$id]['reader_fault']=vp3_specialist_fault_v1($error,'inspection');

@@ -393,6 +393,52 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
     return $state;
 }
 
+/** Independent of the worker clock and Chat presence. A probe that sees
+ * a changed authority, coverage, source proof or inbox invalidates the retry. */
+function vp3_loop_version_v13(array $epochs,array $rows,array $journal):string
+{
+    $sources=[];
+    foreach($rows as $role=>$row)$sources[$role]=array_intersect_key($row,array_flip([
+        'role_epoch','coverage','evidence','checked_epoch','attempt_epoch','last_work_epoch','found',
+        'archive_has_findings','lease_until','retry_epoch','next_review_epoch']));
+    ksort($epochs);ksort($sources);ksort($journal);
+    return vp3_role_hash_v3([$epochs,$sources,$journal]);
+}
+
+/** Reserve a single retry on the committed observation. The management
+ * transaction also rechecks policy, observed sources, cycle and owner facts.
+ * A failed or partial pass is never counted as a complete decision. */
+function vp3_loop_retry_management_v13(PDO $db,array $live,array $policy,array $scope,array $grants,
+    array $epochs,array $prior,int $now):?string
+{
+    $at=$prior['at']??0;
+    if(!$at||$at>$now||($prior['management']['at']??0)>=$at||empty($prior['version_v13'])
+        ||isset($prior['management_retry_v13']))return null;
+    require_once __DIR__.'/ddd-productivity-v1.php';
+    require_once __DIR__.'/ob1-management-v1.php';
+    if($now-$at>vp3_prod_cadence_v1($prior))return 'superseded';
+    $retry=vp3_initiative_followthrough_transaction_v1($db,static function()use(
+        $db,$live,$policy,$scope,$epochs,$prior,$at,$now
+    ){
+        vp3_initiative_owner_lock_v1($db,$live);
+        [$current,$bound,$active,$authority]=vp3_loop_scope_v1($db,$live,$policy);
+        if($authority!=$epochs||$bound!==$scope)return 'scope_changed';
+        $saved=vp3_loop_load_v1($db,$scope,$epochs);
+        if(($saved['at']??0)!==$at||($saved['cycles']??0)!==$prior['cycles']
+            ||($saved['version_v13']??null)!==$prior['version_v13']||isset($saved['management_retry_v13'])
+            ||($saved['management']['at']??0)>=$at)return 'superseded';
+        $rows=vp3_loop_observations_v1($db,$scope,$active,$epochs);
+        $journal=vp3_loop_journal_v1($db,$scope,$epochs,$now);
+        $valid=$saved['version_v13']===vp3_loop_version_v13($epochs,$rows,$journal);
+        $saved['management_retry_v13']=$valid?'reserved':'superseded';
+        if(agent_brain_v122_upsert_system_memory($current,'initiative_sweep',VP3_LOOP_SUBJECT_V1,
+            'Private specialist activity and handoffs.',$saved)<1)throw new RuntimeException('Retry reservation failed.');
+        return $valid?$saved:'superseded';
+    });
+    if(!is_array($retry))return $retry;
+    return vp3_mgmt_tick_v1($db,$live,$policy,$scope,$grants,$epochs,$retry);
+}
+
 /** CLI only. The timer and scheduled worker share the same lease and reducer.
  * Source IO is outside the owner transaction. Native discovery performs its
  * own permission, lease and evidence checks before publishing the observation. */
@@ -402,7 +448,15 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
         throw new LogicException('Server loop requires an independent worker.');
     [$live,$scope,$grants,$epochs]=vp3_loop_scope_v1($db,$user,$policy);
     $prior=vp3_loop_load_v1($db,$scope,$epochs);
-    if(($prior['at']??0)>$now-8)return ['state'=>'recent'];
+    try{
+        $retry=vp3_loop_retry_management_v13($db,$live,$policy,$scope,$grants,$epochs,$prior,$now);
+    }catch(Throwable $fault){
+        if($db->inTransaction())throw $fault;
+        $retry='unavailable';
+    }
+    if($retry!==null)$prior=vp3_loop_load_v1($db,$scope,$epochs);
+    $retryStatus=$retry!==null?['management_retry'=>$retry]:[];
+    if(($prior['at']??0)>$now-8)return ['state'=>'recent']+$retryStatus;
     $rows=vp3_loop_observations_v1($db,$scope,$grants,$epochs);
     $jobs=vp3_specialist_task_activity_v1($db,$scope[0],$scope[1],$grants,$policy,true);
     $sites=[];
@@ -439,6 +493,7 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
     $journal=vp3_loop_journal_v1($db,$scope,$epochs,$now);
     $presence=vp3_loop_presence_v1($db,$live,$scope[2]);
     $next=vp3_loop_reduce_v1($prior,$scope,$epochs,$rows,$jobs,$journal,$presence,$now,$origin);
+    $next['version_v13']=vp3_loop_version_v13($epochs,$rows,$journal);
     foreach($next['roles'] as $id=>&$role){
         $urgent=$targets[$id]['urgent_since']??$role['urgent_since']??0;
         if($urgent>$now-VP3_LOOP_WINDOW_V1&&$urgent>($rows[$id]['attempt_epoch']??0)&&!isset($accepted[$id]))
@@ -498,7 +553,7 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
             error_log('OB1 management unavailable ('.($fault instanceof PDOException?'storage':'evaluation').').');
         }
     }
-    return $result;
+    return $result+$retryStatus;
 }
 
 /** Read only. Regenerate descriptions from packaged codes. Never return the

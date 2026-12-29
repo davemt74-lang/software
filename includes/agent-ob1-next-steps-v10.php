@@ -58,7 +58,8 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$
         // A matching excerpt permits this comparison only. The historic note
         // and the owner's interpretation remain unverified for any assignment.
         if(!in_array($gap,['none','conflict'],true)
-            &&!($role==='annotation'&&$report&&$gap==='incomplete'&&!empty($item['exact_excerpt_match'])))continue;
+            &&!($role==='annotation'&&$report&&$gap==='incomplete'&&!empty($item['exact_excerpt_match']))
+            &&!($role==='hardware'&&$report&&$gap==='incomplete'&&($item['simulated']??false)===true))continue;
         // Compare only current, eligible observations. Reserve room for
         // conflicting facts even when they cannot ground an assignment.
         if($role!=='ob1')$observations[$role][]=[$ref,$item,$origins];
@@ -75,7 +76,7 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$
     // Detect conflicts before allocating comparison slots. A second projection
     // cannot evade a restriction, and the same role may still have other work.
     $blocked=[];
-    $pairs=vp3_ob1_peer_options_v10($observations,$packet['review_contract']['optional_comparisons']['pairs']??[],$blocked);
+    $pairs=vp3_ob1_peer_options_v10($observations,$packet['review_contract']['optional_comparisons']['pairs']??[],$blocked,$now);
     if($blocked)foreach($items as $ref=>$item){
         if(str_starts_with((string)$ref,'@report:'))continue;
         if(!array_intersect_key($blocked,array_flip(vp3_peer_origins_v8((string)$ref,$item))))continue;
@@ -113,7 +114,7 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$
 /** Only suggest pairs the existing two-source validator can actually check.
  * Historical handoff offers retain their slots. Each role participates
  * in at most one comparison as reviewer or advisor. */
-function vp3_ob1_peer_options_v10(array $observations,array $existing,?array &$blocked=null):array
+function vp3_ob1_peer_options_v10(array $observations,array $existing,?array &$blocked=null,?int $now=null):array
 {
     $left=VP3_PEER_LIMIT_V8-count($existing);
     $blocked=$busy=$ranked=$pairs=[];
@@ -147,6 +148,17 @@ function vp3_ob1_peer_options_v10(array $observations,array $existing,?array &$b
         }
     }
     sort($ranked);
+    // Rebuild from the authorized current set on every pass. Rotate only
+    // equal priorities so the third pair cannot starve behind two repeats.
+    if($now!==null&&count($ranked)>$left){
+        $groups=[];
+        foreach($ranked as $candidate)$groups[$candidate[0]][]=$candidate;
+        $ranked=[];
+        foreach($groups as $group){
+            $start=intdiv($now,300)%count($group);
+            array_push($ranked,...array_slice($group,$start),...array_slice($group,0,$start));
+        }
+    }
     foreach($ranked as [,$to,$from,$ref,$other,$relation]){
         if(isset($busy[$to])||isset($busy[$from]))continue;
         $busy[$to]=$busy[$from]=true;

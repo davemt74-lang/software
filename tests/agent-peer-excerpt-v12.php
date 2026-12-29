@@ -15,7 +15,11 @@ require_once dirname(__DIR__).'/includes/agent-initiative-transcripts-v1.php';
 require_once dirname(__DIR__).'/includes/agent-initiative-brainstorm-specialist-v1.php';
 vp3_role_install_v3($pdo);
 
-$url='https://example.org/venue';
+if(isset($argv[1])){
+    require_once __DIR__.'/fixtures/peer-presence-v13.php';
+    vp3_test_peer_presence_v13($pdo,$scope,$argv[1]);
+}
+$url='https://example.org/venue/edition-7/section-3';
 $quote='The deposit deadline is Friday. Room A.';
 $completed=vp3_initiative_execute_v1($pdo,$user,scope_claim($user,$runId),
     static fn()=>json_encode(['findings'=>[['source'=>'topic-web:'.hash('sha256',$url),'quote'=>$quote]]],JSON_THROW_ON_ERROR),[
@@ -59,7 +63,7 @@ scope_check(!$match($packet,$evidence,time()+1900),'Expired research cannot be p
 $denied=$packet;$denied['specialists']['research']['review_access']['review']='unavailable';
 scope_check(!$match($denied,$evidence),'Withdrawn research access retires the comparison');
 $edit=$pdo->prepare("UPDATE browser_shares_v2010 SET source_url=?,selected_text=? WHERE id=1");
-foreach([[$url.'/other',$quote],[$url,$quote.' More'],[$url,''],[$url,substr($quote,0,-1)]] as $changed){
+foreach([[str_replace('edition-7','edition-8',$url),$quote],[str_replace('section-3','section-8',$url),$quote],[$url.'/other',$quote],[$url,$quote.' More'],[$url,''],[$url,substr($quote,0,-1)]] as $changed){
     $edit->execute($changed);
     [, $latest]=vp3_delivery_annotation_v5($pdo,$scope,0);
     $p=$packet;$p['specialist_reports']=array_values($latest);

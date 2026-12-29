@@ -47,7 +47,8 @@ try{
         require_once dirname(__DIR__).'/includes/stoneward-operations-v1.php';
         $feed=vp3_main_feed_v1($db,(int)$user['id'],false);
         if($feed&&$agent===$feed['agent_id']&&$chat===$feed['conversation_id'])
-            $data['siteChecks']=sw_ops_diagnostics($db,(int)$user['id'],$data);
+            try{$data['siteChecks']=sw_ops_diagnostics($db,(int)$user['id'],$data);}
+            catch(Throwable){$data['site_checks_unavailable']=true;}
     }
     vp3_ddd_tests_reply_v10(200,compact('agent','chat','data')+['owner'=>(int)$user['id']]);
 }catch(Throwable $error){

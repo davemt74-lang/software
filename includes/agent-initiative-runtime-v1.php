@@ -164,7 +164,7 @@ function vp3_initiative_runtime_job_phase_v1(array $run): string
 
 /** Retain the exact action and its current attempt, independent of newer preparations. */
 function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agentId,array $policy,bool $completedOnly,bool $hasPausedAt,
-    ?string $opportunityLane=null,int $exactRun=0,bool $assignmentsOnly=false): array
+    ?string $opportunityLane=null,int $exactRun=0,bool $assignmentsOnly=false,bool $ideasOnly=false): array
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $value=static function(string $key)use($sqlite):string{
@@ -181,6 +181,10 @@ function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agen
     $filter=$completedOnly?" AND r.status='completed' AND a.status='completed'
         AND a.completed_at IS NOT NULL AND a.completed_at<=UTC_TIMESTAMP()":'';
     if($exactRun>0)$filter.=' AND r.id=?';
+    // Unrelated idle turns cannot evict a pending opportunity after restart.
+    // Include both admitted and unassigned objectives to suppress replays.
+    if($ideasOnly)$filter.=" AND JSON_EXTRACT(CASE WHEN JSON_VALID(a.result_json) THEN a.result_json ELSE '{}' END,
+        '$.initiative_tool_result.output.opportunities[0].id') IS NOT NULL";
     // Filter the executive projection before the bounded history window.
     // Idle and discovery turns have no assignment and must not displace one.
     // Receipt equality and each child binding are still verified by the caller.
@@ -990,9 +994,16 @@ function vp3_initiative_pump_once_v1(PDO $pdo,array $user,int $agentId,int $cid,
                 $live=vp3_initiative_access_v1($pdo,$live,$policy);
                 $claim=agent_job_claim_run_v1900($pdo,$live,(int)$run['id'],'cloud',$workerId,180);
                 if(!$claim)continue;
+                $claimedAt=microtime(true);
                 if(!$coordinationOnly&&$executionReady&&(int)$run['created_epoch']<=time()-VP3_AGENT_PICKUP_SECONDS_V1)
                     vp3_initiative_fair_claim_v1((int)$live['id'],(string)$run['capability_key'],vp3_initiative_fair_role_v1($run));
+                $beganAt=microtime(true);
                 $result=vp3_initiative_execute_v1($pdo,$live,$claim,$model,allowDelivery:$allowDelivery);
+                if(PHP_SAPI!=='cli'&&is_file(__DIR__.'/ddd-windows-v10.php')){
+                    require_once __DIR__.'/ddd-windows-v10.php';
+                    vp3_ddd_observe_v10((int)$live['id'],'foreground',$cid,$agentId,$policy['revision'],0,$run['capability_key'],
+                        ['ok'=>!empty($result['ok'])]+vp3_ddd_attempt_v13($claim,$result,$beganAt,$claimedAt,vp3_initiative_fair_role_v1($run)));
+                }
                 return ['ok'=>!empty($result['ok']),'reason'=>(string)($result['reason']??'failed'),
                     'step'=>$run['capability_key']==='initiative.plan'?'assessment':'preparation','run_id'=>(int)$run['id'],
                     'health'=>vp3_initiative_worker_health_v1($pdo,$live,$agentId,$cid)]

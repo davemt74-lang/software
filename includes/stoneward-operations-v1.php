@@ -102,7 +102,7 @@ function sw_ops_list(mixed $xs,array $valid):array {
 function sw_ops_payload(array $b,int $now):array {
     music_provider_v1_management_fields($b,['installation_id','origin','expected_site_revision','expected_workspace_id',
         'instance','grant','enabled','scopes','through','oldest','pending','metrics','events','incomplete','seq',
-        'ops_version','requested_scopes','request_seq','run_source','pending_by_scope','releases','release_set']);
+        'ops_version','requested_scopes','request_seq','run_source','pending_by_scope','releases','release_set','album_v3']);
     if(isset($b['workspace_id'])||isset($b['csrf_token'])||!is_bool($b['enabled']??null))sw_ops_bad();
     foreach(['instance','grant'] as $key)if(!is_string($b[$key]??null)||!preg_match('/^[0-9a-f]{32}$/D',$b[$key]))sw_ops_bad();
     foreach(['through','oldest','pending','seq'] as $k)if(!is_int($b[$k]??null)||$b[$k]<0)sw_ops_bad();
@@ -152,7 +152,7 @@ function sw_ops_receive(PDO $db,array $auth,array $body):array {
            ($body['expected_workspace_id']??null)!==(int)$site['workspace_id']||$site['origin']!==($body['origin']??null))
            music_provider_v1_error('connection_conflict',409,'Refresh the artist connection.');
         $owner=sw_ops_owner($db,$site);
-        $base=['ops_version'=>2,'album_keys'=>true,'quality_progress'=>true,'decision_evidence'=>true,'ok'=>true,'installation_id'=>$installation,'site'=>music_provider_v1_site_projection($site),'grant'=>$grant];
+        $base=['ops_version'=>2,'album_contract'=>1,'album_keys'=>true,'quality_progress'=>true,'decision_evidence'=>true,'ok'=>true,'installation_id'=>$installation,'site'=>music_provider_v1_site_projection($site),'grant'=>$grant];
         $row=sw_ops_row($db,$sid,$grant);
         if(!$row){
             if($body['events']||$body['metrics']||isset($body['requested_scopes'])||($body['enabled']&&!$scopes))sw_ops_bad();

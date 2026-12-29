@@ -77,11 +77,13 @@ function agent_goal_review_require_v1714(PDO $pdo,array $user): int
 function agent_goal_review_actual_achievement_v1714(PDO $pdo,int $uid,int $goalId): ?string
 {
     $stmt=$pdo->prepare("SELECT COUNT(*) total_count,
-        SUM(CASE WHEN r.objective_verification_status='achieved' THEN 1 ELSE 0 END) achieved_count,
-        MAX(CASE WHEN r.objective_verification_status='achieved' THEN COALESCE(r.objective_verified_at,r.updated_at) ELSE NULL END) achieved_at
+        SUM(CASE WHEN r.objective_verification_status='achieved' AND r.objective_verified_at IS NOT NULL
+            AND TRIM(COALESCE(r.source_hash,''))<>'' THEN 1 ELSE 0 END) achieved_count,
+        MAX(CASE WHEN r.objective_verification_status='achieved' THEN r.objective_verified_at ELSE NULL END) achieved_at
         FROM agent_goal_objectives l
-        INNER JOIN agent_workflow_runs r ON r.id=l.objective_run_id AND r.owner_user_id=l.owner_user_id
-        WHERE l.owner_user_id=? AND l.goal_id=? AND r.source_kind='objective_plan'");
+        LEFT JOIN agent_workflow_runs r ON r.id=l.objective_run_id AND r.owner_user_id=l.owner_user_id
+            AND r.source_kind='objective_plan'
+        WHERE l.owner_user_id=? AND l.goal_id=?");
     $stmt->execute([$uid,$goalId]);$row=$stmt->fetch();
     if(!is_array($row))return null;$total=max(0,(int)($row['total_count']??0));$achieved=max(0,(int)($row['achieved_count']??0));
     if($total<1||$achieved!==$total)return null;$at=trim((string)($row['achieved_at']??''));return $at!==''?$at:null;
@@ -89,20 +91,59 @@ function agent_goal_review_actual_achievement_v1714(PDO $pdo,int $uid,int $goalI
 
 function agent_goal_review_settle_goal_v1714(PDO $pdo,array $user,int $goalId): array
 {
-    $uid=agent_goal_review_require_v1714($pdo,$user);$goal=agent_goal_state_v1710($pdo,$user,$goalId);$g=(array)($goal['goal']??[]);$derived=(string)($g['derived_status']??'');$status=(string)($g['status']??'active');$settled=0;
-    if($derived==='achieved'){
-        $actual=agent_goal_review_actual_achievement_v1714($pdo,$uid,$goalId);
-        if($actual!==null){
-            $stmt=$pdo->prepare("UPDATE agent_goal_review_snapshots
-                SET outcome_status='achieved',actual_achieved_at=?,forecast_error_days=CASE WHEN forecast_date IS NULL THEN NULL ELSE DATEDIFF(DATE(?),forecast_date) END,resolved_at=CURRENT_TIMESTAMP
-                WHERE owner_user_id=? AND goal_id=? AND outcome_status='open' AND captured_at<=?");
-            $stmt->execute([$actual,$actual,$uid,$goalId,$actual]);$settled=$stmt->rowCount();
-        }
-    }elseif($status==='archived'){
-        $stmt=$pdo->prepare("UPDATE agent_goal_review_snapshots SET outcome_status='closed_unachieved',resolved_at=CURRENT_TIMESTAMP WHERE owner_user_id=? AND goal_id=? AND outcome_status='open'");
-        $stmt->execute([$uid,$goalId]);$settled=$stmt->rowCount();
+    $uid=agent_goal_review_require_v1714($pdo,$user);
+    $owns=!$pdo->inTransaction();
+    if($owns)$pdo->beginTransaction();
+    try{
+        $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+        $goal=agent_goal_row_v1710($pdo,$uid,$goalId,!$sqlite);
+        $links=agent_goal_objectives_v1710($pdo,$uid,$goalId,true);
+        $progress=agent_goal_progress_v1710($links);
+        $revision=agent_goal_definition_revision_v13(agent_goal_definition_v13($goal,$links));
+        $actual=$progress['derived_status']==='achieved'&&$revision!==null?
+            agent_goal_review_actual_achievement_v1714($pdo,$uid,$goalId):null;
+        $settled=agent_goal_review_match_v13($pdo,$uid,$goalId,$revision,$actual,$goal['status']==='archived');
+        if($owns)$pdo->commit();
+    }catch(Throwable $error){
+        if($owns&&$pdo->inTransaction())$pdo->rollBack();
+        throw $error;
     }
-    return ['goal'=>$g,'settled'=>$settled,'actual_achieved_at'=>$derived==='achieved'?($actual??null):null];
+    $g=agent_goal_state_v1710($pdo,$user,$goalId)['goal'];
+    return ['goal'=>$g,'settled'=>$settled,'actual_achieved_at'=>$actual];
+}
+
+/** Apply outcome credit only to the forecast's own definition. Historical
+ * forecasts without a companion cannot be retroactively reconstructed. */
+function agent_goal_review_match_v13(PDO $pdo,int $uid,int $goalId,?string $revision,?string $actual,bool $archived):int
+{
+    if($revision===null)return 0;
+    $join=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?"'forecast_'||s.id":"CONCAT('forecast_',s.id)";
+    $open=$pdo->prepare("SELECT s.id,s.state_hash,s.captured_at,e.event_json
+        FROM agent_goal_review_snapshots s LEFT JOIN agent_goal_events e
+          ON e.owner_user_id=s.owner_user_id AND e.goal_id=s.goal_id AND e.event_type=$join
+        WHERE s.owner_user_id=? AND s.goal_id=? AND s.outcome_status='open'");
+    $open->execute([$uid,$goalId]);
+    $where=" WHERE owner_user_id=? AND goal_id=? AND id=? AND outcome_status='open'";
+    $retire=$pdo->prepare("UPDATE agent_goal_review_snapshots SET outcome_status=?,resolved_at=CURRENT_TIMESTAMP".$where);
+    $close=$pdo->prepare("UPDATE agent_goal_review_snapshots SET outcome_status='closed_unachieved',resolved_at=CURRENT_TIMESTAMP".$where);
+    $verify=null;$settled=0;
+    foreach($open->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $bound=json_decode((string)$row['event_json'],true);
+        $key=[$uid,$goalId,(int)$row['id']];
+        $saved=is_array($bound['definition']??null)?agent_goal_definition_revision_v13($bound['definition']):null;
+        if(($bound['snapshot']??null)!==$row['state_hash']||$saved===null||$saved!==$revision){
+            $retire->execute([$saved===null||($bound['snapshot']??null)!==$row['state_hash']?'unverified':'superseded',...$key]);
+            continue;
+        }
+        if($actual!==null&&$row['captured_at']<=$actual){
+            $verify??=$pdo->prepare("UPDATE agent_goal_review_snapshots
+                SET outcome_status='achieved',actual_achieved_at=?,forecast_error_days=CASE WHEN forecast_date IS NULL THEN NULL ELSE DATEDIFF(DATE(?),forecast_date) END,resolved_at=CURRENT_TIMESTAMP".$where);
+            $verify->execute([$actual,$actual,...$key]);$settled+=$verify->rowCount();
+        }elseif($archived){
+            $close->execute($key);$settled+=$close->rowCount();
+        }
+    }
+    return $settled;
 }
 
 function agent_goal_review_settle_owner_v1714(PDO $pdo,array $user,int $limit=40): int
@@ -140,16 +181,38 @@ function agent_goal_review_forecast_state_v1714(PDO $pdo,array $user,int $goalId
 function agent_goal_review_snapshot_hash_v1714(array $state,string $kind): string
 {
     $goal=(array)($state['goal']??[]);$forecast=(array)($state['forecast']??[]);$risk=(array)($state['risk']??[]);$capacity=(array)($state['capacity']??[]);$plan=(array)($state['plan']['plan']??[]);$execution=(array)($state['execution']??[]);
-    return hash('sha256',agent_workflow_json_v1400(['kind'=>$kind,'goal_id'=>(int)($goal['id']??0),'forecast_date'=>(string)($forecast['forecast_date']??''),'target_date'=>(string)($forecast['comparison_date']??$goal['target_date']??''),'forecast_days'=>(int)($forecast['forecast_days']??0),'confidence'=>(int)($forecast['confidence_percent']??0),'factor'=>(float)($forecast['calibration_factor']??1.0),'risk'=>(string)($risk['status']??''),'capacity'=>(int)($capacity['score_percent']??0),'plan'=>(string)($plan['health']['status']??''),'execution'=>(string)($execution['execution_state']??''),'progress'=>(int)($goal['progress_percent']??0),'remaining'=>(int)($plan['remaining_count']??0)]));
+    return hash('sha256',agent_workflow_json_v1400(['definition_revision'=>$goal['definition_revision']??null,'kind'=>$kind,'goal_id'=>(int)($goal['id']??0),'forecast_date'=>(string)($forecast['forecast_date']??''),'target_date'=>(string)($forecast['comparison_date']??$goal['target_date']??''),'forecast_days'=>(int)($forecast['forecast_days']??0),'confidence'=>(int)($forecast['confidence_percent']??0),'factor'=>(float)($forecast['calibration_factor']??1.0),'risk'=>(string)($risk['status']??''),'capacity'=>(int)($capacity['score_percent']??0),'plan'=>(string)($plan['health']['status']??''),'execution'=>(string)($execution['execution_state']??''),'progress'=>(int)($goal['progress_percent']??0),'remaining'=>(int)($plan['remaining_count']??0)]));
 }
 
 function agent_goal_review_capture_v1714(PDO $pdo,array $user,array $state,string $kind='review'): ?int
 {
-    $uid=agent_goal_review_require_v1714($pdo,$user);$goal=(array)($state['goal']??[]);$goalId=(int)($goal['id']??0);if($goalId<1||(!empty($state['forecast'])&&empty($state['forecast']['estimable'])))return null;if((string)($goal['derived_status']??'')==='achieved')return null;$kind=agent_goal_text_v1710($kind,32);if($kind==='')$kind='review';$hash=agent_goal_review_snapshot_hash_v1714($state,$kind);
-    $latest=$pdo->prepare('SELECT id,state_hash,captured_at FROM agent_goal_review_snapshots WHERE owner_user_id=? AND goal_id=? ORDER BY id DESC LIMIT 1');$latest->execute([$uid,$goalId]);$row=$latest->fetch();if(is_array($row)&&hash_equals((string)($row['state_hash']??''),$hash)){ $captured=strtotime((string)($row['captured_at']??''))?:0;if($captured>0&&$captured>=time()-VP3_AGENT_GOAL_REVIEW_DEDUPE_SECONDS_V1714)return (int)$row['id']; }
+    $uid=agent_goal_review_require_v1714($pdo,$user);$goal=(array)($state['goal']??[]);$goalId=(int)($goal['id']??0);if($goalId<1||(!empty($state['forecast'])&&empty($state['forecast']['estimable'])))return null;if((string)($goal['derived_status']??'')==='achieved')return null;$kind=agent_goal_text_v1710($kind,32);if($kind==='')$kind='review';
+    $owns=!$pdo->inTransaction();
+    if($owns)$pdo->beginTransaction();
+    try{
+        $current=agent_goal_row_v1710($pdo,$uid,$goalId,$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite');
+        $links=agent_goal_objectives_v1710($pdo,$uid,$goalId,true);
+        $definition=agent_goal_definition_v13($current,$links);
+        if($definition===null||agent_goal_definition_revision_v13($definition)!==($goal['definition_revision']??null)){
+            if($owns)$pdo->rollBack();
+            return null;
+        }
+        $hash=agent_goal_review_snapshot_hash_v1714($state,$kind);
+    $latest=$pdo->prepare('SELECT id,state_hash,captured_at FROM agent_goal_review_snapshots WHERE owner_user_id=? AND goal_id=? ORDER BY id DESC LIMIT 1');$latest->execute([$uid,$goalId]);$row=$latest->fetch();if(is_array($row)&&hash_equals((string)($row['state_hash']??''),$hash)){ $captured=strtotime((string)($row['captured_at']??''))?:0;if($captured>0&&$captured>=time()-VP3_AGENT_GOAL_REVIEW_DEDUPE_SECONDS_V1714){if($owns)$pdo->commit();return (int)$row['id'];} }
     $forecast=(array)($state['forecast']??[]);$risk=(array)($state['risk']??[]);$capacity=(array)($state['capacity']??[]);$plan=(array)($state['plan']['plan']??[]);$execution=(array)($state['execution']??[]);$forecastDate=trim((string)($forecast['forecast_date']??''));$target=trim((string)($forecast['comparison_date']??$goal['target_date']??''));
     $stmt=$pdo->prepare('INSERT INTO agent_goal_review_snapshots (owner_user_id,goal_id,snapshot_kind,state_hash,forecast_date,target_date,forecast_days,confidence_percent,calibration_factor,risk_status,capacity_score,capacity_label,plan_health,execution_state,progress_percent,remaining_milestones) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-    $stmt->execute([$uid,$goalId,$kind,$hash,$forecastDate!==''?$forecastDate:null,$target!==''?$target:null,max(0,(int)($forecast['forecast_days']??0)),max(0,min(100,(int)($forecast['confidence_percent']??0))),(float)($forecast['calibration_factor']??1.0),(string)($risk['status']??''),max(0,min(100,(int)($capacity['score_percent']??0))),(string)($capacity['label']??''),(string)($plan['health']['status']??''),(string)($execution['execution_state']??''),max(0,min(100,(int)($goal['progress_percent']??0))),max(0,(int)($plan['remaining_count']??0))]);return (int)$pdo->lastInsertId();
+    $stmt->execute([$uid,$goalId,$kind,$hash,$forecastDate!==''?$forecastDate:null,$target!==''?$target:null,max(0,(int)($forecast['forecast_days']??0)),max(0,min(100,(int)($forecast['confidence_percent']??0))),(float)($forecast['calibration_factor']??1.0),(string)($risk['status']??''),max(0,min(100,(int)($capacity['score_percent']??0))),(string)($capacity['label']??''),(string)($plan['health']['status']??''),(string)($execution['execution_state']??''),max(0,min(100,(int)($goal['progress_percent']??0))),max(0,(int)($plan['remaining_count']??0))]);
+        $id=(int)$pdo->lastInsertId();
+        $event=$pdo->prepare("INSERT INTO agent_goal_events (owner_user_id,goal_id,event_type,actor,summary,event_json)
+            VALUES (?,?,?,'system','Forecast input version saved.',?)");
+        $event->execute([$uid,$goalId,'forecast_'.$id,agent_workflow_json_v1400(['snapshot'=>$hash,'definition'=>$definition])]);
+        if($owns)$pdo->commit();
+        return $id;
+    }catch(Throwable $error){
+        if($owns&&$pdo->inTransaction())$pdo->rollBack();
+        throw $error;
+    }
+
 }
 
 function agent_goal_review_history_v1714(PDO $pdo,int $uid,int $goalId): array

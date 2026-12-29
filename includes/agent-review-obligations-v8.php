@@ -20,6 +20,10 @@ function vp3_review_identity_v8(array $goal):?string
     $sources=$goal['sources'];$canonical=$goal['canonical_sources']??[];$capabilities=$goal['capability_sources']??[];
     ksort($sources);ksort($canonical);ksort($capabilities);
     $purpose=mb_strtolower(trim(preg_replace('/\s+/u',' ',$goal['focus'])));
+    if($tool==='work.prepare_private'&&isset($goal['ob1_assessment_run_id'])){
+        require_once __DIR__.'/agent-idea-intent-v8.php';
+        $purpose=vp3_idea_intent_v8($purpose)['key'];
+    }
     // The same preparation may support a separate, explicitly requested report.
     return vp3_role_hash_v3(['preparation-v8',$goal['binding'],$goal['_role_guard_v3']['digest'],
         $tool,$goal['primary'],$purpose,$sources,$canonical,$capabilities]);

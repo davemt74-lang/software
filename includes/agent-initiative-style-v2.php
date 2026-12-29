@@ -12,7 +12,7 @@ function vp3_initiative_style_prompt_v2(PDO $db,array $user,array $binding,Vp3Sp
     if(empty($access['allowed'])||empty($access['ready'])||$access['activity_mode']!=='proactive'
         ||$runtime->stamp()!==vp3_specialist_runtime_stamp_v1($access))return $prompt;
     require_once __DIR__.'/agent-discovery-learning-v1.php';
-    $cue=vp3_response_planner_v1($db,$user,$binding,[$id=>$access],time())[$id]??null;
+    $cue=vp3_response_planner_v1($db,$user,$binding,[$id=>$access],time(),$id)[$id]??null;
     if($cue===null)return $prompt;
     $json=trim($prompt);
     $obj=json_decode($json,false,64);

@@ -179,7 +179,7 @@ function vp3_response_comparison_v1(array $b): array
 
 /** Recheck active trials in private. Only the approved default cue can enter a
  * general plan. No activity override, Chat content or rating leaves the guard. */
-function vp3_response_planner_v1(PDO $pdo,array $user,array $binding,array $permissions,int $now): array
+function vp3_response_planner_v1(PDO $pdo,array $user,array $binding,array $permissions,int $now,?string $draftRole=null): array
 {
     $owner=(int)$user['id'];$agent=vp3_initiative_binding_agent_v1($binding);
     if(empty($binding['enabled'])||empty($binding['revision'])||empty($binding['conversation_id'])||!table_exists('agent_personal_settings_v1'))return [];
@@ -195,7 +195,9 @@ function vp3_response_planner_v1(PDO $pdo,array $user,array $binding,array $perm
             $b=json_decode($row['body_json'],true,10);
             if(!vp3_response_valid_v1($k,$b)||$b['stamp']!==vp3_response_stamp_v1($scope,$access))continue;
             $b=vp3_adapt_guard_v1($pdo,$user,$agent,(int)$binding['conversation_id'],$k,$b,$now);
-            $style=vp3_response_effective_v1($b,$now);
+            // A specialist trial applies only while drafting its own response.
+            // A shared OB1 plan sees the approved setting, never the overlay.
+            $style=$draftRole===$k?vp3_response_effective_v1($b,$now):($b['paused']?'standard':$b['style']);
             if($style!=='standard')$out[$k]=vp3_response_styles_v1($k)[$style]['cue'];
         }
     }catch(PDOException){return [];}

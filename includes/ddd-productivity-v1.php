@@ -52,6 +52,8 @@ function vp3_prod_event_v1(array $row,array $epochs):?array
     foreach(['status','reason','priority','original','next'] as $k){
         if(is_string($row[$k]??null)&&preg_match('/^[a-z][a-z0-9_]{0,60}$/D',$row[$k]))$out[$k]=$row[$k];
     }
+    if($kind==='comparison'&&is_int($row['advised_child']??null)&&$row['advised_child']>0)
+        $out['advised_child']=$row['advised_child'];
     if($kind==='review'&&is_bool($row['validated']??null))$out['validated']=$row['validated'];
     if($kind==='assignment'&&in_array($row['delivery']??null,['private','pending','withheld'],true))$out['delivery']=$row['delivery'];
     foreach(['start','count','run','message','value','tokens','measured','received','completed','attempts','assessment'] as $k)

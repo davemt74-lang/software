@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/main-feed-v1.php';
+require_once __DIR__.'/agent-stoneward-album-v3.php';
 
 /** Wake only this owner's private Main Feed. A wake is never a delivery or permission grant. */
 function sw_ops_wake(PDO $db,int $owner):void
@@ -50,7 +51,9 @@ function vp3_site_case_views_v1(PDO $db,array $user,int $agent,int $cid):array
     if(!$feed||$feed['agent_id']!==$agent||$feed['conversation_id']!==$cid
         ||!vp3_specialist_runtime_access_v1($db,$user,'connected-sites',true)['allowed'])return [];
     require_once __DIR__.'/stoneward-operations-v1.php';
-    return sw_ops_views($db,$owner,false,null,true);
+    $views=sw_ops_views($db,$owner,false,null,true);
+    vp3_album_enrich_v3($db,$user,$agent,$cid,$views);
+    return $views;
 }
 
 /** Partial coverage in one dataset never promotes it or hides an independently verified dataset. */
@@ -131,13 +134,15 @@ function vp3_site_case_sources_v1(array $sites,?array $refs,string &$coverage):a
 
 // One owner-facing decision for a trend. Additional checks are private,
 // independently permissioned and carry the same origin, never three votes.
-function vp3_site_reviewers_v2(array $site,string $kind):array
+function vp3_site_reviewers_v2(array $site,string $kind,array $case=[]):array
 {
     $peers=[VP3_SITE_CASES_V1[$kind][1]??'ob1'];
     if($kind==='album_trend'){
         $allowed=array_diff(explode(',',$site['scopes']),$site['incomplete']??[]);
         if(in_array('audience',$allowed,true))$peers[]='marketing';
         if(array_intersect(['store','vinyl'],$allowed))$peers[]='commerce';
+        if(!empty($case['evidence'])&&empty($case['album_hold']))
+            foreach(VP3_ALBUM_LATER_V3 as $id)if(isset($case['evidence'][$id]))$peers[]=$id;
     }
     return $peers;
 }
@@ -149,8 +154,9 @@ function vp3_site_case_groups_v1(array $sites,string $role):array
     $groups=[];
     foreach($sites as $site)foreach(vp3_site_cases_v1($site) as $key=>$case){
         $kind=$case['kind'];
-        if($role!=='connected-sites'&&!in_array($role,vp3_site_reviewers_v2($site,$kind),true))continue;
-        $groups[$kind][$key]=[$case['state'],$case['revision']];
+        if($role!=='connected-sites'&&!in_array($role,vp3_site_reviewers_v2($site,$kind,$case),true))continue;
+        $groups[$kind][$key]=[$case['state'],isset($case['evidence'][$role])
+            ?vp3_album_proof_v3($key,$case,$role):$case['revision']];
     }
     ksort($groups);
     foreach($groups as &$versions)ksort($versions);
@@ -178,6 +184,9 @@ function vp3_site_case_reports_v1(array $sites,string $role):array
         if($kind==='album_trend'&&$open)$record['next_check']=match($role){
             'marketing'=>'Look for an authorized audience change over the same period. Do not assume attribution.',
             'commerce'=>'Check current paid holds and verified order evidence. Do not treat plays as purchases.',
+            'research'=>'Verify the dated opportunity against a current quotation for this release.',
+            'image-generator'=>'Check private concept permission. Exclude existing artwork, likenesses and rendering.',
+            'planning'=>'Recheck the tentative window against the current calendar. Leave the slot unbooked.',
             default=>$record['next_check'],
         };
         $reports[vp3_role_hash_v3($record)]=$record;
@@ -196,10 +205,25 @@ function &vp3_site_pass_v2(string $op='read'):?array
     return $snapshot;
 }
 
+/** A concurrent change on site A cannot certify its old proof or erase
+ * site B's independent inspection. Reuse only identical authorized keys. */
+function vp3_album_unchanged_v3(array $before,array $after,string $role):array {
+    $old=vp3_site_case_groups_v1($before,$role)['album_trend']??[];
+    $new=vp3_site_case_groups_v1($after,$role)['album_trend']??[];
+    $keys=[];
+    foreach($old as $key=>$entry){
+        if(($new[$key]??null)!==$entry)continue;
+        $keys[]=vp3_role_hash_v3(['album_stable',$role,$key,$entry]);
+        if(count($keys)>=24)break;
+    }
+    return $keys;
+}
+
 function vp3_site_recheck_pass_v2(array &$results):void
 {
     $snapshot=vp3_site_pass_v2();
-    if(empty($snapshot['sites'])||count($snapshot['roles'])<2)return;
+    if(empty($snapshot['sites']))return;
+    if(count($snapshot['roles'])<2&&!isset(vp3_site_case_groups_v1($snapshot['sites'],'connected-sites')['album_trend']))return;
     try{
         $live=vp3_site_case_views_v1($snapshot['db'],$snapshot['user'],$snapshot['agent'],$snapshot['cid']);
     }catch(Throwable){$live=null;}
@@ -207,6 +231,13 @@ function vp3_site_recheck_pass_v2(array &$results):void
         if(!isset($results[$id]))continue;
         if($live!==null&&array_keys(vp3_site_case_reports_v1($live,$id))===$expected
             &&($id!=='connected-sites'||array_column($live,'status')===array_column($snapshot['sites'],'status')))continue;
+        if($live!==null&&in_array($results[$id]['coverage']??'',['ready','limited'],true)
+            &&!array_diff($expected,$results[$id]['source_keys']??[])
+            &&($stable=vp3_album_unchanged_v3($snapshot['sites'],$live,$id))){
+            $results[$id]=['role'=>$id,'coverage'=>'limited','source_keys'=>$stable,'source_page'=>0,
+                'found'=>count($stable),'evidence'=>vp3_role_hash_v3($stable),'page_complete'=>false];
+            continue;
+        }
         // A change cannot certify a read taken from an older version.
         $results[$id]=vp3_review_result_v2($id,[]);
     }
@@ -257,11 +288,15 @@ function vp3_site_case_routes_v1(array &$rows,?array $sites):void
         $pages=$row['source_pages']??[];
         return $pages?array_flip(end($pages)['keys']):[];
     };
-    $checked=[];
-    foreach(['connected-sites','commerce','marketing','media'] as $role){
+    $checked=$partial=[];
+    foreach(['connected-sites','commerce','marketing','media',...VP3_ALBUM_LATER_V3] as $role){
         if(!isset($rows[$role]))continue;
         $keys=$receipts($rows[$role]);
         $reports=vp3_site_case_reports_v1($sites,$role);
+        if(array_diff_key($reports,$keys)){
+            foreach(vp3_site_case_groups_v1($sites,$role)['album_trend']??[] as $key=>$entry)
+                if(isset($keys[vp3_role_hash_v3(['album_stable',$role,$key,$entry])]))$partial[$role][$key]=true;
+        }
         foreach($reports as $digest=>$report){
             $kind=substr($report['source_kind'],strlen('stoneward_'));
             $checked[$role][$kind]=isset($keys[$digest]);
@@ -282,14 +317,15 @@ function vp3_site_case_routes_v1(array &$rows,?array $sites):void
         }
         foreach($site['uncertain']??[] as $key){
             $hub['site_uncertain'][$key]=true;
+            foreach(VP3_ALBUM_LATER_V3 as $id)$hub['site_uncertain'][vp3_role_hash_v3([$key,$id])]=true;
             if(isset($ids['audience']))$hub['site_uncertain'][vp3_role_hash_v3([$key,'marketing'])]=true;
             if(isset($ids['store'])||isset($ids['vinyl']))$hub['site_uncertain'][vp3_role_hash_v3([$key,'commerce'])]=true;
         }
         foreach(vp3_site_cases_v1($site) as $key=>$case){
             $kind=$case['kind'];
             [, $peer, ,$priority]=VP3_SITE_CASES_V1[$kind];
-            $covered=!empty($checked['connected-sites'][$kind]);
-            $peers=vp3_site_reviewers_v2($site,$kind);
+            $covered=!empty($checked['connected-sites'][$kind])||isset($partial['connected-sites'][$key]);
+            $peers=vp3_site_reviewers_v2($site,$kind,$case);
             if($kind==='album_trend'){
                 $granted=vp3_site_reviewers_v2(['incomplete'=>[]]+$site,$kind);
                 foreach(array_diff($granted,$peers) as $peerOnHold)
@@ -297,9 +333,9 @@ function vp3_site_case_routes_v1(array &$rows,?array $sites):void
             }
             foreach($peers as $target){
                 $routeKey=$target===($peer??'ob1')?$key:vp3_role_hash_v3([$key,$target]);
-                $proof=vp3_role_hash_v3([$routeKey,$case['state'],$case['revision']]);
+                $proof=vp3_album_proof_v3($routeKey,$case,$target);
                 $hub['site_routes'][$routeKey]=['peer'=>$target,'proof'=>$proof,'scope'=>$ids[$case['scope']],
-                    'covered'=>$covered,'verified'=>$covered&&($target==='ob1'||!empty($checked[$target][$kind])),
+                    'covered'=>$covered,'verified'=>$covered&&($target==='ob1'||!empty($checked[$target][$kind])||isset($partial[$target][$key])),
                     'resolved'=>$case['state']==='resolved','urgent'=>$priority==='high'&&$case['state']==='open'];
             }
         }

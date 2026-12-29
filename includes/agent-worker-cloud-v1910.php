@@ -62,6 +62,7 @@ function agent_worker_cloud_poll_v1910(PDO $pdo,array $user,int $limit=25,?array
     $limit=max(1,min(100,$limit));
     $recovery=$onlyRoles===null?agent_job_recover_expired_v1900($pdo,$user,$limit):['recovered'=>0,'failed'=>0];
     $claim=agent_job_claim_next_v1900($pdo,$user,'cloud',agent_worker_cloud_worker_id_v1910($uid),$limit,$selection,$onlyRoles);
+    $claimedAt=microtime(true);
     if(!$claim)return ['ok'=>true,'reason'=>$selection,'claim'=>null,'recovery'=>$recovery,'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
     $row=agent_worker_cloud_active_row_v1910($pdo,$user,$claim);
     if(!$row){
@@ -70,7 +71,7 @@ function agent_worker_cloud_poll_v1910(PDO $pdo,array $user,int $limit=25,?array
         return ['ok'=>false,'reason'=>'authorization_denied','claim'=>null,'recovery'=>$recovery,'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
     }
     $claim['authorization']=['authorized'=>true,'reason'=>'authorized','principal_user_id'=>$uid,'server_derived'=>true,'capability_key'=>(string)($row['action_capability_key']??'')];
-    return ['ok'=>true,'reason'=>'claimed','claim'=>$claim,'recovery'=>$recovery,'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
+    return ['ok'=>true,'reason'=>'claimed','claimed_at'=>$claimedAt,'claim'=>$claim,'recovery'=>$recovery,'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
 }
 
 function agent_worker_cloud_brain_priority_v1910(array $user,array $run): ?array
@@ -127,7 +128,7 @@ function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=2
         $created=(string)($run['created_at']??'');
         $epoch=$created!==''?strtotime($created.' UTC'):false;
         if($epoch!==false&&$epoch>0&&$epoch<=time())$claimAge=time()-$epoch;
-        $started=hrtime(true);
+        $beganAt=microtime(true);$started=hrtime(true);
         $execution=vp3_initiative_execute_v1($pdo,$user,$claim);
         if(PHP_SAPI==='cli'&&defined('VP3_CLOUD_RUNNER_ACTIVE_V1')&&is_file(__DIR__.'/ddd-windows-v10.php')){
             require_once __DIR__.'/ddd-windows-v10.php';
@@ -137,7 +138,7 @@ function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=2
                     $binding['revision'],(int)ceil((hrtime(true)-$started)/1e6),$run['action_capability_key'],[
                         'origin'=>defined('VP3_TIMER_PASS_V1')&&VP3_TIMER_PASS_V1?'timer':(defined('VP3_SCHEDULE_SECONDS_V1')?'cron':'cloud'),
                         'ok'=>($execution['ok']??false)===true,
-                    ]);
+                    ]+vp3_ddd_attempt_v13($claim,$execution,$beganAt,$poll['claimed_at'],$servedRole));
         }
         return $execution;
     }

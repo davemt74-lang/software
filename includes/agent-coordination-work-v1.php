@@ -388,14 +388,14 @@ function vp3_coordination_read_v1(PDO $pdo,array $user,array $binding,array $rev
     return $out;
 }
 
-/** Only one delivered, read-only vinyl question can follow a count change.
+/** Only one delivered, read-only vinyl or album question can follow a count change.
  * The immutable action/receipt remains the proof of what was posted. Compare
  * the current grant, episode, mapping, threshold, hold and exact ask before
  * projecting fresh counts. Workers and action executors never use this path. */
 function vp3_coordination_site_intent_v3(array $item):?string
 {
     $value=$item['site_intent']??null;
-    return ($item['site_kind']??'')==='vinyl_demand'&&empty($item['hold_question'])&&empty($item['history_only'])
+    return in_array($item['site_kind']??'',['vinyl_demand','album_trend'],true)&&empty($item['hold_question'])&&empty($item['history_only'])
         &&is_string($value)&&preg_match('/\A[a-f0-9]{64}\z/D',$value)?$value:null;
 }
 

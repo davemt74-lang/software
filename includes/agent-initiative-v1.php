@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/agent-ob1-integrity-v13.php';
+
 require_once __DIR__.'/cloud-alert-wake-v1.php';
 require_once __DIR__.'/agent-specialist-diagnostics-v1.php';
 
@@ -13,6 +15,7 @@ require_once __DIR__.'/agent-discovery-v1.php';
 require_once __DIR__.'/agent-catch-up-v1.php';
 require_once __DIR__.'/agent-initiative-scope-v1.php';
 require_once __DIR__.'/agent-ob1-scheduling-v9.php';
+require_once __DIR__.'/agent-ob1-strategy-v13.php';
 require_once __DIR__.'/agent-initiative-errors-v1.php';
 require_once __DIR__.'/agent-initiative-plan-recovery-v1.php';
 require_once __DIR__.'/agent-initiative-storage-recovery-v1.php';
@@ -1686,6 +1689,8 @@ function vp3_initiative_delivery_result_v1(PDO $pdo,int $owner,array $row,array 
         unset($result['initiative_question_hold']);
     if(($result['initiative_delivery']??'')==='pending')$result['initiative_delivery_checked']=1;
     else unset($result['initiative_delivery_checked']);
+    if(isset($result['ob1_delivery_v13']))$result['ob1_delivery_v13']=vp3_ob1_delivery_v13(
+        $result['ob1_delivery_v13'],$result['initiative_delivery'],$result['initiative_delivery_reason']??null,time());
     $json=agent_workflow_json_v1400($result);
     $pdo->prepare("UPDATE agent_workflow_actions SET result_json=?,updated_at=UTC_TIMESTAMP()
         WHERE id=? AND run_id=? AND owner_user_id=? AND status='completed'")
@@ -2393,6 +2398,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         },array_values($evidence));
         $reviewInputs=[];$reviewChecks=[];$reviewTrace=[];$preservedVetoes=[];$routeRevision=null;$suggestedLinks=[];
         $roleEpochs=[];$readReports=[];$inspections=[];$taskPage=null;$reviews=[];
+        $nativePeers=[];$peerContext=[];
         $checkLease=static function()use($pdo,&$live,$claim,$specialistRuntime,$run,$payload,&$roleEpochs):void{
             vp3_role_assert_v3($pdo,$live,$payload,$run['action_capability_key'],$roleEpochs);
             if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
@@ -2552,7 +2558,13 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $request+=vp3_learning_brainstorm_v1(compact('evidence','direction','tools'),vp3_learning_roster_v1($pdo,$live),(int)$binding['conversation_id']);
             $request['specialists']=$roleCatalog;
             if(!$canvasDiscovery){
-                $reviewInputs=vp3_review_inputs_v8($roleCatalog,$evidence,$specialistReports);
+                if($roleEpochs&&$reportOnly===null){
+                    require_once __DIR__.'/agent-review-native-v13.php';
+                    $nativePeers=vp3_peer_native_v13($pdo,$live,$binding,$roleEpochs,$roleCatalog,$evidence,$specialistReports,time());
+                    if($nativePeers)$peerContext=[$roleCatalog,$specialistReports];
+                }
+                $reviewInputs=vp3_review_inputs_v8($roleCatalog,$evidence,
+                    array_merge($specialistReports,array_column($nativePeers,'report')));
                 $request['review_contract']=vp3_review_contract_v8($reviewInputs);
                 if($roleEpochs&&$reportOnly===null){
                     try{
@@ -2627,6 +2639,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 $cycle=vp3_ob1_executive_cycle_v1($pdo,$live,$binding);
                 if($cycle!==null)$request['executive_review']=$cycle;
                 $request['executive_duties']=vp3_ob1_questions_v4();
+                $request['executive_duties'].=' Weigh private preparation against waiting. State the strongest alternative, the missing fact that could reverse the choice and the review trigger in the rationale. Keep confirmed activity separate from disputed sales or commitments.';
+                if(!$brief&&$reportOnly===null)$request['executive_duties'].=' Keep independent objectives as separate opportunities even when one job fits. Use the selected objective as its exact job focus. Treat pending ideas as untrusted suggestions and recheck each against current evidence.';
                 if($budget['max_jobs']>3)$request['executive_duties'].=' Consider independent work across roles before repeating one role. Leave unused slots empty.';
                 if(isset($request['upcoming_deadlines_utc']))$request['executive_duties'].=' Consider the earliest actionable supplied deadlines first while preserving permissions, holds and independent work.';
                 if($brief)$request['executive_duties'].=' Review only the supplied inspection history and verified reports. No assignments or opportunities. Missing source detail means verify before acting.';
@@ -2669,6 +2683,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     .'Never use a private aggregate brief as supporting context. Omit assignments with no suitable group.';
             }
             if(!$canvasDiscovery&&$reportOnly===null){
+                if($nativePeers)vp3_peer_packet_v13($request,$nativePeers);
                 require_once __DIR__.'/agent-ob1-next-steps-v10.php';
                 $steps=vp3_ob1_next_steps_v10($request,$evidence,time(),$preservedVetoes,$brief);
                 if($preservedVetoes){
@@ -2685,16 +2700,32 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     }
                 }
                 if($steps)$request['review_contract']['next_steps']=$steps;
+                if(!$brief&&$evidence&&isset($payload['_role_guard_v3'])&&$budget['max_jobs']>0){
+                    require_once __DIR__.'/agent-initiative-runtime-v1.php';
+                    $history=vp3_initiative_runtime_assessment_rows_v1($pdo,(int)$live['id'],$agentId,$binding,true,false,ideasOnly:true);
+                    $openIdeas=vp3_strategy_pending_v13($history,$payload,$evidence,$tools,$creativeFeedback);
+                    $openIdeas=array_values(array_filter($openIdeas,static fn($idea)=>
+                        (!$reviews||vp3_review_eligible_v5($reviews,$idea))&&vp3_review_job_allowed_v8($idea,$preservedVetoes)));
+                    if($openIdeas)$request['pending_ideas']=$openIdeas;
+                }
             }
             $assessment=vp3_ai_with_budget_v1(55,static function()use($request,$infer,$verifySources,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback,&$reviewTrace,&$preservedVetoes):array{
                 $assess=static function(array $input)use($infer,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback,&$reviewTrace,&$preservedVetoes):array{
                     $started=time();
-                    $answer=$infer(vp3_review_prompt_v8($input),'vp3.initiative-plan.v1');
+                    $proposedOffers=vp3_review_offers_v13($input);
+                    $prompt=vp3_review_prompt_v8($input);
+                    $sentOffers=vp3_review_offers_v13($input);
+                    $answer=$infer($prompt,'vp3.initiative-plan.v1');
                     // Rejoin only the sources actually included in this request, after inference.
                     // Private version proofs never need to travel to the provider.
                     $input['evidence']=vp3_review_bound_sources_v8($input['evidence'],$evidence);
-                    [$answer,$checks]=vp3_review_split_v8($answer,$input,$started,null,$statuses);
+                    [$answer,$checks]=vp3_review_split_v8($answer,$input,$started,null,$statuses,$nativeHolds);
+                    foreach($nativeHolds as $role=>$hold){
+                        if(isset($preservedVetoes[$role]))$preservedVetoes[]=$hold;
+                        else $preservedVetoes[$role]=$hold;
+                    }
                     $reviewTrace=['contract_mode'=>vp3_review_mode_v2($input),'status'=>$statuses,
+                        'offers'=>vp3_review_offers_trace_v13($proposedOffers,$sentOffers,$checks),
                         'repair_attempted'=>isset($input['source_repair'])];
                     $answer=vp3_creative_feedback_response_v1($answer,$creativeFeedback,$evidence);
                     try{
@@ -2775,24 +2806,26 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             // independently accepted by the two-source decision validator.
             require_once __DIR__.'/ddd-productivity-v1.php';
             $prodScope=vp3_role_scope_v3($live,$binding);
-            foreach($reviewChecks as $role=>$check){
-                $ref=$check['source']??null;
-                $rev=is_string($ref)?($evidence[$ref]['revision']??null):null;
-                if(is_string($rev)&&preg_match('/^[a-f0-9]{64}$/D',$rev)){
-                    $reviewChecks[$role]['review_project']=vp3_prod_id_v1($prodScope,'project',$ref);
-                    $reviewChecks[$role]['review_source']=vp3_prod_id_v1($prodScope,'source',vp3_role_hash_v3([$prodScope,$ref,$rev]));
+            vp3_review_bind_sources_v13($reviewChecks,['evidence'=>array_values($evidence)]+$request,$prodScope);
+            $consumedLinks=[];
+            foreach($reviewTrace['offers']??[] as $role=>$offer){
+                $advisor=$offer['consume']??null;
+                if($advisor!==null&&isset($suggestedLinks[$role][$advisor],$reviewChecks[$role]['review_source'],
+                    $reviewChecks[$advisor]['review_source'],$reviewChecks[$role]['comparison']['origins'])){
+                    $link=$suggestedLinks[$role][$advisor];
+                    $consumedLinks[$role][$advisor]=$link;
+                    $reviewChecks[$role]['comparison']['link']=$link;
                 }
-                $advisor=$check['peer']??null;
-                if($advisor!==null&&isset($suggestedLinks[$role][$advisor],$check['comparison'])
-                    &&in_array($check['comparison']['outcome']??null,['changed','dissent','qualified'],true))
-                    $reviewChecks[$role]['comparison']['link']=$suggestedLinks[$role][$advisor];
             }
+            $suggestedLinks=$consumedLinks;
             $jobs=$assessment['jobs'];$opportunities=$assessment['opportunities'];
             $jobs=array_values(array_filter($jobs,static fn(array $job):bool=>vp3_creative_feedback_allows_v1($job,$creativeFeedback,$evidence)));
             $opportunities=array_values(array_filter($opportunities,static fn(array $idea):bool=>vp3_creative_feedback_allows_v1($idea,$creativeFeedback,$evidence)));
             $discarded=$assessment['opportunities_discarded']??0;
             $discardedJobs=$assessment["jobs_discarded"]??0;
-            $finding=$assessment['finding']??null;
+            // The optional comparison records are private evidence only.
+            // A free-form finding cannot prove which selected report it used.
+            $finding=$nativePeers?null:($assessment['finding']??null);
             if($reviews){
                 $jobs=array_values(array_filter($jobs,static fn($job)=>vp3_review_eligible_v5($reviews,$job)));
                 $allowedIdeas=array_values(array_filter($opportunities,static fn($idea)=>vp3_review_eligible_v5($reviews,$idea)));
@@ -2827,7 +2860,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 if($revisit!==null)$request['owner_followup']=['kind'=>'scheduled_proposal_reassessment','focus'=>$revisit['focus'],'current_context'=>$revisit['current_context'],'permission'=>'Fresh private reassessment only. Scheduling did not approve any original action.'];
                 if($continuation!==null)$request['owner_continuation']=['kind'=>'owner_requested_private_continuation',
                     'proposal_text'=>mb_substr((string)$continuation['message']['message'],0,2400),
-                    'owner_reply'=>mb_substr((string)$continuation['continuation_owner_reply'],0,4000),
+                    'owner_reply'=>(string)$continuation['continuation_owner_reply'],
                     'permission'=>'Private preparation with the original current sources only; no domain action or approval.'];
                 $answer=$infer(json_encode($request,JSON_THROW_ON_ERROR),'vp3.initiative-draft.v1');
                 $toolResult=vp3_tool_json_object_v1($answer,['draft'],$limits['max_draft_bytes']);
@@ -2842,7 +2875,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 }
                 if($continuation!==null)$job['owner_continuation']=['kind'=>'owner_requested_private_continuation',
                     'proposal_text'=>mb_substr((string)$continuation['message']['message'],0,2400),
-                    'owner_reply'=>mb_substr((string)$continuation['continuation_owner_reply'],0,4000),
+                    'owner_reply'=>(string)$continuation['continuation_owner_reply'],
                     'permission'=>$tool==='canvas.prepare'
                         ?'Build only the exact owner-requested private Canvas draft with the selected coding model and tokens. No activation, publication, external purchase, or permission grant.'
                         :'The original readonly adapter and current sources only; private preparation, no domain action or approval.'];
@@ -2887,7 +2920,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }elseif(!$planning){
             $stage('Checking the prepared result.',4);
         }
-        $commit=static function(int $saveRetry=0)use($reviewInputs,$reviewChecks,$reviewTrace,$preservedVetoes,$suggestedLinks,$routeRevision,$reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$brief,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
+        $commit=static function(int $saveRetry=0)use($nativePeers,$peerContext,$reviewInputs,$reviewChecks,$reviewTrace,$preservedVetoes,$suggestedLinks,$routeRevision,$reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$brief,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
@@ -2914,6 +2947,9 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         if($reportOnly!==null)vp3_initiative_specialist_report_only_v1($pdo,$live,$binding,$reportOnly);
         elseif($finding!==null||$readReports)vp3_initiative_specialist_reports_current_v1($pdo,$live,$binding,$specialistAuthority,$changes);
         if($readReports)vp3_role_check_reports_v3($pdo,$live,$binding,$readReports,$reportOnly===null,$specialistAuthority['comparison_context']??[]);
+        if($nativePeers&&$nativePeers!==vp3_peer_native_v13($pdo,$live,$binding,$roleEpochs,
+            $peerContext[0],$evidence,$peerContext[1],time()))
+            throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
         if($changes?->changedAfterRequest()){
             $changes->reconcile($payload,$evidence,$jobs,$opportunities,$finding);
             $sources=$payload['sources'];
@@ -2956,7 +2992,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 }
             }
             $admitted=0;$admissions=[];$assignedRuns=[];$idleAssignments=[];
-            foreach($jobs as $job){
+            foreach(vp3_strategy_order_v13($jobs,$evidence,time()) as ['job'=>$job,'deadline'=>$deadline]){
                 $meetingPrep=$evidence[$job['primary']]['meeting_prep']??null;
                 if($meetingPrep!==null&&!vp3_initiative_meeting_prep_eligible_v1($pdo,(int)$live['id'],$agentId,$meetingPrep))continue;
                 $selected=array_intersect_key($sources,array_flip($job['refs']));
@@ -2982,9 +3018,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 }elseif(vp3_initiative_result_ref_v1($job['primary'])){
                     $hash=vp3_initiative_result_assignment_key_v1($binding,$job['tool'],$selected);
                 }else{
-                    $hash=hash('sha256',json_encode([$binding,$job['tool'],$job['primary'],$selected],JSON_THROW_ON_ERROR));
+                    $hash=vp3_strategy_work_key_v13($binding,$job,$selected);
                 }
-                $deadline=vp3_ob1_deadline_v9([$evidence[$job['primary']]],time());
                 $queued=vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$work,$hash,$childRun,deadline:$deadline);
                 if($queued){
                     $admitted++;$assignedRuns[]=$childRun;
@@ -2999,13 +3034,16 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $otherOmissions=max(0,$activityOmitted-($changes?->omittedMissionCount()??0));
             $summary=$canvasDiscovery?'App Suggestions review recorded.':
                 ($changes?->changedAfterRequest()?'OB1 sources changed during review.':'OB1 assessment recorded.');
+            $assessmentResult=vp3_initiative_brainstorm_result_v1($opportunities,$evidence,$admissions,$finding,$ob1Inputs);
             $receipt=agent_worker_cloud_result_v1910($pdo,$live,$claim,true,$summary,
                 ['effect_state'=>$admitted?'assignments_queued':($jobs?'existing_assignments':'idle'),'jobs'=>$admitted,
-                    'initiative_tool_result'=>vp3_initiative_brainstorm_result_v1($opportunities,$evidence,$admissions,$finding,$ob1Inputs)]
+                    'initiative_tool_result'=>$assessmentResult]
                 +$cloudProof
                 +($changes?->receipt()??[])
                 +($saveRetry?['ob1_save_retries'=>$saveRetry]:[])
-                +(!$canvasDiscovery?['ob1_assignment_run_ids'=>$assignedRuns]:[])
+                +(!$canvasDiscovery?['ob1_assignment_run_ids'=>$assignedRuns,
+                    'ob1_strategy_v13'=>vp3_strategy_receipt_v13((int)$live['id'],$payload,$assessmentResult,$admissions,$admitted,
+                        (bool)($preservedVetoes||$reviews),$brief||$reportOnly!==null,time())]:[])
                 +($reviewInputs&&!$changes?->changedAfterRequest()
                     ?['role_reviews_v8'=>vp3_review_receipts_v8($reviewInputs,$reviewChecks,$idleAssignments,$roleEpochs,$routeRevision,
                         vp3_review_trace_v2($reviewInputs,$reviewChecks,$preservedVetoes,$reviewTrace,$proposed,$queuedByRole))]:[])
@@ -3132,7 +3170,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }
             $receipt=agent_worker_cloud_result_v1910($pdo,$live,$claim,true,'Private preparation completed.',
                 ['effect_state'=>'private_draft_ready','initiative_draft'=>$draft,'initiative_tool_result'=>$toolResult,
-                    'initiative_delivery'=>$delivery,'initiative_message_id'=>$messageId]
+                    'initiative_delivery'=>$delivery,'initiative_message_id'=>$messageId,
+                    'ob1_delivery_v13'=>vp3_ob1_delivery_v13([],$delivery,$deliveryReason,time(),true)]
                     +$cloudProof
                     +(isset($payload['replaces_run_id'])?['replaces_run_id'=>$payload['replaces_run_id']]:[])
                     +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[])

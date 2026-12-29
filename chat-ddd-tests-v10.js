@@ -14,11 +14,13 @@ const fields={
   storage_contention:'Database contention',source_changed:'Source changed',source_unverified:'Source unverified',
   handoffs:'Sent to peers',received:'Received',resolved:'Finished handoffs',posted:'Feed posts',responses:'Owner responses',
   replies:'Replies',feedback:'Feedback',success_pct:'Completion %',pickup_seconds:'Median pickup (s)',calls:'Model calls',
-  measured:'Calls with usage',tokens:'Tokens',tokens_per_result:'Tokens per job',cost_micros:'Cost (USD)',
+  measured:'Calls with usage',tokens:'Tokens',tokens_per_result:'Tokens per verified job',result_tokens:'Verified job tokens',measured_results:'Jobs with measured usage',released:'Holds released',cost_micros:'Cost (USD)',
   latency_ms:'Mean model time (ms)',push_queued:'Push queued',push_attempted:'Attempts',push_accepted:'Accepted',
   push_displayed:'Shown',push_opened:'Opened',push_failed:'Push failures',events:'Recorded events',last_at:'Last event',
   proactive:'Proactive posts',requested:'Requested posts',native:'Other native posts',unknown_origin:'Origin unknown',
-  findings:'New verified reports',limited:'Partial checks',validated:'Validated reviews',no_assignment:'No assignment',
+  findings:'New verified reports',limited:'Partial checks',validated:'Validated reviews',grounded_reviews:'Grounded reviews',grounded_holds:'Verified holds',
+  accepted_peers:'Advice accepted',peer_changes:'Advice changed choice',peer_proposed:'Checks proposed',peer_sent:'Checks sent',
+  peer_answered:'Checks answered',hardware_failures:'Measured failures',strategy_decisions:'Strategic decisions',at_risk:'At risk',missed:'Missed',no_assignment:'No assignment',
   review_holds:'Hold or verify',decisions:'New decisions',held_decisions:'Held decisions',private_decisions:'Private decisions',
   proposals:'Pending decisions',outputs:'Drafts prepared',positive:'Positive decisions',useful:'Marked useful',
   accepted:'Owner accepted',performed:'Action taken',declined:'Declined',unhelpful:'Unhelpful',corrected:'Corrected',
@@ -46,7 +48,7 @@ const descriptions={
 };
 const explain=key=>descriptions[key]||String(key||'unknown').replaceAll('_',' ');
 function detail(row){
-  if(!row.eligible)return explain(row.availability||'access_unavailable');
+  if(!row.eligible)return explain(row.availability||'access_unavailable')+(row.requested_receipts>0?' · '+row.requested_receipts+' requested completions':'');
   const facts=[],o=row.observation,v=row.review;
   if(o)facts.push(explain(o.reason)+' at '+date(o.at)+(o.next?' · Next evaluation due '+date(o.next):''));
   if(row.fresh_at)facts.push('Last source inspection '+date(row.fresh_at));
@@ -99,6 +101,21 @@ function proof(r){
     r.loops+' worker cycles · '+r.sweeps+' sweep visits · '+r.jobs+' timed jobs · '+r.worker_ms+' ms total',
     'First worker '+date(first)+' · Last '+date(last)+' · Longest silence '+gap
   ];
+  if(r.evidence){
+    const e=r.evidence;
+    facts.push('Run '+r.id+' · pair '+(r.pair||'legacy')+' · VP3 '+(r.build||'unknown')+
+      ' · Stoneward '+(r.stoneward?.join(', ')||'no linked build'));
+    facts.push(e.due_at_start+' due at baseline · '+e.observed+' full checks · '+e.unknown+' unknown or unconfirmed');
+    facts.push(e.attempts+' attempts · '+e.commits+' distinct commits · '+e.independent+' qualifying worker jobs in '+e.passes+' distinct passes');
+    if(r.mode==='closed')facts.push(e.repeated?'Repeated independent execution recorded':'Repeated independent execution unverified');
+    if(r.proof_gap||r.settings_changed)facts.push('Incomplete evidence or changed settings. Repeat on a stable configuration.');
+    for(const [id,x] of Object.entries(e.by_role||{})){
+      facts.push((r.metrics?.roles?.[id]?.label||id)+' · '+x.worker+' worker attempts · '+x.foreground+' foreground · '+
+        x.uncommitted+' uncommitted · longest claim to start '+x.max_claim_to_start_ms+' ms');
+    }
+    const missing=Object.keys(e.roles).filter(k=>['unconfirmed','unknown','partial'].includes(e.roles[k]));
+    if(missing.length)facts.push('Needs review · '+missing.map(k=>r.metrics?.roles?.[k]?.label||k).join(', '));
+  }
   if(r.worker_progress&&r.worker_observed){
     facts.push((r.interval?'Configured interval '+duration(r.interval):'Interval unavailable')+
       ' · Longest cycle or job gap '+(Number.isFinite(r.progress_gap)?duration(r.progress_gap):'—')+
@@ -129,7 +146,7 @@ function decisionSummary(r){
   const m=r.metrics,q=m.routing;
   const lines=[Number.isFinite(m.totals.inspections)?
     'Fresh inspections '+inspected+' / '+roles.length+' specialists · Full reads '+complete+
-    ' · OB1 validated reviews '+val(m.totals,'validated'):'Fresh inspections unavailable'];
+    ' · OB1 validated reviews '+val(m.roles.ob1||{},'validated'):'Fresh inspections unavailable'];
   if(Number.isFinite(m.totals.validated)){
     const reviewed=roles.filter(([,row])=>row.validated>0);
     lines.push('Distinct specialists with validated reviews '+reviewed.length+' / '+roles.length+
@@ -195,12 +212,14 @@ function comparison(data){
   const {open,closed}=data.runs;
   if(!open||!closed)return 'Complete one test in each mode to compare.';
   if(open.minutes!==closed.minutes)return 'Durations differ. Repeat one test with the same duration.';
+  if(data.current_pair===false&&data.comparable)return 'Historical or incomplete pair. Check the run IDs, builds, visibility and settings before comparing.';
   if(!data.comparable)return 'Limited comparison. Review missing evidence or changed settings below.';
   return 'Matched '+open.minutes+' minute windows. Differences show closed minus open. Workload may vary. '+
     (data.execution_comparable?'Timed jobs were observed in both windows, including after the five-minute wake period.':'Timed execution in both windows remains unverified.');
 }
 function summary(data){
   const lines=['DDD · Engagement tests',comparison(data),guide,note];
+  if(data.site_checks_unavailable)lines.push('Site evidence unavailable. Check the saved run before restarting.');
   if(mediaNow(data))lines.push(mediaNow(data));
   if(reasons[data.last_issue])lines.push(reasons[data.last_issue]);
   for(const r of [data.active,data.runs.open,data.runs.closed].filter(Boolean)){
@@ -271,7 +290,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     const grid=el('dl',compare?'ddt-compare':'ddt-grid');
     if(compare){
       const h=el('div');
-      for(const s of ['Metric','Open','Closed',data.comparable?'Change':''])h.append(el('b','',s));
+      for(const s of ['Metric','Open','Closed',data.comparable&&data.current_pair!==false?'Change':''])h.append(el('b','',s));
       grid.append(h);
     }
     for(const k of keys){
@@ -279,7 +298,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
       for(const r of rows)box.append(el('dd','',val(r,k)));
       if(compare){
         const a=rows[0]?.[k],b=rows[1]?.[k],diff=Math.round((b-a)*1e6)/1e6;
-        const show=data.comparable&&Number.isFinite(a)&&Number.isFinite(b)&&k!=='last_at';
+        const show=data.comparable&&data.current_pair!==false&&Number.isFinite(a)&&Number.isFinite(b)&&k!=='last_at';
         box.append(el('dd','',show?(diff>0?'+':'')+val({[k]:diff},k):''));
       }
       grid.append(box);
@@ -306,7 +325,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     };
     const block=document.createDocumentFragment();
     if(mediaNow(data))block.append(el('p','ddt-info',mediaNow(data)));
-    if(compare)block.append(el('p',data.comparable?'ddt-info':'ddt-warn',comparison(data)));
+    if(compare)block.append(el('p',data.comparable&&data.current_pair!==false?'ddt-info':'ddt-warn',comparison(data)));
     for(const r of runs){
       block.append(el('h3','',modes[r.mode]+' · '+r.minutes+' min · '+r.outcome),
         el('p','ddt-dates',date(r.start)+' – '+date(r.end)),

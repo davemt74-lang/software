@@ -9,7 +9,7 @@ require_once __DIR__.'/agent-review-domains-v8.php';
  */
 const VP3_PEER_SECONDS_V8=55;
 const VP3_PEER_LIMIT_V8=2;
-const VP3_PEER_CONFLICTS_V8=['venue_conflict','deadline_conflict','venue_and_deadline_conflict','different_build','separate_revisions'];
+const VP3_PEER_CONFLICTS_V8=['venue_conflict','deadline_conflict','venue_and_deadline_conflict','different_build','separate_revisions','measured_failure'];
 const VP3_PEER_OUTCOMES_V8=['solo','missing','unneeded','late','denied','cycle','budget','shared','changed','qualified','dissent','unverified'];
 
 function vp3_review_bound_sources_v8(array $sent,array $current):array
@@ -89,6 +89,14 @@ function vp3_review_observations_v8(array $packet,?int $now=null):array
         }
         $items['@report:'.($i+1)]=$report;
     }
+    foreach($packet['peer_proofs']??[] as $ref=>$proof){
+        $primary=$proof['source'];
+        if(!isset($items[$primary],$items[$ref])||$items[$ref]!==$proof['report']
+            ||($items[$primary]['source_revision']??$items[$primary]['revision']??null)!==$proof['primary']
+            ||$items[$ref]['expires_epoch']<=($now??time()))continue;
+        $items[$primary]+=$proof['left'];
+        $items[$ref]+=$proof['right'];
+    }
     vp3_peer_excerpts_v12($items,$now??time());
     // Join an actual dated passage and transcript segment only at the revisions
     // compared by the native reader. This cannot be supplied in the model reply.
@@ -161,6 +169,9 @@ function vp3_peer_reviews_v8(array $checks,array $packet,int $started,int $now):
     }
     $result=$solo;
     $budget=VP3_PEER_LIMIT_V8;
+    // Each role supplies only one independently sourced solo observation in
+    // this contract. Reuse needs another current, case-specific origin.
+    $credited=[];
     $requests=array_keys($solo);
     $relations=[];
     foreach($solo as $id=>$entry){
@@ -180,6 +191,7 @@ function vp3_peer_reviews_v8(array $checks,array $packet,int $started,int $now):
     usort($requests,static fn($a,$b)=>$rank($a)<=>$rank($b)?:strcmp($a,$b));
     foreach($requests as $id){
         $request=$solo[$id];$peer=$request['peer'];$row=&$result[$id];
+        if($peer!==null)$row['requested_advisor']=$peer;
         $row['peer']=null;
         $row['comparison']=['solo'=>$request['next'],'outcome'=>'solo','deadline'=>$started+VP3_PEER_SECONDS_V8];
         if($peer===null)continue;
@@ -203,7 +215,7 @@ function vp3_peer_reviews_v8(array $checks,array $packet,int $started,int $now):
             !$reply||$other===null=>'missing',
             in_array('withdrawn',[$request['inspection']['gap'],$reply['inspection']['gap']],true)=>'denied',
             !$left||!$right=>'unverified',
-            (bool)array_intersect($left,$right)=>'shared',
+            (bool)array_intersect($left,$right)||(bool)array_intersect_key($credited,array_flip($right))=>'shared',
             $relation==='unlinked'&&vp3_peer_insufficient_v12($id,$peer,$items[$ref],$items[$other])=>'unverified',
             $relation==='unlinked'||$reply['basis']==='unchanged'=>'unneeded',
             $reply['basis']==='no_evidence'=>'unverified',
@@ -218,7 +230,11 @@ function vp3_peer_reviews_v8(array $checks,array $packet,int $started,int $now):
         $row['comparison']['outcome']=$outcome;
         if(!in_array($outcome,['dissent','changed','qualified'],true))continue;
         --$budget;
+        $credited+=array_fill_keys($right,true);
         $row['comparison']['effect']=$relation;
+        if(in_array($relation,['measured_pass','measured_failure'],true)){
+            $row['comparison']['measurement']=vp3_peer_measurement_v13($items[$other]['measurement'],$items[$ref]);
+        }
         // Preserve a trace of the two versions without exposing their identifiers.
         $row['comparison']['origins']=[vp3_role_hash_v3($left),vp3_role_hash_v3($right)];
         $row['peer']=$peer;
@@ -259,7 +275,13 @@ function vp3_review_detail_safe_v8(string $id,array $record):?array
         if(!is_string($peer)||$peer===$id||!isset(VP3_REVIEW_DOMAINS_V8[$peer])
             ||!is_string($c['authority']??null)||!preg_match('/^[a-f0-9]{64}$/D',$c['authority']))return null;
         if(!in_array($c['effect']??null,[...VP3_PEER_CONFLICTS_V8,'setup_margin','same_build','replacement_choice',
-            'verify_resolution','original_passage','same_excerpt','related'],true))return null;
+            'verify_resolution','original_passage','same_excerpt','measured_pass','related'],true))return null;
+        if(in_array($c['effect'],['measured_pass','measured_failure'],true)){
+            $measure=vp3_peer_measurement_v13($c['measurement']??null);
+            if(!$measure||$id!=='hardware'||$peer!=='video'
+                ||($measure['result']==='fail')!==($c['effect']==='measured_failure'))return null;
+            $clean['comparison']['measurement']=$measure;
+        }
         $origins=$c['origins']??null;
         if(!is_array($origins)||!array_is_list($origins)||count($origins)!==2||$origins[0]===$origins[1])return null;
         foreach($origins as $value)if(!is_string($value)||!preg_match('/^[a-f0-9]{64}$/D',$value))return null;
@@ -309,7 +331,7 @@ function vp3_peer_relation_v8(string $owner,string $advisor,array $a,array $b):s
         if(!$same($anchor))return 'unlinked';
         if($pair==='planning/location'){
             if(($b['consent_active']??null)!==true||($b['delayed_fix']??null)!==false
-                ||($b['uses_live_fix']??true)!==true||!is_int($b['delay_minutes']??null)||$b['delay_minutes']<0
+                ||($b['uses_live_fix']??null)!==true||($b['accuracy']??null)!=='within_saved_zone' ||!is_int($b['delay_minutes']??null)||$b['delay_minutes']<0
                 ||!is_int($a['setup_margin_minutes']??null)||$a['setup_margin_minutes']<0)return 'unlinked';
             return $b['delay_minutes']>$a['setup_margin_minutes']?'setup_margin':'related';
         }
@@ -324,7 +346,12 @@ function vp3_peer_relation_v8(string $owner,string $advisor,array $a,array $b):s
             if(!$same('repository')||($b['source_kind']??null)!=='watched_pull_request'||!$valid($b['head']??null))return 'unlinked';
             if(($a['source_kind']??null)==='pinned_repair'&&$valid($a['pinned_revision']??null)){
                 if(!$valid($a['base']??null)||!$valid($b['base']??null))return 'unlinked';
-                return $a['pinned_revision']!==$b['head']||!$same('base')?'different_build':'related';
+                if($a['pinned_revision']!==$b['head']||!$same('base'))return 'different_build';
+                if(array_key_exists('job',$a)||array_key_exists('job',$b)){
+                    if(!$valid($a['job']??null)||!$valid($b['job']??null))return 'unlinked';
+                    if(!$same('job'))return 'different_build';
+                }
+                return 'related';
             }
             if(($a['reproduced']??null)!==true||!$valid($a['tested_revision']??null))return 'unlinked';
             if($a['tested_revision']!==$b['head'])return 'different_build';
@@ -335,9 +362,15 @@ function vp3_peer_relation_v8(string $owner,string $advisor,array $a,array $b):s
             &&($b['callback_verified']??null)===true&&($b['replacement_offered']??null)===true?'replacement_choice':'unlinked';
         if($pair==='commerce/canvas')return $same('order_revision')&&($b['resolution_verified']??false)===true?'verify_resolution':'unlinked';
         if($pair==='annotation/research'){
+            // Exact text cannot override a known edition change or a moved range.
+            foreach(['document_revision','edition','range_ref'] as $field)
+                if((isset($a[$field])||isset($b[$field]))&&!$same($field))return 'unlinked';
             if(($a['exact_excerpt_match']??false)===true&&($b['exact_excerpt_match']??false)===true)return 'same_excerpt';
             return $same('document_revision')&&$same('range_ref')&&($b['original_verified']??false)===true?'original_passage':'unlinked';
         }
+        if($pair==='hardware/video'&&$same('device_revision')&&($a['simulated']??false)===true
+            &&($b['physical']??false)===true&&vp3_peer_measurement_v13($b['measurement']??null,$a))
+            return $b['measurement']['result']==='fail'?'measured_failure':'measured_pass';
         if($pair==='hardware/video'&&($a['simulated']??false)===true&&($b['physical']??false)===true
             &&$valid($a['device_revision']??null)&&$valid($b['device_revision']??null)
             &&$a['device_revision']!==$b['device_revision'])return 'separate_revisions';
@@ -355,4 +388,16 @@ function vp3_peer_relation_v8(string $owner,string $advisor,array $a,array $b):s
         if($same($key))return 'related';
     if($same('project_ref')&&$same('decision_ref'))return 'related';
     return 'unlinked';
+}
+
+/** The device key is an owner-scoped opaque digest. No equipment label,
+ * video frame, customer data or unbounded producer text reaches diagnostics. */
+function vp3_peer_measurement_v13(mixed $record,?array $lab=null):?array
+{
+    if(!is_array($record)||!is_string($record['device']??null)||!preg_match('/^[a-f0-9]{64}$/D',$record['device'])
+        ||!is_int($record['revision']??null)||$record['revision']<1
+        ||!in_array($record['method']??null,['bench','multimeter','logic_analyzer','oscilloscope','power_meter','load_test'],true)
+        ||!in_array($record['result']??null,['pass','fail'],true))return null;
+    if($lab!==null&&(($lab['device_ref']??null)!==$record['device']||($lab['device_revision']??null)!==$record['revision']))return null;
+    return array_intersect_key($record,array_flip(['device','revision','method','result']));
 }

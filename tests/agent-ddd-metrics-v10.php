@@ -108,6 +108,20 @@ scope_check($tasks['proactive']===1&&$tasks['requested']===0&&$tasks['outputs']=
     &&$data['roles']['ob1']['outputs']===0,'One automatic post, one useful decision and no draft credit for planner completion');
 scope_check($team['validated']===0&&$team['no_assignment']===29&&count(array_filter(array_column($data['roles'],'review')))===29,
     'Receipt reads without model decisions remain unvalidated for every role');
+$pdo->exec('SAVEPOINT ledger_window');
+$pdo->prepare("UPDATE ai_execution_ledger SET created_at=?,total_tokens=1000 WHERE id=1")->execute([$wall($start-30)]);
+$outside=$read($start,$end)['roles']['tasks'];
+scope_check($outside['calls']===0&&$outside['result_tokens']===1000&&$outside['tokens_per_result']==1000,
+    'Pre-window work follows the exact completed job, independently of interval spend');
+$pdo->prepare("UPDATE agent_workflow_receipts SET created_at=? WHERE run_id=? AND status='completed'")->execute([$wall($end+1),$plan]);
+$ledger->execute([1,17,170,$plan,'ob1',hash('sha256','run:'.$plan),$wall($at)]);
+$pdo->exec("UPDATE ai_execution_ledger SET total_tokens=9000 WHERE run_id=$plan");
+$cross=$read($start,$end);
+scope_check($cross['totals']['tokens']===9000&&$cross['totals']['result_tokens']===1000&&$cross['totals']['calls']===1,
+    'Shared planner charged once and leaves result window open until it completes');
+$pdo->exec("UPDATE ai_execution_ledger SET usage_known=0 WHERE id=1");
+scope_check($read($start,$end)['roles']['tasks']['result_tokens']===null,'Unknown prior cost stays unknown');
+$pdo->exec('ROLLBACK TO ledger_window; RELEASE ledger_window');
 $pdo->exec('SAVEPOINT requested');
 $stored=json_decode($pdo->query("SELECT goal FROM agent_workflow_runs WHERE id=$child")->fetchColumn(),true);
 foreach(['owner_canvas_start','followthrough','followup','owner_continuation'] as $marker){
@@ -232,10 +246,24 @@ $pdo->exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i
 $capped=$read($start,$end);
 scope_check($capped['partial']&&in_array('reply_limit',$capped['issues'],true),'Overflow reports a bounded partial reading');
 $pdo->exec('ROLLBACK TO capacity; RELEASE capacity');
+$pdo->exec('SAVEPOINT unmeasured');
 $pdo->exec("UPDATE ai_execution_ledger SET usage_known=0 WHERE id=1;UPDATE agent_workflow_actions SET result_json='{}' WHERE id=$action");
 $changed=$read($start,$end);
 scope_check($changed['partial']&&in_array('receipt_unverified',$changed['issues'],true)&&$changed['roles']['tasks']['completed']===0
     &&$changed['totals']['tokens']===null,'An unmatched receipt and unmeasured AI call cannot be credited');
+$pdo->exec('ROLLBACK TO unmeasured; RELEASE unmeasured');
+$policy=vp3_specialist_management_state_v1($pdo,$one);
+vp3_specialist_management_update_v1($pdo,$one,'tasks',$policy['revision'],['activity_mode'=>'on_request']);
+$grant=vp3_specialist_cycle_access_v1($pdo,$one,false)['tasks'];
+$manual=['owner_continuation'=>['id'=>3]]+$stored;
+$manual['_specialist_management']=vp3_specialist_runtime_stamp_v1($grant);
+$manual['_role_guard_v3']=vp3_role_guard_v3($one,$manual,'initiative.prepare');
+$pdo->prepare('UPDATE agent_workflow_runs SET goal=? WHERE id=?')->execute([json_encode($manual),$child]);
+$oneOff=$read($start,$end)['roles']['tasks'];
+scope_check(!$oneOff['eligible']&&$oneOff['requested_receipts']===1&&$oneOff['proactive']===null,'Current manual receipt gives no background credit');
+unset($manual['owner_continuation']);
+$pdo->prepare('UPDATE agent_workflow_runs SET goal=? WHERE id=?')->execute([json_encode($manual),$child]);
+scope_check($read($start,$end)['roles']['tasks']['requested_receipts']===0,'Background work cannot be counted as requested');
 $policy=vp3_specialist_management_state_v1($pdo,$one);
 vp3_specialist_management_update_v1($pdo,$one,'tasks',$policy['revision'],['enabled'=>false]);
 $revoked=$read($start,$end);

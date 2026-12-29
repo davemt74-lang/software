@@ -151,7 +151,7 @@ function vp3_prod_predecessor_v1(array $runs,int $id):?int
 
 function vp3_prod_work_events_v1(PDO $db,array $live,array $scope,array $runs,array $epochs,array &$issues):array
 {
-    $events=$admissions=$posts=[];
+    $events=$admissions=$posts=$advisors=[];
     $revision=vp3_review_rules_v8($db,$live,$scope[1])['revision']??'unavailable';
     $fences=[];
     foreach($epochs as $role=>$epoch)$fences[$role]=hash('sha256',$epoch.':'.$revision);
@@ -209,6 +209,15 @@ function vp3_prod_work_events_v1(PDO $db,array $live,array $scope,array $runs,ar
             $events[$cid]=['id'=>$cid,'kind'=>'comparison','from'=>$advisor,'role'=>$role,'parent'=>$id,
                 'run'=>$plan,'at'=>$row['at'],'original'=>$comparison['solo'],'next'=>$review['next'],
                 'status'=>$comparison['outcome'],'reason'=>$comparison['effect']]+array_intersect_key($event,['source'=>true,'project'=>true]);
+            // Never grant every job of a role the same peer. Verify both
+            // the admitted run and its exact primary revision before credit.
+            $advised=$review['advised_child']??null;
+            if($role!=='ob1'&&$advisor!=='ob1'&&is_int($advised)&&isset($event['source'],$review['review_source'])
+                &&($links[$role][$advised]['source']??null)===$review['review_source']
+                &&($admissions[$advised]??null)===$id){
+                $events[$cid]['advised_child']=$advised;
+                $advisors[$advised]=$advisor;
+            }
             if(is_string($comparison['link']??null)&&preg_match('/^[a-f0-9]{24}$/D',$comparison['link']))$events[$cid]['link']=$comparison['link'];
         }
     }
@@ -248,6 +257,7 @@ function vp3_prod_work_events_v1(PDO $db,array $live,array $scope,array $runs,ar
         $outcome=vp3_prod_id_v1($scope,'outcome',(string)$run);
         $events[$outcome]=['id'=>$outcome,'kind'=>'outcome','status'=>$type,'parent'=>$id]+$base;
         $contributors=isset($admissions[$run])&&$row['role']!=='ob1'?['ob1']:[];
+        if(isset($advisors[$run]))$contributors[]=$advisors[$run];
         $prior=vp3_prod_predecessor_v1($runs,$run);
         if($prior!==null){
             $contributors[]=$runs[$prior]['role'];

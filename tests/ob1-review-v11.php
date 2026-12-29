@@ -107,7 +107,7 @@ scope_check((int)$receipts[$ad]===3201&&(int)$receipts[$offer]===$run&&count($re
 // slots. The number of offers is bounded, verification is independent of it.
 $dependencies=[
     ['planning','location',['occurrence_id'=>2,'setup_margin_minutes'=>5],
-        ['occurrence_id'=>2,'delay_minutes'=>15,'consent_active'=>true,'delayed_fix'=>false],'setup_margin'],
+        ['occurrence_id'=>2,'delay_minutes'=>15,'uses_live_fix'=>true,'accuracy'=>'within_saved_zone','consent_active'=>true,'delayed_fix'=>false],'setup_margin'],
     ['transcripts','gmail',['event_ref'=>'visit','event_date'=>'2028-02-20','conditional'=>true,'room'=>'A'],
         ['event_ref'=>'visit','event_date'=>'2028-02-20','latest_turn'=>true,'room'=>'B'],'venue_conflict'],
     ['coding','github',['repository'=>'example','pull_request'=>1,'tested_revision'=>'old','reproduced'=>true],

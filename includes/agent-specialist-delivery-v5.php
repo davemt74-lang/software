@@ -42,6 +42,20 @@ function vp3_delivery_sha_v5(mixed $value):bool
     return is_string($value)&&preg_match('/\A[0-9a-f]{40}\z/D',$value)===1;
 }
 
+// Compare the exact recorded attempt. No log, name or job URL enters a report.
+function vp3_delivery_jobs_v13(array $jobs):?string
+{
+    if(!$jobs||count($jobs)>4)return null;
+    $items=[];
+    foreach($jobs as $job){
+        foreach(['run_id','attempt','job_id'] as $key)if(!is_int($job[$key]??null)||$job[$key]<1)return null;
+        $items[]=vp3_role_hash_v3([$job['run_id'],$job['attempt'],$job['job_id']]);
+    }
+    if(count(array_unique($items))!==count($items))return null;
+    sort($items);
+    return vp3_role_hash_v3($items);
+}
+
 /** An assigned repair is proof of its pinned input, never of reproduction,
  * a passing test or permission to publish. Match the Coding canvas page size.
  * Only read the existing queue and the private watch grants, never GitHub.
@@ -55,7 +69,7 @@ function vp3_delivery_repair_page_v12(PDO $db,array $scope,int $offset):array
         return ['unconfigured',[],0,[],false];
     $control=vp3_dev_control_v1($db,$owner);
     if($control['mode']!=='code_stage')return ['unconfigured',[],0,[],false];
-    $q=$db->prepare("SELECT r.id,r.watch_id,r.watch_revision,r.grant_stamp,r.head_sha,r.base_sha,r.revision,r.state,
+    $q=$db->prepare("SELECT r.id,r.watch_id,r.watch_revision,r.grant_stamp,r.head_sha,r.base_sha,r.revision,r.state,r.evidence_revision,r.evidence_enc,
         r.owner_user_id,r.agent_id,r.conversation_id,d.status
         FROM agent_github_repairs_v1 r JOIN agent_development_revisions_v1 d
         ON d.id=r.id AND d.owner_user_id=r.owner_user_id AND d.conversation_id=r.conversation_id AND d.base_sha=r.head_sha
@@ -74,9 +88,17 @@ function vp3_delivery_repair_page_v12(PDO $db,array $scope,int $offset):array
                 ||!vp3_delivery_sha_v5($row['head_sha'])||!vp3_delivery_sha_v5($row['base_sha'])){$limited=true;continue;}
             vp3_specialist_native_job_v1($db,['id'=>$owner],'coding',false,'development','github-repair:'.$row['id'])->assertCurrent();
             vp3_specialist_native_job_v1($db,$scope['user'],'development',false,'development',$row['id'])->assertCurrent();
+            try{$pin=vp3_github_repair_decode_v1($row);}
+            catch(JsonException|DomainException|RuntimeException){$limited=true;continue;}
+            if(($pin['head_sha']??null)!==$row['head_sha']||($pin['base_sha']??null)!==$row['base_sha']
+                ||($pin['repository_id']??null)!==(int)$watch['repository_id']||($pin['pr_number']??null)!==(int)$watch['number']){
+                $limited=true;continue;
+            }
+            unset($row['evidence_enc']);
             $reports+=vp3_delivery_report_v5('coding','pinned_repair',[$owner,$row['id']],[$control,$row],[
                 'repository'=>vp3_role_hash_v3([$owner,(int)$watch['repository_id']]),'pull_request'=>(int)$watch['number'],
                 'pinned_revision'=>$row['head_sha'],'base'=>$row['base_sha'],'observed'=>'assignment_pinned',
+                'job'=>vp3_delivery_jobs_v13($pin['failed_jobs']??[]),
                 'next_check'=>'compare_watch_before_reproducing_failure']);
         }catch(PDOException $error){throw $error;}
         catch(DomainException|RuntimeException $error){$limited=true;}
@@ -99,6 +121,7 @@ function vp3_delivery_github_v5(PDO $db,array $scope,int $offset):array
     [$rows,$next]=vp3_evidence_rows_v5($db,"SELECT * FROM agent_github_watches_v1
         WHERE owner_user_id=? AND status='active' ORDER BY id",[$owner],$offset);
     $reports=[];$limited=false;$now=time();
+    $mayInspect=$rows&&vp3_github_investigation_allowed_v1($db,$grant);
     foreach($rows as $row){
         if(!vp3_github_watch_current_v1($row,$grant)){$limited=true;continue;}
         $repo=(int)$row['repository_id'];$number=(int)$row['number'];
@@ -142,9 +165,11 @@ function vp3_delivery_github_v5(PDO $db,array $scope,int $offset):array
             default=>'same_revision_unresolved',
         };
         $stalled=in_array($state,['queued','running'],true)&&isset($memory['since'])&&$memory['since']<=$now-900;
+        $investigation=$mayInspect?vp3_github_investigation_previous_v1($row,$record):null;
+        $job=vp3_delivery_jobs_v13($investigation['jobs']??[]);
         $reports+=vp3_delivery_report_v5('github','watched_pull_request',[...$identity,$record['head'],$record['base_sha']],
-            [$row['evidence_revision'],$memory['failure']??null],
-            ['observed'=>$state,'head'=>$record['head'],'base'=>$record['base_sha'],'pull_request'=>$number,
+            [$row['evidence_revision'],$memory['failure']??null,$job],
+            ['observed'=>$state,'head'=>$record['head'],'base'=>$record['base_sha'],'pull_request'=>$number,'job'=>$job,
              'repository'=>vp3_role_hash_v3([$owner,$repo]),'failed_checks'=>(int)$record['counts']['failure'],'pending_checks'=>$record['counts']['running']+$record['counts']['queued'],
              'comparison'=>$relation,'unchanged_pending_15m'=>$stalled,
              'original_head'=>vp3_delivery_sha_v5($memory['failure']['head']??null)?$memory['failure']['head']:null,

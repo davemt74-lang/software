@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/ddd-proof-v13.php';
 
 // DDD is a passive observer. No test is allowed to request a worker pass,
 // write a Chat message, wake a provider, or alter any notification setting.
@@ -56,7 +57,15 @@ function vp3_ddd_begin_v10(array &$state,array $scope,string $access,string $set
     if(isset($state['active']))throw new RuntimeException('Another test is active.',409);
     if(($state['access']??'')!==$access)$state=['access'=>$access,'runs'=>[]];
     $start=$now+($mode==='open'?1:VP3_DDD_QUIET_V10);
-    $state['active']=['id'=>bin2hex(random_bytes(12)),'mode'=>$mode,'minutes'=>$minutes,'requested'=>$now,
+    // The second distinct mode completes a pair. Repeating either mode
+    // after a finished pair creates a new generation, even with identical settings.
+    $other=$state['runs'][$mode==='open'?'closed':'open']??[];
+    $pending=$state['pair_pending']??null;
+    $reuse=$pending!==null&&($other['pair']??'')===$pending&&$other['settings']===$settings
+        &&$minutes===$other['minutes']&&empty($other['settings_changed'])&&empty($state['invalidated'][$other['mode']]);
+    $pair=$reuse?$pending:bin2hex(random_bytes(8));
+    $state['pair_pending']=$pair;
+    $state['active']=['pair'=>$pair,'build'=>vp3_ddd_build_v13(),'id'=>bin2hex(random_bytes(12)),'mode'=>$mode,'minutes'=>$minutes,'requested'=>$now,
         'agent'=>$scope[1],'chat'=>$scope[2],'revision'=>$scope[3],'settings'=>$settings,
         'start'=>$start,'end'=>$start+$minutes*60,'last_chat'=>$now,'beats'=>0,'hidden'=>0,'max_gap'=>0,
         'loops'=>0,'sweeps'=>0,'jobs'=>0,'worker_ms'=>0,'first_worker'=>0,'last_worker'=>0,'longest_worker_gap'=>0,
@@ -101,9 +110,19 @@ function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat
         $r['last_chat']=$now;$r['beats']++;
         if($event==='hidden')$r['hidden']++;
     }
+    if($event==='foreground'&&$now>=$r['start']&&$chat===$r['chat']&&$agent===$r['agent']&&$revision===$r['revision']){
+        if($closed){$stop('chat_returned',$now);return;}
+        vp3_ddd_attempt_record_v13($r,$now,$detail,'foreground');return;
+    }
+    if($event==='save_failed'&&$chat===$r['chat']&&$agent===$r['agent'])$r['proof_gap']=true;
     if($now<$r['start']||!in_array($event,['loops','sweeps','jobs'],true)||$agent!==$r['agent']
         ||($chat>0&&$chat!==$r['chat'])||($revision!==''&&$revision!==$r['revision']))return;
     if($event!=='sweeps'&&($chat!==$r['chat']||$revision!==$r['revision']))return;
+    if($event==='jobs'&&isset($detail['pass'])){
+        $count=count($r['proof']['attempts']??[]);
+        vp3_ddd_attempt_record_v13($r,$now,$detail,$detail['origin']??'');
+        if(count($r['proof']['attempts']??[])===$count)return;
+    }
     if(!$r['first_worker'])$r['first_worker']=$now;
     if($r['last_worker'])$r['longest_worker_gap']=max($r['longest_worker_gap'],$now-$r['last_worker']);
     $r['last_worker']=max($r['last_worker'],$now);$r[$event]++;
@@ -116,8 +135,8 @@ function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat
             $r['execution'][$origin]??=['ok'=>0,'unsuccessful'=>0,'late_ok'=>0,'started_inside_ok'=>0];
             $outcome=$detail['ok']?'ok':'unsuccessful';
             ++$r['execution'][$origin][$outcome];
-            $began=$now-(int)ceil(max(0,$ms)/1000);
-            if($detail['ok']&&$began>=$r['start']){
+            $began=isset($detail['pass'])?min($detail['began'],$detail['claimed']):$now-(int)ceil(max(0,$ms)/1000);
+            if($detail['ok']&&(!isset($detail['pass'])||!empty($detail['committed']))&&$began>=$r['start']){
                 ++$r['execution'][$origin]['started_inside_ok'];
                 if($closed&&$began>$r['last_chat']+VP3_DDD_WAKE_V10)++$r['execution'][$origin]['late_ok'];
             }
@@ -144,7 +163,7 @@ function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat
             if($capability==='initiative.prepare')$r['prepare_jobs']++;
             // Use a conservative lower bound, excluding boundary-spanning
             // work. Completion time cannot identify which process woke it.
-            $began=$now-(int)ceil(max(0,$ms)/1000);
+            $began=isset($detail['pass'])?min($detail['began'],$detail['claimed']):$now-(int)ceil(max(0,$ms)/1000);
             if($began<$r['start'])$r['carry_in']++;
             if($closed&&$began>$r['last_chat']+VP3_DDD_WAKE_V10)$series[]='late_jobs';
         }
@@ -175,12 +194,18 @@ function vp3_ddd_observe_v10(int $owner,string $event,int $chat=0,int $agent=-1,
         vp3_ddd_store_v10($owner,static function(array &$state)use($now,$event,$chat,$agent,$revision,$ms,$capability,$detail){
             vp3_ddd_tick_v10($state,$now,$event,$chat,$agent,$revision,$ms,$capability,$detail);
         });
-    }catch(Throwable){error_log('DDD test observation unavailable.');}
+    }catch(Throwable){
+        // Even when the data file was full or locked, leave a minimal loss marker.
+        try{$path=vp3_ddd_path_v10($owner);if(is_file($path.'.json'))@touch($path.'.gap');}catch(Throwable){}
+        error_log('DDD test observation unavailable.');
+    }
 }
 
 function vp3_ddd_public_v10(array $state,int $now,string $settings):array
 {
     $public=static function(array $r)use($now,$settings):array{
+        $r['evidence']=vp3_ddd_proof_summary_v13($r);
+        unset($r['proof'],$r['expected']);
         $r['settings_match']=hash_equals($r['settings'],$settings);
         unset($r['agent'],$r['chat'],$r['revision'],$r['settings']);
         if($r['mode']==='closed'&&$r['outcome']==='running'&&$now<$r['start'])$r['outcome']='armed';
@@ -214,9 +239,15 @@ function vp3_ddd_public_v10(array $state,int $now,string $settings):array
         &&$runs['closed']['worker_progress']&&$runs['open']['beats']>0
         &&empty($runs['open']['metrics']['partial'])&&empty($runs['closed']['metrics']['partial'])
         &&isset($runs['open']['metrics']['totals'],$runs['closed']['metrics']['totals']);
-    $execution=$comparable&&isset($runs['open']['series']['jobs'],$runs['closed']['series']['late_jobs'])
-        &&$runs['open']['jobs']>$runs['open']['carry_in']&&$runs['closed']['series']['late_jobs']['count']>0;
-    return ['execution_comparable'=>$execution,'now'=>$now,'active'=>$active,'runs'=>(object)$runs,'comparable'=>$comparable,
+    // Retained snapshots can still be inspected. Never certify an old
+    // generation, partial evidence or changed settings as the new comparison.
+    $current=$comparable&&empty($state['invalidated'])&&!$active&&empty($state['last_issue'])&&!empty($runs['open']['pair'])
+        &&$runs['open']['pair']===($runs['closed']['pair']??null);
+    foreach($runs as $r)if(!empty($r['proof_gap'])||!empty($r['settings_changed'])
+        ||empty($r['build'])||$r['build']!==vp3_ddd_build_v13()||!empty($r['hidden']))$current=false;
+    $execution=$current&&$runs['open']['evidence']['commits']>0&&$runs['closed']['evidence']['independent']>0;
+    return ['current_pair'=>$current,'repeated_independent'=>$execution&&$runs['closed']['evidence']['repeated'],
+        'execution_comparable'=>$execution,'now'=>$now,'active'=>$active,'runs'=>(object)$runs,'comparable'=>$comparable,
         'last_issue'=>$state['last_issue']??null,'grace'=>VP3_DDD_QUIET_V10];
 }
 
@@ -240,9 +271,10 @@ function vp3_ddd_test_scope_v10(PDO $db,array $user,int $agent,int $chat):array
             WHERE owner_id=? AND access_state='active' ORDER BY site_id,grant_id");
         $q->execute([(int)$user['id']]);$grants=$q->fetchAll(PDO::FETCH_NUM);
     }
-    $settings=vp3_role_hash_v3([$grants,$policy,$rules['revision']??'', $interval['revision']??null,
+    $versions=vp3_ddd_site_versions_v13($db,(int)$user['id']);
+    $settings=vp3_role_hash_v3([vp3_ddd_build_v13(),$versions,$grants,$policy,$rules['revision']??'', $interval['revision']??null,
         $interval['seconds']??null,$interval['timer']??null]);
-    return [$live,$policy,$scope,$access,$settings,$interval['seconds']??0,isset($epochs['media'])];
+    return [$live,$policy,$scope,$access,$settings,$interval['seconds']??0,isset($epochs['media']),$versions];
 }
 
 // Current consent is evaluated at read time. Never serialize site identity,
@@ -268,10 +300,26 @@ function vp3_ddd_media_snapshot_v10(PDO $db,int $owner):?array
 
 function vp3_ddd_tests_v10(PDO $db,array $user,int $agent,int $chat,string $action,string $mode,int $minutes,string $id):array
 {
-    [$live,$policy,$scope,$access,$settings,$interval,$media]=vp3_ddd_test_scope_v10($db,$user,$agent,$chat);
+    [$live,$policy,$scope,$access,$settings,$interval,$media,$versions]=vp3_ddd_test_scope_v10($db,$user,$agent,$chat);
     $owner=(int)$user['id'];
     $now=time();
-    $state=vp3_ddd_store_v10($owner,static function(array &$s)use($access,$scope,$settings,$now,$mode,$minutes,$id,$action,$interval){
+    $expected=$action==='start'?vp3_ddd_expected_v13($db,$live,$policy,$now):[];
+    $gap=(int)@filemtime(vp3_ddd_path_v10($owner).'.gap');
+    $state=vp3_ddd_store_v10($owner,static function(array &$s)use($access,$scope,$settings,$now,$mode,$minutes,$id,$action,$interval,$expected,$versions,$gap){
+        foreach(['active','open','closed'] as $modeKey){
+            if($modeKey==='active'&&isset($s['active']))$run=&$s['active'];
+            elseif(isset($s['runs'][$modeKey]))$run=&$s['runs'][$modeKey];
+            else continue;
+            if($run){
+                if($run['settings']!==$settings){
+                    if($modeKey==='active')$run['settings_changed']=true;
+                    else $s['invalidated'][$modeKey]=true;
+                }
+                if($gap&&$gap>=$run['requested']&&$gap<$run['end'])$run['proof_gap']=true;
+            }
+            unset($run);
+        }
+
         vp3_ddd_tick_v10($s,$now);
         if(isset($s['active'])&&($s['access']??null)!==$access){
             $other=$s['active'];
@@ -295,6 +343,9 @@ function vp3_ddd_tests_v10(PDO $db,array $user,int $agent,int $chat,string $acti
         }elseif($action==='start'){
             if(($s['runs'][$mode]['id']??'')!==$id)throw new RuntimeException('Test changed.',409);
             vp3_ddd_begin_v10($s,$scope,$access,$settings,$mode,$minutes,$now,$interval);
+            $s['active']['expected']=$expected;
+            $s['active']['stoneward']=$versions;
+            if(!$expected||array_intersect(['unknown','incomplete'],$versions))$s['active']['proof_gap']=true;
             unset($s['last_issue']);
         }
         return $s;
@@ -322,6 +373,8 @@ function vp3_ddd_tests_v10(PDO $db,array $user,int $agent,int $chat,string $acti
             if($row['outcome']!=='running'){
                 if($row['outcome']==='complete'){
                     $s['runs'][$row['mode']]=$s['active'];
+                    unset($s['invalidated'][$row['mode']]);
+                    if(($s['runs']['open']['pair']??'')===($s['runs']['closed']['pair']??null))unset($s['pair_pending']);
                     unset($s['last_issue']);
                 }else $s['last_issue']=$row['reason'];
                 unset($s['active']);

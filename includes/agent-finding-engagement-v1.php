@@ -73,7 +73,7 @@ function vp3_engagement_summary_v1(PDO $db,array $scope,int $now):array
     $join=$messages?"LEFT JOIN chat_messages m ON m.id=d.message_id AND m.conversation_id=d.chat_id
         AND m.role='assistant' AND m.user_id IS NULL":'';
     $q=$db->prepare("SELECT a.disposition,a.basis,a.reviewed_epoch,d.message_id,d.role_id,d.run_id,
-        d.decision_id,d.report_id,d.owner_priority,d.importance,$context AS receipt
+        d.decision_id,d.report_id,d.owner_priority,d.importance,d.topic,d.authority,d.snooze_until,$context AS receipt
         FROM vp3_owner_decisions_v6 d JOIN vp3_report_attention_v8 a ON a.decision_id=d.decision_id $join
         WHERE d.owner_id=? AND d.agent_id=? AND d.chat_id=? AND d.policy_revision=?
         AND d.kind='report' AND d.expiry_epoch>? ORDER BY d.changed_epoch DESC,d.decision_id DESC LIMIT 256");
@@ -109,8 +109,23 @@ function vp3_engagement_summary_v1(PDO $db,array $scope,int $now):array
         }
         ++$summary[match($status){'posted'=>'posted','pending','held'=>'held',default=>'private'}];
         if(count($summary['rows'])<40){
+            $timing=[];
+            if(in_array($status,['held','pending'],true)){
+                if((int)$row['snooze_until']>$now){
+                    $timing=['pause'=>'owner_pause','next_eligible_at'=>(int)$row['snooze_until']];
+                }elseif($reason==='quiet'){
+                    $quiet??=vp3_owner_quiet_v6($db,$scope,$now);
+                    if($quiet['active']){
+                        $quietUntil??=vp3_engagement_quiet_end_v13($quiet,$now);
+                        $timing=['pause'=>'quiet_hours','next_eligible_at'=>$quietUntil];
+                    }
+                }elseif($messages&&$reason==='question_spacing'){
+                    $intervals??=vp3_engagement_intervals_v13($db,$scope,$now);
+                    $timing=vp3_engagement_spacing_v13($intervals,$row,$now);
+                }
+            }
             $summary['rows'][]=['role'=>$row['role_id'],'reason'=>$reason,'run_id'=>(int)$row['run_id'],
-                'at'=>(int)$row['reviewed_epoch'],'status'=>$status];
+                'at'=>(int)$row['reviewed_epoch'],'status'=>$status]+$timing;
         }
         $summary['reasons'][$reason]=($summary['reasons'][$reason]??0)+1;
     }
@@ -142,15 +157,52 @@ function vp3_engagement_hold_v1(PDO $db,array $scope,array $row,array $user,int 
     // A normal conversational answer, digest or status line is never a
     // reason to postpone a finding. Keep a short burst guard for actual
     // proactive questions, then space only repeats of this subject.
-    $q=$db->prepare("SELECT d.decision_id,d.report_id,m.context_json FROM vp3_owner_decisions_v6 d
+    return vp3_engagement_spacing_v13(vp3_engagement_intervals_v13($db,$scope,$now),$row,$now)?'question_spacing':'';
+}
+
+/** A repeated wall-clock hour can change the first eligible UTC minute.
+ * Evaluate the owner's actual local rule at real instants across midnight. */
+function vp3_engagement_quiet_end_v13(array $quiet,int $now):?int
+{
+    if(empty($quiet['active']))return null;
+    $zone=new DateTimeZone($quiet['timezone']);
+    $from=$quiet['start'];$to=$quiet['end'];
+    for($at=$now-$now%60+60;$at<=$now+26*3600;$at+=60){
+        $clock=(new DateTimeImmutable('@'.$at))->setTimezone($zone)->format('H:i');
+        if(!($from<$to?$clock>=$from&&$clock<$to:($clock>=$from||$clock<$to)))return $at;
+    }
+    return null;
+}
+
+/** Read once per diagnostics projection. Only verified proactive Chat
+ * questions participate. No normal replies, digests or other Chats. */
+function vp3_engagement_intervals_v13(PDO $db,array $scope,int $now):array
+{
+    $q=$db->prepare("SELECT d.decision_id,d.report_id,d.topic,d.authority,m.created_at,m.context_json FROM vp3_owner_decisions_v6 d
         JOIN chat_messages m ON m.id=d.message_id AND m.conversation_id=d.chat_id
         WHERE d.owner_id=? AND d.agent_id=? AND d.chat_id=? AND d.policy_revision=?
         AND d.kind='report' AND d.message_id>0 AND m.role='assistant' AND m.user_id IS NULL
-        AND (m.created_at>=? OR (d.topic=? AND d.authority=? AND m.created_at>=?))
-        ORDER BY m.id DESC LIMIT 16");
-    $q->execute([...$scope,gmdate('Y-m-d H:i:s',$now-15),$row['topic'],$row['authority'],gmdate('Y-m-d H:i:s',$now-300)]);
-    foreach($q as $prior)if(vp3_engagement_post_receipt_v2($prior))return 'question_spacing';
-    return '';
+        AND m.created_at>? AND m.created_at<=?");
+    $q->execute([...$scope,gmdate('Y-m-d H:i:s',$now-300),gmdate('Y-m-d H:i:s',$now)]);
+    $windows=['burst'=>0,'subjects'=>[]];
+    foreach($q as $prior){
+        if(!vp3_engagement_post_receipt_v2($prior))continue;
+        $at=strtotime($prior['created_at'].' UTC');
+        if(!$at)continue;
+        $key=$prior['topic'].'|'.$prior['authority'];
+        $windows['burst']=max($windows['burst'],$at+15);
+        $windows['subjects'][$key]=max($windows['subjects'][$key]??0,$at+300);
+    }
+    return $windows;
+}
+
+function vp3_engagement_spacing_v13(array $windows,array $row,int $now):array
+{
+    $subject=$windows['subjects'][$row['topic'].'|'.$row['authority']]??0;
+    $burst=$windows['burst'];
+    $until=max($subject,$burst);
+    return $until>$now?['pause'=>$subject>=$burst?'subject':'burst','next_eligible_at'=>$until,
+        'burst_until'=>$burst>$now?$burst:null,'subject_until'=>$subject>$now?$subject:null]:[];
 }
 
 function vp3_engagement_post_receipt_v2(array $prior):?array

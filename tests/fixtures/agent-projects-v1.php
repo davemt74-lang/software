@@ -72,8 +72,11 @@ $reject($assign,409,fn()=>$act11('draft',$start,['step'=>1]),'Keep dependent ass
 $messageCount=static fn()=>(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();
 $old=$messageCount();$draft=$act11('draft',$start,['step'=>0])['draft'];
 $check($assign,str_starts_with($draft,'Research: Routine project.')&&str_contains($draft,$spec['goal'])&&$messageCount()===$old,'Prepare a specialist draft without sending a message');
-$serial=vp3_plan_schedule_v1(array_fill(0,2,['role'=>'research','needs'=>[],'done'=>0,'hours'=>1]),'parallel',10,10000);
-$check($assign,$serial['finish']===7210&&$serial['deps'][1]===[0],'Serialize steps assigned to the same specialist');
+$independent=array_fill(0,2,['role'=>'research','needs'=>[],'done'=>0,'hours'=>1]);
+$parallel=vp3_plan_schedule_v1($independent,'parallel',10,10000);
+$check($assign,$parallel['finish']===3610&&$parallel['deps'][1]===[],'Shared specialist load does not introduce a dependency');
+$serial=vp3_plan_schedule_v1($independent,'sequence',10,10000);
+$check($assign,$serial['finish']===7210&&$serial['deps'][1]===[0],'Explicit sequence still serializes independent steps');
 
 $short=$act11('preview',$start,['spec'=>['due'=>time()+3600]+$spec])['preview'];
 $check($risk,$short['risk']&&!$preview['risk'],'Predict a missed deadline while there is still time to act');

@@ -127,22 +127,20 @@ function vp3_plan_rank_v1(array $node,array $roles,array $load,array $history,in
         'why'=>$options[$pick]['why']];
 }
 
-// Forward critical path with one lane per specialist. Backward pass leaves
+// Parallel steps can share an assignee. Backward scheduling leaves
 // each prerequisite a deadline before its earliest dependent must start.
 function vp3_plan_schedule_v1(array $steps,string $mode,int $now,int $due):array
 {
-    $finish=$prior=$deadlines=$deps=[];$last=null;
+    $finish=$deadlines=$deps=[];$last=null;
     foreach($steps as $i=>$s){
         if($s['done'])continue;
-        $k=$s['role']??'none';
         $wait=$s['needs'];
         if($mode==='sequence'&&$last!==null)$wait[]=$last;
-        if(isset($prior[$k]))$wait[]=$prior[$k];
         $deps[$i]=array_values(array_filter(array_unique($wait),static fn($j)=>isset($finish[$j])));
         $from=$now;
         foreach($deps[$i] as $j)$from=max($from,$finish[$j]);
         $finish[$i]=$from+$s['hours']*3600;
-        $deadlines[$i]=$due;$last=$prior[$k]=$i;
+        $deadlines[$i]=$due;$last=$i;
     }
     foreach(array_reverse(array_keys($finish)) as $i)foreach($deps[$i] as $j){
         $deadlines[$j]=min($deadlines[$j],$deadlines[$i]-$steps[$i]['hours']*3600);

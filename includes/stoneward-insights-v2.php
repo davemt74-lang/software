@@ -7,7 +7,7 @@ function sw_ops_scopes(string $csv):array {return $csv===''?[]:explode(',',$csv)
 function sw_ops_state(array $r):array {return json_decode($r['control_json']??'{}',true,16,JSON_THROW_ON_ERROR);}
 function sw_ops_v2_fields(array $b,array $scopes):array {
     $version=$b['ops_version']??1;
-    $fields=['request_seq','requested_scopes','run_source','pending_by_scope','releases','release_set'];
+    $fields=['request_seq','requested_scopes','run_source','pending_by_scope','releases','release_set','album_v3'];
     if($version===1){
         if(array_intersect($fields,array_keys($b))
             ||array_intersect(['stream_mature','stream_missing','requests_verified','archive_pending'],array_keys($b['metrics']??[])))sw_ops_bad();
@@ -45,7 +45,8 @@ function sw_ops_v2_fields(array $b,array $scopes):array {
         foreach(['open','paid','blocked'] as $k)if(!is_int($g[$k]??null)||$g[$k]<0||$g[$k]>9007199254740991)sw_ops_bad();
         if(array_key_exists('label',$g)&&(!is_string($g['label'])||mb_strlen($g['label'])>120||preg_match('/[\x00-\x1f<>]/u',$g['label'])))sw_ops_bad();
     }
-    return ['run_source'=>$b['run_source'],'pending_by_scope'=>$pending,'releases'=>$groups]+array_intersect_key($b,['release_set'=>true]);
+    if(array_key_exists('album_v3',$b))sw_album_validate_v3($b,$scopes);
+    return ['run_source'=>$b['run_source'],'pending_by_scope'=>$pending,'releases'=>$groups]+array_intersect_key($b,['release_set'=>true,'album_v3'=>true]);
 }
 
 function sw_ops_uncertain(array $s,array $scopes):array {
@@ -107,11 +108,14 @@ function sw_ops_cases(array $r,array $snap,array $previous,bool $stale=false):ar
     if($mature>=5&&$missing*5>=$mature)
         $add('playback_evidence','music',"$missing of $mature hosted playback attempts have no outcome after the callback window. Verify measurement before judging playback.",
             extra:isset($m['stream_progress'])?['progress'=>$m['stream_progress']]:[]);
+    $snap['playback_hold']=array_intersect(['playback','playback_evidence'],array_column($out,'kind'))!==[];
     foreach($snap['album_trends']??[] as $trend){
         $ref='trend.'.$trend['source'];$name='Release '.substr($trend['source'],0,8);
         $week=gmdate('M j',$trend['until']-604800).'–'.gmdate('M j, Y',$trend['until']-1);
+        $v3=isset($trend['breakdown'])?sw_album_insight_v3($r,$snap,$trend):null;
+        $extra=$v3?['evidence'=>$v3['evidence'],'intent'=>$v3['terms'],'album_hold'=>$v3['hold']!=='']:[];
         $add('album_trend','music',"$name · ".$trend['current']." qualified public plays for $week UTC, up from ".$trend['prior']." in the previous seven days. Plays can include repeat listeners.",
-            $ref,"Would you like a breakdown by track for $name?",[],(string)$trend['until']);
+            $ref,"Would you like a breakdown by track for $name?",$extra,music_provider_v1_json([$trend['until'],$extra]));
     }
     $threshold=$m['vinyl_threshold']??0;
     $verified=!empty($m['requests_verified'])&&in_array('vinyl',$snap['incomplete']??[],true)
@@ -139,19 +143,20 @@ function sw_ops_cases(array $r,array $snap,array $previous,bool $stale=false):ar
     }
     if(!empty($m['support_open'])||!empty($m['low_stock']))$add('commerce_review','store',
         'Store review · '.($m['support_open']??0).' support cases, '.($m['low_stock']??0).' low stock items.');
-    if(!empty($snap['signups']))$add('audience','audience',$snap['signups'].' new signups in the past day.'.($snap['audience_compare']??''),
+    if(!empty($snap['signups'])||!empty($snap['signup_decline']))$add('audience','audience',$snap['signups'].' new signups in the past day.'.($snap['audience_compare']??''),
         '','Would you like a comparison with the previous complete signup period?');
     if(!empty($snap['membership']))$add('membership','audience','Subscriptions in the past day · '.$snap['membership'],'changes',
         'Would you like a breakdown of activations, returns and cancellations?');
     foreach($previous as $key=>$case){
         if(isset($out[$key])||!in_array($case['scope'],$all,true))continue;
-        if(in_array($case['scope'],$skip,true)||($case['scope']==='vinyl'&&!empty($m['releases_omitted']))||
+        if(($case['kind']==='album_trend'&&$case['state']==='open'&&empty($snap['trend_below'][$key]))
+            ||in_array($case['scope'],$skip,true)||($case['scope']==='vinyl'&&!empty($m['releases_omitted']))||
             (in_array($case['kind'],['playback','playback_evidence'],true)&&(
                 ($case['kind']==='playback'?!$healthy:($mature<5||$missing*5>=$mature))||
                 (isset($case['progress'])&&($m['stream_progress']??0)<=$case['progress'])))){
             $out[$key]=$case+['uncertain'=>true];continue;
         }
-        unset($case['uncertain'],$case['question'],$case['hold_question'],$case['provisional'],$case['intent'],$case['block_set']);
+        unset($case['evidence'],$case['album_hold'],$case['uncertain'],$case['question'],$case['hold_question'],$case['provisional'],$case['intent'],$case['block_set']);
         $case['state']='resolved';
         $case['summary']='Cleared · '.str_replace('_',' ',$case['kind']).'.';
         $case['revision']=hash('sha256',($case['episode']??$key).'|resolved');
@@ -206,61 +211,12 @@ function sw_ops_projection(array $snap,array $ctl):array {
         if(!empty($inventory['complete']))$snap['metrics']['releases_omitted']=0;
     }
     $snap['album_trends']=$ctl['trend']['items']??[];
+    $snap['trend_below']=$ctl['trend']['below']??[];
+    $snap['album_business']=$ctl['album_business']??[];
     return $snap;
 }
 
-/** Private aggregate only. Use two equal, settled UTC weeks of qualified
- * public provider sessions. No listener, session, stream URL or email is
- * selected. Scope approval and the publishing grant must predate both weeks. */
-function sw_ops_album_trends(PDO $db,array $row,int $until):array {
-    $start=$until-1209600;
-    if($row['access_state']!=='active'||!in_array('music',sw_ops_scopes($row['scopes']),true)
-        ||empty($row['approved'])||$row['approved']>$start)return [];
-    foreach(['tracks','music_provider_sessions_v1','music_provider_selections_v1','music_recordings_v1',
-        'artist_catalog_tracks_v181','artist_catalog_albums_v181','albums','music_provider_catalog_map_v1',
-        'music_provider_publish_grants_v1'] as $table)if(!schema_metadata_table_exists($db,$table))return [];
-    if(!schema_metadata_column_exists($db,'artist_catalog_tracks_v181','album_id')
-        ||!schema_metadata_column_exists($db,'music_provider_publish_grants_v1','updated_ms'))return [];
-    // Count sessions, never distinct people. A new mix, private track or
-    // unselected recording cannot contribute stale plays to a different album.
-    $q=$db->prepare("SELECT map.source_key,map.native_revision,
-            SUM(CASE WHEN s.created_ms<? THEN 1 ELSE 0 END) AS prior_plays,
-            SUM(CASE WHEN s.created_ms>=? THEN 1 ELSE 0 END) AS recent_plays
-        FROM music_provider_sessions_v1 s
-        JOIN music_provider_publish_grants_v1 g ON g.site_id=s.site_id AND g.site_revision=s.site_revision AND g.enabled=1 AND g.updated_ms<=?
-        JOIN music_provider_selections_v1 sel ON sel.site_id=s.site_id AND sel.recording_id=s.recording_id AND sel.selected_ms<=?
-        JOIN music_recordings_v1 r ON r.recording_id=s.recording_id AND r.workspace_id=s.workspace_id
-            AND r.catalog_track_id=s.catalog_track_id AND r.archived_at IS NULL AND r.current_asset_id=s.asset_id AND r.revision=s.metadata_revision
-        JOIN artist_catalog_tracks_v181 c ON c.id=r.catalog_track_id AND c.workspace_id=r.workspace_id
-        JOIN tracks b ON b.id=c.source_track_id AND b.workspace_id=c.workspace_id AND b.is_published=1 AND b.visibility='public'
-        JOIN music_provider_catalog_map_v1 map ON map.catalog_id=c.album_id AND map.workspace_id=c.workspace_id AND map.site_id=s.site_id AND map.kind='album'
-        JOIN artist_catalog_albums_v181 a ON a.id=map.catalog_id AND a.workspace_id=map.workspace_id
-        WHERE s.site_id=? AND s.site_revision=? AND s.workspace_id=? AND s.created_ms>=? AND s.created_ms<?
-            AND s.listen_class='public_anonymous_unclassified' AND s.started_ms IS NOT NULL AND s.accepted_played_ms>=10000
-            AND s.state<>'revoked' AND s.clipped=0 AND s.muted_seen=0 AND s.loop_seen=0 AND s.expires_ms<=?
-            AND c.visibility='public' AND c.is_published=1 AND a.visibility='public' AND a.is_published=1
-            AND COALESCE(a.release_date,a.created_at)<?
-        GROUP BY map.source_key,map.native_revision
-        ORDER BY recent_plays DESC,map.source_key LIMIT 128");
-    $mid=($until-604800)*1000;
-    $q->execute([$mid,$mid,$start*1000,$start*1000,$row['site_id'],$row['site_revision'],$row['workspace_id'],
-        $start*1000,$until*1000,($until+86400)*1000,gmdate('Y-m-d',$start)]);
-    $items=[];
-    while($a=$q->fetch(PDO::FETCH_ASSOC)){
-        $prior=(int)$a['prior_plays'];$current=(int)$a['recent_plays'];
-        if($prior<5||$current<$prior*2||$current-$prior<10||!preg_match('/^[a-f0-9]{64}$/D',$a['source_key']))continue;
-        $items[]=['source'=>$a['source_key'],'stamp'=>$a['native_revision']]+compact('prior','current','until');
-        if(count($items)>=16)break;
-    }
-    if(!$items)return [];
-    $verified=sw_ops_verified_albums($db,$row,['album_trends'=>$items]);
-    $bound=[];
-    foreach($items as $item){
-        $album=$verified['trend.'.$item['source']]??null;
-        if($album)$bound[]=$item+['binding'=>$album['binding']];
-    }
-    return $bound;
-}
+require_once __DIR__.'/stoneward-album-v3.php';
 
 /** Revalidate the selected public track set on reads without scanning any
  * playback sessions again. Only the resulting digest is stored. */
@@ -364,11 +320,35 @@ function sw_ops_current_cases(PDO $db,array $row,array $snap,array $ctl,int $now
             if($case['kind']==='health'&&$case['state']==='open')$cases[$key]=$case;
     }
     $bound=[];
+    // Revalidate even within one UTC cutoff. A corrected play must not reach
+    // a delayed worker or an owner-facing projection of the old conclusion.
+    $trends=array_column($snap['album_trends'],null,'source');
+    $until=(int)($ctl['trend']['until']??0);
+    $counts=$trends?sw_album_counts_v3($db,$row,$until,array_keys($trends)):[];
+    $snap['playback_hold']=(bool)array_filter($cases,static fn($c)=>$c['state']==='open'&&in_array($c['kind'],['playback','playback_evidence'],true));
     foreach(sw_ops_verified_albums($db,$row,$snap) as $ref=>$album){
         $trend=str_starts_with($ref,'trend.');
         foreach($trend?['album_trend']:['vinyl_blocked','vinyl_demand'] as $kind){
             $key=hash('sha256',implode('|',[$row['site_id'],$row['grant_id'],$kind,$ref]));
             if(($cases[$key]['state']??'')!=='open'||!empty($cases[$key]['uncertain']))continue;
+            if($trend){
+                $source=substr($ref,6);$t=$trends[$source]??null;
+                if(!$t||!isset($t['breakdown'])||($counts[$source]['breakdown']??null)!==$t['breakdown'])continue;
+                $review=sw_album_insight_v3($row,$snap,$t);
+                // A change in permissions, coverage or holds rebuilds the
+                // eligible view even before the next full sender snapshot.
+                $cases[$key]['evidence']=$review['evidence'];
+                $cases[$key]['album_hold']=$review['hold']!=='';
+                $cases[$key]['intent']=$review['terms'];
+                $cases[$key]['revision']=hash('sha256',music_provider_v1_json([$cases[$key]['episode'],$review['terms'],$review['evidence']]));
+                $cases[$key]['summary'].=' '.$review['notes'];
+                $cases[$key]['tracks']=$t['tracks'];
+                $cases[$key]['album_title']=$album['title'];
+                $cases[$key]['hold_question']=$review['hold']!=='';
+                $cases[$key]['total_tracks']=$t['total_tracks'];
+                $cases[$key]['album_claims']=$review['claims'];
+                $cases[$key]['period_end']=$t['until'];
+            }
             $tag='Release '.substr($ref,$trend?6:0,8);
             $bound[$key]=true;
             foreach(['summary','question'] as $field)if(isset($cases[$key][$field]))
@@ -386,8 +366,11 @@ function sw_ops_current_cases(PDO $db,array $row,array $snap,array $ctl,int $now
 
 function sw_ops_album_stamp(PDO $db,array $row):string {
     $snap=json_decode($row['snapshot']??'{}',true,10,JSON_THROW_ON_ERROR);
-    $albums=sw_ops_verified_albums($db,$row,sw_ops_projection($snap,sw_ops_state($row)));
-    return $albums?hash('sha256',music_provider_v1_json($albums)):'';
+    $ctl=sw_ops_state($row);
+    $albums=sw_ops_verified_albums($db,$row,sw_ops_projection($snap,$ctl));
+    if(!$albums)return '';
+    $counts=sw_album_counts_v3($db,$row,(int)($ctl['trend']['until']??0),array_column($ctl['trend']['items']??[],'source'));
+    return hash('sha256',music_provider_v1_json([$albums,array_column($counts,'breakdown')]));
 }
 
 /** Compare only received, covered UTC event windows. Separate currencies,
@@ -406,7 +389,10 @@ function sw_ops_business(PDO $db,array $args,array $scopes,array &$snap,array $c
         &&!in_array($s,$periods['prior']['partial'],true);
     if(in_array('audience',$allowed,true)){
         $snap['signups']=$now['signup']??0;
-        if($complete('audience'))$snap['audience_compare']=' Previous day · '.($before['signup']??0).'.';
+        if($complete('audience')){
+            $snap['audience_compare']=' Previous day · '.($before['signup']??0).'.';
+            if(!$snap['signups']&&!empty($before['signup']))$snap['signup_decline']=true;
+        }
         $parts=[];
         foreach(['paid_activation'=>'paid activations','resumed'=>'resumed','canceled'=>'cancellations'] as $type=>$label)
             if(!empty($now[$type]))$parts[]=$now[$type].' '.$label.($complete('audience')?' (previous '.($before[$type]??0).')':'');
@@ -417,7 +403,7 @@ function sw_ops_business(PDO $db,array $args,array $scopes,array &$snap,array $c
     $format=static fn(int $n):string=>sprintf('%d.%02d',intdiv($n,100),$n%100);
     foreach(['purchase','refund'] as $type){
         $count=$now[$type]??0;
-        if(!$count)continue;
+        if(!$count&&($type!=='purchase'||!$compare||empty($before[$type])))continue;
         $totals=$parts=[];
         foreach($periods as $when=>$period){
             if($when==='prior'&&!$compare)continue;
@@ -443,6 +429,14 @@ function sw_ops_restrict(PDO $db,array &$r,array &$control,array $keep):void {
     if(!$removed)return;
     unset($control['content_times']);
     $snap=json_decode($r['snapshot']??'{}',true);
+    if(array_intersect(['music','vinyl','store','audience'],$removed)){
+        unset($snap['album_v3']);
+        foreach($removed as $scope)unset($control['album_business'][$scope]);
+        if(in_array('music',$removed,true))unset($control['album_business']);
+        foreach($control['cases']??[] as $key=>$case)if($case['kind']==='album_trend'){
+            unset($control['cases'][$key]['evidence'],$control['cases'][$key]['intent']);
+        }
+    }
     foreach($removed as $scope){
         $db->prepare('DELETE FROM music_provider_ops_changes_v2 WHERE site_id=? AND grant_id=? AND dataset=?')->execute([...$pair,$scope]);
         if($scope==='store')unset($snap['refunds'],$snap['finance']);
@@ -456,7 +450,7 @@ function sw_ops_restrict(PDO $db,array &$r,array &$control,array $keep):void {
         unset($control['last_complete'][$scope],$control['coverage'][$scope],$snap['pending_by_scope'][$scope]);
         foreach(SW_OP_METRICS[$scope] as $key)unset($snap['metrics'][$key]);
         if($scope==='vinyl')unset($snap['releases']);
-        if($scope==='audience')unset($snap['signups'],$snap['audience_compare'],$snap['membership']);
+        if($scope==='audience')unset($snap['signups'],$snap['signup_decline'],$snap['audience_compare'],$snap['membership']);
         foreach(SW_OP_EVENTS[$scope] as $type)
             $db->prepare('DELETE FROM music_provider_ops_events_v1 WHERE site_id=? AND grant_id=? AND event_type=?')->execute([...$pair,$type]);
     }
@@ -493,11 +487,17 @@ function sw_ops_record(PDO $db,array $row,array $body,array &$snap,array &$contr
     if(in_array('health',$scopes,true))$snap['last_worker']=$control['last_worker']??0;
     $until=intdiv($through,86400)*86400-86400;
     if(in_array('music',$scopes,true)&&!in_array('music',$unknown,true)
-        &&$control['coverage']['music']['from']<=$until-1209600&&($control['trend']['until']??0)!==$until){
-        $control['trend']=['until'=>$until,'items'=>sw_ops_album_trends($db,$row,$until)];
+        &&$control['coverage']['music']['from']<=$until-1209600){
+        $control['trend']=sw_album_scan_v3($db,$row,$until,$control['trend']??[]);
+        $control['album_business']=!empty($control['trend']['items'])
+            ?sw_album_business_v3($db,$row,$snap,$control['coverage'],$until):[];
     }
-    $evidence=sw_ops_inventory($control,$snap);
-    if(!empty($control['trend']['items']))$evidence['album_trends']=$control['trend']['items'];
+    if(isset($snap['album_v3']['attribution'])){
+        foreach(['music','audience','store'] as $scope)
+            if(($control['coverage'][$scope]['from']??PHP_INT_MAX)>$until-1209600)
+                unset($snap['album_v3']['attribution']);
+    }
+    $evidence=sw_ops_projection(sw_ops_inventory($control,$snap),$control);
     $control['cases']=sw_ops_cases($row,$evidence,$control['cases']??[]);
     $db->prepare('INSERT INTO music_provider_ops_receipts_v2(site_id,grant_id,seq,received,source_at,run_source,accepted,duplicates,pending,incomplete) VALUES(?,?,?,?,?,?,?,?,?,?)')
        ->execute([...$args,$body['seq'],$now,$body['through'],$source,count($body['events'])-$dupes,$dupes,$snap['pending'],implode(',',$unknown)]);

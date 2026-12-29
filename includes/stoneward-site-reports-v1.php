@@ -214,15 +214,20 @@ function sw_ops_views(PDO $db,int $owner,bool $details=false,?int $feedId=null,b
             'last_event'=>(int)$row['last_event'],'sequence'=>(int)$row['seq'],'reports'=>[]];
         if($status==='pending'){$out[]=$item;continue;}
         $cases=sw_ops_current_cases($db,$row,$snap,$ctl,$now);
+        if(in_array('music',sw_ops_scopes($row['scopes']),true)&&isset($ctl['trend'])){
+            $item['album_coverage']=array_intersect_key($ctl['trend'],array_flip(['until','examined','rejected','deferred','verified','rotated','complete','available']));
+        }
+        $item['source_build']=in_array('health',sw_ops_scopes($row['scopes']),true)&&isset($snap['metrics']['build'])
+            &&$snap['metrics']['build']>0&&$snap['metrics']['build']<=281474976710655?sprintf('%012x',$snap['metrics']['build']):null;
         $item['cases']=array_values(array_filter($cases,static fn($case)=>empty($case['uncertain'])&&
             ($status==='stale'||!in_array($case['scope'],$item['incomplete'],true)
                 ||($case['kind']==='vinyl_demand'&&$case['state']==='open'&&!empty($case['provisional'])&&!empty($case['hold_question'])))));
         if($forAgent){
             $item['content_times']=$ctl['content_times']??[];
-            $item['uncertain']=array_column(array_filter($cases,static fn($c)=>!empty($c['uncertain'])),'key');
+            $item['uncertain']=array_column(array_filter($cases+($ctl['cases']??[]),static fn($c)=>!empty($c['uncertain'])),'key');
             $out[]=$item;continue;
         }
-        foreach($item['cases'] as &$signal)unset($signal['block_set'],$signal['intent']);
+        foreach($item['cases'] as &$signal)unset($signal['block_set'],$signal['intent'],$signal['evidence'],$signal['album_hold'],$signal['album_claims'],$signal['album_title']);
         unset($signal);
         if($details)$item['previous']=array_intersect_key($ctl['last_complete']??[],array_flip($item['incomplete']));
         if(!$row['scopes']){$out[]=$item;continue;}
@@ -314,7 +319,7 @@ function sw_ops_diagnostics(PDO $db,int $owner,array $test=[]):array {
         $pair=[$s['site_id'],$s['grant']];
         $sent->execute([...$pair,0,time()+1]);
         $item=array_intersect_key($s,array_flip(['origin','workspace','status','pending','oldest','verified','contact','duplicates','next','sequence',
-            'incomplete','worker','first','manual','content_updated','attempt','approved','source','retry','live_pending','pending_by_scope','coverage']))
+            'incomplete','worker','first','manual','content_updated','attempt','approved','source','retry','live_pending','pending_by_scope','coverage','source_build','album_coverage']))
             +['delivery'=>(int)$sent->fetchColumn(),'activity'=>$s['last_event'],'windows'=>[],
               'open_cases'=>count(array_filter($s['cases']??[],static fn($c)=>$c['state']==='open'))];
         foreach($runs as $name=>$run){
