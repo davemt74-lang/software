@@ -182,6 +182,8 @@ function editorHTML(embedded){
  </div>
  <p id="hint">Drag a dot to pose. Drag empty space to orbit. Scroll or pinch to zoom.</p>
  <button id="verify">Check MediaPipe</button>
+ <button id="gnm" disabled title="Local copy of the saved 53-joint avatar motion for GNM Body 4.0. No likeness, face capture or sound.">Save GNM motion copy</button>
+ <button id="fingers" hidden aria-pressed="false" title="Optional local hand landmarks, without Pinch actions">Fingers Off</button>
  <dialog id="health" style="max-width:min(90%,32rem);background:#102334;color:white;border:1px solid #40617b;border-radius:12px;overflow-wrap:anywhere">
  <strong>MediaPipe diagnostics</strong><p id="result" style="white-space:pre-line"></p>
  <button id="retryCheck">Recheck files</button> <button id="dismiss">Close</button></dialog>
@@ -358,7 +360,7 @@ export function studio(config){
   $('prev').disabled=index<=0;$('next').disabled=index<0||index>=keys.length-1;
   for(const n of ['replace','remove','ease'])$(n).disabled=index<0;
   $('ease').textContent=keys[index]?.smooth===false?'Linear':'Smooth';
-  $('save').disabled=$('export').disabled=!keys.length;
+  $('gnm').disabled=$('save').disabled=$('export').disabled=!keys.length;
   for(const b of root.querySelectorAll('[data-key]'))b.setAttribute('aria-pressed',String(Number(b.dataset.key)===index));
   for(const b of root.querySelectorAll('[data-clip]'))b.setAttribute('aria-pressed',String(b.dataset.clip===clip&&!edits));
   showPhase();dirty=true;
@@ -413,6 +415,9 @@ export function studio(config){
   $('selfie').hidden=s.active||s.starting||s.busy||!eyes()?.openMirror;
   $('pipe').textContent=s.waiting?'Cancel load':'MediaPipe '+(s.enabled?'On':'Off');
   $('pipe').setAttribute('aria-checked',String(s.enabled));
+  $('fingers').hidden=!s.enabled||!s.poseOnly||s.waiting;
+  $('fingers').textContent=s.handMode==='Cancel'?'Cancel hand load':'Fingers '+s.handMode;
+  $('fingers').setAttribute('aria-pressed',String(s.handMode==='On'));
   $('mask').hidden=!s.enabled;$('mask').setAttribute('aria-pressed',String(wantMask));
   if(previousStatus!==s.message){tipUntil=0;previousStatus=s.message}
   if(performance.now()>=tipUntil)$('status').textContent=s.message;
@@ -514,8 +519,9 @@ export function studio(config){
   const moving=enabled&&(opened?playing:animating)&&!body.tracking();
   if(moving&&duration()>0){phase=(phase+delta*rate/duration())%1;pose=sample();dirty=true}
   if(rotation&&enabled){view.yaw+=delta*.56;dirty=true}
-  if(dirty&&now-previousDraw>=(opened?0:renderer.cpu?60:32)){
-   previousDraw=now;render();if(opened)showPhase();
+  const minFrame=camPose?(matchMedia('(pointer: coarse)').matches?47:30):renderer.cpu?60:32;
+  if(dirty&&now-previousDraw>=(opened?0:minFrame)){
+   previousDraw=now;render();if(camPose)body.painted(renderer.cpu);if(opened)showPhase();
   }
  }
  let drag=null,contacts=new Map();
@@ -597,7 +603,7 @@ export function studio(config){
  listen($('keys'),'click',e=>{const b=e.target.closest('[data-key]');if(b&&allowReplace())select(+b.dataset.key)});
  for(const b of root.querySelectorAll('[data-clip]'))listen(b,'click',()=>choose(b.dataset.clip));
  for(const key of ['prev','next','remove','ease'])listen($(key),'click',()=>change(key));
- const actions={verify:()=>{showStatus();$('health').showModal();void body.verify()},
+ const actions={fingers:()=>void body.toggleHands(),verify:()=>{showStatus();$('health').showModal();void body.verify()},
   dismiss:()=>$('health').close(),retryCheck:()=>void body.verify(),play,orbit:()=>{rotation=!rotation;sync()},home:()=>cameraView('Front'),
   joints:()=>{if(playing||body.status().enabled)edit();else{handles=!handles;sync()}},
   xray:()=>{view.xray=!view.xray;sync()},plus:()=>angular(1),minus:()=>angular(-1),
@@ -606,6 +612,17 @@ export function studio(config){
   add:()=>storePose(false),replace:()=>storePose(true),
   save:()=>download(new Blob([pack(keys)],{type:'application/json'}),'VP3-poses.json'),
   export:()=>download(rig.exportAnimation(keys),'VP3-animation.glb'),
+  gnm:async()=>{
+   if(!keys.length||!live()||document.hidden)return;
+   const original=pack(keys);
+   try{
+    const {motionCopy}=await import('./ddd-gnm-r7.js?v=1');
+    if(signal.aborted||!live()||document.hidden||!opened||original!==pack(keys))return;
+    const copy=motionCopy(rig,unpack(original,rig.rest));
+    download(new Blob([JSON.stringify(copy)],{type:'application/json'}),'VP3-GNM-motion.json');
+    say('Local Body motion copy. Face and eyes stay neutral. No audio or likeness included.');
+   }catch{say('Could not export this motion. Your saved poses are unchanged.')}
+  },
   import:()=>$('file').click(),camera:()=>void body.toggleCamera(),selfie,pipe,
   mask:()=>{wantMask=!wantMask;if(wantMask)cameraView('Front');showStatus()}};
  for(const [id,fn] of Object.entries(actions))listen($(id),'click',fn);

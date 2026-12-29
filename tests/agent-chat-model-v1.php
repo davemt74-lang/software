@@ -22,7 +22,9 @@ function homeserver_agent_v018_credentials():array{return ['transport'=>'vp3_htt
 function homeserver_agent_v018_set_last_attempt(array $event):void{}
 function homeserver_agent_v018_execute(int $owner,array $credentials,array $payload):array{
     $GLOBALS['sent']=$payload;
-    return ['result'=>$GLOBALS['receipt']+['reply'=>'Fixture answer','model'=>'local:8b','provider'=>'ollama',
+    return ['result'=>$GLOBALS['receipt']+['reply'=>'Fixture answer','provider'=>'ollama','model'=>'local:8b','requested_provider'=>'ollama','requested_model'=>'local:8b',
+        'fallback'=>false,'cloud_tokens_debited'=>0,'compute_source'=>'homeserver_local','stateless'=>true,'tools_enabled'=>false,
+        'usage'=>['prompt_tokens'=>1,'completion_tokens'=>2,'total_tokens'=>3],
         'chat_model_v1'=>'local:8b','cloud_tokens_debited'=>0,'compute_source'=>'homeserver_local']];
 }
 function expect_model(bool $ok,string $label):void{
@@ -71,7 +73,7 @@ foreach([['owner'=>2,403],['agent'=>5,403],['proof'=>'bad',409],['model'=>'local
 reject_model(fn()=>vp3_chat_choice_v1($pdo,$user,0,$local,['id'=>7]),403,'Participant cannot inherit a private selection');
 $reply=fn()=>homeserver_agent_v025_chat($user,'Hi',7,[],[],null,[],false,true,[],$localContext['chat_local_v1']);
 expect_model($reply()['answer']==='Fixture answer'&&$sent['cloud_allowed']===false&&$sent['chat_model_v1']==='local:8b','Exact local receipt');
-foreach([['model'=>'unknown'],['provider'=>'other'],['chat_model_v1'=>null],['compute_source'=>'vp3_cloud'],['cloud_tokens_debited'=>1]] as $receipt)
+foreach([['model'=>'unknown'],['provider'=>'other'],['chat_model_v1'=>null],['compute_source'=>'vp3_cloud'],['cloud_tokens_debited'=>1],['fallback'=>true],['requested_model'=>'wrong'],['usage'=>[]]] as $receipt)
     reject_model($reply,409,'Reject incorrect model receipt');
 $receipt=[];
 $policy=vp3_ai_service_policy_v1($pdo,$user,'conversation');

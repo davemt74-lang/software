@@ -38,7 +38,10 @@ function homeserver_execution_v230_execute(int $owner,string $operation,array $p
         if(isset($GLOBALS['replacePlan']))$GLOBALS['plan']=$GLOBALS['replacePlan'];
         throw new RuntimeException('HomeServer interrupted.');
     }
-    return ['result'=>['reply'=>'{"jobs":[]}'],'execution'=>['run_id'=>73,'status'=>'completed']];
+    $model=$GLOBALS['fixtureModel']??'fixture';
+    return ['result'=>['reply'=>'{"jobs":[]}','provider'=>'ollama','model'=>$model,'requested_provider'=>'ollama','requested_model'=>$model,
+        'fallback'=>false,'cloud_tokens_debited'=>0,'compute_source'=>'homeserver_local','stateless'=>true,'tools_enabled'=>false,
+        'usage'=>['prompt_tokens'=>1,'completion_tokens'=>2,'total_tokens'=>3]],'execution'=>['run_id'=>73,'status'=>'completed']];
 }
 function ai_generate_chat_response(string $prompt,array $history,array $context,array $user,string $module,array $options):array
 {
@@ -77,7 +80,8 @@ check_model(vp3_initiative_inference_health_v1($pdo,$user,17)['ready'],
     'safe HomeServer-only inference remains available with no Cloud token capacity');
 vp3_initiative_infer_v1($pdo,$user,17,'{"evidence":[{"title":"Only supplied evidence"}]}','vp3.initiative-draft.v1');
 [$owner,$operation,$payload]=$GLOBALS['homeCalls'][0];
-check_model($owner===9&&$operation==='agent.infer.local'&&array_keys($payload)===['messages']
+check_model($owner===9&&$operation==='agent.infer.local'&&array_keys($payload)===['messages','execution_r7']
+    &&$payload['execution_r7']===['provider'=>'ollama','model'=>null]
     &&count($payload['messages'])===2&&$payload['messages'][0]['role']==='system'
     &&str_contains($payload['messages'][0]['content'],'8000 characters'),
     'HomeServer uses stateless, tool-free inference with only the explicit protocol and evidence');
@@ -251,3 +255,21 @@ foreach(['vp3.phone-test-mode.v1','vp3.phone-test-conversation.v1'] as $protocol
     rejects_model(fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}',$protocol,true,static function(){throw new RuntimeException('Grant revoked');},['background'=>true]),'revoked phone-test source blocks the real provider boundary');
     check_model(count($GLOBALS['cloudCalls'])===$before,'revoked phone test spends no provider request');
 }
+
+$GLOBALS['plan']=$home;
+$GLOBALS['safeHome']=true;
+$GLOBALS['fixtureModel']='second:b';
+$before=count($GLOBALS['cloudCalls']);
+$job=['background'=>true,'execution_r7'=>['provider'=>'ollama','model'=>'second:b']];
+$scheduled=fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}','vp3.initiative-plan.v1',false,null,$job);
+check_model($scheduled()==='{"jobs":[]}'&&end($GLOBALS['homeCalls'])[2]['execution_r7']===$job['execution_r7']
+    &&$GLOBALS['vp3_initiative_inference_last_v1']['requested_model']==='second:b'
+    &&$GLOBALS['vp3_initiative_inference_last_v1']['model']==='second:b'
+    &&$GLOBALS['vp3_initiative_inference_last_v1']['cloud_tokens_debited']===0,
+    'scheduled inference independently proves the chosen model and records zero Cloud charges');
+$GLOBALS['plan']=$auto;
+$GLOBALS['fixtureModel']='stock:a';
+rejects_model($scheduled,'an explicit scheduled model rejects a different actual model even in Automatic');
+$GLOBALS['homeFailure']=true;
+rejects_model($scheduled,'scheduled model disconnect prevents automatic substitution');
+check_model(count($GLOBALS['cloudCalls'])===$before,'exact scheduled failures transmit nothing to Cloud');

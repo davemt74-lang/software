@@ -188,6 +188,9 @@ function homeserver_agent_v025_chat(
 
     if($localChoice!==null){
         vp3_chat_verify_local_v1($userId,homeserver_https_v1300_session($userId),$localChoice['model'],$localChoice['proof']);
+        require_once __DIR__.'/homeserver-executor-r7.php';
+        $verified=homeserver_executor_r7_receipt($result,['provider'=>'ollama','model'=>$localChoice['model']]);
+        $result['usage']=$verified['usage'];
         if(($result['provider']??null)!=='ollama'||($result['model']??null)!==$localChoice['model']
             ||($result['chat_model_v1']??null)!==$localChoice['model']||($result['compute_source']??null)!=='homeserver_local'
             ||($result['cloud_tokens_debited']??null)!==0){

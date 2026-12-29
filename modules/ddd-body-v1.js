@@ -143,7 +143,43 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
  // Retain only counters, timings and fixed codes for the latest explicit
  // attempt. No camera data or landmarks belong in a diagnostic report.
  let attempt=null;
- const metrics=()=>attempt&&{...attempt,source:poseSource,stage:poseStage};
+ let latencies=[],lastCaptureAt=0,lastPainted=0;
+ let handTask=null,handScope=null;
+ function closeHands(){
+  handScope?.abort();handScope=null;handTask?.close();handTask=null;
+ }
+ async function toggleHands(){
+  if(handScope){closeHands();onChange();return}
+  const pose=getSource(),owned=token;
+  if(!pose?.pose_only||!owned||waiting)return;
+  const scope=handScope=new AbortController();
+  onChange();
+  try{
+   const {openHands}=await import('./ddd-hands-r7.js?v=1');
+   scope.signal.throwIfAborted();
+   const task=await openHands(scope.signal);
+   if(owned!==token||scope.signal.aborted||getSource()?.capture_id!==pose.capture_id){task.close();return}
+   handTask=task;onChange();
+  }catch{
+   if(scope!==handScope)return;
+   closeHands();say('Hand pack unavailable. Body tracking is still active.');
+  }
+ }
+ const metrics=()=>{
+  if(!attempt)return null;
+  const values=latencies.slice().sort((a,b)=>a-b);
+  return {...attempt,source:poseSource,stage:poseStage,
+    frameP95:values.length?values[Math.ceil(.95*values.length)-1]:0};
+ };
+ function painted(cpu){
+  if(!token||!lastCaptureAt||!attempt.mapped)return;
+  const age=Math.max(0,Math.round(performance.now()-lastCaptureAt));
+  attempt.display++;attempt.cpu=cpu;
+  if(lastPainted!==attempt.mapped){
+   lastPainted=attempt.mapped;attempt.distinctDisplays++;latencies.push(age);
+   if(latencies.length>120)latencies.shift();
+  }
+ }
  const say=text=>{lastMessage=text;onChange()};
  function camera(){
   const state=eyes()?.diagnostics?.()||{},poseOnly=!!eyes()?.isPoseCamera?.(signal);
@@ -157,6 +193,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
  };
  function off(message='',stage='off',reason='stopped'){
   poseStage=stage;
+  closeHands();
   const old=token;token=null;waiting=false;
   if(old){
    attempt.ended=stage==='off'?reason:stage;
@@ -201,13 +238,15 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
   }
   poseSource='';poseFailure='';
   const began=performance.now();
-  attempt={frames:0,mapped:0,anchors:0,peak:0,sparse:0,queueMs:0,computeMs:0,scaled:0,empty:0,partial:0,multiple:0,upper:0,recovery:false,loadMs:null,firstMs:null,reason:'loading',ended:''};
+  latencies=[];lastCaptureAt=lastPainted=0;
+  attempt={display:0,distinctDisplays:0,dropped:0,stale:0,frames:0,mapped:0,anchors:0,peak:0,sparse:0,queueMs:0,computeMs:0,scaled:0,empty:0,partial:0,multiple:0,upper:0,recovery:false,loadMs:null,firstMs:null,reason:'loading',ended:''};
   const session=token=new AbortController(),active=()=>token===session&&getSource()?.capture_id===src.capture_id;
   waiting=true;poseStage='runtime';say('Loading MediaPipe…');
   // The retry uses the same authorized stream, WASM instance and model.
   // Never send a frame or lower the rig's landmark validity requirements.
   let misses=0,adjusting=false,adjusted=false,buffer;
   let slow=0,fast=0,reduce=false,queuedAt=0;
+  const target=matchMedia('(pointer: coarse)').matches?20:30;
   const maskCache={};
   let tracker,timer,watch,prev=null,previousTime=-1,good=0,lastFrame=0;
   const timeout=setTimeout(()=>{if(token===session){
@@ -247,7 +286,8 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
    off('Camera feed unavailable. Check the active Chat and restart tracking.','off','source_lost');
   }
   function missing(reason){
-   if(prev&&(reason==='multiple'||performance.now()-good>460)){prev=null;onPose(null)}
+   // Never reuse the previous person's joints after a failed solve.
+   if(prev){prev=null;lastCaptureAt=0;onPose(null)}
    poseStage=reason==='multiple'?'multiple':'ready';
    attempt.reason=reason;
    const msg={
@@ -268,8 +308,13 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
     if(performance.now()-lastFrame>1500)missing('stalled');
     return true;
    }
+   if(previousTime>=0&&src.frame_rate>0){
+    const skipped=Math.round((video.currentTime-previousTime)*Math.min(src.frame_rate,120))-1;
+    if(skipped>0)attempt.dropped+=skipped;
+   }
    previousTime=video.currentTime;
    lastFrame=performance.now();
+   if(lastFrame-queuedAt>240){attempt.stale++;missing('queued');return true}
    attempt.samplingMs=Math.max(1,Math.round(lastFrame-began-attempt.loadMs));
    attempt.width=video.videoWidth;attempt.height=video.videoHeight;
    // Use a fresh, bounded 2D copy on recovery. Some browser video textures
@@ -293,9 +338,10 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
      input=buffer;if(ratio<1)attempt.scaled++;
     }catch{ /* Keep the original input on browsers without canvas readback. */ }
    }
-   const result=tracker.detectForVideo(input,performance.now());
+   const result=tracker.detectForVideo(input,queuedAt);
    try{
     attempt.frames++;
+    if(performance.now()-queuedAt>240){attempt.stale++;missing('stalled');return true}
     if(active()&&(result.landmarks?.length||0)<=1)paintFrame?.(video);
     const mapped=rig.track(result,prev,aspect);
     if(!mapped){
@@ -306,7 +352,17 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
     }
     misses=0;
     if(!active())return null;
+    if(handTask){
+     try{
+      // Serial, same image and capture time. Never queue a second hand task.
+      const hands=reduce?null:handTask.detectForVideo(input,queuedAt);
+      mapped.pose=rig.fingers(mapped.pose,result.landmarks[0],hands,aspect);
+     }catch{closeHands();onChange()}
+    }
+    if(!active())return null;
     good=performance.now();
+    if(good-queuedAt>240){attempt.stale++;missing('stalled');return true}
+    lastCaptureAt=queuedAt;
     const mask=maskVisible()?bodyMask(result.segmentationMasks?.[0],maskCache,reduce?256:384):null;
     prev=onPose(mapped,mask,aspect);
     attempt.firstMs??=Math.round(good-began);
@@ -355,7 +411,9 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
       if(token!==session)return;
      }
     }
-    timer=setTimeout(tick,Math.max(6,74-(performance.now()-start)));
+    // One solve at a time. Slow CPUs trade detail and rate for headroom.
+    const interval=reduce?84:1000/Math.max(5,Math.min(target,src.frame_rate||target));
+    timer=setTimeout(tick,Math.max(6,interval-(performance.now()-start)));
    }catch{if(token===session)off('Tracking stopped. Check camera and retry.','frame_error')}
   }
   void tick();
@@ -373,5 +431,5 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
  document.addEventListener('visibilitychange',()=>{if(document.hidden)release()},{signal});
  window.addEventListener('pagehide',release,{signal});
  signal.addEventListener('abort',release,{once:true});
- return {verify,toggleCamera,toggle,off,release,metrics,tracking:()=>!!token,status:()=>({...camera(),reason:attempt?.reason,health,issues,pinchHealth,pinchIssues,checking:!!check,busy:!!starting,waiting,enabled:!!token,message:lastMessage,poseStage,poseSource,poseFailure})};
+ return {verify,toggleCamera,toggle,off,release,metrics,painted,toggleHands,tracking:()=>!!token,status:()=>({...camera(),handMode:handTask?'On':handScope?'Cancel':'Off',reason:attempt?.reason,health,issues,pinchHealth,pinchIssues,checking:!!check,busy:!!starting,waiting,enabled:!!token,message:lastMessage,poseStage,poseSource,poseFailure})};
 }

@@ -6,7 +6,7 @@ import {humanRig} from '../modules/ddd-rig-v1.js';
 import {unpack} from '../modules/ddd-editor-v1.js';
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const assets=new Map();
-for(const file of ['assets/ddd-human-v1.glb','modules/ddd-editor-v1.css','modules/ddd-editor-v1.js','modules/ddd-body-v1.js','modules/ddd-rig-v1.js']){
+for(const file of ['assets/ddd-human-v1.glb','modules/ddd-editor-v1.css','modules/ddd-editor-v1.js','modules/ddd-body-v1.js','modules/ddd-rig-v1.js','modules/ddd-gnm-r7.js']){
  assets.set('/'+file,await fs.readFile(new URL('../'+file,import.meta.url)));
 }
 const buf=assets.get('/assets/ddd-human-v1.glb');
@@ -18,7 +18,7 @@ try{
  const errors=[],unexpected=[];
  await context.route('**/*',route=>{
   const request=route.request(),url=new URL(request.url()),file=url.pathname;
-  if(request.method()!=='GET'||url.origin!=='https://editor.test'||url.search||!(file==='/'||assets.has(file))){
+  if(request.method()!=='GET'||url.origin!=='https://editor.test'||url.search&&(file!=='/modules/ddd-gnm-r7.js'||url.search!=='?v=1')||!(file==='/'||assets.has(file))){
    unexpected.push(request.url());return route.abort();
   }
   if(file==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><style>dialog{width:94vw;height:92vh;padding:0} .studio-host{height:100%}</style><main></main>'});
@@ -76,6 +76,16 @@ try{
  const first=await a.read(scope);
  assert.deepEqual(unpack(first,rig.rest).map(k=>k.name),['Original','Second']);
  assert.equal(JSON.parse(first).localDraft.revision,1);
+ const [exported]=await Promise.all([a.page.waitForEvent('download'),a.page.click('#gnm')]);
+ assert.equal(exported.suggestedFilename(),'VP3-GNM-motion.json');
+ const motion=JSON.parse(await fs.readFile(await exported.path(),'utf8'));
+ assert.equal(motion.format,'vp3.gnm.motion.1');
+ assert.equal(motion.frames.length,2);
+ assert.equal(motion.controls.length,64);
+ assert.equal(motion.frames[1].rotations.length,64);
+ assert.ok(!JSON.stringify(motion).includes('localDraft'));
+ assert.equal(await a.read(scope),first);
+ console.log('PASS Pose Studio exports timed GNM controls without changing the original draft');
  await a.page.click('#pending');await a.state('pending');
  const pending=await a.read(scope);
  assert.equal(JSON.parse(pending).localDraft.pending,true);

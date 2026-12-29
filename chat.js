@@ -6496,6 +6496,7 @@
     if(sourceRequest&&window.VP3ProjectKnowledgeR6?.value?.()?.attachments?.length){
       showChatTurnNotice('Choose either the selected email/capture sources or your attached Knowledge sources for this request. Both selections and your draft are kept.');return;
     }
+    window.VP3AgentEyes?.presentation?.cancel();
     const voiceSubmission=inputMode==='voice'||window.STONEFELLOW_CHAT_CONTINUITY?.pendingVoiceSubmit?.()===true;
     let imageReference=null;
     try{imageReference=window.VP3ImageComposer?.requestContext?.(conversationId)||null;}
@@ -6917,6 +6918,15 @@
         followReply
       );
       if(!existingReply)bindStoredMessagePa3(reply,data.assistant_message_id);
+      if(!existingReply&&!request.voiceSubmission&&!data.replayed&&data.ok===true&&
+          request.conversationId===conversationId&&!data.phone_tracking_context&&!data.owner_takeover&&
+          !data.music_chat_v1&&!data.music_session_v1&&!data.music_history_v1&&!data.music_performance_v1&&
+          !data.private_email_read&&!data.pending&&typeof data.answer==='string'&&data.answer.trim()){
+        window.VP3AgentEyes?.presentation?.turn({
+          conversation_id:conversationId,agent_id:Number(data.agent_id),assistant_message_id:storedAssistantId,
+          user_message_id:storedUserId,role:reply.dataset.chatMessageRole
+        },reply);
+      }
       if(trace){
         trace.event('reply.visible',{replayed:existingReply!=null||data.replayed===true,saved:storedAssistantId>0});
         trace.stage='reply';
@@ -7002,7 +7012,7 @@
       if(data.operator_voicemail_readout&&!existingReply){
         await window.VP3PhoneWorkspaceV1?.presentVoicemailReadout?.(data);
       }
-      if (inputMode === 'voice' && voiceMode && !existingReply && !data.private_email_read && !data.private_meeting_prep && !data.operator_voicemail_readout) {
+      if (inputMode === 'voice' && voiceMode && !existingReply && !data.replayed && !data.private_email_read && !data.private_meeting_prep && !data.operator_voicemail_readout) {
         await speakAgentResponse(data.answer);
       }
     } catch (error) {

@@ -15,7 +15,12 @@ on:
       - 'api/chat*.php'
       - 'api/phone-chat-reply-v1.php'
       - 'includes/*-r7.php'
-      - 'modules/ddd-editor-v1.*'
+      - 'modules/ddd-*'
+      - 'assets/mediapipe/**'
+      - 'chat-voice.js'
+      - 'chat.js'
+      - 'includes/agent-worker-runtime-v1910.php'
+      - 'includes/agent-job-worker-v1900.php'
       - 'tests/*-r7.*'
       - 'private-speech-r7.js'
       - 'phone-camera-*.js'
@@ -62,6 +67,7 @@ jobs:
           php tests/homeserver-connector-grants-r7.php
           php tests/connection_lifecycle.php
           php tests/homeserver-status-r7.php
+          php tests/homeserver-worker-r7.php
           php tests/workspace_sync_v1.php
           php tests/private-alerts-r7.php
       - name: Exercise status displays and existing client contracts
@@ -75,6 +81,13 @@ jobs:
           node tests/homeserver-chat-device-code-v1.mjs
           node tests/chat-home-r7.mjs
           node tests/ddd-pose-drafts-r7.mjs
+          export VP3_MP_TEST_DIR="$RUNNER_TEMP/vision-samples"
+          mkdir -p "$VP3_MP_TEST_DIR"
+          for sample in portrait.jpg right_hands.jpg; do
+            curl --fail --silent --show-error --retry 3 --max-time 60 \
+              "https://storage.googleapis.com/mediapipe-assets/$sample" -o "$VP3_MP_TEST_DIR/$sample"
+          done
+          node tests/motion-r7.mjs
           node tests/private-alerts-r7.mjs
           node tests/private-capture-r7.mjs
           node tests/homeserver-decision-r7.mjs

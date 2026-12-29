@@ -1,6 +1,7 @@
 /* Participant recognition stays local; TV Watching separately opts into screen crops. */
 (() => {
   'use strict';
+  const localModuleRoot=document.currentScript?.src;
   const RUNTIME_VERSION='3.3.6',RUNTIME_URL='https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/dist/human.esm.js';
   const MODEL_BASE='https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/models/';
   const MODEL_ASSETS={participant_models:[['blazeface','blazeface.json'],['facemesh','facemesh.json'],['faceres','faceres.json']],hand_models:[['handtrack','handtrack.json'],['handskeleton','handlandmark-lite.json']]};
@@ -923,9 +924,11 @@
       dialog.innerHTML=`<header><strong>Selfie mirror</strong><button type="button" data-stop>Stop camera</button></header>
         <video playsinline muted disablepictureinpicture disableremoteplayback aria-label="Local preview"></video>
         <div role="status"></div><footer><button type="button" data-switch disabled>Switch lens</button>
+        <button type="button" data-face disabled hidden>Face motion</button>
         <button type="button" data-pose disabled hidden>Use for pose only</button></footer>`;
       const view=dialog.querySelector('video'),message=dialog.querySelector('[role=status]');
       const lens=dialog.querySelector('[data-switch]'),pose=dialog.querySelector('[data-pose]');
+      const face=dialog.querySelector('[data-face]');
       view.muted=true;
       const lease=mirror={dialog,video:view,context:context?{...context}:null,owner:adapter.ownerKey,
         account:window.STONEFELLOW_CHAT,profile:window.STONEFELLOW_CHAT?.profileId,scope,
@@ -939,7 +942,7 @@
       pendingEnrollment=false;q('[data-eyes-consent]').checked=false;
       dialog.querySelector('[data-stop]').addEventListener('click',()=>finish(),options);
       dialog.addEventListener('cancel',()=>finish(),options);
-      dialog.addEventListener('close',()=>{if(!lease.pose)finish()},options);
+      dialog.addEventListener('close',()=>{if(!lease.pose&&!dialog.open)finish()},options);
       scope?.signal.addEventListener('abort',()=>finish(),options);
       lease.guard=setInterval(()=>{
         if(!ownsLens(lease)||(!lease.pose&&!dialog.open)||(lease.stream&&!lensCurrent(lease)))return finish();
@@ -949,7 +952,7 @@
       },400);
       let facing='user';
       async function acquire(){
-        lens.disabled=pose.disabled=true;
+        lens.disabled=pose.disabled=face.disabled=true;
         releaseLens(lease);view.hidden=true;
         message.textContent='Waiting for camera permission…';
         let acquired;
@@ -974,6 +977,8 @@
           if(!ownsLens(lease)||!lensCurrent(lease))throw Error();
           message.textContent='Only you can see this preview. Microphone, recognition, recording and sharing are off.';
           lens.disabled=false;
+          if(!scope&&adapter.isMainChat?.()&&lease.context?.conversation_id>0&&localModuleRoot&&
+             typeof view.requestVideoFrameCallback==='function'){face.hidden=false;face.disabled=false}
           if(scope&&lease.context?.conversation_id>0){pose.hidden=false;pose.disabled=false}
           return true;
         }catch{
@@ -985,6 +990,29 @@
       lens.addEventListener('click',e=>{
         if(!e.isTrusted||lens.disabled||!ownsLens(lease)||lease.pose)return;
         facing=facing==='user'?'environment':'user';void acquire();
+      },options);
+      face.addEventListener('click',async e=>{
+        const valid=()=>ownsLens(lease)&&lensCurrent(lease)&&lease.track.enabled&&document.hasFocus();
+        if(!e.isTrusted||face.disabled||face.hidden||!valid())return;
+        lens.disabled=face.disabled=true;
+        message.textContent='Checking the local motion pack…';
+        try{
+          const entry=new URL('modules/ddd-face-r7.js?v=1',localModuleRoot);
+          if(entry.origin!==location.origin)throw Error();
+          const module=await import(entry);
+          if(!valid())throw Error();
+          lease.face=await module.attach({signal:lease.life.signal,video:view,dialog,context:lease.context,valid,stop:()=>finish()});
+          if(!valid())return finish();
+          // Return focus to Chat. Keep one visible lens lease and an always available Stop.
+          dialog.close();dialog.classList.add('vp3-avatar-dock');dialog.show();
+          message.hidden=true;face.hidden=lens.hidden=true;
+          q('[data-eyes-global-stop]').hidden=false;
+          close();
+        }catch{
+          if(!valid()||lease.face)return finish();
+          lens.disabled=face.disabled=false;
+          message.textContent='Face motion unavailable. Check the local MediaPipe pack. Selfie mirror still works.';
+        }
       },options);
       pose.addEventListener('click',e=>{
         if(!e.isTrusted||!scope||pose.disabled||!ownsLens(lease)||!lensCurrent(lease)||lease.pose)return;
@@ -1344,7 +1372,17 @@
       window.VP3EyesShoot=window.VP3Photographer.mount({adapter,source,snapshot,start,stop,preview:()=>stream,active:()=>!!stream||starting,
         launch,closeEyes:close});
     }
-    window.VP3AgentEyes={openMirror,isLocalPreview:()=>!!mirror,isPoseCamera:scope=>!!mirror?.pose&&mirror.scope.signal===scope,poseSource,motionSource,detectMotionFrame,detectBodyFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,open,openGallery,toggle:()=>panel.hidden?open('participants',true):close(),stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
+    // No video, observations or scores are returned to Chat, voice or other clients.
+    const presentation=Object.freeze({
+      mic(...args){mirror?.face?.mic(...args)},
+      turn(...args){mirror?.face?.turn(...args)},
+      cancel(){mirror?.face?.cancel()},
+      start(data){
+        const run=mirror?.face?.start(data);
+        return {chunk:(...args)=>run?.chunk(...args),boundary:()=>run?.boundary(),stop:ok=>run?.stop(ok)};
+      }
+    });
+    window.VP3AgentEyes={presentation,openMirror,isLocalPreview:()=>!!mirror,isPoseCamera:scope=>!!mirror?.pose&&mirror.scope.signal===scope,poseSource,motionSource,detectMotionFrame,detectBodyFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,open,openGallery,toggle:()=>panel.hidden?open('participants',true):close(),stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>void boot(),{once:true});else void boot();
 })();

@@ -336,6 +336,26 @@ function homeserver_https_v1300_poll(array $session,array $body): array
             if(!preg_match('/^[0-9a-f-]{36}$/i',$requestId))continue;
             $ok=!empty($result['ok']);$http=max(100,min(599,(int)($result['status']??($ok?200:500))));
             $payload=is_array($result['payload']??null)?$result['payload']:[];
+            // Keep worker receipts free of local output even on a malformed response.
+            $check=$pdo->prepare("SELECT operation,status,expires_at,payload_json FROM homeserver_https_requests
+                WHERE public_id=? AND user_id=? AND device_id=? AND operation IN ('worker.submit','worker.status') LIMIT 1");
+            $check->execute([$requestId,$userId,$deviceId]);
+            if($job=$check->fetch(PDO::FETCH_ASSOC)){
+                if(!$decisionOwnerActive||$job['status']!=='delivered'||strtotime($job['expires_at'].' UTC')<=time())continue;
+                require_once __DIR__.'/homeserver-worker-r7.php';
+                $claim=json_decode((string)$job['payload_json'],true);
+                if(!is_array($claim)||!homeserver_worker_r7_claim_live($pdo,$current,$claim)){
+                    $pdo->prepare("UPDATE homeserver_https_requests SET status='expired',payload_json='{}' WHERE public_id=? AND status='delivered'")->execute([$requestId]);
+                    continue;
+                }
+                try{
+                    $payload=homeserver_worker_r7_public($payload);
+                    foreach(['operation_id','source_revision','grant_revision'] as $key){
+                        if(($claim[$key]??null)!==$payload[$key])throw new RuntimeException('Wrong worker result.');
+                    }
+                }
+                catch(Throwable){$payload=[];$ok=false;$http=409;}
+            }
             $json=json_encode($payload,JSON_UNESCAPED_SLASHES);if(!is_string($json))$json='{}';
             $transientFence=$transientReady?($transientOwnerActive?' AND (transient_context=0 OR (transient_context=1 AND operation=\'agent.infer.local\' AND expires_at>UTC_TIMESTAMP()))':' AND transient_context=0'):'';
             $clearRequest=$transientReady?",payload_json=IF(transient_context=1,'{}',payload_json)":'';
@@ -372,6 +392,26 @@ function homeserver_https_v1300_poll(array $session,array $body): array
         foreach($rows as $row){
             $payload=json_decode((string)$row['payload_json'],true);if(!is_array($payload))$payload=[];
             $deadline=[];
+            // Old receivers ignore unknown model fields. Never deliver an exact request
+            // to a receiver that can silently substitute its configured default.
+            $exact=($row['operation']==='agent.infer.local'&&array_key_exists('execution_r7',$payload))
+                ||($row['operation']==='agent.chat'&&array_key_exists('chat_model_v1',$payload));
+            $worker=in_array($row['operation'],['worker.submit','worker.status'],true);
+            if($worker){
+                require_once __DIR__.'/homeserver-worker-r7.php';
+                $proof=hash_hmac('sha256',implode('|',[$row['operation'],$payload['operation_id']??'',
+                    $payload['source_revision']??'',$payload['grant_revision']??'',$payload['attempt']??0,
+                    $payload['expires_at']??0]),$current['session_token_hash']);
+                if(!$decisionOwnerActive||($body['executor_r7']??false)!==true
+                    ||!homeserver_worker_r7_claim_live($pdo,$current,$payload)||!hash_equals($proof,(string)($payload['proof']??''))||($payload['expires_at']??0)<=time()){
+                    $pdo->prepare("UPDATE homeserver_https_requests SET status='expired',payload_json='{}' WHERE public_id=? AND status='queued'")->execute([$row['public_id']]);
+                    continue;
+                }
+            }
+            if($exact&&(!$decisionOwnerActive||($body['executor_r7']??false)!==true)){
+                $pdo->prepare("UPDATE homeserver_https_requests SET status='expired',payload_json='{}' WHERE public_id=? AND status='queued'")->execute([$row['public_id']]);
+                continue;
+            }
             if(in_array($row['operation'],['action.approve','action.deny'],true)){
                 $expires=strtotime((string)$row['expires_at'].' UTC');
                 $now=time();
@@ -387,9 +427,16 @@ function homeserver_https_v1300_poll(array $session,array $body): array
                 $payload=['request_id'=>$payload['request_id']];
             }
             $clearRequest=!empty($row['transient_context'])?",payload_json='{}'":'';
+            $delivery=[$row['public_id']];
+            if($worker){
+                $clearRequest=",payload_json=?";
+                array_unshift($delivery,json_encode(array_intersect_key($payload,array_flip([
+                    '_claim_r7','operation_id','source_revision','grant_revision','capability','attempt'])),JSON_THROW_ON_ERROR));
+                unset($payload['_claim_r7']);
+            }
             if(!empty($row['transient_context'])&&$row['operation']!=='agent.infer.local')throw new RuntimeException('Transient HomeServer operation is invalid.');
             $pdo->prepare("UPDATE homeserver_https_requests SET status='delivered',delivered_at=UTC_TIMESTAMP(){$clearRequest} WHERE public_id=? AND status='queued'")
-              ->execute([(string)$row['public_id']]);
+              ->execute($delivery);
             $requests[]=['request_id'=>(string)$row['public_id'],'operation'=>(string)$row['operation'],'payload'=>$payload,'bearer_token'=>$home]+$deadline;
         }
         $pdo->commit();
