@@ -161,9 +161,9 @@ try{
    window.STONEFELLOW_CHAT_CONTINUITY_V87={isReady:()=>true,isRestoring:()=>false,conversationId:()=>42,agentId:()=>7};
    window.VP3_ORB_CONFIG={ownerKey:'1',agentId:7,participantsEndpoint:'/participants',eyesEndpoint:'/eyes',csrf:'test'};
    const im=new Image();im.src='/portrait.jpg';await im.decode();
-   const cam=document.createElement('canvas');cam.width=400;cam.height=500;
+   const cam=window.fixtureCamera=document.createElement('canvas');cam.width=400;cam.height=500;
    const paint=cam.getContext('2d');window.blank=false;
-   setInterval(()=>{paint.fillStyle='#111';paint.fillRect(0,0,400,500);if(!window.blank)paint.drawImage(im,0,0,400,500)},85);
+   setInterval(()=>{paint.fillStyle='#111';paint.fillRect(0,0,cam.width,cam.height);if(!window.blank)paint.drawImage(im,0,0,cam.width,cam.height)},85);
    const devices=new EventTarget();window.calls=[];
    devices.getUserMedia=async opts=>{calls.push(opts);return window.mockStream=cam.captureStream(12)};
    devices.enumerateDevices=async()=>[];
@@ -175,6 +175,25 @@ try{
   for(const file of ['agent-eyes-core.js','agent-orb-adapter.js','agent-eyes.js'])await page.addScriptTag({url:base+file});
   await page.evaluate(()=>VP3AgentEyes.open('participants'));
   page.setDefaultTimeout(9500);
+  // Losing focus during the model fetch must not depend on the fetch resolving.
+  await page.evaluate(()=>{
+   const request=window.fetch;
+   window.fetch=(url,opts)=>{
+    if(!String(url).includes('face_landmarker.task'))return request(url,opts);
+    window.fetch=request;
+    return new Promise((_,reject)=>{
+     window.fetchStarted=true;
+     opts.signal.addEventListener('abort',()=>{window.fetchAborted=true;reject(opts.signal.reason)},{once:true});
+    });
+   };
+  });
+  await page.click('[data-eyes-selfie]');
+  await page.click('dialog [data-face]:enabled');
+  await page.waitForFunction(()=>window.fetchStarted);
+  await page.evaluate(()=>dispatchEvent(new Event('blur')));
+  await page.waitForFunction(()=>window.fetchAborted&&!mockStream.active&&!document.querySelector('.vp3-local-mirror'));
+  await page.evaluate(()=>{calls.length=0});
+  console.log('PASS focus loss aborts a pending model request and releases the camera');
   // A bad download must release the actual permission lease, even before binding.
   useReal=false;
   await page.click('[data-eyes-selfie]');
@@ -201,6 +220,26 @@ try{
   await page.evaluate(()=>dispatchEvent(new Event('blur')));
   await page.waitForFunction(()=>!mockStream.active&&!document.querySelector('.vp3-avatar-pair'));
   assert.deepEqual(await page.evaluate(()=>[openFrames,maxFrames,closedFrames>=3]),[0,1,true]);
+  // Use real bitmaps. Emulate an implementation that ignores resize options.
+  await page.evaluate(()=>{
+   window.blank=false;
+   fixtureCamera.width=800;fixtureCamera.height=1000;
+   const create=window.originalBitmap=window.createImageBitmap.bind(window);
+   window.badFrames=[];
+   window.createImageBitmap=async(src,options)=>{
+    if(!(src instanceof HTMLVideoElement))return create(src,options);
+    const bitmap=await create(src);
+    badFrames.push(bitmap);
+    return bitmap;
+   };
+   VP3AgentEyes.open('participants');
+  });
+  await page.click('[data-eyes-selfie]');
+  await page.click('dialog [data-face]:enabled');
+  await page.waitForFunction(()=>!mockStream.active&&!document.querySelector('.vp3-local-mirror'));
+  assert.deepEqual(await page.evaluate(()=>badFrames.map(f=>f.width)),[0,0,0]);
+  await page.evaluate(()=>{window.createImageBitmap=originalBitmap});
+  console.log('PASS unsupported resize stops the lens and closes all three oversized bitmaps');
   // A resized frame arriving after Stop is closed without scheduling another frame.
   await page.evaluate(()=>{
    window.blank=false;window.VideoFrame=undefined;

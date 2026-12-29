@@ -1003,12 +1003,18 @@
         if(!e.isTrusted||face.disabled||face.hidden||!valid())return;
         lens.disabled=face.disabled=true;
         message.textContent='Checking the local motion pack…';
+        // Cover the import and model download before the motion handlers exist.
+        const cancelStart=()=>finish('Camera stopped because the window lost focus.');
+        window.addEventListener('blur',cancelStart,options);
+        const startup=setTimeout(()=>finish('Camera stopped. Loading the local motion pack took too long.'),30000);
+        lease.life.signal.addEventListener('abort',()=>clearTimeout(startup),{once:true});
         try{
-          const entry=new URL('modules/ddd-face-r7.js?v=2',localModuleRoot);
+          const entry=new URL('modules/ddd-face-r7.js?v=3',localModuleRoot);
           if(entry.origin!==location.origin)throw Error();
           const module=await import(entry);
           if(!valid())throw Error();
-          lease.face=await module.attach({signal:lease.life.signal,video:view,dialog,context:lease.context,valid,stop:()=>finish()});
+          lease.face=await module.attach({signal:lease.life.signal,video:view,dialog,context:lease.context,valid,
+            stop:reason=>finish(typeof reason==='string'?reason:undefined)});
           if(!valid())return finish();
           // Return focus to Chat. Keep one visible lens lease and an always available Stop.
           dialog.close();dialog.classList.add('vp3-avatar-dock');dialog.show();
@@ -1017,6 +1023,9 @@
           close();
         }catch{
           finish('Camera stopped. Face motion could not start. Check the local MediaPipe pack and try again.');
+        }finally{
+          clearTimeout(startup);
+          window.removeEventListener('blur',cancelStart);
         }
       },options);
       pose.addEventListener('click',e=>{

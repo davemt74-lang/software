@@ -141,7 +141,7 @@ function bindMotion({signal,video,dialog,valid,context,stop},tasks){
   '<div hidden data-offer><button type="button" data-explain>Explain that step?</button><button type="button" data-dismiss>Dismiss</button></div>';
  const q=s=>card.querySelector(s),you=q('[data-you]'),agent=q('[data-agent]'),prompt=q('[data-offer]'),label=q('label'),status=q('span'),calibrate=q('[data-calibrate]');
  const cues=checkIns({offer:on=>{prompt.hidden=!on}});
- let nextAt=0,workMs=18;
+ let nextAt=0,workMs=18,sizeMisses=0;
  const options={signal};let locked=false,face=null,neutral=0,lastAt=0,seen=0,frame,raf,playback=null,highest=0,activity=0,epoch=0,micRevision=null,permission=0;
  const alive=()=>!signal.aborted&&valid()&&!document.hidden&&document.hasFocus();
  function reset(){
@@ -157,7 +157,7 @@ function bindMotion({signal,video,dialog,valid,context,stop},tasks){
   if(age>220||age< -20||!Number.isFinite(t)||video.readyState<2||!video.videoWidth||t<=lastAt){miss();return}
   if(t<nextAt)return;
   const size=faceInputSize(video.videoWidth,video.videoHeight);
-  if(!size){miss();return}
+  if(!size){stop('Camera stopped. Unsupported camera dimensions.');return}
   const [w,h]=size,started=performance.now();
   let input,next;
   try{
@@ -166,8 +166,13 @@ function bindMotion({signal,video,dialog,valid,context,stop},tasks){
    }
    if(!input)input=await createImageBitmap(video,{resizeWidth:w,resizeHeight:h,resizeQuality:'low'});
    if(!alive())return;
-   if((input.displayWidth??input.width)!==w||(input.displayHeight??input.height)!==h||
-       performance.now()-t>220){miss();return}
+   if((input.displayWidth??input.width)!==w||(input.displayHeight??input.height)!==h){
+    miss();
+    if(++sizeMisses>=3)stop('Camera stopped. This browser could not resize the video for face motion.');
+    return;
+   }
+   sizeMisses=0;
+   if(performance.now()-t>220){miss();return}
    next=tasks.read(input,t);
   }finally{input?.close()}
   // Leave time for the UI and speech. Never queue a second acquisition.
@@ -180,7 +185,7 @@ function bindMotion({signal,video,dialog,valid,context,stop},tasks){
   face=next;lastAt=t;
   const s=next.scores;
   if(!locked){
-   if(++seen>=3){calibrate.disabled=false;status.textContent='Relax your face to set neutral'}
+   if(seen<3&&++seen===3){calibrate.disabled=false;status.textContent='Relax your face to set neutral'}
    return;
   }
   draw(you,clamp((s.jaw_drop-neutral)*1.6),s.inner_brow_raiser_l,Math.max(s.eyes_closed_l,s.eyes_closed_r),s.mouth_right-s.mouth_left);
