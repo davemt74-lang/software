@@ -68,7 +68,8 @@ export async function editRoom({root,base,file,signal,guard,show,ownerPort,close
   if(saved.status==='preview')return 'Local preview · GLB keeps geometry only. Labels and notes stay here.';
   if(saved.status==='empty')return dirty()?'Create a separate private copy first, then save your changes.':'Ready to create a separate private copy.';
   const c=saved.coverage;
-  const status=c.status==='saved_locally'?'Saved locally':'Rehearsal verified';
+  const status=c.status==='saved_locally'?'Saved locally':c.status==='saved_protected'?'Protected save confirmed':
+   c.status==='rehearsal_verified'?'Rehearsal verified':'Confirmation unavailable';
   return `R${saved.index} · ${dirty()?'Unsaved changes':status} · ${c.covered?'Backed up':'Backup pending'}${c.overdue?' · Overdue':''}`;
  }
  function walk(target){
