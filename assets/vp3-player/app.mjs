@@ -4,7 +4,9 @@ import {hex} from '../vp3m/wire.mjs'
 import {streamHash} from '../vp3m/stream-hash.mjs'
 import {digest} from '../vp3m/trust.mjs'
 import {PrivateAudio} from './audio.mjs'
-import {installation,fileKey,recall,forget,keep,bookmark,savedAccess} from './private-state.mjs'
+import {fileHashes} from './fast-hash.mjs'
+import * as library from './library.mjs'
+import {installation,forget,savedAccess} from './private-state.mjs'
 
 const $=id=>document.getElementById(id)
 const online=location.protocol==='https:' || location.protocol==='http:'
@@ -17,6 +19,12 @@ const create=(parent,type,value='')=>{
     return el
 }
 const messages={
+    phrase:'Use a local passphrase of at least 12 characters. Enter it twice and keep it separate from your recovery secret.',
+    holder:'This library belongs to another listener. Use your own local passphrase.',
+    duplicate:'This copy is already saved. Open My music to listen. Your first copy is unchanged.',
+    cancelled:'Import cancelled. Reselect the original to start again.',
+    space:'Not enough storage to save safely. Free space, use once or keep the full edition on a desktop.',
+    offline:'The local Music library needs a secure browser. Use the saved player with your personal file.',
     locked:'Check that the listener backup and secret belong to this copy.',
     claim_needed:'This is a factory copy. Claim it with the matching insert before playing.',
     trust_conflict:'The verification files conflict. Use the original trusted copy.',
@@ -32,9 +40,14 @@ const messages={
     storage:'Saved access is unavailable. Use your recovery items.',
     invalid:'Cannot verify the file. Check the edition, root and snapshot.'
 }
-const message=err=>messages[err.message]||messages.invalid
+const message=err=>messages[err.message]||(['NotReadableError','NotFoundError'].includes(err.name)?
+    'The source was disconnected. Reconnect it and reselect the file to restart.':messages.invalid)
 const say=text=>$('notice').textContent=text
-let session=null,delivery=null
+let session=null,delivery=null,browse=null
+let channel=null,persist=false
+try {if(online) channel=new BroadcastChannel('vp3-music-local-v1')} catch {}
+try {persist=online && !!globalThis.indexedDB} catch {}
+const sizeLabel=size=>(size/1048576).toFixed(1)+' MiB'
 const live=s=>!!s && session===s
 const ms='mediaSession' in navigator?navigator.mediaSession:null
 const events=['play','pause','stop','seekto','seekbackward','seekforward','nexttrack','previoustrack']
@@ -62,16 +75,32 @@ function mediaActions(s) {
 }
 
 function save(s,force=false,takeOver=false) {
-    if(!s?.saved || !s.engine?.occurrence) return
+    if(!s?.copy || !s.engine?.occurrence) return
     if(!force && performance.now()-s.savedAt<4000) return
     s.savedAt=performance.now()
-    bookmark(s.key,hex(s.saved.device.player),[s.index,s.engine.currentTime],s.writer,takeOver).catch(()=>{})
+    const position=[s.index,s.engine.currentTime]
+    s.saving=(s.saving||Promise.resolve()).then(()=>library.remember(s.vault,s.copy,s.writer,position,takeOver)).catch(()=>{})
 }
 function revoke(urls) {
     for(const url of urls) URL.revokeObjectURL(url)
     urls.length=0
 }
 function clearSession() {
+    finishPicker()
+    if(browse) {
+        browse.controller.abort()
+        revoke(browse.links)
+        browse=null
+    }
+    $('library').hidden=true
+    $('privacy').open=false
+    $('library-list').replaceChildren()
+    $('library-status').textContent=''
+    $('library-actions').hidden=$('privacy').hidden=!persist
+    $('launch-music').hidden=!online||!!$('offline-setup')
+    $('drop').hidden=false
+    $('headline').textContent='Open your album'
+    $('copy-progress').hidden=$('enroll').hidden=true
     const old=session
     session=null
     if(old) {
@@ -85,14 +114,14 @@ function clearSession() {
         mediaActions(null)
         try { if(navigator.audioSession?.type==='playback') navigator.audioSession.type='auto' } catch {}
     }
-    for(const name of ['file','backup','secret','proof']) $(name).value=''
+    for(const name of ['file','backup','secret','proof','phrase','confirm-phrase','unlock-phrase']) $(name).value=''
     for(const name of ['title','artist','meta','format','tabs','panel','now','output','verification','proof-state']) $(name).replaceChildren()
     $('art').replaceChildren()
     create($('art'),'span','.vp3')
     $('album').hidden=$('restore').hidden=$('close').hidden=footer.hidden=true
     $('welcome').hidden=false
     $('erase').hidden=true
-    savedAccess().then(exists=>{if(exists) $('erase').hidden=false}).catch(()=>{})
+    if(online) savedAccess().then(exists=>{if(exists&&!session&&!browse) $('erase').hidden=false}).catch(()=>{})
     $('welcome').classList.remove('selected')
     $('drop').classList.remove('chosen')
     $('pick-label').textContent='Choose .vp3 file'
@@ -101,12 +130,12 @@ function clearSession() {
     $('credentials').hidden=false
     $('trust').hidden=false
     $('manual').hidden=true
-    $('save-option').hidden=false
+    $('save-option').hidden=!persist
     $('trust').open=false
     $('open').disabled=false
     $('open').textContent='Open album'
     $('delivery').hidden=!delivery
-    $('download').hidden=!online
+    $('download').hidden=!online||document.documentElement.dataset.offlineLaunch==='true'
     $('claim').hidden=true
     $('intro').textContent='Choose an owned .vp3 file from your device or a USB drive. Your music stays here.'
     say('')
@@ -137,7 +166,7 @@ function manual(s) {
     $('trust').hidden=!!s.trust
     $('trust').open=!s.trust
     $('explain').textContent='Use your listener backup and separate secret. Neither is sent to the store.'
-    $('open').textContent='Open album'
+    $('open').textContent='Use once'
 }
 async function select(file,unit=null) {
     clearSession()
@@ -149,26 +178,27 @@ async function select(file,unit=null) {
         if(!globalThis.crypto?.subtle) throw Error('unsupported')
         const signal=s.controller.signal
         s.file=unit?await rangeSource(address(unit,'media.vp3'),{signal}):file
-        if(!(await headerOf(s.file)).personal) throw Error('claim_needed')
-        s.key=await fileKey(s.file)
-        try { Object.assign(s,await recall(s.key)) } catch { s.noStorage=true }
+        s.factory=!(await headerOf(s.file)).personal
         if(unit) s.trust=await trustFiles(unit,signal)
         if(!live(s)) return
         $('restore').hidden=false
-        if(s.saved) $('erase').hidden=false
-        $('save-option').hidden=!!s.noStorage
+        $('library-actions').hidden=$('privacy').hidden=true
         $('drop').classList.add('chosen')
         $('welcome').classList.add('selected')
         $('pick-label').textContent='Change file'
-        $('file-note').textContent=(unit?'Protected delivery':'Local copy')+' · '+(s.file.size/1048576).toFixed(1)+' MiB'
-        $('intro').textContent=unit?'Play just the parts you need. Save the full file separately for offline use.':'Your file opens locally. No account or internet connection is required.'
-        if(s.saved) {
-            $('credentials').hidden=$('save-option').hidden=$('trust').hidden=true
-            $('manual').hidden=false
-            $('explain').textContent='Use saved access on this device to continue listening.'
-            $('open').textContent='Continue listening'
-        } else manual(s)
-        say('')
+        $('file-note').textContent=(unit?'Protected delivery':'Local copy')+' · '+sizeLabel(s.file.size)
+        $('intro').textContent=unit?'Use once to stream, or keep an encrypted copy on this device.':'Your file opens locally. No account or internet connection is required.'
+        manual(s)
+        if(!persist) $('intro').textContent='Use once · Keep the original file and backup. Use a private browser with local storage to keep an album.'
+        if(s.factory) {
+            $('intro').textContent='Activation needed'
+            $('credentials').hidden=$('trust').hidden=true
+            $('claim').hidden=!online
+            $('explain').textContent='Keep the encrypted factory file pending a claim, or activate online with its original insert. The issuer and album contents must still be verified at activation.'
+            $('remember').checked=persist
+        }
+        mode()
+        say(s.factory?messages.claim_needed:'')
     } catch(err) {
         if(!live(s)) return
         clearSession()
@@ -197,6 +227,55 @@ function fullHash(size) {
         }
     }
 }
+function mode() {
+    const keep=persist&&$('remember').checked
+    $('enroll').hidden=!keep
+    $('mode-hint').textContent=keep?'Saving verifies your local copy. Keep the original until your backup works.':
+        'Use once leaves no copy or history in Music. Keep the drive connected.'
+    $('open').hidden=!!session?.factory&&!keep
+    $('open').textContent=keep?(session?.factory?'Keep for activation':'Save and open'):'Use once'
+}
+$('remember').onchange=mode
+
+// Authenticate a personal file before allocating disk space. Verify the saved
+// bytes independently and publish them only after the entire read succeeds.
+async function retain(s,opts,opened) {
+    const signal=s.controller.signal
+    const progress=$('copy-progress')
+    progress.hidden=false
+    progress.value=0
+    const pending=await library.stage(s.file,s.vault,opened?.info.unit||null,signal,n=>{
+        if(live(s)) {progress.value=n;say('Saving encrypted copy · '+n+'%')}
+    })
+    try {
+        if(!live(s)) throw Error('cancelled')
+        const local=library.source(pending,signal)
+        say('Checking saved data…')
+        if(s.factory) {
+            // An unactivated USB has no personal grant. Preserve a byte-exact
+            // pending copy without advertising publisher or playback approval.
+            await library.compareBackup(pending,s.file,signal)
+            for(let i=0;i<pending.size;i+=1048576)
+                await local.slice(i,Math.min(i+1048576,pending.size)).arrayBuffer()
+            await library.promote(s.vault,pending,{title:'USB album',artist:'Activation needed'},signal)
+        } else {
+            const staged=await openAlbum(local,opts)
+            if(!staged.verify) throw Error(staged.info.status)
+            const result=await staged.verify()
+            if(result.info.status!=='usable'||!result.local) throw Error('incomplete')
+            const [title,artist]=result.content.edition[5]
+            await library.promote(s.vault,pending,{title,artist,device:opts.device,root:opts.root,
+                snapshot:opts.snapshot,result},signal)
+            s.copy=(await library.listCopies(s.vault)).find(c=>c.id===pending.id)
+            s.file=local
+            s.unit=null
+            return staged
+        }
+    } finally {
+        await library.discard(pending.id).catch(()=>{})
+    }
+}
+
 async function unlock(s) {
     if(!s || s.opening || s.engine) return
     s.opening=true
@@ -205,31 +284,57 @@ async function unlock(s) {
     const backup=$('backup').files[0],secret=$('secret').value.trim(),files=[...$('proof').files]
     $('secret').value=''
     try {
-        const saved=s.saved
-        const opts={retained:saved?.snapshot,signal:s.controller.signal,hash:fullHash}
-        if(s.manual) {
+        const signal=s.controller.signal
+        const hash=await fileHashes(s.file.size,fullHash,n=>{
+            if(live(s) && s.opening && !$('copy-progress').hidden) {
+                $('copy-progress').value=n
+                say('Checking saved data · '+n+'%')
+            }
+        })
+        if(!live(s)) return
+        const opts={signal,hash}
+        const keeping=!s.copy&&persist&&$('remember').checked
+        if(keeping) {
+            const phrase=$('phrase').value
+            if(!phrase||phrase!==$('confirm-phrase').value||phrase===secret) throw Error('phrase')
+            $('phrase').value=$('confirm-phrase').value=''
+            s.vault=await library.enter(phrase)
+            if(!live(s)) return
+            await library.preflight(s.file.size)
+            if(!s.factory) opts.device=await installation()
+        }
+        if(s.factory) {
+            if(!keeping) throw Error('claim_needed')
+            await retain(s,opts,null)
+            if(live(s)) {
+                clearSession()
+                say('Encrypted factory copy saved · Activation needed. Use My music to find it.')
+                $('claim').hidden=!online
+            }
+            return
+        }
+        if(s.copy) Object.assign(opts,{device:s.copy.device,root:s.copy.root,snapshot:s.copy.snapshot})
+        else {
             if(!backup || backup.size>512 || !secret) throw Error('backup')
             opts.backup=new Uint8Array(await backup.arrayBuffer())
             opts.secret=secret
-            s.remember=$('remember').checked && !s.noStorage
-            if(s.remember) opts.device=await installation()
             Object.assign(opts,s.trust || await proofs(files))
-        } else Object.assign(opts,{device:saved.device},s.trust||{root:saved.root,snapshot:saved.snapshot})
-        const result=await openAlbum(s.file,opts)
+        }
+        let result=await openAlbum(s.file,opts)
         if(!live(s)) return
         if(!result.verify) throw Error(result.info.status)
         if(s.unit && s.unit!==result.info.unit) throw Error('range_changed')
+        if(keeping) result=await retain(s,opts,result)
+        if(!live(s)) return
         s.album=result
         s.edition=result.content.edition
         s.release=s.edition[5]
         s.tracks=s.edition[6]
         s.assets=new Map(s.edition[8].map(row=>[hex(row[0]),row]))
-        s.store={device:opts.device,root:opts.root,snapshot:opts.snapshot}
         s.writer=hex(crypto.getRandomValues(new Uint8Array(16)))
         s.engine=new PrivateAudio()
         s.engine.volume=Number($('volume').value)
-        const position=!s.manual?saved.position:null
-        if(s.manual) s.saved=null
+        const position=s.copy?.position
         $('backup').value=$('proof').value=''
         $('welcome').hidden=$('download').hidden=true
         $('album').hidden=$('close').hidden=footer.hidden=false
@@ -249,10 +354,12 @@ async function unlock(s) {
         load(s,s.tracks[i]?i:0,false,s.tracks[i]?position[1]:0)
         scrollTo(0,0)
         s.ready=performance.now()
-        if(s.remember || (!s.unit && s.file.size<=16*1048576)) verify(s)
+        if(s.copy || (!s.unit && s.file.size<=16*1048576)) verify(s)
     } catch(err) {
         if(!live(s)) return
-        if(s.engine) clearSession()
+        if(s.engine || s.copy) clearSession()
+        else s.vault=null
+        $('copy-progress').hidden=true
         say(message(err))
     } finally {
         if(live(s)) { $('open').disabled=false; s.opening=false }
@@ -283,14 +390,13 @@ async function verify(s) {
         s.engine.clear()
         $('output').textContent='Track damaged'
     }
-    if(ok && s.remember && result.local) {
-        const record={...s.store,writer:s.writer,device:{...s.store.device,...result.local},position:[s.index,s.engine.currentTime]}
-        try {
-            await keep(s.key,record,s.epoch)
-            if(!live(s)) return
-            s.saved=record
-            $('verification').textContent+=' · Saved access'
-        } catch { if(live(s)) $('verification').textContent+=' · Access could not be saved' }
+    if(ok && s.copy) {
+        const offline=document.documentElement.dataset
+        $('verification').textContent+=' · Saved access · Unlocked here'
+        if(offline.offlineReady==='true' && offline.offlineLaunch==='true')
+            $('verification').textContent+=' · Available offline'
+        else $('verification').textContent+=' · Reopen Music offline to test'
+        $('verification').textContent+=s.copy.backed?' · Backup verified':' · Backup unchecked'
     }
     if(live(s)) render(s)
 }
@@ -414,6 +520,8 @@ function listen(s) {
             interrupted:'Interrupted · Tap play',ended:'Finished',error:'Unable to play'})[p.status]
         if(p.status==='idle') $('seek').disabled=$('play').disabled=true
         if(p.status==='paused'||p.status==='interrupted') save(s,true)
+        if(document.hidden && ['paused','ended','error'].includes(p.status))
+            queueMicrotask(()=>{if(document.hidden && live(s) && p.paused) clearSession()})
         if(p.status==='playing'&&!s.firstScheduled) s.firstScheduled=performance.now()
         s.lastMedia=-Infinity
         if(ms) try {
@@ -563,6 +671,213 @@ function render(s) {
     display(options.find(t=>t[0]===s.page)||options[0])
 }
 
+// The library is always locked on entry, on navigation and after closing an
+// album. No automatic lookup by pairing ID, account, cookie or selected file.
+function showLibrary() {
+    clearSession()
+    browse={controller:new AbortController(),links:[]}
+    $('library').hidden=$('gate').hidden=false
+    $('library-list').hidden=$('drop').hidden=$('library-actions').hidden=true
+    $('privacy').hidden=$('delivery').hidden=$('erase').hidden=true
+    $('headline').textContent='My music'
+    $('intro').textContent='Open the library saved in this browser.'
+    $('unlock-library').disabled=false
+    $('unlock-phrase').focus()
+}
+function selection(copy,vault) {
+    clearSession()
+    const controller=new AbortController()
+    const s=session={copy,vault,controller,file:library.source(copy,controller.signal),
+        photos:[],cover:[],generation:0,tab:0,repeat:0,started:performance.now(),lastMedia:0}
+    $('close').hidden=false
+    $('library-actions').hidden=$('drop').hidden=$('delivery').hidden=true
+    unlock(s)
+}
+function action(node,label,fn) {
+    const button=create(node,'button',label)
+    button.onclick=fn
+    return button
+}
+function fileInput(node,title,multiple=false) {
+    const input=create(create(node,'label',title),'input','')
+    input.type='file'
+    input.multiple=multiple
+    return input
+}
+function saveLink(b,node,data,name,label) {
+    const link=create(node,'a',label)
+    link.download=name
+    link.href=URL.createObjectURL(data instanceof Blob?data:new Blob([data]))
+    b.links.push(link.href)
+}
+function toolsFor(b,card,copy) {
+    const {signal}=b.controller
+    const buttons=create(card,'div','')
+    buttons.className='actions'
+    const status=create(card,'small','')
+    status.setAttribute('role','status')
+    const links=create(card,'div','')
+    links.className='actions'
+    if(copy.unit) {
+        const play=action(buttons,'Open album',()=>selection(copy,b.vault))
+        play.className='main'
+    } else if(online) {
+        const link=create(buttons,'a','Claim with insert')
+        link.href='/vp3-claim.php'
+        link.rel='noreferrer'
+    }
+    const prepare=action(buttons,copy.unit?'Back up purchase':'Export factory file',async()=>{
+        prepare.disabled=true
+        try {
+            const blob=await library.exportCopy(copy,signal,n=>status.textContent='Preparing · '+n+'%')
+            if(browse!==b) return
+            saveLink(b,links,blob,'Album.vp3','Save .vp3')
+            if(copy.unit) {
+                saveLink(b,links,copy.root,'publisher-root.bin','Save root')
+                saveLink(b,links,copy.snapshot,'snapshot.vp3t','Save snapshot')
+            }
+            status.textContent=copy.unit?'Save all three items. Keep the original listener backup and its secret separately.':'Activation needed. Keep the matching insert.'
+        } catch(err) {status.textContent=message(err);prepare.disabled=false}
+    })
+    if(!copy.unit) return
+    const panel=create(card,'details','')
+    create(panel,'summary','Check backup')
+    create(panel,'p','Reopen the exported files with your recovery items. This test uses a fresh reader without saved access.')
+    const album=fileInput(panel,'Personal .vp3')
+    const proof=fileInput(panel,'Publisher root and snapshot',true)
+    const backup=fileInput(panel,'Listener backup')
+    const secret=create(create(panel,'label','Recovery secret'),'input','')
+    secret.type='password'
+    secret.autocomplete='off'
+    secret.maxLength=80
+    const check=action(panel,'Verify backup',async()=>{
+        const file=album.files[0],key=backup.files[0],pass=secret.value.trim()
+        secret.value=''
+        check.disabled=true
+        status.textContent='Verifying the independent backup…'
+        try {
+            if(!file||!key||key.size>512||!pass) throw Error('backup')
+            const trust=await proofs([...proof.files])
+            await library.compareBackup(copy,file,signal)
+            const reader=await openAlbum(file,{...trust,backup:new Uint8Array(await key.arrayBuffer()),
+                secret:pass,hash:await fileHashes(file.size,fullHash),signal})
+            if(!reader.verify) throw Error(reader.info.status)
+            const result=await reader.verify()
+            if(result.info.status!=='usable'||result.info.unit!==copy.unit) throw Error('invalid')
+            if(browse!==b) return
+            await library.verifiedBackup(copy)
+            status.textContent='Backup verified · Keep a second copy elsewhere.'
+            card.querySelector('.backup-state').textContent='Backup verified'
+            for(const field of [album,backup,proof]) field.value=''
+            panel.open=false
+        } catch(err){status.textContent=message(err)}
+        finally {check.disabled=false}
+    })
+}
+async function displayLibrary(b) {
+    const copies=await library.listCopies(b.vault)
+    if(b!==browse) return
+    const panel=$('library-list')
+    panel.replaceChildren()
+    revoke(b.links)
+    $('library-status').textContent=''
+    if(!copies.length) {
+        $('library-status').textContent='No saved copies opened. Check your passphrase or restore your personal file.'
+        $('gate').hidden=false
+        return
+    }
+    $('gate').hidden=true
+    panel.hidden=false
+    $('intro').textContent='This browser only · Close and lock before you share the device.'
+    for(const copy of copies) {
+        const card=create(panel,'article','')
+        create(card,'h2',copy.unreadable?'Unable to read this entry':copy.title)
+        if(!copy.unreadable) {
+            create(card,'p',copy.artist+' · '+sizeLabel(copy.size))
+            create(card,'small',copy.unit?'Copy '+copy.unit.slice(-8)+' · Verified at import':
+                'Pending · Unverified factory copy')
+            if(copy.unit) create(card,'small',copy.backed?'Backup verified':'Backup unchecked').className='backup-state'
+            toolsFor(b,card,copy)
+        }
+        action(card,'Remove download',async()=>{
+            if(!confirm('Remove this local download and its saved position? Keep your personal file and recovery items elsewhere first.')) return
+            try {
+                await library.removeCopy(copy)
+                channel?.postMessage({remove:copy.id})
+                if(b===browse) showLibrary()
+            } catch {if(b===browse) $('library-status').textContent=messages.storage}
+        }).className='danger'
+    }
+}
+$('library-open').onclick=showLibrary
+$('lock-library').onclick=()=>{clearSession();channel?.postMessage({lock:true})}
+$('unlock-library').onclick=async()=>{
+    const b=browse
+    if(!b) return
+    $('unlock-library').disabled=true
+    const phrase=$('unlock-phrase').value
+    $('unlock-phrase').value=''
+    $('library-status').textContent='Opening this library…'
+    try {
+        b.vault=await library.enter(phrase)
+        if(b===browse) await displayLibrary(b)
+    } catch(err) {if(b===browse) $('library-status').textContent=message(err)}
+    finally {if(b===browse) $('unlock-library').disabled=false}
+}
+$('unlock-phrase').onkeydown=e=>{if(e.key==='Enter'&&!$('unlock-library').disabled) $('unlock-library').click()}
+$('discard-imports').onclick=async()=>{
+    if(!confirm('Discard unfinished imports across Music tabs? Any import in progress will need to restart. Saved purchases stay intact.')) return
+    try {await library.clearStaging();say('Unfinished imports discarded. Reselect your source to start again.')}
+    catch {say(messages.storage)}
+}
+function endDelivery() {
+    delivery=null
+    try {sessionStorage.removeItem('vp3:delivery')} catch {}
+}
+$('reset-music').onclick=async()=>{
+    if(prompt('This deletes ALL local Music albums, access and private history in this browser. Make sure all listeners have backups. Type RESET to continue.')!=='RESET') return
+    endDelivery()
+    clearSession()
+    channel?.postMessage({reset:true})
+    try {
+        await library.reset()
+        await forget()
+        $('erase').hidden=true
+        channel?.postMessage({reset:true})
+        say('Music storage reset. Files saved elsewhere are unchanged.')
+    } catch {say('Reset incomplete. Check browser storage before sharing this device.')}
+}
+if(channel) channel.onmessage=({data})=>{
+    if(data?.reset) endDelivery()
+    if(data?.reset || data?.lock || (data?.remove && (browse || data.remove===session?.copy?.id))) clearSession()
+}
+// iOS Files can background Safari while the trusted system picker owns the
+// screen. Preserve the form for that round trip only, with a bounded grace.
+let picker=null,timeout=0,returnTimer=0
+function finishPicker() {
+    clearTimeout(timeout)
+    clearTimeout(returnTimer)
+    picker=null
+}
+document.addEventListener('click',e=>{
+    if(!e.isTrusted || !e.target.matches?.('input[type=file]')) return
+    finishPicker()
+    picker={field:e.target,until:Date.now()+120000}
+    timeout=setTimeout(()=>{finishPicker();if(document.hidden) clearSession()},120000)
+},true)
+for(const event of ['change','cancel']) document.addEventListener(event,e=>{
+    if(picker?.field===e.target) finishPicker()
+},true)
+document.addEventListener('visibilitychange',()=>{
+    if(picker) {
+        if(Date.now()>picker.until) {clearSession();return}
+        if(!document.hidden) returnTimer=setTimeout(finishPicker,1000)
+        return
+    }
+    if(document.hidden && (browse || (session && (!session.engine || session.engine.paused)))) clearSession()
+})
+
+
 $('file').onchange=e=>{if(e.target.files.length) select(e.target.files[0])}
 $('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('active')}
 $('drop').ondragleave=()=>$('drop').classList.remove('active')
@@ -578,7 +893,7 @@ $('proof').onchange=()=>{ $('proof-state').textContent=$('proof').files.length==
 $('secret').onkeydown=e=>{if(e.key==='Enter') unlock(session)}
 $('close').onclick=()=>{clearSession();scrollTo(0,0)}
 $('erase').onclick=async ()=>{
-    if(!confirm('Remove all saved player access and positions from this browser? Keep your own backups.')) return
+    if(!confirm('Remove earlier player credentials and positions? This leaves My music untouched. Keep your backups.')) return
     clearSession()
     try {await forget();$('erase').hidden=true;say('Saved access and positions removed. Your files are unchanged.')}
     catch {say('Local storage unavailable. Check your browser settings.')}

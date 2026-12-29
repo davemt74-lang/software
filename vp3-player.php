@@ -17,7 +17,7 @@ $dir=__DIR__.'/assets/vp3-player';
 $template=file_get_contents($dir.'/shell.html');
 $policy="default-src 'none'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'; ";
 if (!$offline) {
-    header('Content-Security-Policy: '.$policy."frame-ancestors 'none'; style-src 'self'; script-src 'self'; connect-src 'self'");
+    header('Content-Security-Policy: '.$policy."frame-ancestors 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
     echo str_replace('<!--PACK-->', '<link rel="stylesheet" href="/assets/vp3-player/player.css">'.
         '<script type="module" src="/assets/vp3-player/app.mjs"></script>', $template);
     exit;
@@ -26,8 +26,8 @@ if (!$offline) {
 // Save one versioned, self-contained reader. Only public source files are
 // included. No album, listener credentials or previous browser state travel.
 $map=[];
-foreach (['wire','stream-hash','noble-edwards','trust','schema','media','owner','reader','range-source','audio','private-state','app'] as $name) {
-    $sub=in_array($name,['audio','private-state','app'],true)?'vp3-player':'vp3m';
+foreach (['wire','stream-hash','noble-edwards','trust','schema','media','owner','reader','range-source','audio','private-state','library','fast-hash','app'] as $name) {
+    $sub=in_array($name,['audio','private-state','library','fast-hash','app'],true)?'vp3-player':'vp3m';
     $path=__DIR__.'/assets/'.$sub.'/'.$name.'.mjs';
     if (!is_readable($path) || !filesize($path)) { http_response_code(503); exit; }
     $map[$name]=base64_encode(file_get_contents($path));
@@ -52,7 +52,7 @@ try {
 JS;
 $css=str_replace(["\r\n","\r"],"\n",file_get_contents($dir.'/player.css'));
 $sha=static fn($data)=>"'sha256-".base64_encode(hash('sha256',$data,true))."'";
-$policy.="style-src ".$sha($css)."; script-src blob: ".$sha($js)."; connect-src 'none'";
+$policy.="style-src ".$sha($css)."; script-src blob: 'wasm-unsafe-eval' ".$sha($js)."; connect-src 'none'";
 header('Content-Security-Policy: '.$policy."; frame-ancestors 'none'");
 header('Content-Disposition: attachment; filename="VP3-Player-'.substr(hash('sha256',$js.$css.$template),0,10).'.html"');
 echo str_replace('<!--PACK-->', '<meta http-equiv="Content-Security-Policy" content="'.$policy.'">'.

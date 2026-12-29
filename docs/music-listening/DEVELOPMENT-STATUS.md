@@ -2,6 +2,11 @@
 
 ## Current state
 
+[Phase 6 · Personal Music](VP3-MUSIC-PHASE-6.md) adds separate local libraries,
+explicit device unlock, Companion Files routing, recoverable test assignments
+and a scoped offline launcher on the development branches. Phone pairing is
+unchanged. Physical iPhone, Android and USB qualification remains open.
+
 [Phase 5 · Private playback](VP3-PLAYER-PHASE-5.md) adds shared tabbed
 listening, authenticated on-demand playback and a standalone offline player.
 Physical iPhone checks remain open. Production sales stay disabled.

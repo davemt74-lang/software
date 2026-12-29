@@ -30,6 +30,20 @@
         <div class="eyebrow">Private listening</div>
         <h1 id="headline">Open your album</h1>
         <p id="intro">Choose an owned .vp3 file from your device or a USB drive. Your music stays here.</p>
+        <div id="library-actions" hidden>
+            <button id="library-open" class="outline">My music</button>
+            <a id="launch-music" href="/assets/vp3-player/music.php" rel="noreferrer" hidden>Set up offline Music</a>
+        </div>
+        <section id="library" hidden>
+            <div id="gate">
+                <label>Local library passphrase<input type="password" id="unlock-phrase" maxlength="256" autocomplete="off"></label>
+                <button class="main" id="unlock-library">Unlock my music</button>
+                <p>Use the passphrase you chose when saving an album here. To restore a purchase, close this view and choose the personal file with its recovery items.</p>
+            </div>
+            <div id="library-list" hidden></div>
+            <p id="library-status" role="status"></p>
+            <button class="outline" id="lock-library">Close and lock</button>
+        </section>
         <button id="delivery" class="main" hidden>Play from this delivery</button>
         <div id="drop">
             <label class="pick" for="file"><span id="pick-label">Choose .vp3 file</span>
@@ -48,16 +62,31 @@
                 <label>Root and snapshot<input id="proof" type="file" multiple></label>
                 <small id="proof-state"></small>
             </details>
-            <label class="check" id="save-option"><input type="checkbox" id="remember"> Remember this copy and position on my private device after verification</label>
+            <div id="save-option">
+                <label class="check"><input type="checkbox" id="remember"> Keep on this phone</label>
+                <small id="mode-hint">Use once leaves no copy or history in Music.</small>
+                <div id="enroll" hidden>
+                    <label>Local library passphrase<input id="phrase" type="password" autocomplete="off" minlength="12" maxlength="256"></label>
+                    <label>Confirm passphrase<input id="confirm-phrase" type="password" autocomplete="off" maxlength="256"></label>
+                    <small>Use at least 12 characters. Reuse this local passphrase for this listener only. Keep the recovery secret separate. Browser storage can be temporary, especially in private mode.</small>
+                </div>
+            </div>
+            <progress id="copy-progress" max="100" hidden></progress>
             <button id="open" class="main">Open album</button>
             <button id="manual" hidden>Restore with a backup instead</button>
         </section>
         <p id="notice" role="status" aria-live="polite"></p>
         <div class="actions secondary">
             <a id="claim" href="/vp3-claim.php" hidden>Claim or recover a copy</a>
-            <button id="erase" hidden>Forget saved access</button>
+            <button id="erase" hidden>Forget previous player access</button>
         </div>
         <small id="offline-note">To listen offline, keep the player, personal file, verification files and recovery items. Keep your secret separate.</small>
+        <details id="privacy" hidden>
+            <summary>Shared device and privacy</summary>
+            <p>Use once on a borrowed device. Close and lock before handing it back. Removing a download keeps other copies intact. A reset erases every private Music library on this browser, including saved positions and old player access. Back up all purchases first.</p>
+            <button id="discard-imports">Discard unfinished imports</button>
+            <button id="reset-music">Reset Music on this device</button>
+        </details>
     </div>
 </section>
 <section id="album" hidden>

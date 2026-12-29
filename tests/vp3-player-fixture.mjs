@@ -42,7 +42,9 @@ const entries=[[publisher,'publisher',namespace],[purchase,'purchase',null],
     [distribution,'distribution',null],[evidence,'evidence',issuer]].map(([s,role,ns])=>[s.kid,s.pk,role,ns,'active'])
 const snapshot=encode(signed(identity,'trust',[1,1,100,entries])),trust=await installedTrust(identity.pk,snapshot)
 const owner=await createGuest()
-for(const target of process.argv.includes('--large')?[0,118,255]:[0]) {
+const targets=process.argv.includes('--phone')?[0,64,118,255,256]:
+    process.argv.includes('--large')?[0,118,255]:[0]
+for(const target of targets) {
     const dir=path(base,String(target))
     await mkdir(dir,{recursive:true,mode:0o700})
     const unit=id(),editionId=id(),a=id(),b=id(),title=id(),notes=id(),cue1=id(),cue2=id(),cover=id()

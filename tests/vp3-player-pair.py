@@ -15,6 +15,7 @@ ROOT=Path(__file__).resolve().parents[1]
 PEER=Path(sys.argv[1]).resolve()
 F=Path(sys.argv[2]).resolve()
 shots=os.environ.get('VP3_SCREEN_CHECK')
+phrase='Synthetic listening test only'
 for path in [ROOT/'vp3-player.php',*(ROOT/'assets/vp3-player').glob('*'),*(ROOT/'assets/vp3m').glob('*.mjs')]:
     assert path.read_bytes()==(PEER/path.relative_to(ROOT)).read_bytes(),path.name
 
@@ -40,13 +41,16 @@ def open_local(page,store=False,bad=False,media=None):
     page.locator('#backup').set_input_files(F/'backup.vp3b')
     page.locator('#secret').fill('a'*43 if bad else (F/'secret').read_text().strip())
     page.locator('#proof').set_input_files([F/'root',F/'snapshot.vp3t'])
-    if store: page.check('#remember')
+    if store:
+        page.check('#remember')
+        page.fill('#phrase',phrase)
+        page.fill('#confirm-phrase',phrase)
     page.click('#open')
     if bad:
         expect(page.locator('#notice')).to_contain_text('listener backup')
         expect(page.locator('#album')).to_be_hidden()
         return
-    expect(page.locator('#album')).to_be_visible()
+    expect(page.locator('#album')).to_be_visible(timeout=45000)
     expect(page.locator('#title')).to_have_text('Signal Field')
     if not media:
         expect(page.locator('#verification')).to_contain_text('Saved access' if store else 'verified',timeout=45000)
@@ -122,9 +126,11 @@ def exercise(browser,engine,repo,temp,mobile):
             assert not requests,requests
             print('PASS',label,'factory, wrong listener, verified tabs, playhead, repeated recording and second cue sheet',flush=True)
             page.click('#close')
-            page.set_input_files('#file',F/'media.vp3')
-            expect(page.locator('#open')).to_have_text('Continue listening')
-            page.click('#open')
+            page.click('#library-open')
+            expect(page.locator('#library-list')).to_be_hidden()
+            page.fill('#unlock-phrase',phrase)
+            page.click('#unlock-library')
+            page.locator('#library-list .main').click()
             expect(page.locator('#now')).to_contain_text('Reprise')
             expect(page.locator('#elapsed')).to_contain_text('1:2')
             page.click('#play')
@@ -143,7 +149,7 @@ def exercise(browser,engine,repo,temp,mobile):
             # after a seek here, or re-register saved access after Forget.
             assert page.evaluate('''async()=>{
                 const lib=await import('/assets/vp3-player/private-state.mjs')
-                const id='tester',player=new Uint8Array(16)
+                const id='eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',player=new Uint8Array(16)
                 const old=(await lib.recall(id)).epoch
                 const record={device:{player},position:[0,1],writer:'old'}
                 await lib.keep(id,record,old)
@@ -151,13 +157,17 @@ def exercise(browser,engine,repo,temp,mobile):
                 await lib.bookmark(id,'0'.repeat(32),[0,1],'old',false)
                 return (await lib.recall(id)).saved.position[1]===86
             }''')
+            # Return to the start screen after adding a simulated legacy
+            # record. The legacy access control never unlocks a new library.
+            page.click('#library-open')
+            page.click('#lock-library')
             page.once('dialog',lambda dialog:dialog.accept())
             page.click('#erase')
             expect(page.locator('#notice')).to_contain_text('removed')
             assert page.evaluate('''async()=>{
                 const lib=await import('/assets/vp3-player/private-state.mjs')
-                try {await lib.keep('tester',{writer:'old'},undefined);return false}
-                catch {return !(await lib.recall('tester')).saved}
+                try {await lib.keep('eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',{writer:'old'},undefined);return false}
+                catch {return !(await lib.recall('eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee')).saved}
             }''')
             page.set_input_files('#file',F/'media.vp3')
             expect(page.locator('#credentials')).to_be_visible()

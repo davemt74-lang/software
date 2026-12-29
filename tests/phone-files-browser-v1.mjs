@@ -84,6 +84,39 @@ try{
   }
   await snapshot(one,'files-empty');
   console.log('PASS Files launches from Home, dock, compact / landscape / phone layouts, two approved phones, AI off');
+  const musicURL='/assets/vp3-player/music.php',album=file('Local-Fixture-Only.Vp3','MUSIC-LOCAL-BYTES'),
+      recovery=file('recovery-secret (2).txt','MUSIC-LOCAL-SECRET');
+  const openMusic=modal.getByRole('link',{name:'Open in Music',exact:true});
+  assert.equal(await files.getByRole('link',{name:'Music · .vp3'}).getAttribute('href'),musicURL);
+  await click('Add files');
+  assert.equal(await modal.getByRole('link',{name:'Open .vp3 or USB album in Music'}).getAttribute('href'),musicURL);
+  await modal.locator('input[data-source=files]').setInputFiles([album,recovery,file('restore.vp3r','retry')]);
+  await dialogText('Private music').waitFor();await noOverflow();await snapshot(one,'files-music');
+  assert.equal(await openMusic.getAttribute('href'),musicURL);
+  assert.equal(await modal.locator('input,a[download],audio,video,pre,img').count(),0);
+  assert.doesNotMatch(await modal.innerText(),/Local-Fixture-Only|recovery-secret|MUSIC-LOCAL/i);
+  await click('Close');
+  await one.evaluate(async id=>{
+    const api=window.VP3LocalFilesV1;
+    for(const name of ['album.vp3','file.VP3B','snapshot.vp3t','retry.vp3r','root','recovery-secret.txt','recovery-secret 2.txt']){
+      let read=false;
+      const choice=await api.inspect({name,size:256*1024*1024,slice(){read=true;throw Error('unexpected read');}});
+      if(read||!choice.music||choice.file||choice.chosen||choice.path)throw Error('private picker leaked '+name);
+    }
+    for(const marker of ['VP3M\r\n\x1a\n','VP3B\x01\0\0\0','VP3L\x01\0\0\0']){
+      const choice=await api.inspect(new File([marker+'MUSIC-LOCAL-BYTES'],'renamed.txt'));
+      if(!choice.music||choice.file||choice.chosen)throw Error('renamed private file');
+    }
+    const store=await api.open(id);
+    let refused=false;
+    try{
+      const file=new File(['MUSIC-LOCAL-SECRET'],'recovery-secret.txt');
+      await store.importFiles(0,[{file,path:'plain.txt',size:file.size}]);
+    }catch(e){refused=e.message.includes('Music');}
+    const state=await store.read();store.close();
+    if(!refused||state.entries.length||state.revision)throw Error('unexpected retained private pick');
+  },a);
+  console.log('PASS Music route precedes ordinary preview and paired storage, including backups, retry references and renamed content');
   const pixels=await one.evaluate(()=>{
     const cv=document.createElement('canvas');cv.width=480;cv.height=300;
     const ctx=cv.getContext('2d'),g=ctx.createLinearGradient(0,0,0,300);
@@ -97,7 +130,8 @@ try{
   });
   const photo=file('Sonoran dusk.png',Buffer.from(pixels,'base64'),'image/png');
   const drop=file('Deselected.txt','excluded');
-  await select([text,photo,pdf,wav,drop,file('Fake.png','Not an image'),file('Hidden.svg','<svg/>')]);
+  await select([album,recovery,text,photo,pdf,wav,drop,file('Fake.png','Not an image'),file('Hidden.svg','<svg/>')]);
+  await openMusic.waitFor();assert.equal(await modal.locator('input[type=checkbox]').count(),7);
   assert.equal(await modal.locator('input[type=checkbox]:disabled').count(),2);
   await modal.locator('label').filter({hasText:drop.name}).locator('input').uncheck();
   await modal.getByText(/4 files selected/).waitFor();await noOverflow();await snapshot(one,'files-review');
@@ -159,9 +193,13 @@ try{
   mkdirSync(path.join(dir,'Take A'),{recursive:true});mkdirSync(path.join(dir,'Take B'),{recursive:true});
   writeFileSync(path.join(dir,'Take A','Memo.txt'),'First take');
   writeFileSync(path.join(dir,'Take B','Memo.txt'),'Second take');
+  writeFileSync(path.join(dir,'Take B',album.name),album.buffer);
+  writeFileSync(path.join(dir,'Take B',recovery.name),recovery.buffer);
   await select(dir,'folder');await save();await click('Open Recordings');await click('Open Recordings/Take A');await click('Open Recordings/Take A/Memo.txt');
   await dialogText('First take').waitFor();await click('Close');await click('My Files');
   const nested=await stored();assert.ok(nested.some(r=>r.path==='Recordings/Take B/Memo.txt'));
+  assert.doesNotMatch(JSON.stringify(nested),/Local-Fixture-Only|recovery-secret|MUSIC-LOCAL/i);
+  assert.deepEqual(readFileSync(path.join(dir,'Take B',album.name)),album.buffer);
   await click('Export');const zip=await download();await click('Close');
   const archive=path.join(temp,'export.zip');writeFileSync(archive,zip);
   execFileSync('unzip',['-t',archive]);
@@ -181,6 +219,8 @@ try{
   assert.equal((await current()).policy.files_bytes,bytes);assert.equal((await dashboard()).phones[b].policy.files_bytes,undefined);
   await page.reload();await selector.waitFor();await selector.click();await page.locator('[data-focus="'+a+'"]').click();
   await page.locator('#phone-view-overview').getByText('VP3 Files',{exact:true}).waitFor();
+  // The label renders before the asynchronous dashboard snapshot arrives.
+  await page.locator('#phone-view-overview').getByText(bytes.toLocaleString('en-US')+' bytes').first().waitFor();
   assert.ok((await page.locator('#phone-view-overview').innerText()).includes(bytes.toLocaleString('en-US')+' bytes'));
   await click('Remove shared total');await modal.getByText(/Snapshot removed/).waitFor();
   const bad=async(values,expected=422)=>{
@@ -309,6 +349,15 @@ try{
     assert.deepEqual(Object.keys(msg).sort(),['action','bytes','confirmed','device_id','expected_revision','operation']);
   }
   console.log('PASS No private names, paths or content markers in requests, owner data or cache keys, exactly two consent writes, zero token delta');
+
+  await click('Add files');await modal.locator('input[data-source=files]').setInputFiles(album);
+  await openMusic.waitFor();await drain();
+  const [navigation]=await Promise.all([one.waitForRequest(req=>req.isNavigationRequest()),openMusic.click()]);
+  assert.equal(navigation.url(),baseURL+musicURL);assert.equal(navigation.method(),'GET');
+  assert.equal((await navigation.allHeaders()).referer,undefined);
+  assert.equal(await one.evaluate(()=>document.referrer),'');
+  assert.doesNotMatch(JSON.stringify([sent,cache,await dashboard()]),/Local-Fixture-Only|recovery-secret|MUSIC-LOCAL/i);
+  console.log('PASS Private Music remains accessible without paired Files storage, with no query, referrer or upload');
 
   assert.deepEqual(errors,[]);
 }finally{

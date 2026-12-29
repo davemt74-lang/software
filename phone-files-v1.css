@@ -60,3 +60,4 @@
 #phone-files pre {white-space:pre-wrap;background:#f2f6f8;border-radius:14px;padding:14px;font-size:.9rem;user-select:text}
 #phone-files .pf-usage {background:#e4f4f2;border-radius:16px;padding:16px}
 #phone-files .pf-usage strong {font-size:1.75rem;letter-spacing:-.04em}
+#phone-files .pf-music {display:grid;gap:10px;padding:12px;border-radius:14px;background:#e4f4f2}

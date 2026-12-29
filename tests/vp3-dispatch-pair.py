@@ -115,7 +115,12 @@ def browser_check(browser,brand,sites,temp):
         narrow(admin)
         shot('run')
         click('[data-tab=orders]')
-        click('[data-act=reserve]')
+        # Wait for the reservation itself before checking the refreshed UI.
+        # An outstanding order request does not yet have settlement controls.
+        with admin.expect_response(lambda r:r.url.startswith(base+'/') and r.url.endswith('op=orders') and
+                r.request.method=='POST' and r.request.post_data_json.get('action')=='reserve') as order_response:
+            click('[data-act=reserve]')
+        assert order_response.value.ok
         expect(admin.locator('[data-act=settle]').first).to_be_visible()
         invitation=admin.locator('.unit-row a').first.get_attribute('href')
         assert invitation.startswith(vp3+'/vp3-claim.php#')
@@ -136,6 +141,7 @@ def browser_check(browser,brand,sites,temp):
         assert post('orders',dict(common,action='simulate',order=result['orders'][0]['id'],result='cleared')).status==409
         guest=browser.new_context(viewport={'width':390,'height':844})
         page=guest.new_page()
+        page.add_init_script(path=ROOT/'assets/vendor/jsQR-1.4.0.js')
         page.set_default_timeout(16000)
         page.on('pageerror',lambda e:errors.append(str(e)))
         submitted=[]
@@ -146,6 +152,28 @@ def browser_check(browser,brand,sites,temp):
         assert db.execute('select state from units where id=?',(unit,)).fetchone()[0]=='reserved'
         locked=page.request.get(vp3+'/vp3-claim.php?unit='+unit+'&name=media.vp3')
         assert locked.status==403,(locked.status,locked.body()[:120])
+        expect(page.locator('.new-profile')).to_be_hidden()
+        page.click('.transfer-device')
+        expect(page.locator('.handoff-qr')).to_be_visible()
+        decoded=page.locator('.handoff-qr').evaluate("""canvas=>{
+            const {width,height}=canvas;
+            return jsQR(canvas.getContext('2d').getImageData(0,0,width,height).data,width,height).data;
+        }""")
+        assert decoded==vp3+'/vp3-claim.php#'+code
+        assert not submitted and not page.evaluate('localStorage.length || sessionStorage.length')
+        page.click('.clear-transfer')
+        expect(page.locator('.claim-code')).to_have_value('')
+        page.fill('.claim-code',code)
+        page.click('.own-device')
+        page.evaluate('''()=>Object.defineProperty(navigator,"storage",{configurable:true,
+            value:{estimate:async()=>({quota:700000,usage:699999})}})''')
+        page.click('.new-profile')
+        expect(page.locator('.message')).to_contain_text('Low space')
+        expect(page.locator('.capacity')).to_contain_text('Personal file')
+        expect(page.locator('.identity')).to_be_hidden()
+        assert len(submitted)==1 and json.loads(submitted[0][1])['action']=='challenge'
+        submitted.clear()
+        page.evaluate('delete navigator.storage')
         page.click('.new-profile')
         expect(page.locator('.identity')).to_be_visible()
         dest=temp/brand
@@ -158,8 +186,26 @@ def browser_check(browser,brand,sites,temp):
             return (dest/name).read_bytes()
         backup=download(page,'.get-backup','owner.vp3b')
         secret=download(page,'.get-secret','secret.txt').decode().strip()
+        retry=download(page,'.get-retry','resume.vp3r')
+        assert len(retry)==93 and code.encode() not in retry and unit.encode() not in retry
         assert len(secret)==43 and backup.startswith(b'VP3B')
         page.check('.confirm-save')
+        page.click('.commit')
+        expect(page.locator('.message')).to_contain_text('Check your saved files')
+        assert len(submitted)==1
+        (dest/'tampered.vp3r').write_bytes(retry[:-1]+bytes([retry[-1]^1]))
+        page.set_input_files('.check-backup',dest/'owner.vp3b')
+        page.fill('.check-secret',secret)
+        page.set_input_files('.check-retry',dest/'tampered.vp3r')
+        page.click('.test-recovery')
+        expect(page.locator('.message')).to_contain_text('Choose the saved retry file')
+        assert len(submitted)==1
+        page.fill('.check-secret',secret)
+        page.set_input_files('.check-retry',dest/'resume.vp3r')
+        page.click('.test-recovery')
+        expect(page.locator('.check-status')).to_contain_text('checked locally')
+        assert len(submitted)==1
+        print('PASS',brand,'borrowed QR transfer, low space, encrypted retry and credential read-back',flush=True)
         page.click('.commit')
         expect(page.locator('.delivery')).to_be_visible(timeout=30000)
         narrow(page)
@@ -179,14 +225,50 @@ def browser_check(browser,brand,sites,temp):
         page.click('.check-again')
         expect(page.locator('.message')).to_contain_text('Payment confirmed')
         page.check('.confirm-save')
+        # Lose a real response after the issuer assigns the copy. Do not keep
+        # the browser's cookie, memory or original invitation for the retry.
+        page.evaluate("""()=>{
+            const request=window.fetch.bind(window);
+            window.fetch=async (...args)=>{
+                const response=await request(...args);
+                if(args[1]?.method==='POST' && JSON.parse(args[1].body).action==='confirm'){
+                    await response.arrayBuffer();
+                    throw new TypeError('Unavailable');
+                }
+                return response;
+            };
+        }""")
+        page.click('.commit')
+        expect(page.locator('.message')).to_contain_text('Delivery interrupted',timeout=30000)
+        original=db.execute('select digest from deliveries where unit=?',(unit,)).fetchone()[0]
+        assert len(submitted)==4
+        guest.close()
+        guest=browser.new_context(viewport={'width':390,'height':844})
+        page=guest.new_page()
+        page.set_default_timeout(16000)
+        page.on('pageerror',lambda e:errors.append(str(e)))
+        page.on('request',lambda req:submitted.append((req.url,req.post_data or '')) if req.method=='POST' else None)
+        page.goto(vp3+'/vp3-claim.php')
+        page.click('.own-device')
+        page.click('.restore-profile')
+        page.set_input_files('.backup',dest/'owner.vp3b')
+        page.fill('.secret',secret)
+        page.set_input_files('.retry',dest/'resume.vp3r')
+        page.click('.recover')
+        expect(page.locator('.identity')).to_be_visible()
+        page.check('.confirm-save')
         page.click('.commit')
         expect(page.locator('.delivery a[download="media.vp3"]')).to_be_visible(timeout=30000)
         print('PASS',brand,'guest preflight required, no rights until payment, partial hold, final settlement',flush=True)
-        assert len(submitted)==4 and all(secret not in msg and unit not in url for url,msg in submitted)
+        assert len(submitted)==6 and all(secret not in msg and unit not in url for url,msg in submitted)
         media=download(page,'.delivery a[download="media.vp3"]','media.vp3')
         download(page,'.delivery a[download="review.html"]','review.html')
         sha=hashlib.sha256(media).hexdigest()
+        assert sha==original
+        assert db.execute('select count(*) from deliveries where unit=?',(unit,)).fetchone()==(1,)
+        print('PASS',brand,'lost response, clean browser retry, same digest and single delivery',flush=True)
         assert media.startswith(b'VP3M') and sha in page.locator('.delivery').inner_text()
+        assert page.locator('.capacity').inner_text().split(' · ')[1].split(' ')[0]==page.evaluate('(n)=>n.toLocaleString()',len(media))
         getfile=vp3+'/vp3-claim.php?unit='+unit+'&name='
         assert page.request.get(getfile+'unit.private').status==404
         head=page.request.get(getfile+'media.vp3',headers={'Range':'bytes=0-1023'})
@@ -213,11 +295,31 @@ def browser_check(browser,brand,sites,temp):
         page.click('#verify')
         expect(page.locator('#verification')).to_have_text('All tracks and pages verified',timeout=30000)
         assert receipts and all(status==206 and cr for status,cr in receipts),receipts
-        assert len(submitted)==4
+        assert len(submitted)==6
         assert not page.evaluate("sessionStorage.getItem('vp3:delivery')")
         assert not page.evaluate("sessionStorage.length || localStorage.length")
         print('PASS',brand,'explicit issuer handoff, 206-only streaming, full verification, no extra POST or credentials retained',flush=True)
         page.click('#close')
+        page.click('#delivery')
+        expect(page.locator('#restore')).to_be_visible()
+        page.set_input_files('#backup',dest/'owner.vp3b')
+        page.fill('#secret',secret)
+        page.check('#remember')
+        for field in ('#phrase','#confirm-phrase'):
+            page.fill(field,'private issuer test library')
+        page.click('#open')
+        expect(page.locator('#verification')).to_contain_text('Saved access',timeout=60000)
+        assert all(status==206 and cr for status,cr in receipts) and len(submitted)==6
+        page.click('#close')
+        before=len(receipts)
+        page.click('#library-open')
+        page.fill('#unlock-phrase','private issuer test library')
+        page.click('#unlock-library')
+        page.click('#library-list .main')
+        expect(page.locator('#verification')).to_contain_text('Unlocked here',timeout=30000)
+        assert len(receipts)==before and len(submitted)==6
+        page.click('#close')
+        print('PASS',brand,'retained issuer ranges, local listener unlock, independent reopen with no delivery reads',flush=True)
         personal=temp/'register'/'stock'/unit/'personal'/'media.vp3'
         assert personal.read_bytes()==media and len(media)>262144
         damaged=bytearray(media)
@@ -237,6 +339,7 @@ def browser_check(browser,brand,sites,temp):
         fresh=browser.new_context()
         page=fresh.new_page()
         page.goto(invitation)
+        page.click('.own-device')
         page.click('.new-profile')
         expect(page.locator('.message')).to_contain_text('original listener')
         page.fill('.claim-code',unit)
@@ -304,11 +407,16 @@ def browser_check(browser,brand,sites,temp):
         page.on('response',lambda r:requests.append((r.status,r.headers.get('content-range')))
                 if 'name=media.vp3' in r.url else None)
         page.goto(card['url'])
+        page.click('.own-device')
         page.click('.restore-profile')
         page.set_input_files('.backup',dest/'owner.vp3b')
         page.fill('.secret',secret)
         page.click('.recover')
         expect(page.locator('.usb-file')).to_be_visible()
+        download(page,'.get-retry','usb.vp3r')
+        page.set_input_files('.check-retry',dest/'usb.vp3r')
+        page.click('.test-recovery')
+        expect(page.locator('.check-status')).to_contain_text('checked locally')
         page.check('.confirm-save')
         (dest/'wrong.vp3').write_bytes(locked[:-1]+bytes([locked[-1]^1]))
         page.set_input_files('.usb-file',dest/'wrong.vp3')

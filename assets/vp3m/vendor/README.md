@@ -24,3 +24,9 @@ Verification compares bytes with Node and Web Crypto. Independent review of thir
 `../noble-edwards.mjs` contains the MIT license followed by the original `index.js` ESM file from [@noble/ed25519 3.3.0](https://registry.npmjs.org/@noble/ed25519/-/ed25519-3.3.0.tgz). The upstream module SHA-256 is `ab85298d5cd18c9c8809ae638d2f92dcc4632fed89593f72c4f182af54862e80`. The license travels with offline copies.
 
 The reader selects strict verification before processing messages at or above 65,536 bytes. This keeps large signed indexes interoperable with WebKit configurations where native verification failed on the 255 MiB QA editions. Short messages use native Ed25519. Both routes require successful verification and never retry a rejected signature through another provider. No CDN, browser fetch of third-party code or revision to the signed wire format is involved.
+
+## Large player imports
+
+The sibling player module `../vp3-player/fast-hash.mjs` (relative to the VP3M directory) wraps the unchanged 18,616-byte `dist/sha256.umd.min.js` from [hash-wasm 4.12.0](https://registry.npmjs.org/hash-wasm/-/hash-wasm-4.12.0.tgz) and includes its MIT license and acknowledgements. Its UMD SHA-256 is `ed7f5896b41aba98909ab143264c5b2ae5c81abf2e47f08dd2d1c0d02ce623de`. The package archive was checked against the npm integrity value `sha512-+/2B2rYLb48I/evdOIhP+K/DD2ca2fgBjp6O+GBEnCDk2e4rpeXIK8GvIyRPjTezgmWn9gmKwkQjjx6BtqDHVQ==`.
+
+The adapter limits active hashing to one factory and one rendition at a time. Run `node software/tests/vp3-library-hash.mjs stoneward` from the checkouts' parent to verify the vendor bytes, parity with native SHA-256, incremental length handling and the portable fallback.

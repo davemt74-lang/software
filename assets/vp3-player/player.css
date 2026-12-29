@@ -154,3 +154,28 @@ footer{position:fixed;inset:auto 0 0;background:#131919;border-top:1px solid #33
  #album{padding-bottom:100px}
 }
 figure{min-height:210px}details summary{cursor:pointer}
+
+#library-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;margin-top:18px}
+#library-actions a,#library button:not(.main),#privacy button,#library a{color:var(--green)}
+#library p,#privacy p,#library-actions a{font-size:14px}
+#library{margin-top:20px}
+#library label{font-size:14px;display:block;margin-block:12px}
+#library .main{margin-bottom:12px}
+#library-status{color:var(--amber);margin:14px 0}
+#library-list article{background:var(--panel);border-radius:16px;padding:18px;margin-block:14px}
+#library-list h2{font-size:20px;line-height:1.2;margin-bottom:4px}
+#library-list small,#save-option small{display:block;margin:6px 0}
+#library-list .actions{justify-content:flex-start;gap:2px 15px}
+#library-list details{margin-bottom:0;border-bottom:0;padding-bottom:0}
+#library-list button.danger,#privacy #reset-music{color:var(--amber)}
+#privacy button{display:block}
+#library-list a{display:inline-flex;min-height:44px;align-items:center}
+#copy-progress{width:100%;accent-color:var(--green)}
+#save-option{margin-block:14px}
+#privacy{font-size:14px;color:var(--dim)}
+#privacy p{margin-block:10px}
+#welcome:has(#library:not([hidden])) .unlock{min-width:0}
+@media(max-width:660px){
+ #welcome:has(#library:not([hidden])) .sleeve{display:none}
+ #library-list .actions{gap:4px 15px}
+}

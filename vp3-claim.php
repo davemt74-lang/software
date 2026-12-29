@@ -31,7 +31,12 @@ try {
         $unit=vp3b_hex($b['unit'] ?? null);
         $d=vp3d_open_unit($unit);
         if (($b['action'] ?? '')==='challenge') {
-            echo vp3b_encode($d->challenge($b));
+            // Reveal the frozen rendition size only after the normal invitation
+            // check. All personal copies have a fixed-size listener envelope.
+            $challenge=$d->challenge($b);
+            $challenge['bytes']=$d->offer['bytes'];
+            $challenge['assigned']=$d->unit($unit)['recipient']!==null;
+            echo vp3b_encode($challenge);
         } else {
             vp3d_check(($b['action'] ?? '')==='confirm','Select an activation step.');
             $delivery=$d->confirm($b);
@@ -59,11 +64,13 @@ try {
 <meta name="robots" content="noindex,nofollow"><title>Save your edition · VP3</title>
 <link rel="stylesheet" href="/assets/vp3-builder/builder.css">
 <link rel="stylesheet" href="/assets/vp3-builder/dispatch.css">
+<script defer src="/assets/vendor/qrcode-generator-2.0.4.js"></script>
 <script type="module" src="/assets/vp3-builder/claim.mjs"></script>
 </head>
 <body class="handoff">
 <header><div class="wrap row"><strong class="logo"><i aria-hidden="true"></i> VP3</strong><span class="overline">Private test</span></div></header>
 <main class="wrap" id="guest"><h1>Save your edition.</h1>
 <p>You can listen offline after activation. No VP3 account or recurring check-in is required.</p>
+<p>Already have a personal file? <a class="download" href="/vp3-player.php" rel="noreferrer">Open in Music</a> Choose Use once for a temporary session and supply your own unlock.</p>
 <div id="claim-app"></div></main>
 </body></html>
