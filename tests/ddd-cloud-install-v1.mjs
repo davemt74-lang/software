@@ -138,3 +138,6 @@ await import('./ddd-studio-reference-v1.mjs');
 await import('./ddd-studio-replay-v1.mjs');
 await import('./ddd-studio-isolation-v1.mjs');
 await import('./ddd-studio-browser-v1.mjs');
+// Phase 2 prepares only reviewed layouts, with no automatic storage or capture.
+await import('./ddd-studio-package-v1.mjs');
+await import('./ddd-studio-conflict-v1.mjs');
