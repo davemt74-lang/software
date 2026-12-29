@@ -2281,7 +2281,20 @@ export function mount(panel,options) {
     refresh.type='button';refresh.dataset.refreshConnections='';
     refresh.addEventListener('click',refreshConnections);
     row.append(el('span','ddd-caption ddd-connection-time','Checking current status…'),refresh);
-    detail.querySelector('.ddd-inside').replaceChildren(row,el('div','ddd-connection-body'));
+    const inside=detail.querySelector('.ddd-inside');
+    inside.replaceChildren(row);
+    if(key==='hardware'&&options.openArcSimulator){
+      const launch=el('button','ddd-arc-launch');
+      launch.type='button';
+      launch.setAttribute('aria-haspopup','dialog');
+      launch.setAttribute('aria-label','Open VP3 ARC simulator');
+      launch.title='Open VP3 ARC simulator (press x three times)';
+      launch.append(el('strong','','VP3 ARC'),el('kbd','','xxx'),el('span','','Open simulator'));
+      launch.insertAdjacentHTML('beforeend',icon('Maximize2'));
+      launch.addEventListener('click',options.openArcSimulator);
+      inside.append(launch);
+    }
+    inside.append(el('div','ddd-connection-body'));
     detail.showModal();detail.scrollTop=0;
     if(options.connections)void refreshConnections();
     else{refresh.disabled=true;describeConnection();}

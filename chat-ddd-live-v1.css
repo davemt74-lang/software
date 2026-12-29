@@ -767,3 +767,12 @@
   .ddd .ddd-handoffs .ddd-handoff {font-size:12px}
   .ddd .ddd-handoff::before {display:none}
 }
+
+.ddd .ddd-inspect button.ddd-arc-launch {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%;padding:14px;margin:6px 0 16px;
+  color:#173e36;border:1px solid #bdd6cb;border-radius:12px;background:#edf6f1;font:600 14px/1.4 system-ui,sans-serif;
+}
+.ddd .ddd-inspect button.ddd-arc-launch:hover {background:#dcefe6}
+.ddd .ddd-arc-launch strong {font-size:16px}
+.ddd .ddd-arc-launch span {margin-left:auto}
+.ddd .ddd-arc-launch kbd {font:600 12px monospace;padding:1px 5px;border:1px solid #bdd6cb;border-radius:5px;background:white}
