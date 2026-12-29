@@ -131,6 +131,15 @@ try{
   await page.locator('[data-do="home"]').first().click({force:true});
   await page.locator('.ddd-connection-body').getByText('Data Protection & Recovery').waitFor();
   const details=await page.locator('.ddd-connection-body').innerText();
+  assert.match(details,/Connected phone diagnostics/);
+  assert.match(details,/Camera delivery/);
+  assert.match(details,/Microphone delivery/);
+  for (const panel of ['.ddd-connection-body','.vp3-health-r7']) {
+    const launch=page.locator(panel+' a[href$="/phone-check-r7.html"]');
+    assert.equal(await launch.getAttribute('href'),'http://127.0.0.1:4377/assets/phone-check-r7.html');
+    assert.equal(await launch.getAttribute('rel'),'noopener noreferrer');
+  }
+  assert.ok(!requests.some(req=>req.name.includes('phone-test')||req.name.includes('phone-location')));
   assert.match(details,/Protection status/);assert.match(details,/Unknown/);
   assert.doesNotMatch(details,/HIDDEN-R7-MARKER|Protected/);
   assert.doesNotMatch(await page.evaluate(()=>canvas.connectionReport()),/HIDDEN-R7-MARKER/);

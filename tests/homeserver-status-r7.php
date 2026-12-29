@@ -95,3 +95,12 @@ $ambiguous=false;
 try { homeserver_health_snapshot_r7($pdo,4,$at); } catch (RuntimeException) { $ambiguous=true; }
 check_status_r7($ambiguous,'Ambiguous records cannot prove contact');
 echo "PASS passive Cloud projection, repeated query-only reads, privacy, malformed times and owner/device isolation\n";
+
+// Keep separate db() fixtures and their temporary rendezvous isolated from
+// this projection and from the CI service database.
+if (PHP_SAPI==='cli' && realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {
+    foreach (['phone-diagnostics-r7.php','phone-signal-r7.php'] as $test) {
+        $process=proc_open([PHP_BINARY,__DIR__.'/'.$test],[STDIN,STDOUT,STDERR],$pipes);
+        check_status_r7(is_resource($process) && proc_close($process)===0,$test.' failed');
+    }
+}

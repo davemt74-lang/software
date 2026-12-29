@@ -2220,6 +2220,14 @@ export function mount(panel,options) {
     body.append(el('h4','ddd-group-title','Data Protection & Recovery'),
       facts([['Protection status','Unknown'],['Backup coverage','Private'],['Restore controls','Local owner only']]),
       el('p','ddd-caption','Open Setup & Diagnostics on your HomeServer or use a trusted client with permission to view recovery status.'));
+    if(connectionPanel!=='home')return;
+    const check=el('a','ddd-settings','Open System Health on this PC ↗');
+    check.href='http://127.0.0.1:4377/assets/phone-check-r7.html';
+    check.target='_blank'; check.rel='noopener noreferrer';
+    check.addEventListener('click',event=>event.stopPropagation());
+    body.append(el('h4','ddd-group-title','Connected phone diagnostics'),
+      facts([['Camera delivery','Local check required'],['Microphone delivery','Local check required']]),
+      el('p','ddd-caption','Use this link on the HomeServer PC. Choose a connected phone, then approve the camera or microphone on the phone. Results stay on the two devices.'),check);
   }
   function describeConnection(){
     const body=detail.querySelector('.ddd-connection-body');

@@ -1,6 +1,26 @@
 <?php
 declare(strict_types=1);
 
+// The holder cookie only reaches this path. Do not widen its scope for
+// diagnostics or route diagnostic requests through ordinary camera actions.
+if (array_key_exists('diagnostics_r7', $_GET)) {
+    if ($_GET === ['diagnostics_r7'=>'1']) {
+        define('VP3_PHONE_DIAGNOSTICS_HOLDER_R7', true);
+        require __DIR__.'/phone-diagnostics-r7.php';
+    } elseif ($_GET === ['diagnostics_r7'=>'2']) {
+        define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
+        require_once dirname(__DIR__).'/includes/phone-diagnostics-bootstrap-r7.php';
+        require_once dirname(__DIR__).'/includes/phone-signal-r7.php';
+        phone_signal_holder_r7();
+    } else {
+        http_response_code(422);
+        header('Cache-Control: private, no-store');
+        header('Content-Type: application/json');
+        echo '{"ok":false}';
+    }
+    exit;
+}
+
 // Keep the paired credential confined to its original path, including for
 // temporary audio and votes. Studio has a separate owner-only endpoint.
 if($_GET===['mix_review'=>'1']){

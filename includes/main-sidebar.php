@@ -348,6 +348,7 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
           <div><dt>Backup coverage</dt><dd>Private</dd></div>
           <div><dt>Restore controls</dt><dd>Local owner only</dd></div>
         </dl>
+        <p><strong>Connected phone</strong> · Camera and microphone delivery are verified locally. On the HomeServer PC, <a href="http://127.0.0.1:4377/assets/phone-check-r7.html" target="_blank" rel="noopener noreferrer">open the phone check</a>. Each input needs approval on the phone.</p>
         <p>On your HomeServer, open <strong>Setup &amp; Diagnostics → System Health</strong> to check the hardware, saved changes, independent copies, backup age and last verified restore.</p>
       </section>
       <div class="vp3-homeserver-grid">

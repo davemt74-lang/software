@@ -1,4 +1,4 @@
-// Only synthetic media and an in-process test authority. Block every nonfixture request.
+// Only synthetic media and disposable test authorities. Block every nonfixture request.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -223,3 +223,7 @@ try{
  assert.doesNotMatch(JSON.stringify([browserData,logs]),/PRIVATE_DICTATION|PRIVATE_REPLY/);
  console.log('PASS Local speech only, separate grants, selected mic, device switch and provider loss, no restart or event, log, network or storage leak');
 }finally{await browser.close()}
+
+// The holder screen and the direct peer need distinct browser contexts.
+await import('./phone-diagnostics-r7.mjs');
+await import('./phone-peer-r7.mjs');
