@@ -1,0 +1,35 @@
+name: Deliver verified decision intelligence ZIP
+on:
+  push:
+    branches: [downloads/decision-intelligence-3c14070c45f8]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/software' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: davemt74-lang/software
+      SOURCE: 3c14070c45f880ad251b64968b93f90350d6729c
+      PACKAGE: VP3-Cloud-Full-Deploy-Decision-Intelligence-3c14070c45f8.zip
+      DIGEST: 144015f0fcb129eed1586fd5516b82f66fd6c3a944e987f5786a21c645245996
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Restore the tested development archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          gh auth setup-git
+          git fetch --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          for n in {1..8}; do
+            git show "FETCH_HEAD:archive-$n.part" >> "$PACKAGE"
+          done
+          echo "$DIGEST  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish full development ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create vp3-cloud-decision-3c14070c45f8 "$PACKAGE" --repo "$GH_REPO" --prerelease --target "$SOURCE" --title "VP3 Cloud · Decision intelligence · 3c14070c45f8" --notes "Full development ZIP from fix/connect-artist-verification. Back up the sites and databases. Extract VP3 3c14070c45f8 first at the VP3 site root, then Stoneward 6c7f099778a1 at the artist site root. No wrapper folder. No database upgrade from the previous site intelligence pair. Existing approvals and worker settings remain in effect. Controlled local verification. Live hosting performance remains unverified. SHA-256 144015f0fcb129eed1586fd5516b82f66fd6c3a944e987f5786a21c645245996."
