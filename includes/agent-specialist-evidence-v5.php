@@ -48,7 +48,15 @@ function vp3_evidence_discovery_v5(PDO $db,array $user,array $binding,string $ro
         if($catalog['coverage']!=='ready'||$state!=='ready')
             $state=$state==='unavailable'&&$catalog['coverage']==='unavailable'?'unavailable':'limited';
     }
+    $priority=false;
+    foreach($reports as $report){
+        if(in_array($report['observed']??'',['awaiting_review','step_failed','stage_needs_revalidation',
+            'repeated_failure','component_conflict','simulation_fault','failure'],true)
+            ||!empty($report['customer_decision'])||!empty($report['affected_cuts'])
+            ||($report['capture_state']??null)==='type_mismatch'){$priority=true;break;}
+    }
     return ['role'=>$role,'coverage'=>$state,'found'=>$count,'review_offset'=>$next,'more_records'=>$next>0,
+        'page_priority'=>$priority,
         'source_page'=>$offset,'source_keys'=>array_keys($reports),'page_complete'=>$pageComplete,'coverage_detail'=>$detail,
         'evidence'=>vp3_role_hash_v3([$role,$state,$versions,array_keys($reports)])];
 }
@@ -71,6 +79,7 @@ function vp3_evidence_reports_v5(PDO $db,array $user,array $policy,array &$cover
             if(!$access['allowed']||$row['role_epoch']!==vp3_role_epoch_v3($user,$role,$access))continue;
             $current=[];
             foreach($pages as $page){
+                if(isset($page['at'])&&($page['at']<=time()-VP3_INSPECTION_TTL_V7||$page['at']>time()))continue;
                 [$status,$native]=$read($db,$user,$policy,$role,$page['offset'],$row['stamp']);
                 if(in_array($status,['limited','ready'],true))$current+=array_intersect_key($native,array_flip($page['keys']));
             }

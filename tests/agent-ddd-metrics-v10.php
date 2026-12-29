@@ -76,6 +76,7 @@ $pdo->exec("INSERT INTO vp3_main_push_v1(installation,owner_user_id,session_hash
     INSERT INTO vp3_main_pending_v2 VALUES('a','agent_post','$message',$at);
     INSERT INTO vp3_main_receipts_v2(event_ref,installation,category,post_epoch,attempt_epoch,accepted_epoch,observed_epoch,outcome,message_id)
     VALUES('abc','a','agent_post',$at,$at,$at,$at,'shown',$message),('def','a','test',$at,$at,$at,$at,'shown',$message)");
+$pdo->exec("UPDATE agent_workflow_events SET to_status='stale' WHERE event_type='initiative_owner_decision' AND run_id=$child");
 $before=$pdo->query('SELECT total_changes()')->fetchColumn();
 $data=$read($start,$end);$team=$data['totals'];$tasks=$data['roles']['tasks'];
 scope_check(!$data['partial'],'All scoped sources available'.($data['issues']?' · '.implode(',',$data['issues']):''));
@@ -87,7 +88,7 @@ foreach($data['roles'] as $role=>$row){
 }
 scope_check($team['reviews']===29&&min(array_column($data['roles'],'reviews'))===1&&$team['inspections']>=28
     &&$team['acknowledgments']>=28,'One decision per role with actual inspections and separate OB1 acknowledgments');
-scope_check($tasks['posted']===1&&$tasks['replies']===1&&$tasks['feedback']===1&&$tasks['responses']===2,
+scope_check($tasks['posted']===1&&$tasks['replies']===1&&$tasks['stale_replies']===1&&$tasks['feedback']===1&&$tasks['responses']===2,
     'One post across two projections, one reply despite repeated events and one explicit feedback action');
 scope_check($tasks['completed']===1&&$tasks['retries']===1&&$tasks['started']===1&&$tasks['pickup_seconds']==5,
     'Receipt outcomes and actual first pickup time remain distinct');

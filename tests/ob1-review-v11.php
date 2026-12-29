@@ -122,6 +122,25 @@ $dependencies=[
         ['device_ref'=>'board','device_revision'=>3,'physical'=>true],'separate_revisions']
 ];
 $record=static fn($role,$ref)=>['specialist'=>$role,'ref'=>$ref,'revision'=>hash('sha256',$ref)];
+$shortlist=[];
+foreach(['a','b','c'] as $key){
+    $shortlist[$key]=['site_kind'=>'vinyl_blocked','case_ref'=>hash('sha256','common'),
+        'priority'=>'high','status'=>'open','kind'=>'specialist_finding']+$record('connected-sites',$key);
+}
+$now=time();
+$shortlist['routine']=['deadline_epoch'=>$now+7200]+$record('tasks','routine');
+$choice=$make($shortlist,[],$catalog);
+$choice['specialists']['connected-sites']['assigned']=[['sources'=>['a']]];
+$choice['budget']['max_jobs']=1;
+$steps=vp3_ob1_next_steps_v10($choice,$shortlist,$now);
+scope_check(($steps['consider_by_source_role']['connected-sites']??'')==='b',
+    'A second site with the same case type stays actionable ahead of a distant routine deadline');
+$shortlist['routine']['deadline_epoch']=$now+300;
+$steps=vp3_ob1_next_steps_v10($choice,$shortlist,$now);
+scope_check(($steps['consider_by_source_role']['tasks']??'')==='routine','An imminent deadline still wins');
+$choice['budget']['max_jobs']=3;
+$steps=vp3_ob1_next_steps_v10($choice,$shortlist,$now);
+scope_check(($steps['additional_obligations']??[])===['c'],'An independent urgent case can use spare capacity exactly once');
 foreach($dependencies as [$role,$peer,$a,$b,$effect]){
     $items=[];
     foreach(range(1,5) as $i)$items["independent:$i"]=$record($role,"independent:$i");

@@ -141,6 +141,7 @@ function vp3_connected_lab_page_v5(PDO $db,array $scope,int $offset):array
                     throw new UnexpectedValueException('Unmatched run.');
                 $steps=array_map(static fn(array $s)=>array_intersect_key($s,array_flip(['level','battery','online','fault'])),$run['timeline']);
                 if(vp3_lab_simulate_v1($draft,$design,$steps)!==$run)throw new UnexpectedValueException('Run cannot be reproduced.');
+                $facts+=['simulated'=>true,'device_ref'=>vp3_role_hash_v3([$owner,'prototype',$id]),'device_revision'=>$rev];
                 $facts+=array_intersect_key($run,array_flip(['blocked','failures','offline','low','events','alerts']));
                 $observed=$run['blocked']||$run['failures']||$run['offline']?'simulation_fault':'simulation_only';
                 $check=$observed==='simulation_fault'?'repeat_fault_and_recovery':'measure_physical_unit';
@@ -206,7 +207,7 @@ function vp3_connected_location_page_v5(PDO $db,array $scope,int $offset):array
             $reports+=vp3_connected_observation_v5('location','phone_arrival',[$owner,$scope['agent_id'],$scope['conversation_id'],$r['id']],
                 [$r['version'],$r['place_id'],$r['device_id'],$r['generation'],$r['accepted_at'],$r['started_at'],$r['arrival_id'],$r['visit_number'],$at],
                 'recent_authorized_zone_entry','check_open_errand_before_expiry',['direction'=>'phone_to_owner',
-                'accuracy'=>'within_saved_zone','uses_live_fix'=>true,'expires_epoch'=>min((int)$r['expires_at'],$at+VP3_PHONE_FRESH_SECONDS_V1)]);
+                'accuracy'=>'within_saved_zone','uses_live_fix'=>true,'consent_active'=>true,'delayed_fix'=>false,'expires_epoch'=>min((int)$r['expires_at'],$at+VP3_PHONE_FRESH_SECONDS_V1)]);
         }
     }elseif($arrivals)$limited=true;
     if(!$configured&&!$offset)return [$limited?'unavailable':'unconfigured',[],0,[]];

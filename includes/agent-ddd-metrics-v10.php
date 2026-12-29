@@ -19,7 +19,10 @@ function vp3_ddd_metrics_v10(PDO $db,array $user,array $binding,int $start,int $
 
 final class Vp3DddMetricsV10
 {
-    private const COUNTS='inspections ready_checks queue_only unconfigured plan_started prepare_started changed_handoffs unchanged_handoffs partial_handoffs reviews acknowledgments assignments started completed failed retries held private superseded handoffs received resolved posted responses replies feedback events calls measured push_queued push_attempted push_accepted push_failed push_displayed push_opened proactive requested native unknown_origin findings limited decisions held_decisions private_decisions proposals outputs accepted declined useful unhelpful dismissed corrected snoozed performed positive prior_feedback';
+    private const FINDINGS='finding_decline finding_defer finding_correct finding_resolve finding_discuss';
+    private const HANDOFF='checked_handoffs routing_only withdrawn_handoffs unavailable_handoffs handoff_samples p95_handoff_seconds';
+    private array $handoffTimes=[],$creditedReplies=[],$staleTurns=[];
+    private const COUNTS='finding_decline finding_defer finding_correct finding_resolve finding_discuss stale_replies checked_handoffs routing_only withdrawn_handoffs unavailable_handoffs inspections ready_checks queue_only unconfigured plan_started prepare_started changed_handoffs unchanged_handoffs partial_handoffs reviews acknowledgments assignments started completed failed retries held private superseded handoffs received resolved posted responses replies feedback events calls measured push_queued push_attempted push_accepted push_failed push_displayed push_opened proactive requested native unknown_origin findings limited decisions held_decisions private_decisions proposals outputs accepted declined useful unhelpful dismissed corrected snoozed performed positive prior_feedback';
     private const REVIEWS='validated no_assignment review_holds';
     private const FEEDBACK='accepted declined useful unhelpful dismissed corrected snoozed performed positive prior_feedback';
     private const ORIGINS='proactive requested native unknown_origin';
@@ -228,14 +231,23 @@ final class Vp3DddMetricsV10
             if($e['kind']!=='handoff')continue;
             if($e['at']>=($edges[$id]['at']??0))$edges[$id]=$e;
         }
-        if(!$history&&!$loop){$this->issue('handoff_missing','handoffs received resolved changed_handoffs unchanged_handoffs partial_handoffs');return;}
+        if(!$history&&!$loop){$this->issue('handoff_missing','handoffs received resolved changed_handoffs unchanged_handoffs partial_handoffs '.self::HANDOFF);return;}
         foreach($edges as $e){
             if(!isset($e['from'],$e['role'],$e['start'],$e['received'],$e['completed'])){$this->issue('handoff_data');continue;}
             $this->event($e['from'],'handoffs',$e['start']);
             $this->event($e['role'],'received',$e['received']);
-            if($e['received']&&$e['completed']>=$e['received']&&!in_array($e['status'],['withdrawn','pending','unavailable'],true))
-                if($this->event($e['role'],'resolved',$e['completed'])&&in_array($e['status'],['changed','unchanged','partial'],true))
-                    ++$this->roles[$e['role']][$e['status'].'_handoffs'];
+            $status=$e['status'];$to=$e['role'];$end=(int)$e['completed'];
+            if(in_array($status,['withdrawn','unavailable'],true)){
+                $this->event($to,$status.'_handoffs',$end);continue;
+            }
+            if(!$e['received']||$end<$e['received']||$status==='pending'||!$this->event($to,'resolved',$end))continue;
+            if(in_array($status,['changed','unchanged','partial'],true)){
+                ++$this->roles[$to][$status.'_handoffs'];
+                if($status!=='partial'){
+                    ++$this->roles[$to]['checked_handoffs'];
+                    if($e['start']>0&&$e['start']<=$end)$this->handoffTimes[$to][]=$end-$e['start'];
+                }
+            }elseif($to==='ob1')++$this->roles[$to]['routing_only'];
         }
     }
 
@@ -253,7 +265,7 @@ final class Vp3DddMetricsV10
     private function ownerReplies():void
     {
         $when=$this->bound();
-        foreach($this->rows('reply',512,"SELECT run_id,event_type,metadata_json FROM agent_workflow_events
+        foreach($this->rows('reply',512,"SELECT run_id,event_type,to_status,metadata_json FROM agent_workflow_events
             WHERE owner_user_id=? AND created_at>=$when AND created_at<$when
             AND ((event_type='initiative_owner_decision' AND actor_kind='owner') OR
                  (event_type='initiative_reported' AND actor_kind='system'))",[$this->scope[0],$this->start-3600,$this->end]) as $row){
@@ -262,7 +274,10 @@ final class Vp3DddMetricsV10
             }
             $meta=json_decode((string)$row['metadata_json'],true,8);
             $post=$meta['message_id']??0;$reply=$meta['reply_message_id']??0;
-            if(is_int($post)&&is_int($reply)&&$post>0&&$reply>$post)$this->replies[(int)$row['run_id']][$reply]=$post;
+            if(is_int($post)&&is_int($reply)&&$post>0&&$reply>$post){
+                $this->replies[(int)$row['run_id']][$reply]=$post;
+                if($row['to_status']==='stale')$this->staleTurns[$reply]=$post;
+            }
         }
     }
 
@@ -539,7 +554,32 @@ final class Vp3DddMetricsV10
         foreach($this->rows('reply',512,"SELECT id,created_at FROM chat_messages WHERE conversation_id=? AND user_id=?
             AND role='user' AND id IN ($marks)",[$this->scope[2],$this->scope[0],...array_keys($this->replyPosts)]) as $row){
             $post=$this->replyPosts[(int)$row['id']];
-            if(isset($verified[$post]))$this->event($verified[$post],'replies',vp3_specialist_task_epoch_v1($row['created_at']));
+            if(isset($verified[$post])&&$this->event($verified[$post],'replies',vp3_specialist_task_epoch_v1($row['created_at']))){
+                $this->creditedReplies[(int)$row['id']]=true;
+                if(($this->staleTurns[(int)$row['id']]??0)===$post)++$this->roles[$verified[$post]]['stale_replies'];
+            }
+        }
+    }
+
+    // A reply to an older card belongs to the window of the owner turn.
+    // The receipt verifier checks both ends of the link and all native proofs.
+    private function findingReplies():void
+    {
+        $turns=[];
+        foreach($this->rows('finding_reply',512,"SELECT id,created_at FROM chat_messages WHERE conversation_id=? AND user_id=?
+            AND role='user' AND created_at>=? AND created_at<? AND INSTR(context_json,'finding_reply_v2')>0 ORDER BY id DESC",
+            [$this->scope[2],$this->scope[0],gmdate('Y-m-d H:i:s',$this->start),gmdate('Y-m-d H:i:s',$this->end)]) as $row){
+            $turns[(int)$row['id']]=vp3_specialist_task_epoch_v1($row['created_at']);
+        }
+        if(!$turns)return;
+        require_once __DIR__.'/agent-finding-replies-v2.php';
+        foreach(array_chunk(array_keys($turns),200) as $chunk){
+            foreach(vp3_finding_receipts_v3($this->db,$this->scope[0],$this->scope[1],$this->scope[2],$chunk) as $id=>$proof){
+                $role=$proof['role'];$field='finding_'.$proof['disposition'];
+                if(($this->epochs[$role]??null)!==$proof['authority']||$proof['revision']!==$this->scope[3]
+                    ||!isset($this->roles[$role][$field])||isset($this->creditedReplies[$id]))continue;
+                if($this->event($role,'replies',$turns[$id]))++$this->roles[$role][$field];
+            }
         }
     }
 
@@ -616,7 +656,7 @@ final class Vp3DddMetricsV10
         }
     }
 
-    private function finish(array $r,array $times):array
+    private function finish(array $r,array $times,array $handoff):array
     {
         $r['responses']=$r['feedback']+$r['replies'];
         $terminal=$r['completed']+$r['failed'];
@@ -630,6 +670,9 @@ final class Vp3DddMetricsV10
         $r['max_pickup_seconds']=$n?max($times):null;
         $r['p95_pickup_seconds']=$n?$times[(int)ceil($n*.95)-1]:null;
         $r['pickup_samples']=$n;
+        sort($handoff,SORT_NUMERIC);
+        $r['handoff_samples']=$n=count($handoff);
+        $r['p95_handoff_seconds']=$n?$handoff[(int)ceil($n*.95)-1]:null;
         unset($r['priced'],$r['latency_sum'],$r['timed']);
         if(($r['eligible']??true)===false){
             foreach($r as $field=>$value)if($field!=='eligible'&&$field!=='label')$r[$field]=null;
@@ -640,14 +683,15 @@ final class Vp3DddMetricsV10
     public function read():array
     {
         $this->collect('journal','inspections ready_checks queue_only unconfigured limited findings acknowledgments',fn()=>$this->journal());
-        $this->collect('handoff','handoffs received resolved changed_handoffs unchanged_handoffs partial_handoffs',fn()=>$this->exchanges());
-        $this->collect('reply','responses replies',fn()=>$this->ownerReplies());
+        $this->collect('handoff','handoffs received resolved changed_handoffs unchanged_handoffs partial_handoffs '.self::HANDOFF,fn()=>$this->exchanges());
+        $this->collect('reply','responses replies stale_replies',fn()=>$this->ownerReplies());
         $this->collect('push_link',self::PUSH,fn()=>$this->previousPostRuns());
         $this->collect('workflow','reviews assignments started plan_started prepare_started completed failed retries held private outputs superseded success_pct pickup_seconds max_pickup_seconds p95_pickup_seconds pickup_samples '.
             self::DIAGNOSTICS.' '.self::USAGE.' '.self::REVIEWS.' responses replies',fn()=>$this->workflows());
         $this->collect('native','native',fn()=>$this->native());
         $this->collect('owner','responses feedback decisions held_decisions private_decisions proposals '.self::FEEDBACK,fn()=>$this->ownerFeedback());
-        $this->collect('post','posted responses replies push_queued '.self::PUSH.' '.self::ORIGINS,fn()=>$this->posts());
+        $this->collect('post','posted responses replies stale_replies push_queued '.self::PUSH.' '.self::ORIGINS,fn()=>$this->posts());
+        $this->collect('finding_reply',self::FINDINGS.' responses replies',fn()=>$this->findingReplies());
         if(!isset($this->issues['post_unavailable']))$this->collect('assistant','',fn()=>$this->unlinked());
         $this->collect('push_queue','push_queued',fn()=>$this->push(true));
         $this->collect('push',self::PUSH,fn()=>$this->push(false));
@@ -660,14 +704,14 @@ final class Vp3DddMetricsV10
             }
             $samples=$this->pickups[$role]??[];
             array_push($times,...$samples);
-            $this->roles[$role]=$this->finish($r,$samples)+[
+            $this->roles[$role]=$this->finish($r,$samples,$this->handoffTimes[$role]??[])+[
                 'availability'=>$r['eligible']?'enabled':($this->unavailable[$role]??'access_unavailable'),
                 'review'=>$this->latestReview[$role]??null,
                 'next_hold_check'=>$this->nextCheck[$role]??null,
                 'fresh_at'=>$this->fresh[$role]??null,'observation'=>$this->status[$role]??null,'hold_reasons'=>$r['eligible']?($this->holds[$role]??[]):null,
             ];
         }
-        return ['start'=>$this->start,'end'=>$this->end,'roles'=>$this->roles,'totals'=>$this->finish($totals,$times),
+        return ['start'=>$this->start,'end'=>$this->end,'roles'=>$this->roles,'totals'=>$this->finish($totals,$times,array_merge([],...array_values($this->handoffTimes))),
             'routing'=>$this->routing,'site_handoffs'=>$this->siteHandoffs,'unlinked_assistant'=>$this->unlinked,'partial'=>(bool)$this->issues,'issues'=>array_keys($this->issues)];
     }
 }

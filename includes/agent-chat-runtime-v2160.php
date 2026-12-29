@@ -253,6 +253,9 @@ function vp3_agent_chat_followthrough_response_v2160(PDO $pdo,array $user,array 
         $selection['initiative_followthrough']=$outcome=$fresh;
         $advisory=vp3_initiative_followthrough_current_v1($pdo,$live,$principal,$cid,$outcome,$authority);
     }
+    if($answer=vp3_finding_acknowledgment_v3($advisory)){
+        return ['answer'=>$answer,'execution'=>chat_execution_v019_base('vp3_tool','Verified finding reply')];
+    }
     if(($advisory['coordination_source_changed']??null)===true){
         return ['answer'=>'The information behind that Top of Mind question changed. I saved your reply with the earlier question. Please review the current finding before confirming a next step.',
             'execution'=>chat_execution_v019_base('vp3_tool','Top of Mind source verification'),

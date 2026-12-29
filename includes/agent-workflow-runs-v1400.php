@@ -126,7 +126,7 @@ function agent_workflow_public_json_v1400(string $json,bool $storeInitiativeDraf
             if($storeInitiativeDraft&&is_string($value)&&mb_strlen($value)<=8000)$safe[$key]=$value;
             continue;
         }
-        if($key==='initiative_site_episode'){
+        if($key==='initiative_site_episode'||$key==='initiative_site_intent'){
             if($storeInitiativeDraft&&($decoded['initiative_delivery']??null)==='delivered'
                 &&is_string($value)&&preg_match('/^[a-f0-9]{64}$/D',$value))$safe[$key]=$value;
             continue;

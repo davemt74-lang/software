@@ -69,7 +69,7 @@ function vp3_ddd_begin_v10(array &$state,array $scope,string $access,string $set
 // Window boundaries are integer UTC seconds [start,end). The grace period
 // includes the departure beacon. A subsequent return ends a closed sample
 // before the returning request can cause any work to be counted.
-function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat=0,int $agent=-1,string $revision='',int $ms=0,string $capability=''):void
+function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat=0,int $agent=-1,string $revision='',int $ms=0,string $capability='',array $detail=[]):void
 {
     if(!isset($state['active']))return;
     $r=&$state['active'];
@@ -108,6 +108,35 @@ function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat
     if($r['last_worker'])$r['longest_worker_gap']=max($r['longest_worker_gap'],$now-$r['last_worker']);
     $r['last_worker']=max($r['last_worker'],$now);$r[$event]++;
     if($event==='jobs')$r['worker_ms']+=max(0,$ms);
+    // Only committed passes can supply observations. Keep versioned counts,
+    // never message text, source identifiers or unbounded event lists.
+    $origin=$detail['origin']??'';
+    if(in_array($origin,['timer','cron','cloud'],true)){
+        if($event==='jobs'&&is_bool($detail['ok']??null)){
+            $r['execution'][$origin]??=['ok'=>0,'unsuccessful'=>0,'late_ok'=>0,'started_inside_ok'=>0];
+            $outcome=$detail['ok']?'ok':'unsuccessful';
+            ++$r['execution'][$origin][$outcome];
+            $began=$now-(int)ceil(max(0,$ms)/1000);
+            if($detail['ok']&&$began>=$r['start']){
+                ++$r['execution'][$origin]['started_inside_ok'];
+                if($closed&&$began>$r['last_chat']+VP3_DDD_WAKE_V10)++$r['execution'][$origin]['late_ok'];
+            }
+        }elseif($event==='loops'){
+            $r['cycle_sources'][$origin]=1+($r['cycle_sources'][$origin]??0);
+            $allowed=function_exists('vp3_specialist_catalog_v1')?array_column(vp3_specialist_catalog_v1(),'id'):[];
+            foreach($detail['observations']??[] as $role=>$observation){
+                if(!in_array($role,$allowed,true)||!is_array($observation))continue;
+                $status=$observation[0]??null;
+                if(!in_array($status,['changed','same','baseline','limited','queue_only','unconfigured','unavailable',
+                    'unknown','uncommitted','unreserved','budget'],true))$status='unknown';
+                $x=&$r['service'][$role];
+                $x['due']=1+($x['due']??0);
+                $x[$status]=1+($x[$status]??0);
+                $x['max_wait']=max($x['max_wait']??0,(int)($observation[1]??0));
+                unset($x);
+            }
+        }
+    }
     if(isset($r['series'][$event])){
         $series=[$event];
         if($event==='jobs'){
@@ -138,13 +167,13 @@ function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat
 }
 
 // Heartbeats and workers must remain available during upgrades or a disk outage.
-function vp3_ddd_observe_v10(int $owner,string $event,int $chat=0,int $agent=-1,string $revision='',int $ms=0,string $capability=''):void
+function vp3_ddd_observe_v10(int $owner,string $event,int $chat=0,int $agent=-1,string $revision='',int $ms=0,string $capability='',array $detail=[]):void
 {
     if($owner<1||!defined('STONEFELLOW_ROOT'))return;
     try{
         $now=time();
-        vp3_ddd_store_v10($owner,static function(array &$state)use($now,$event,$chat,$agent,$revision,$ms,$capability){
-            vp3_ddd_tick_v10($state,$now,$event,$chat,$agent,$revision,$ms,$capability);
+        vp3_ddd_store_v10($owner,static function(array &$state)use($now,$event,$chat,$agent,$revision,$ms,$capability,$detail){
+            vp3_ddd_tick_v10($state,$now,$event,$chat,$agent,$revision,$ms,$capability,$detail);
         });
     }catch(Throwable){error_log('DDD test observation unavailable.');}
 }

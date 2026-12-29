@@ -144,13 +144,25 @@ $reviewed=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($reviewPla
 canvas_pipeline_check($reviewed['ok']&&vp3_ob1_executive_cycle_v1($pdo,$owner,$binding)['assessment_run_id']===$failedPlan,
     'An idle follow-up assessment does not erase unfinished older specialist work');
 // Nine later idle assessments used to push the previous blocker off the agenda.
-for($i=0;$i<9;$i++){
-    $idle=$enqueue('idle-'.$i);
+$newer=[];
+for($i=0;$i<26;$i++){
+    $idle=$enqueue('idle-'.$i);$newer[]=$idle;
     $review=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($idle),static fn()=>'{"jobs":[]}',null,false);
     if(!$review['ok'])throw new RuntimeException('Idle assessment failed');
 }
 canvas_pipeline_check(vp3_ob1_executive_cycle_v1($pdo,$owner,$binding)['assessment_run_id']===$failedPlan,
-    'Nine newer idle assessments leave the outstanding assignment visible');
+    'Twenty-six newer idle assessments leave the outstanding assignment visible');
+// Saturate the bounded SQL window with newer assignment-shaped returns.
+// Their unrelated child and mismatched receipts can never become trusted work.
+$pdo->beginTransaction();
+try{
+    $touch=$pdo->prepare('UPDATE agent_workflow_actions SET result_json=? WHERE run_id=?');
+    foreach($newer as $id)$touch->execute([json_encode(['ob1_assignment_run_ids'=>[$childId]]),$id]);
+    $window=vp3_initiative_runtime_assessment_rows_v1($pdo,1,7,$binding,true,false,assignmentsOnly:true);
+    canvas_pipeline_check(count($window)===25&&(int)$window[0]['id']===$failedPlan
+        &&vp3_ob1_executive_cycle_v1($pdo,$owner,$binding)['assessment_run_id']===$failedPlan,
+        'Twenty-six newer assignment rows cannot displace older failed work before receipt verification');
+}finally{$pdo->rollBack();}
 $retry=$enqueue('delayed');
 $pdo->prepare('UPDATE agent_workflow_runs SET next_attempt_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',time()+60),$retry]);
 canvas_pipeline_check(!vp3_ob1_assessment_pending_v1($pdo,$owner,$binding),

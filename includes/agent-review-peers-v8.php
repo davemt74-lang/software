@@ -22,7 +22,51 @@ function vp3_review_bound_sources_v8(array $sent,array $current):array
     return array_values($out);
 }
 
-function vp3_review_observations_v8(array $packet):array
+/** Compare only a complete passage short enough to be recovered from the
+ * native research receipt. Do not expose selected text or its URL to the model.
+ */
+function vp3_peer_excerpt_key_v12(mixed $url,mixed $text):?string
+{
+    if(!is_string($url)||!is_string($text)||mb_strlen($text)<12||mb_strlen($text)>220
+        ||!filter_var($url,FILTER_VALIDATE_URL)||!str_starts_with($url,'https://')
+        ||parse_url($url,PHP_URL_USER)!==null||parse_url($url,PHP_URL_PASS)!==null)return null;
+    return vp3_role_hash_v3(['exact_excerpt_v12',$url,$text]);
+}
+
+/** A matching, independently read excerpt establishes only the quoted words,
+ * never a document revision, publication date or correctness of a private note.
+ * Each result can carry four facts. Match one exact selection per result.
+ */
+function vp3_peer_excerpts_v12(array &$items,int $now):void
+{
+    $notes=[];
+    foreach($items as $ref=>$item){
+        if(($item['specialist']??'')==='annotation'&&($item['delivery_review']??false)===true
+            &&in_array($item['source_kind']??'',['saved_browser','saved_note'],true)
+            &&is_string($item['selection_key']??null)&&is_int($item['captured_epoch']??null)
+            &&$item['captured_epoch']>0&&$item['captured_epoch']<=$now)$notes[$item['selection_key']][]=$ref;
+    }
+    if(!$notes)return;
+    foreach($items as $ref=>$item){
+        $artifact=$item['artifact']??[];
+        if(($item['kind']??'')!=='specialist_result'||($item['specialist']??'')!=='research'
+            ||($artifact['artifact_type']??'')!=='public_research_excerpts'||!is_array($artifact['facts']??null)
+            ||!is_string($artifact['checked_at']??null)||!preg_match('/^specialist-result:[1-9][0-9]*$/D',$ref))continue;
+        $checked=strtotime($artifact['checked_at']);
+        if(!$checked||gmdate('Y-m-d\TH:i:s\Z',$checked)!==$artifact['checked_at']||$checked>$now||$checked<$now-1800)continue;
+        foreach(array_slice($artifact['facts'],0,4) as $fact){
+            $key=vp3_peer_excerpt_key_v12($fact['source_url']??null,$fact['quote']??null);
+            foreach($notes[$key]??[] as $note){
+                if($items[$note]['captured_epoch']>$checked)continue;
+                $items[$ref]['document_ref']=$items[$note]['document_ref']=$key;
+                $items[$ref]['exact_excerpt_match']=$items[$note]['exact_excerpt_match']=true;
+            }
+            if(isset($items[$ref]['exact_excerpt_match']))break;
+        }
+    }
+}
+
+function vp3_review_observations_v8(array $packet,?int $now=null):array
 {
     $items=[];
     foreach($packet['evidence']??[] as $row){
@@ -35,8 +79,17 @@ function vp3_review_observations_v8(array $packet):array
         if(is_string($parent)&&isset($items[$parent]['revision'])){
             $report['canonical_source_revision']=$items[$parent]['canonical_source_revision']??$items[$parent]['revision'];
         }
+        if(($report['source_kind']??'')==='production_capture'&&($report['specialist']??'')==='production'
+            &&isset($report['shot_key']))$report['request_ref']=$report['shot_key'];
+        if(($report['specialist']??'')==='commerce'&&($report['business_review']??false)===true
+            &&in_array($report['source_kind']??'',['payment_review','fulfillment_terms','overdue_fulfillment','unverified_promise'],true)
+            &&isset($report['case_key'],$report['source_revision'])){
+            $report['order_ref']=$report['case_key'];
+            $report['order_revision']=$report['source_revision'];
+        }
         $items['@report:'.($i+1)]=$report;
     }
+    vp3_peer_excerpts_v12($items,$now??time());
     // Join an actual dated passage and transcript segment only at the revisions
     // compared by the native reader. This cannot be supplied in the model reply.
     foreach($packet['evidence_disagreements']??[] as $review){
@@ -86,7 +139,7 @@ function vp3_peer_origins_v8(string $ref,array $source):array
  */
 function vp3_peer_reviews_v8(array $checks,array $packet,int $started,int $now):array
 {
-    $items=vp3_review_observations_v8($packet);
+    $items=vp3_review_observations_v8($packet,$now);
     $solo=[];
     foreach($checks as $id=>$row){
         if(!isset(VP3_REVIEW_DOMAINS_V8[$id])||!vp3_review_accessible_v8($packet,$id))continue;
@@ -146,10 +199,12 @@ function vp3_peer_reviews_v8(array $checks,array $packet,int $started,int $now):
             !vp3_review_accessible_v8($packet,$peer)=>'denied',
             $now<$started||$now>$started+VP3_PEER_SECONDS_V8=>'late',
             $request['basis']==='unchanged'||$request['basis']==='no_evidence'=>'unneeded',
+            (!$reply||$other===null)&&$ref!==null&&vp3_peer_insufficient_v12($id,$peer,$items[$ref],[])=>'unverified',
             !$reply||$other===null=>'missing',
             in_array('withdrawn',[$request['inspection']['gap'],$reply['inspection']['gap']],true)=>'denied',
             !$left||!$right=>'unverified',
             (bool)array_intersect($left,$right)=>'shared',
+            $relation==='unlinked'&&vp3_peer_insufficient_v12($id,$peer,$items[$ref],$items[$other])=>'unverified',
             $relation==='unlinked'||$reply['basis']==='unchanged'=>'unneeded',
             $reply['basis']==='no_evidence'=>'unverified',
             $budget<1=>'budget',
@@ -204,7 +259,7 @@ function vp3_review_detail_safe_v8(string $id,array $record):?array
         if(!is_string($peer)||$peer===$id||!isset(VP3_REVIEW_DOMAINS_V8[$peer])
             ||!is_string($c['authority']??null)||!preg_match('/^[a-f0-9]{64}$/D',$c['authority']))return null;
         if(!in_array($c['effect']??null,[...VP3_PEER_CONFLICTS_V8,'setup_margin','same_build','replacement_choice',
-            'verify_resolution','original_passage','related'],true))return null;
+            'verify_resolution','original_passage','same_excerpt','related'],true))return null;
         $origins=$c['origins']??null;
         if(!is_array($origins)||!array_is_list($origins)||count($origins)!==2||$origins[0]===$origins[1])return null;
         foreach($origins as $value)if(!is_string($value)||!preg_match('/^[a-f0-9]{64}$/D',$value))return null;
@@ -212,6 +267,24 @@ function vp3_review_detail_safe_v8(string $id,array $record):?array
         $clean['comparison']+=['advisor'=>$peer,'authority'=>$c['authority'],'effect'=>$c['effect'],'origins'=>$origins];
     }
     return $clean;
+}
+
+/** Distinguish a request for a specific comparison whose proof is incomplete
+ * from two unrelated observations. Never count either as a second vote. */
+const VP3_PEER_ANCHORS_V12=[
+    'planning/location'=>'occurrence_id','transcripts/gmail'=>'event_ref','coding/github'=>'pull_request',
+    'production/operator'=>'request_ref','commerce/canvas'=>'order_ref','annotation/research'=>'document_ref',
+    'hardware/video'=>'device_ref',
+];
+
+function vp3_peer_insufficient_v12(string $owner,string $advisor,array $a,array $b):bool
+{
+    $anchor=VP3_PEER_ANCHORS_V12[$owner.'/'.$advisor]??VP3_PEER_ANCHORS_V12[$advisor.'/'.$owner]??null;
+    if(!$anchor)return false;
+    foreach([$anchor,'event_date','order_revision','document_revision','range_ref','repository'] as $key){
+        if(isset($a[$key],$b[$key])&&$a[$key]!==$b[$key])return false;
+    }
+    return isset($a[$anchor],$b[$anchor])||isset($a['source_kind'])||isset($b['source_kind'])||isset($a['kind'])||isset($b['kind']);
 }
 
 /** A shared reference establishes relevance, not agreement. Only server-read
@@ -227,28 +300,50 @@ function vp3_peer_relation_v8(string $owner,string $advisor,array $a,array $b):s
         $reason=$a['disputed'][$b['ref']]??null;
         if(in_array($reason,VP3_PEER_CONFLICTS_V8,true)&&($b['disputed'][$a['ref']]??null)===$reason)return $reason;
     }
-    if($pair==='planning/location'){
-        if(($b['consent_active']??null)!==true||($b['delayed_fix']??null)!==false)return 'unlinked';
-        if($same('occurrence_id')&&is_int($b['delay_minutes']??null)&&$b['delay_minutes']>=0
-            &&is_int($a['setup_margin_minutes']??null)&&$b['delay_minutes']>$a['setup_margin_minutes'])return 'setup_margin';
+    $valid=static fn($value)=>is_int($value)?$value>0:is_string($value)&&trim($value)!=='';
+    $reverse=VP3_PEER_ANCHORS_V12[$advisor.'/'.$owner]??null;
+    // A reversed query cannot turn a failed exact check into generic support.
+    if($reverse&&isset($a[$reverse],$b[$reverse]))return 'unlinked';
+    $anchor=VP3_PEER_ANCHORS_V12[$pair]??null;
+    if($anchor&&isset($a[$anchor],$b[$anchor])){
+        if(!$same($anchor))return 'unlinked';
+        if($pair==='planning/location'){
+            if(($b['consent_active']??null)!==true||($b['delayed_fix']??null)!==false
+                ||($b['uses_live_fix']??true)!==true||!is_int($b['delay_minutes']??null)||$b['delay_minutes']<0
+                ||!is_int($a['setup_margin_minutes']??null)||$a['setup_margin_minutes']<0)return 'unlinked';
+            return $b['delay_minutes']>$a['setup_margin_minutes']?'setup_margin':'related';
+        }
+        if($pair==='transcripts/gmail'){
+            $date=$a['event_date']??null;
+            if(!$same('event_date')||!is_string($date)||!preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/D',$date,$m)
+                ||!checkdate((int)$m[2],(int)$m[3],(int)$m[1])||($a['conditional']??null)!==true
+                ||($b['latest_turn']??null)!==true||!$valid($a['room']??null)||!$valid($b['room']??null))return 'unlinked';
+            return $same('room')?'related':'venue_conflict';
+        }
+        if($pair==='coding/github'){
+            if(!$same('repository')||($b['source_kind']??null)!=='watched_pull_request'||!$valid($b['head']??null))return 'unlinked';
+            if(($a['source_kind']??null)==='pinned_repair'&&$valid($a['pinned_revision']??null)){
+                if(!$valid($a['base']??null)||!$valid($b['base']??null))return 'unlinked';
+                return $a['pinned_revision']!==$b['head']||!$same('base')?'different_build':'related';
+            }
+            if(($a['reproduced']??null)!==true||!$valid($a['tested_revision']??null))return 'unlinked';
+            if($a['tested_revision']!==$b['head'])return 'different_build';
+            foreach(['base','job'] as $key)if(!$valid($a[$key]??null)||!$valid($b[$key]??null))return 'unlinked';
+            return $same('base')&&$same('job')?'same_build':'different_build';
+        }
+        if($pair==='production/operator')return ($a['capture_state']??'')==='unassigned'
+            &&($b['callback_verified']??null)===true&&($b['replacement_offered']??null)===true?'replacement_choice':'unlinked';
+        if($pair==='commerce/canvas')return $same('order_revision')&&($b['resolution_verified']??false)===true?'verify_resolution':'unlinked';
+        if($pair==='annotation/research'){
+            if(($a['exact_excerpt_match']??false)===true&&($b['exact_excerpt_match']??false)===true)return 'same_excerpt';
+            return $same('document_revision')&&$same('range_ref')&&($b['original_verified']??false)===true?'original_passage':'unlinked';
+        }
+        if($pair==='hardware/video'&&($a['simulated']??false)===true&&($b['physical']??false)===true
+            &&$valid($a['device_revision']??null)&&$valid($b['device_revision']??null)
+            &&$a['device_revision']!==$b['device_revision'])return 'separate_revisions';
+        return 'unlinked';
     }
-    if($pair==='transcripts/gmail'&&$same('event_ref')){
-        if(!$same('event_date')||empty($a['conditional'])||empty($b['latest_turn'])
-            ||empty($a['room'])||empty($b['room']))return 'unlinked';
-        return $a['room']!==$b['room']?'venue_conflict':'related';
-    }
-    if($pair==='coding/github'&&$same('pull_request')&&$same('repository')&&isset($b['head'],$a['tested_revision'])
-        &&($b['source_kind']??null)==='watched_pull_request'&&!empty($a['reproduced'])){
-        return $a['tested_revision']===$b['head']&&$same('base')&&$same('job')?'same_build':'different_build';
-    }
-    if($pair==='production/operator'&&$same('request_ref')&&($a['capture_state']??null)==='unassigned'
-        &&!empty($b['callback_verified'])&&!empty($b['replacement_offered']))return 'replacement_choice';
-    if($pair==='commerce/canvas'&&$same('order_ref')&&$same('order_revision')
-        &&($b['resolution_verified']??false)===true)return 'verify_resolution';
-    if($pair==='annotation/research'&&$same('document_ref')&&$same('document_revision')&&$same('range_ref')
-        &&($b['original_verified']??false)===true)return 'original_passage';
-    if($pair==='hardware/video'&&$same('device_ref')&&($a['simulated']??false)===true&&($b['physical']??false)===true
-        &&isset($a['device_revision'],$b['device_revision'])&&$a['device_revision']!==$b['device_revision'])return 'separate_revisions';
+    if(($anchor||$reverse)&&(isset($a['source_kind'])||isset($b['source_kind'])))return 'unlinked';
     // Two native commercial observations can refer to the same offer without
     // being two purchases. A placement or a publication supplies context only.
     if($same('offer_key')&&!empty($a['business_review'])&&!empty($b['business_review']))return 'related';

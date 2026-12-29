@@ -1,6 +1,25 @@
 <?php
 declare(strict_types=1);
 
+/** Keep shared origin protection for comparisons. An occupied site
+ * assignment only reserves that exact source, never the whole kind. */
+function vp3_ob1_occupancy_v12(string $ref,array $item):array
+{
+    $origins=vp3_peer_origins_v8($ref,$item);
+    if(!empty($item['site_kind'])&&($item['specialist']??'')==='connected-sites')
+        return array_values(array_filter($origins,static fn($id)=>!str_starts_with($id,'case_ref/')));
+    return $origins;
+}
+
+function vp3_ob1_urgency_v12(array $item,int $due,int $now):int
+{
+    if($due>$now&&$due<=$now+600)return 0;
+    if(($item['specialist']??'')==='connected-sites'&&($item['status']??'')==='open'
+        &&in_array($item['site_kind']??'',['vinyl_blocked','playback','health','commerce_review'],true))return 1;
+    if(($item['priority']??'')==='high'||($due>$now&&$due<=$now+3600))return 2;
+    return $due?3:4;
+}
+
 /**
  * A shortlist for one existing assessment. Reuse the exact references already
  * sent to this model, plus the server's source proofs. A suggestion cannot add
@@ -12,7 +31,7 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$
     $vetoes=[];
     if(($limit<1&&!$compareOnly)||!vp3_review_accessible_v8($packet,'ob1'))return [];
     $packet['evidence']=vp3_review_bound_sources_v8($packet['evidence']??[],$evidence);
-    $items=vp3_review_observations_v8($packet);
+    $items=vp3_review_observations_v8($packet,$now);
     $occupied=$menu=$ranked=$observations=[];
     foreach($packet['assignment_menu']??[] as $group){
         if(!empty($group['tools']))foreach($group['primary'] as $ref)$menu[$ref]=true;
@@ -24,7 +43,7 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$
         $work=$role['assigned']??[];
         if(isset($role['latest_result']))$work[]=$role['latest_result'];
         foreach($work as $entry)foreach($entry['sources']??[] as $ref){
-            if(isset($items[$ref]))foreach(vp3_peer_origins_v8($ref,$items[$ref]) as $key)$occupied[$key]=true;
+            if(isset($items[$ref]))foreach(vp3_ob1_occupancy_v12($ref,$items[$ref]) as $key)$occupied[$key]=true;
         }
     }
     foreach($items as $ref=>$item){
@@ -36,16 +55,21 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$
         if(!$origins)continue;
         $check=vp3_review_depth_v8($role,['source'=>$ref,'basis'=>'new_fact','next'=>'review','alternative'=>'none'],$item,$now);
         $gap=$check['inspection']['gap'];
-        if(!in_array($gap,['none','conflict'],true))continue;
+        // A matching excerpt permits this comparison only. The historic note
+        // and the owner's interpretation remain unverified for any assignment.
+        if(!in_array($gap,['none','conflict'],true)
+            &&!($role==='annotation'&&$report&&$gap==='incomplete'&&!empty($item['exact_excerpt_match'])))continue;
         // Compare only current, eligible observations. Reserve room for
         // conflicting facts even when they cannot ground an assignment.
         if($role!=='ob1')$observations[$role][]=[$ref,$item,$origins];
-        if($compareOnly||$report||$gap!=='none'||!isset($menu[$ref])||array_intersect_key($occupied,array_flip($origins))
+        $occupiedKeys=vp3_ob1_occupancy_v12((string)$ref,$item);
+        if($compareOnly||$report||$gap!=='none'||!isset($menu[$ref])||array_intersect_key($occupied,array_flip($occupiedKeys))
             ||in_array($item['kind']??null,['account_readiness','scheduling_readiness','calendar_readiness',
                 'product_readiness','business_readiness','creative_starter'],true))continue;
         if(!empty($packet['evidence_disagreements'])&&!vp3_review_eligible_v5($packet['evidence_disagreements'],['primary'=>$ref]))continue;
         $due=vp3_ob1_deadline_v9([$item],$now);
-        $ranked[$ref]=[$due?:PHP_INT_MAX,($item['priority']??'')==='high'?0:1,count($ranked),$role,$origins];
+        $ranked[$ref]=[vp3_ob1_urgency_v12($item,$due,$now),$due?:PHP_INT_MAX,
+            ($item['priority']??'')==='high'?0:1,(string)$ref,$role,$occupiedKeys];
     }
     $out=[];
     // Detect conflicts before allocating comparison slots. A second projection
@@ -61,19 +85,28 @@ function vp3_ob1_next_steps_v10(array $packet,array $evidence,int $now,?array &$
     if($ranked){
         asort($ranked);
         $picks=[];
-        foreach($ranked as $ref=>[,,,$role,$origins]){
+        foreach($ranked as $ref=>[,,,,$role,$origins]){
             if(isset($picks[$role])||array_intersect_key($occupied,array_flip($origins)))continue;
             $picks[$role]=$ref;
             foreach($origins as $key)$occupied[$key]=true;
             if(count($picks)>=$limit)break;
         }
         if($picks)$out['consider_by_source_role']=$picks;
+        // Reuse spare room only for independent, actionable obligations.
+        $extra=[];
+        foreach($ranked as $ref=>[$tier,,,,$role,$origins]){
+            if(count($picks)+count($extra)>=$limit||$tier>1)break;
+            if($role!=='connected-sites'||array_intersect_key($occupied,array_flip($origins)))continue;
+            $extra[]=$ref;
+            foreach($origins as $key)$occupied[$key]=true;
+        }
+        if($extra)$out['additional_obligations']=$extra;
     }
     if($pairs)$out['compare']=$pairs;
     if($compareOnly)return $pairs?['compare'=>$pairs,'instructions'=>'Compare only these independent current reports. No assignments or opportunities.']:[];
-    if($out)$out['instructions']='Check these current leads first. The queue is a sample. Confirm a useful unmet need and a valid tool before assigning. '
+    if($out)$out['instructions']='Check imminent deadlines and verified paid holds first. The queue is a sample. Confirm a useful unmet need and a valid tool before assigning. '
         .'Keep held inputs out of dependent work. Advance unrelated evidence even for the same specialist. '
-        .'Compare separate observations only where they bear on one decision. Resolve conflicts before relying on them. Suggestions confer no permission.';
+        .'Compare separate observations only where they bear on one decision. Resolve conflicts before relying on them. Prefer one useful response per issue. Confirm outcomes from current records, never from routing or a draft. Suggestions confer no permission.';
     return $out;
 }
 

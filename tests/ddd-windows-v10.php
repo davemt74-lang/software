@@ -27,6 +27,25 @@ $begin=static function(string $mode,int $minutes=30)use($t,$scope,$access,$setti
     vp3_ddd_begin_v10($state,$scope,$access,$settings,$mode,$minutes,$t);
     return $state;
 };
+foreach(['open','closed'] as $mode){
+    $sample=$begin($mode);
+    if($mode==='open')foreach([90,180,270] as $gap)vp3_ddd_tick_v10($sample,$t+$gap,'beat',170,17);
+    $tick=static function(int $when,string $event,array $info,int $ms=500)use(&$sample,$revision,$t):void{
+        vp3_ddd_tick_v10($sample,$t+$when,$event,170,17,$revision,$ms,'initiative.plan',$info);
+    };
+    $obs=[];
+    foreach(array_keys(vp3_specialist_catalog_v1()) as $id)$obs[$id]=['same',85];
+    $obs['bogus']=['private material',1];$obs['tasks']=['budget',99];
+    $tick(301,'loops',['origin'=>'cron','observations'=>$obs]);
+    $tick(301,'jobs',['origin'=>'timer','ok'=>true]);
+    $tick(302,'jobs',['origin'=>'timer','ok'=>false]);
+    $tick(303,'jobs',['origin'=>'timer','ok'=>true]);
+    $r=vp3_ddd_public_v10($sample,$t+304,$settings)['active'];
+    scope_check(count($r['service'])===28&&$r['service']['tasks']['budget']===1&&$r['service']['tasks']['max_wait']===99
+        &&$r['execution']['timer']===['ok'=>2,'unsuccessful'=>1,'late_ok'=>(int)($mode==='closed'),'started_inside_ok'=>2]
+        &&$r['cycle_sources']===['cron'=>1]&&!str_contains(json_encode($r),'private material'),
+        "$mode · all specialists, job outcomes, conservative wake boundary and missed service");
+}
 foreach([['invalid',30],['closed',29],['open',31],['open',46]] as [$mode,$minutes])
     window_reject_v10(static fn()=>$begin($mode,$minutes),422,"Rejected $mode $minutes minutes");
 

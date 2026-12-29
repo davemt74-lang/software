@@ -15,10 +15,10 @@ const SW_OP_EVENTS = [
 ];
 const SW_OP_METRICS = [
     'health'=>['db_ok','storage_ok','free_mb','pending_migrations','site_errors_24h','worker_at','credential_expires','build'],
-    'music'=>['published','selected','hosted','hosting_pending','hosting_review','unavailable','linked','stream_attempts','stream_starts','stream_failures','stream_stalls','stream_p95_ms','stream_window_start','stream_progress'],
+    'music'=>['published','selected','hosted','hosting_pending','hosting_review','unavailable','linked','stream_attempts','stream_starts','stream_failures','stream_stalls','stream_p95_ms','stream_window_start','stream_progress','stream_mature','stream_missing'],
     'audience'=>['accounts','verified_accounts','active_subscribers'],
-    'store'=>['store_live','open_orders','low_stock','support_open','item_units'],
-    'vinyl'=>['requests_open','production_open','paid_blocked','vinyl_units','vinyl_threshold','releases_omitted']
+    'store'=>['store_live','open_orders','low_stock','support_open','item_units','archive_pending'],
+    'vinyl'=>['requests_open','production_open','paid_blocked','vinyl_units','vinyl_threshold','releases_omitted','requests_verified']
 ];
 
 require_once __DIR__.'/stoneward-insights-v2.php';
@@ -102,7 +102,7 @@ function sw_ops_list(mixed $xs,array $valid):array {
 function sw_ops_payload(array $b,int $now):array {
     music_provider_v1_management_fields($b,['installation_id','origin','expected_site_revision','expected_workspace_id',
         'instance','grant','enabled','scopes','through','oldest','pending','metrics','events','incomplete','seq',
-        'ops_version','requested_scopes','request_seq','run_source','pending_by_scope','releases']);
+        'ops_version','requested_scopes','request_seq','run_source','pending_by_scope','releases','release_set']);
     if(isset($b['workspace_id'])||isset($b['csrf_token'])||!is_bool($b['enabled']??null))sw_ops_bad();
     foreach(['instance','grant'] as $key)if(!is_string($b[$key]??null)||!preg_match('/^[0-9a-f]{32}$/D',$b[$key]))sw_ops_bad();
     foreach(['through','oldest','pending','seq'] as $k)if(!is_int($b[$k]??null)||$b[$k]<0)sw_ops_bad();
@@ -152,7 +152,7 @@ function sw_ops_receive(PDO $db,array $auth,array $body):array {
            ($body['expected_workspace_id']??null)!==(int)$site['workspace_id']||$site['origin']!==($body['origin']??null))
            music_provider_v1_error('connection_conflict',409,'Refresh the artist connection.');
         $owner=sw_ops_owner($db,$site);
-        $base=['ops_version'=>2,'album_keys'=>true,'quality_progress'=>true,'ok'=>true,'installation_id'=>$installation,'site'=>music_provider_v1_site_projection($site),'grant'=>$grant];
+        $base=['ops_version'=>2,'album_keys'=>true,'quality_progress'=>true,'decision_evidence'=>true,'ok'=>true,'installation_id'=>$installation,'site'=>music_provider_v1_site_projection($site),'grant'=>$grant];
         $row=sw_ops_row($db,$sid,$grant);
         if(!$row){
             if($body['events']||$body['metrics']||isset($body['requested_scopes'])||($body['enabled']&&!$scopes))sw_ops_bad();
@@ -228,6 +228,14 @@ function sw_ops_receive(PDO $db,array $auth,array $body):array {
         if($additions)sw_ops_corrections($db,$pair,$additions,$seq,$now);
         sw_ops_record($db,$row,$body,$snap,$control,$now,$duplicates);
         $changed=music_provider_v1_json($before)!==music_provider_v1_json($control['cases'])||count($body['events'])>$duplicates;
+        // Delivery is a separate clock. An unchanged heartbeat or a retry of
+        // a queued report must never advance the evidence timestamp.
+        $clock=['worker_at'=>true,'stream_window_start'=>true,'stream_progress'=>true,'free_mb'=>true];
+        if($changed||!$row['last_seen']||array_diff_key($prior['metrics']??[],$clock)!=array_diff_key($snap['metrics'],$clock)){
+            $times=array_filter($control['content_times']??[],static fn($at)=>$at>=$now-172800);
+            $times[]=$now;
+            $control['content_times']=array_slice(array_unique($times),-1024);
+        }
         $live=!empty(json_decode($row['schedule_json'],true)['live']);
         $pending=$live&&(!$row['last_seen']||$row['live_pending']||$changed);
         $db->prepare('UPDATE music_provider_ops_v1 SET seq=?,fingerprint=?,last_seen=?,verified_to=?,snapshot=?,repeat_count=repeat_count+?,last_event=?,control_json=?,live_pending=? WHERE site_id=? AND grant_id=?')

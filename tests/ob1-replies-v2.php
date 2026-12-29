@@ -5,6 +5,7 @@ if(PHP_SAPI!=='cli')exit(1);
 require __DIR__.'/ob1-engagement-regression-v1.php';
 require_once __DIR__.'/../includes/agent-owner-experience-v6.php';
 require_once __DIR__.'/../includes/agent-initiative-engagement-memory-v1.php';
+require_once __DIR__.'/../includes/agent-ddd-metrics-v10.php';
 $start=$checks;
 $decision=fn(int $run)=>$db->query("SELECT * FROM vp3_owner_decisions_v6 WHERE run_id=$run")->fetch(PDO::FETCH_ASSOC);
 $act=function(int $run,string $action)use($db,$decision,$user,$policy):int{
@@ -65,6 +66,56 @@ foreach($guarded as $label=>$sql){
     check(!$memory(),$label.' must not reach owner memory');
     $db->rollBack();
 }
+$originalId=$id;
+foreach(['No, thanks.'=>'decline','Not now'=>'defer','Done!'=>'resolve','Correction: the file is private.'=>'correct','No change until I approve'=>'discuss'] as $words=>$intent){
+    $query="Regarding question #$question — $words";
+    $id=$save($query);
+    $out=$answer($id,$query);
+    check(!empty($out['advisory_context']['no_action'])&&empty($out['advisory_context']['scheduled'])
+        &&($memory()[0]['owner_decision']??null)===$intent&&($ctxAt($id)['finding_reply_v2']['disposition']??null)===$intent,
+        'Scoped conversation choice '.$intent.' never executes work');
+    $confirmation=vp3_finding_acknowledgment_v3($out['advisory_context']);
+    if($intent==='decline'){
+        $choice=$ctxAt($question)['finding_choice_v2'];
+        check(str_contains($confirmation,'this suggestion')&&vp3_engagement_duplicate_v2($db,$scope,$decision(83),time(),$choice,'')
+            &&!vp3_engagement_duplicate_v2($db,$scope,$decision(83),time(),str_repeat('f',64),'')
+            &&!vp3_engagement_duplicate_v2($db,$scope,$decision(81),time(),$choice,''),'Decline suppresses the same decision only');
+    }
+    if($intent==='defer')check(str_contains($confirmation,'No reminder is scheduled')
+        &&($memory()[0]['reconsideration']??null)==='owner_request_or_material_change','Deferred response distinguishes changed facts from scheduling');
+}
+// Include the answers within the measured period, even though the question predates it.
+$db->beginTransaction();
+$db->exec("UPDATE chat_messages SET created_at=datetime('now','-2 days') WHERE id=$question");
+$measurement=vp3_ddd_metrics_v10($db,$user,$policy,time()-60,time()+60);
+$mission=$measurement['roles']['mission'];
+check($mission['finding_decline']===1&&$mission['finding_defer']===1&&$mission['finding_correct']===1
+    &&$mission['finding_resolve']===1&&$mission['finding_discuss']===3&&$mission['feedback']===0,
+    'DDD counts each reply in its own period without turning disposition into button feedback');
+check($measurement['totals']['finding_discuss']===3&&$measurement['totals']['finding_decline']===1
+    &&!str_contains(json_encode($measurement),'Narrow the Mission'),'DDD does not expose private answer text or double count');
+$db->rollBack();
+$linked=vp3_finding_receipts_v3($db,1,0,17,[$originalId,$id]);
+check(count($linked)===2&&$linked[$id]['question_id']===$question&&$linked[$originalId]['role']===$decision(82)['role_id']
+    &&$linked[$id]['authority']===$decision(82)['authority']&&$linked[$id]['revision']===$policy['revision'],'Retain attribution across follow-up answers');
+check(vp3_finding_receipt_v3($db,1,0,17,$id,$question)===$linked[$id]
+    &&!vp3_finding_receipt_v3($db,1,0,17,$id,$question+1)&&!vp3_finding_receipt_v3($db,2,0,17,$id)
+    &&!vp3_finding_receipt_v3($db,1,1,17,$id)&&!vp3_finding_receipt_v3($db,1,0,18,$id),'Attribution bound to question, owner, agent and chat');
+$db->beginTransaction();
+$db->exec("UPDATE chat_messages SET message='altered' WHERE id=$originalId");
+check(!vp3_finding_receipt_v3($db,1,0,17,$originalId),'Reject changed historical answer');$db->rollBack();
+$db->beginTransaction();
+$db->exec("UPDATE chat_messages SET message='altered' WHERE id=$question");
+check(!vp3_finding_receipts_v3($db,1,0,17,[$id,$originalId]),'Reject changed question for every linked response');$db->rollBack();
+$stub=json_encode(['source'=>'agent_initiative','initiative_followthrough_state'=>['revision'=>1]]);
+for($n=0;$n<15;$n++)$db->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at)
+    VALUES(17,NULL,'assistant','later',?,CURRENT_TIMESTAMP)")->execute([$stub]);
+$long="Regarding question #$question — ".str_repeat('Condition ',140).'only after my private review.';
+$id=$save($long);$answer($id,$long);
+$item=$memory()[0]??[];
+check(!empty($item['owner_reply_limited'])&&str_ends_with($item['owner_reply'],'only after my private review.'),
+    'New activity on an older question outranks unanswered posts and preserves trailing conditions');
+$db->exec("DELETE FROM chat_messages WHERE message='later'");
 $id=$save($said);$db->exec("UPDATE agent_cloud_missions_v1 SET revision=revision+1");
 try{$answer($id,$said);throw new RuntimeException('Stale response linked');}
 catch(RuntimeException $e){check($e->getCode()===409&&!isset($ctxAt($id)['finding_reply_v2']),'Reject changed source before linking');}

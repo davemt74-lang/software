@@ -56,7 +56,10 @@ function vp3_initiative_specialist_evidence_v1(PDO $pdo,array $user,array $bindi
             'private_summary_only'=>in_array($specialist,['canvas','connected-sites','marketing','profile'],true),
             'revision'=>vp3_coordination_source_hash_v1([$item['revision'],$route]),
         ];
-        if(!empty($item['site_case'])&&isset($item['case_ref']))$evidence[$key]['case_ref']=$item['case_ref'];
+        if(!empty($item['site_case'])&&isset($item['case_ref'])){
+            $evidence[$key]['case_ref']=$item['case_ref'];
+            $evidence[$key]['site_kind']=$item['site_kind']??'';
+        }
         if(!empty($item['limited']))$evidence[$key]['coverage']='limited';
         if($specialist==='tasks'&&!empty($item['limited'])&&isset($item['inventory_revision'])){
             $evidence[$key]['inventory_revision']=$item['inventory_revision'];

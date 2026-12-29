@@ -12,7 +12,7 @@ const fields={
   inspections:'Inspections',reviews:'OB1 reviews',acknowledgments:'OB1 reads',assignments:'Assigned',started:'Started',
   completed:'Completed',failed:'Failed',retries:'Retries',held:'Held drafts',private:'Private drafts',superseded:'Superseded',
   storage_contention:'Database contention',source_changed:'Source changed',source_unverified:'Source unverified',
-  handoffs:'Sent to peers',received:'Received',resolved:'Resolved',posted:'Feed posts',responses:'Owner responses',
+  handoffs:'Sent to peers',received:'Received',resolved:'Finished handoffs',posted:'Feed posts',responses:'Owner responses',
   replies:'Replies',feedback:'Feedback',success_pct:'Completion %',pickup_seconds:'Median pickup (s)',calls:'Model calls',
   measured:'Calls with usage',tokens:'Tokens',tokens_per_result:'Tokens per job',cost_micros:'Cost (USD)',
   latency_ms:'Mean model time (ms)',push_queued:'Push queued',push_attempted:'Attempts',push_accepted:'Accepted',
@@ -26,6 +26,10 @@ const fields={
   ready_checks:'Ready checks',queue_only:'Queue only',unconfigured:'Unconfigured',
   plan_started:'Plans started',prepare_started:'Preparations started',max_pickup_seconds:'Longest pickup (s)',
   p95_pickup_seconds:'P95 pickup (s)',pickup_samples:'Pickup samples',
+  checked_handoffs:'Full handoff checks',routing_only:'Local OB1 routing',withdrawn_handoffs:'Withdrawn',unavailable_handoffs:'Unavailable',
+  handoff_samples:'Full check samples',p95_handoff_seconds:'P95 handoff to full check (s)',
+  stale_replies:'Replies after facts changed',finding_decline:'Finding declined',finding_defer:'Finding deferred',finding_correct:'Finding corrected',
+  finding_resolve:'Owner marked resolved',finding_discuss:'Finding discussed',
   changed_handoffs:'Handoffs with changes',unchanged_handoffs:'Unchanged handoffs',partial_handoffs:'Partial handoffs'
 };
 const highlights=['findings','validated','outputs','proactive','requested','held_decisions','positive','declined'];
@@ -110,6 +114,11 @@ function proof(r){
         ' · Longest gap '+duration(series.gap)+(series.regular?' · Repeated at configured interval':''):''));
     }
   }
+  for(const [origin,jobs] of Object.entries(r.execution||{})){
+    facts.push(origin+' worker · '+jobs.ok+' successful returns · '+jobs.unsuccessful+' unsuccessful · '+
+      jobs.started_inside_ok+' successful within window'+(r.mode==='closed'?' · '+jobs.late_ok+' successful starting over 5 min after Chat':''));
+  }
+  if(r.cycle_sources)facts.push('Cycle origins · '+Object.entries(r.cycle_sources).map(([k,v])=>k+' '+v).join(' · '));
   return facts;
 }
 function decisionSummary(r){
@@ -121,6 +130,30 @@ function decisionSummary(r){
   const lines=[Number.isFinite(m.totals.inspections)?
     'Fresh inspections '+inspected+' / '+roles.length+' specialists · Full reads '+complete+
     ' · OB1 validated reviews '+val(m.totals,'validated'):'Fresh inspections unavailable'];
+  if(Number.isFinite(m.totals.validated)){
+    const reviewed=roles.filter(([,row])=>row.validated>0);
+    lines.push('Distinct specialists with validated reviews '+reviewed.length+' / '+roles.length+
+      ' · Reviews without validation '+(m.totals.reviews-m.totals.validated)+' · Holds or verification '+val(m.totals,'review_holds'));
+    const waiting=roles.filter(([,row])=>row.validated===0);
+    if(waiting.length)lines.push('No validated review · '+waiting.map(([,row])=>row.label).join(', '));
+  }
+  if(r.service){
+    const sample=roles.filter(([id])=>r.service[id]);
+    const count=(key)=>sample.reduce((n,[id])=>n+(r.service[id][key]||0),0);
+    const unserved=x=>(x.budget||0)+(x.unreserved||0)+(x.uncommitted||0);
+    const missed=sample.filter(([id])=>unserved(r.service[id])>0);
+    const due=count('due'),remaining=count('budget')+count('unreserved')+count('uncommitted');
+    lines.push('Eligible checks '+due+' · Saved '+(due-remaining)+' · First full '+count('baseline')+' · Changed '+count('changed')+
+      ' · Same '+count('same')+' · Limited '+count('limited')+' · Queue only '+count('queue_only')+
+      ' · Unconfigured '+count('unconfigured')+' · Unavailable '+(count('unknown')+count('unavailable'))+' · Missed '+remaining);
+    const oldest=sample.slice().sort(([a],[b])=>r.service[b].max_wait-r.service[a].max_wait)[0];
+    if(oldest)lines.push('Longest observed wait · '+oldest[1].label+' '+duration(r.service[oldest[0]].max_wait));
+    for(const [id,row] of missed){
+      const x=r.service[id];
+      lines.push(row.label+' · Saved '+(x.due-unserved(x))+' / '+x.due+' · Out of time '+(x.budget||0)+
+        ' · No reservation '+(x.unreserved||0)+' · No commit '+(x.uncommitted||0));
+    }
+  }
   if(missing.length)lines.push('No fresh inspection recorded · '+missing.map(([,row])=>row.label).join(', '));
   if(q)lines.push('Routing decisions '+q.routed+' · Deferred '+q.deferred+' · Verified source recoveries '+q.recovered+
     ' · Carried in '+q.carry_in+(q.retained_only?' · Recent history only':''));
@@ -149,7 +182,7 @@ function activity(r){
   return 'Roles with activity '+coverage(r)+' · With ready checks '+count('ready_checks')+' · With jobs started '+count('started')+' · With prepared drafts '+count('outputs')+
     ' · With proactive posts '+count('proactive')+' · Other assistant messages '+val(m,'unlinked_assistant');
 }
-const guide='Proactive posts come from background jobs or verified independent findings. Requested posts include owner follow-ups. Other assistant messages have no verified team link and may include ordinary replies. Positive decisions count each item once if marked useful, accepted or acted on. Holds show the latest retained state recorded in the window. Job counts include assessments with no action. A ready check can find no change. Handoff outcomes are subsets of resolved work. Gaps include window edges. Timing alone cannot identify a worker trigger.';
+const guide='Proactive posts come from background jobs or verified independent findings. Requested posts include owner follow-ups. Other assistant messages have no verified team link and may include ordinary replies. Positive decisions count each item once if marked useful, accepted or acted on. Holds show the latest retained state recorded in the window. Job counts include assessments with no action. A ready check can find no change. Finished handoffs include partial checks and local routing. Owner closure is separate from source recovery. Job success means the executor returned successfully, including decisions to take no action. Eligible checks count each selection in committed cycles, including repeat attempts. Gaps include window edges. Timing alone cannot identify a worker trigger.';
 const note='A closed test measures absence of Chat signals. It cannot verify browser shutdown. Push acceptance does not prove display. — means unavailable or inapplicable.';
 function mediaNow(data){
   const m=data?.media_now;
@@ -337,7 +370,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
       'Last manual sync '+date(s.manual),'Last Stoneward worker receipt '+date(s.worker),'Source '+s.source,'Open issues '+s.open_cases,
       s.retry?'Retry eligible '+date(s.retry):'',s.live_pending?'Live card queued':'','Contact '+date(s.contact),'Verified through '+date(s.verified),
       'Sequence '+s.sequence,'Pending '+s.pending,'Oldest '+date(s.oldest),'Duplicates suppressed '+s.duplicates,
-      'Last event '+date(s.activity),'Next report '+date(s.next),'Last delivery '+date(s.delivery),
+      'Last event '+date(s.activity),'Next report '+date(s.next),'Last card created '+date(s.delivery),'Last content update '+date(s.content_updated),
       s.incomplete.length?'Incomplete '+s.incomplete.join(', '):''].filter(Boolean).join(' · '),
       ...Object.entries(s.windows||{}).map(([name,w])=>[
         s.origin+' · Chat '+w.mode+(name==='running'?' so far':'')+(w.joined?' · Joined mid-test':''),
@@ -346,7 +379,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
         w.accepted_by_source?'Accepted by worker '+w.accepted_by_source.worker+' / manual '+w.accepted_by_source.manual+' / legacy '+w.accepted_by_source.legacy:'',
         'Peak queue '+w.peak,'Max sync delay '+w.lag+'s',
         Number.isFinite(w.event_lag)?'Oldest event at receipt '+w.event_lag+'s ('+w.event_count+' events)':'No event delay sample',
-        w.clock_skew?w.clock_skew+' events ahead of server clock':'','Last card created '+date(w.delivery)
+        w.clock_skew?w.clock_skew+' events ahead of server clock':'','Last card created '+date(w.delivery),'Last content update '+date(w.content_updated)
       ].filter(Boolean).join(' · '))
     ]));
   }

@@ -2019,7 +2019,10 @@ function vp3_initiative_deliver_pending_scoped_v1(PDO $pdo,array $user): bool
                         $result['initiative_delivery']='delivered';
                         if($coordination&&empty($goal['followthrough'])&&empty($goal['coordination_work'])){
                             $episode=vp3_coordination_site_episode_v1($goal['coordination_route']??[],$evidence[$goal['primary']]??[]);
-                            if($episode)$result['initiative_site_episode']=$episode;
+                            if($episode){
+                                $result['initiative_site_episode']=$episode;
+                                if($intent=vp3_coordination_site_intent_v3($evidence[$goal['primary']]))$result['initiative_site_intent']=$intent;
+                            }
                         }
                         agent_workflow_event_v1400($pdo,$owner,(int)$row['run_id'],'initiative_reported','completed','completed','system',
                             'Private preparation delivered to the linked Chat.',['message_id'=>$result['initiative_message_id']]);
@@ -3135,6 +3138,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[])
                     +($delivery==='pending'&&$deliveryReason==='question_spacing'&&$hold!==null?['initiative_question_hold'=>$hold]:[])
                     +($episode!==null?['initiative_site_episode'=>$episode]:[])
+                    +($episode!==null&&($intent=vp3_coordination_site_intent_v3($evidence[$payload['primary']]))?['initiative_site_intent'=>$intent]:[])
                     +($deliveryReason!==null?['initiative_delivery_reason'=>$deliveryReason]:[]));
             if(!isset($payload['followthrough'])&&!isset($payload['followup'])
                 &&($officeEntry||!empty($toolResult['output']))){

@@ -695,7 +695,8 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
             }
         }
         $episode=vp3_coordination_site_episode_v1($route,$items[$primary]);
-        if($handoff&&$episode&&vp3_coordination_site_asked_v1($pdo,$user,$binding,$candidate['id'],$primary,$episode)){
+        if($handoff&&$episode&&vp3_coordination_site_asked_v1($pdo,$user,$binding,$candidate['id'],$primary,$episode,
+            vp3_coordination_site_intent_v3($items[$primary]))){
             $record('already_handled',$route['specialist'],$primary);
             if($skipped==='no_candidate')$skipped='handoff_already_handled';
             continue;

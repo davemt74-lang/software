@@ -274,7 +274,9 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
         $finished=$lastWork>$r['last_work']&&$r['at']>0&&$lastWork>=$r['at']&&!$counts['running'];
         $checked=(int)($row['recent_checks'][0]['at']??$row['checked_epoch']??0);
         $inspected=$checked>$r['last_inspection'];
-        $found=(int)($row['found']??0);
+        // Keep the exact page count on the native receipt. The graph needs
+        // a positive lower bound for the entire certified traversal.
+        $found=max((int)($row['found']??0),(int)!empty($row['archive_has_findings']));
         $proof=$row['evidence']??'';
         $ready=$coverage==='ready'&&$proof!==''&&$checked>$now-VP3_LOOP_WINDOW_V1;
         $changed=$ready&&$proof!==($r['proof']??'')&&($found>0||isset($r['proof']));
@@ -368,7 +370,8 @@ function vp3_loop_reduce_v1(array $state,array $scope,array $epochs,array $rows,
                 $roles[$to]['inbox']++;continue;
             }
             $x['outcome']=match(isset($x['site_proof'])?'ready':$roles[$to]['coverage']){
-                'ready'=>$changedSources[$to]?'changed':'unchanged',
+                // A different case inspected by this recipient cannot claim progress for this one.
+                'ready'=>(isset($x['site_proof'])?in_array($x['site_delta']??'',['revised','resolved'],true):$changedSources[$to])?'changed':'unchanged',
                 'limited','queue_only'=>'partial',default=>'unavailable',
             };
             $x['completed']=$now;
@@ -408,12 +411,18 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
         vp3_site_case_routes_v1($rows,$sites);
     }
     $targets=vp3_loop_targets_v1($prior,$rows,$epochs,$jobs,$now);
+    $dueAt=[];
+    foreach($targets as $id=>$target){
+        $due=(int)($rows[$id]['next_review_epoch']??0);
+        $dueAt[$id]=min($due>0&&$due<=$now?$due:$now,$target['urgent_since']??$now);
+    }
     // Claim only a single bounded slice at a time, never speculatively.
     // Leave room in the runner budget for committing and the next owner.
     $deadline=hrtime(true)+($origin==='timer'?700000000:350000000);
-    $claimed=$accepted=[];
+    $claimed=$accepted=$offered=[];
     foreach(array_chunk($targets,VP3_REVIEW_BATCH_V2,true) as $i=>$slice){
         if($i&&hrtime(true)>=$deadline)break;
+        $offered+=$slice;
         $claims=vp3_review_reserve_v2($db,$live,$policy,[],[],false,$slice);
         if(!$claims)continue;
         $claimed+=$claims;
@@ -460,7 +469,17 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
     if($result['state']==='complete'){
         if(is_file(__DIR__.'/ddd-windows-v10.php')){
             require_once __DIR__.'/ddd-windows-v10.php';
-            vp3_ddd_observe_v10($scope[0],'loops',$scope[2],$scope[1],$scope[3]);
+            $observations=[];
+            foreach($dueAt as $id=>$due){
+                $status=$accepted[$id]??(isset($claimed[$id])?'uncommitted':(isset($offered[$id])?'unreserved':'budget'));
+                if($status==='ready'){
+                    $before=$prior['roles'][$id]['proof']??null;
+                    $after=$next['roles'][$id]['proof']??null;
+                    $status=$before===null||$after===null?'baseline':($before===$after?'same':'changed');
+                }
+                $observations[$id]=[$status,max(0,$now-$due)];
+            }
+            vp3_ddd_observe_v10($scope[0],'loops',$scope[2],$scope[1],$scope[3],0,'',compact('origin','observations'));
         }
         try{
             require_once __DIR__.'/ddd-productivity-v1.php';

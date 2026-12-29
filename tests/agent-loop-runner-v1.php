@@ -144,6 +144,18 @@ FIXTURE);
         'superseded and revoked turns never count as completed work');
     loop_check(vp3_agent_memory_scope_current_v410(['id'=>900])===1234&&$recover(1)['cursor']===5,
         'restores caller scope and wraps the cursor while respecting the owner limit');
+    // Three bounded passes under a backlog of distinct opted-in owners.
+    $db->exec('UPDATE agent_memory_items SET is_active=0');
+    foreach(range(101,124) as $i){
+        $db->exec("INSERT INTO users VALUES($i,1);INSERT INTO agent_memory_items(id,user_id,user_agent_id) VALUES($i,$i,$i)");
+    }
+    foreach(range(1,3) as $round){
+        $batch=$recover(8);
+        loop_check($batch['completed']===8&&$batch['attempted']===8&&!$batch['failed'],
+            "Contended rotation $round commits eight eligible owners");
+    }
+    loop_check($db->query('SELECT uid FROM observed WHERE uid>=101 ORDER BY rowid')->fetchAll(PDO::FETCH_COLUMN)===range(101,124),
+        'Three passes serve 24 active owners exactly once with no duplicate or starvation');
     loop_check(!str_contains(file_get_contents($log).file_get_contents($checkpoint),'secret payload'),
         'worker receipts and errors exclude raw source content');
 }finally{

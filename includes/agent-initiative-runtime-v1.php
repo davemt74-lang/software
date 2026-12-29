@@ -193,6 +193,19 @@ function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agen
             WHEN 'paused' THEN $paused WHEN 'cancelled' THEN r.cancelled_at
             WHEN 'approved' THEN CASE WHEN r.last_error_class<>'' THEN COALESCE(a.updated_at,r.next_attempt_at) END
             END,r.created_at) DESC,r.id DESC";
+    if($assignmentsOnly){
+        // Prioritize unfinished children before applying the history bound.
+        // Select IDs once per owner; the caller still verifies all receipts,
+        // child links and exact policy before trusting an assignment.
+        $parent=str_replace('r.goal','child.goal',$value('ob1_assessment_run_id'));
+        $order="CASE WHEN CAST(r.id AS CHAR) IN (
+            SELECT CAST($parent AS CHAR) FROM agent_workflow_runs child
+            WHERE child.owner_user_id=? AND CAST(COALESCE(child.agent_id,0) AS CHAR)=?
+                AND child.source_kind='agent_initiative' AND child.execution_target='cloud'
+                AND child.capability_key='initiative.prepare' AND child.workflow_type='initiative'
+                AND child.status IN ('approved','queued','executing','failed','paused','approval_pending')
+        ) THEN 0 ELSE 1 END, ".$order;
+    }
     $query=$pdo->prepare("SELECT r.id,r.goal,r.status,r.last_error_class,r.current_action_id,r.next_attempt_at,
         r.lease_expires_at,r.lease_token,r.lease_owner,$paused AS paused_at,r.cancelled_at,$created AS created_epoch,
         a.id AS action_id,a.status AS action_status,a.attempt_count,a.started_at,a.heartbeat_at,a.completed_at,a.result_json,a.error_class,
@@ -209,6 +222,7 @@ function vp3_initiative_runtime_assessment_rows_v1(PDO $pdo,int $owner,int $agen
     $params=[$owner,(string)$agentId,(string)$policy['conversation_id'],$policy['revision']];
     if($opportunityLane!==null)$params[]=$opportunityLane;
     if($exactRun>0)$params[]=$exactRun;
+    if($assignmentsOnly)array_push($params,(int)$owner,(string)$agentId);
     $query->execute($params);
     return array_values(array_filter($query->fetchAll(PDO::FETCH_ASSOC),static function(array $row)use($policy):bool{
         $goal=json_decode((string)$row['goal'],true);

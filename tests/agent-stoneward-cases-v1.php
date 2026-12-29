@@ -145,6 +145,25 @@ $checkedRows=static function(array $sites,int $time)use($rows):array{
 $byKey=static function(array $state)use($links):array{
     return array_column(array_filter($links($state),static fn($x)=>$x['outcome']!=='withdrawn'),null,'site_key');
 };
+$trend=$A;
+$trend['cases'][0]=['kind'=>'album_trend','scope'=>'music']+$trend['cases'][0];
+$other=$B;$other['scopes']='music';$other['cases'][0]=['kind'=>'album_trend','scope'=>'music']+$other['cases'][0];
+$projection=[$trend,$other];$origins=[];
+foreach($roles as $role){
+    $receipt=array_values(vp3_site_case_reports_v1($projection,$role))[0];
+    $origins[]=$receipt['case_ref'];
+    scope_check($receipt['open_cases']===(in_array($role,['marketing','commerce'],true)?1:2),"$role album grants respected");
+}
+scope_check(count(array_unique($origins))===1,'Scoped overlaps cannot count as independent evidence');
+$audience=vp3_role_hash_v3([$keyA,'marketing']);
+$route=$cycle([],$checkedRows($projection,$now),$projection,$now);
+scope_check(count($byKey($route))===4&&isset($byKey($route)[$audience]),'One album routes to three permitted peers and one to Media alone');
+$projection[0]['incomplete']=['audience'];$projection[0]['status']='partial';
+$hold=$cycle($route,$checkedRows($projection,$now+31),$projection,$now+31);
+scope_check(isset($byKey($hold)[$audience]['held_since']),'A partial audience archive suspends only its own comparison');
+$projection[0]['scopes']='store,music';$projection[0]['incomplete']=[];
+$removed=$cycle($hold,$checkedRows($projection,$now+62),$projection,$now+62);
+scope_check(!isset($byKey($removed)[$audience])&&count($byKey($removed))===3,'Revoking audience retires Marketing without disturbing the remaining routes');
 $both=[$A,$B];
 $initial=$cycle([],$checkedRows($both,$now),$both,$now);
 $initialLinks=$byKey($initial);
@@ -242,7 +261,21 @@ scope_check(count($read()['items'])===3,'Scopes rechecked even against a prior s
 si_edit('connected-sites',['activity_mode'=>'on_request']);
 scope_check(!$read()['items']&&!$native('commerce'),'On-request prevents implicit cross-role use');
 si_edit('connected-sites',['activity_mode'=>'proactive']);
-$pdo->exec("UPDATE music_provider_ops_v1 SET access_state='revoked'");
+vp3_site_pass_v2('start');
+try{
+    $results=[];
+    foreach(['connected-sites','media'] as $specialist){
+        $native($specialist);
+        $results[$specialist]=['coverage'=>'ready'];
+    }
+    $slice=vp3_site_pass_v2();
+    scope_check(isset($slice['roles']['connected-sites'],$slice['roles']['media'])&&count($slice['sites'])===1,
+        'Two specialist projections share a single site snapshot in a bounded slice');
+    $pdo->exec("UPDATE music_provider_ops_v1 SET access_state='revoked'");
+    vp3_site_recheck_pass_v2($results);
+    scope_check(array_column($results,'coverage')===['unavailable','unavailable'],
+        'Revocation during shared inspection blocks every obsolete projection');
+}finally{vp3_site_pass_v2('end');}
 scope_check(!$read()['items']&&!$native('commerce'),'No retained evidence after revoke');
 $pdo->exec("INSERT INTO agent_memory_items(user_id,user_agent_id,memory_type,subject,is_active,memory_hash,metadata_json)
     VALUES(1,17,'initiative_sweep','coordination-scan',1,'test-one','{}'),(1,18,'initiative_sweep','coordination-scan',1,'test-two','{}')");
