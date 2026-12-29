@@ -145,10 +145,15 @@ if(isset($mainSidebarLinkIndex['music_workspace'])){
         'music_library'=>['Music Library','/music-library.php','♪'],
         'music_soundbase'=>['My Soundbase','/my-soundbase.php','≋'],
         'music_releases'=>['Releases','/music-releases.php','◈'],
+        'vp3_builder'=>['VP3 Builder','/vp3-builder.php','◉'],
         'music_player'=>['Music Player','/player.php','▶'],
     ];
     foreach($musicLinks as $key=>[$label,$path,$icon]){
-        $mainSidebarLinkIndex[$key]=['key'=>$key,'label'=>$label,'url'=>url($path),'group'=>'creator'];
+        if($key==='vp3_builder'){
+            if(!isset($mainSidebarLinkIndex[$key]))continue;
+        }else{
+            $mainSidebarLinkIndex[$key]=['key'=>$key,'label'=>$label,'url'=>url($path),'group'=>'creator'];
+        }
         $mainSidebarPrimaryOrder[]=$key;$mainSidebarPrimaryKeys[$key]=true;
         $mainSidebarPrimaryLabels[$key]=$label;$mainSidebarPrimaryIcons[$key]=$icon;$mainSidebarPrimarySections[$key]='Music';
     }

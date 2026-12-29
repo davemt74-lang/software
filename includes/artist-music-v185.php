@@ -44,6 +44,13 @@ function artist_music_v185_owned_path(int $workspaceId,string $storedPath): ?str
     return $path;
 }
 
+// File extensions and MIME detection alone do not distinguish protected copies.
+function artist_music_v185_protected_file(string $path): bool
+{
+    $magic=@file_get_contents($path,false,null,0,4);
+    return $magic===false || in_array($magic,['VP3M','VP3P','VP3B','VP3L'],true);
+}
+
 /** Shared content validation; callers must establish their own upload provenance. */
 function artist_music_v185_validate_audio_file(string $path,string $name): array
 {
@@ -51,6 +58,7 @@ function artist_music_v185_validate_audio_file(string $path,string $name): array
     if($path===''||!is_file($path)||!is_readable($path)||is_link($path))throw new RuntimeException('The audio file is unavailable.',422);
     $max=max(1,(int)($config['uploads']['max_artist_audio_bytes']??(256*1024*1024)));$size=(int)filesize($path);
     if($size<1||$size>$max)throw new RuntimeException('Audio file exceeds the configured music upload limit.',422);
+    if(artist_music_v185_protected_file($path))throw new RuntimeException('Choose an original audio file. Protected copies belong in the player.',422);
     $ext=strtolower(pathinfo($name,PATHINFO_EXTENSION));$allowedExt=['mp3','m4a','wav','ogg'];
     if(!in_array($ext,$allowedExt,true))throw new RuntimeException('Choose an MP3, M4A, WAV, or OGG file.',422);
     $allowedMime=['audio/mpeg','audio/mp4','audio/x-m4a','audio/wav','audio/x-wav','audio/vnd.wave','audio/ogg','application/ogg'];

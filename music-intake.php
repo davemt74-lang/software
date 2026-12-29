@@ -25,7 +25,7 @@ $asset=static fn(string $path):string=>url($path.'?v='.(string)filemtime(__DIR__
 <link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>"><link rel="stylesheet" href="<?= e($asset('/assets/css/music-intake-v1.css')) ?>"></head><body>
 <div class="chat-app"><?php $workspaceSidebarUser=$user;$workspaceSidebarActive='music_workspace';require __DIR__.'/includes/workspace-sidebar-v82.php'; ?><div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div>
 <main class="chat-main mi-main"><?php require __DIR__.'/includes/member-header.php'; ?><div class="mi-wrap">
-<nav class="mi-nav" aria-label="Music intake navigation"><a class="mi-button" href="<?= e(url('/music-library.php?workspace='.$workspaceId.'&tab=tracks')) ?>">Back to Music Library</a><a class="mi-button" href="<?= e(url('/music-workspace.php?workspace='.$workspaceId)) ?>">Workspace Home</a></nav>
+<nav class="mi-nav" aria-label="Music intake navigation"><a class="mi-button" href="<?= e(url('/music-library.php?workspace='.$workspaceId.'&tab=tracks')) ?>">Back to Music Library</a><a class="mi-button" href="<?= e(url('/music-workspace.php?workspace='.$workspaceId)) ?>">Workspace Home</a><a class="mi-button" href="<?= e(url('/vp3-builder.php?workspace='.$workspaceId)) ?>">VP3 Builder</a></nav>
 <section id="musicIntake" data-music-intake data-config="<?= e(json_encode($config,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)) ?>">
 <h1>Add several songs</h1><p role="status">Checking this workspace and saved uploads…</p><noscript>JavaScript is required to verify and resume song uploads. The existing single-song editor remains available in Music Library.</noscript>
 </section></div></main></div>

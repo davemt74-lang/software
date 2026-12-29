@@ -344,6 +344,7 @@ function music_intake_receive_v1(PDO $pdo,array $scope,array $row,mixed $lock,st
         ++$asset['received_chunks'];$asset['received_bytes']+=$required;$asset['hashes'][]=$digest;
         if($asset['received_bytes']===$descriptor['size']){
             if(!hash_equals($descriptor['fingerprint'],music_intake_fingerprint_v1($descriptor['size'],$descriptor['chunk_bytes'],$asset['hashes'])))throw new RuntimeException('The uploaded file content does not match its original fingerprint. Reselect the original file before retrying.',409);
+            if(artist_music_v185_protected_file($path))throw new RuntimeException('Choose original audio and artwork. Protected files belong in the player.',422);
             $validation=$key==='master'?artist_music_v185_validate_audio_file($path,$descriptor['name']):artist_media_v182_validate_photo_file($path);
             $asset['sha256']=hash_file('sha256',$path);$asset['extension']=$validation['extension'];$asset['complete']=true;
         }
@@ -374,6 +375,7 @@ final class MusicIntakeVerifiedAssetsV1
             if(empty($asset['complete'])||$asset['received_bytes']!==$descriptor['size']||$descriptor['size']>$limits[$key.'_max_bytes']||$descriptor['chunk_bytes']>$limits['chunk_bytes'])throw new RuntimeException('A file is incomplete or the hosting limit changed. Review its upload before committing.',409);
             if(!hash_equals($descriptor['fingerprint'],music_intake_fingerprint_v1($descriptor['size'],$descriptor['chunk_bytes'],$asset['hashes'])))throw new RuntimeException('The file fingerprint evidence changed.',409);
             if(is_link($path)||!is_file($path)||!is_readable($path)||filesize($path)!==$descriptor['size']||!is_string($asset['sha256']??null)||!hash_equals($asset['sha256'],hash_file('sha256',$path)))throw new RuntimeException('The verified staged file is unavailable or changed. Cancel this item and start again.',409);
+            if(artist_music_v185_protected_file($path))throw new RuntimeException('Choose original audio and artwork. Protected files belong in the player.',422);
             $validation=$key==='master'?artist_music_v185_validate_audio_file($path,$descriptor['name']):artist_media_v182_validate_photo_file($path);
             if($validation['extension']!==$asset['extension'])throw new RuntimeException('The verified file type changed.',409);
             $digests[$key==='master'?'audio_file':'cover_file']=$asset['sha256'];

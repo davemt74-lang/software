@@ -110,6 +110,7 @@ function member_navigation_active_key(?string $scriptName = null): string
         'music-library.php'=>'music_library',
         'my-soundbase.php'=>'music_soundbase',
         'music-releases.php'=>'music_releases',
+        'vp3-builder.php'=>'vp3_builder',
         'player.php'=>'music_player',
     ];
     return $map[basename($path)]??'';
@@ -122,7 +123,7 @@ function member_navigation_section_label(string $key): string
         'messages','contacts','connections','knowledge','media_library','phone_tracking','canvases','local_knowledge','memory','transcriptions','calendar'=>'Workspace',
         'meetings','scheduling','appointment_lifecycle','commerce','campaigns','advertising','rewards','claim_terminal','profile_commerce','profile_commerce_delivery','profile_commerce_refunds'=>'Business',
         'team','team_scheduling','team_workspaces'=>'Team',
-        'music_workspace','music_library','music_soundbase','music_releases','music_player'=>'Music',
+        'music_workspace','music_library','music_soundbase','music_releases','vp3_builder','music_player'=>'Music',
         'account','homeserver','hosting','apps','client_updates','plugins','subscription','token_packs','ai_usage'=>'Account',
         'specialist_training'=>'Build & Host',
         'admin'=>'Administration',
@@ -258,6 +259,19 @@ function member_navigation_menu_links(?array $user = null): array
         }catch(Throwable $e){$musicWorkspaces=[];}
     }
     if($musicEnabled||$musicWorkspaces)$add($links,'music_workspace','Music Workspace',url('/music-workspace.php'),'creator');
+    if($accountAllowed && (!function_exists('vp3_participant_scope_v1') || vp3_participant_scope_v1()===null)){
+        // Prefer the active workspace. A production-only role has no Builder rights.
+        $builderWorkspace=null;
+        foreach($musicWorkspaces as $studio){
+            if((int)$studio['artist_user_id']!==(int)$user['id'] && ($studio['access_role']??'')!=='manager')continue;
+            $builderWorkspace??=(int)$studio['id'];
+            if((int)$studio['id']===(int)($_SESSION['music_workspace_id']??0)){
+                $builderWorkspace=(int)$studio['id'];
+                break;
+            }
+        }
+        if($builderWorkspace)$add($links,'vp3_builder','VP3 Builder',url('/vp3-builder.php?workspace='.$builderWorkspace),'creator');
+    }
 
     $memberships=[];if($pdo&&function_exists('artist_workspace_v104_memberships_for_user')){try{$memberships=artist_workspace_v104_memberships_for_user($pdo,(int)$user['id']);}catch(Throwable $e){}}
     if($memberships)$add($links,'team_workspaces','Team Workspaces',url('/admin/team-workspaces.php'),'creator');

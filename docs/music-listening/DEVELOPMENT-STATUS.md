@@ -2,6 +2,10 @@
 
 ## Current state
 
+[Phase 3 · VP3 Builder](VP3-BUILDER-PHASE-3.md) adds private test editions,
+source checks and standalone offline review on both development branches.
+Sales, manufacturing and production signing stay disabled.
+
 [Phase 2 · VP3M 1.0](VP3M-PHASE-2.md) adds the paired reader, approved
 audio preparation, test-only factory packaging and cross-reader checks.
 The practice studio recognizes protected files and preserves them for

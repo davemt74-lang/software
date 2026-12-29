@@ -150,6 +150,7 @@ function music_publish_upload(PDO $pdo,array $site,array $grant,array $song,arra
     if(!is_string($path)||!is_uploaded_file($path)||($upload['error']??-1)!==UPLOAD_ERR_OK||
         filesize($path)!==music_provider_v1_management_integer($song['size']??null,44,67108864)||
         !hash_equals($sha,(string)hash_file('sha256',$path)))music_provider_v1_error('invalid_audio',422,'Check the uploaded recording.');
+    if(artist_music_v185_protected_file($path))music_provider_v1_error('invalid_audio',422,'Choose an original recording for publication.');
     $upload['name']='listening.'.$ext;
     $mime=(new finfo(FILEINFO_MIME_TYPE))->file($path);
     if(!in_array($mime,$ext==='mp3'?['audio/mpeg']:['audio/wav','audio/x-wav','audio/vnd.wave'],true))
