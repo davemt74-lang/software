@@ -14,7 +14,10 @@ header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
 header('X-Frame-Options: DENY');
 $offline=isset($_GET['offline']);
 $dir=__DIR__.'/assets/vp3-player';
-$template=file_get_contents($dir.'/shell.html');
+// HTML parsing normalizes CRLF before CSP checks. Normalize before signing
+// and before embedding modules so Windows and Unix exports are identical.
+$lf=static fn(string $data): string=>str_replace(["\r\n","\r"],"\n",$data);
+$template=$lf(file_get_contents($dir.'/shell.html'));
 $policy="default-src 'none'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'; ";
 if (!$offline) {
     // Only an operator can stage a public reader bundle. Never follow a
@@ -58,7 +61,7 @@ foreach (['wire','stream-hash','noble-edwards','trust','schema','media','owner',
     $path=__DIR__.'/assets/'.$sub.'/'.$name.'.mjs';
     if ($name==='vp3m-guest') $path=__DIR__.'/assets/vp3m-guest.mjs';
     if (!is_readable($path) || !filesize($path)) { http_response_code(503); exit; }
-    $map[$name]=base64_encode(file_get_contents($path));
+    $map[$name]=base64_encode($lf(file_get_contents($path)));
 }
 // Only an offline build operator can select a public trust history.
 // HTTP parameters, filenames and album contents cannot supply these pins.
@@ -93,7 +96,8 @@ try {
     for (const url of Object.values(urls)) URL.revokeObjectURL(url);
 }
 JS;
-$css=str_replace(["\r\n","\r"],"\n",file_get_contents($dir.'/player.css'));
+$js=$lf($js);
+$css=$lf(file_get_contents($dir.'/player.css'));
 $sha=static fn($data)=>"'sha256-".base64_encode(hash('sha256',$data,true))."'";
 $policy.="style-src ".$sha($css)."; script-src blob: 'wasm-unsafe-eval' ".$sha($js)."; connect-src 'none'";
 header('Content-Security-Policy: '.$policy."; frame-ancestors 'none'");

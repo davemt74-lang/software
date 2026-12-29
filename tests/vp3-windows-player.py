@@ -5,6 +5,9 @@ codecs, developer certificate trust or system-wide installation required.
 """
 from pathlib import Path
 import os
+import base64
+import hashlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -32,6 +35,11 @@ def build(work):
     with page.open('wb') as stream:
         run('php', '-r', '$_GET["offline"]=1;require "vp3-player.php";', cwd=ROOT, env=env, stdout=stream)
     assert b"connect-src 'none'" in page.read_bytes()
+    # Browsers normalize newlines in inline script and style before CSP.
+    html = page.read_bytes().replace(b'\r\n', b'\n').replace(b'\r', b'\n')
+    for start, end in [(b'<style>', b'</style>'), (b'<script type="module">', b'</script>')]:
+        match = re.search(start + b'(.*?)' + end, html, re.S)
+        assert match and base64.b64encode(hashlib.sha256(match[1]).digest()) in html
     signer = """
     const fs=require('node:fs'),crypto=require('node:crypto')
     const pair=crypto.generateKeyPairSync('ed25519')
