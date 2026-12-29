@@ -35,6 +35,14 @@ try {
             exit;
         }
         $action = trim((string)($_POST['action'] ?? ''));
+        if ($action === 'receipt') {
+            require_once dirname(__DIR__).'/includes/homeserver-decision-r7.php';
+            $requestId=trim((string)($_POST['request_id']??''));
+            if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+            echo json_encode(['ok'=>true]+homeserver_decision_r7_receipt($userId,$requestId,
+                static fn($actor,$request)=>homeserver_governed_v233_status($actor,$request)));
+            exit;
+        }
         if ($action === 'approve' || $action === 'deny') {
             $requestId = trim((string)($_POST['request_id'] ?? ''));
             echo json_encode(homeserver_approvals_v028_review($userId, $requestId, $action), JSON_UNESCAPED_SLASHES);

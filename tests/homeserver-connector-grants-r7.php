@@ -146,9 +146,15 @@ $pdo->exec('INSERT INTO agent_scheduling_availability(schedule_id,weekday,start_
     VALUES(1,0,0,1440),(1,1,0,1440),(1,2,0,1440),(1,3,0,1440),(1,4,0,1440),(1,5,0,1440),(1,6,0,1440)');
 $args=['event_type_id'=>1,'guest_name'=>'Fixture','guest_email'=>'fixture@example.invalid','start_at_utc'=>gmdate('Y-m-d 10:00:00',time()+172800)];
 $book=static fn(array $input,string $key)=>homeserver_scheduling_v620_execute(1,'booking.create',$input,$key,$tokens['scheduling']);
+$lookup=static fn(array $input,string $key)=>homeserver_scheduling_v620_execute(1,'receipt.lookup',
+    ['operation'=>'booking.create','arguments'=>$input],$key,$tokens['scheduling']);
+check($lookup($args,'missing')===['state'=>'review_required'],'Lookup created a booking or disclosed a stale result');
 $receipt=$book($args,'first');
+check($lookup($args,'first')===['state'=>'confirmed','receipt'=>$receipt],'Read-only lookup failed');
+denied(fn()=>$lookup(['guest_name'=>'Changed']+$args,'first'),'different scheduling request');
 check($book(array_reverse($args,true),'first')===$receipt,'Receipt was not replayed');
 denied(fn()=>$book(['guest_name'=>'Different']+$args,'first'),'different scheduling request');
+denied(fn()=>homeserver_scheduling_v620_execute(1,'booking.cancel',['booking_id'=>1],'FIRST',$tokens['scheduling']),'different scheduling request');
 check((int)$pdo->query('SELECT COUNT(*) FROM agent_scheduling_bookings')->fetchColumn()===1,'Duplicate booking');
 $stored=json_decode($pdo->query("SELECT response_json FROM homeserver_scheduling_idempotency WHERE idempotency_key='first'")->fetchColumn(),true);
 check($stored['booking']===$receipt['booking'] && !isset($receipt['request_digest']),'Receipt shape changed or internal metadata exposed');
@@ -157,9 +163,13 @@ $pdo->exec("CREATE TRIGGER lose_receipt BEFORE UPDATE ON homeserver_scheduling_i
 $args['start_at_utc']=gmdate('Y-m-d 11:00:00',time()+172800);
 denied(fn()=>$book($args,'second'),'receipt failure');
 $pdo->exec('DROP TRIGGER lose_receipt');
+check($lookup($args,'second')===['state'=>'review_required'],'Ambiguous receipt retried or returned success');
+denied(fn()=>$book(['guest_name'=>'Changed']+$args,'second'),'different scheduling request');
 denied(fn()=>$book($args,'second'),'original scheduling action');
 check((int)$pdo->query('SELECT COUNT(*) FROM agent_scheduling_bookings')->fetchColumn()===2,'Lost receipt dispatched twice');
 $pending=json_decode($pdo->query("SELECT response_json FROM homeserver_scheduling_idempotency WHERE idempotency_key='second'")->fetchColumn(),true);
+check($pending['intent']['actor']===1&&$pending['intent']['expected_revision']>0&&
+    $pending['intent']['operation']==='booking.create'&&isset($pending['intent']['fingerprint']),'Incomplete durable intent');
 check(($pending['pending']??false)===true,'An older worker could retry an interrupted receipt');
 $pdo->exec('ALTER TABLE homeserver_scheduling_idempotency ADD INDEX fallback_owner (user_id), DROP INDEX uq_hs_sched_idempotency');
 check(!homeserver_scheduling_v620_schema_ready() && homeserver_commerce_agent_v1000_schema_ready(),'Missing uniqueness did not isolate scheduling');
@@ -167,6 +177,22 @@ denied(fn()=>homeserver_scheduling_v620_provision(1,true),'requires an upgrade')
 denied(fn()=>$book($args,'unsafe'),'access changed');
 $pdo->exec('ALTER TABLE homeserver_scheduling_idempotency ADD UNIQUE KEY uq_hs_sched_idempotency (user_id,operation,idempotency_key)');
 check(homeserver_scheduling_v620_authenticate($tokens['scheduling'])===1,'Schema repair unexpectedly modified grant');
+$applied=0;
+$fulfill=static function(string $key,string $status,bool $interrupt=false) use ($pdo,&$applied,$tokens) {
+    return homeserver_intent_r7_run($pdo,1,'commerce','vp3.commerce.fulfillment.update',$key,
+        ['order_id'=>'10','status'=>$status],false,
+        static function() use (&$applied,$interrupt): array {
+            $applied++;
+            if($interrupt)throw new RuntimeException('dropped response');
+            return ['order'=>['order_id'=>'10']];
+        },static fn()=>homeserver_commerce_agent_v1000_authenticate($tokens['commerce'])===1);
+};
+check($fulfill('ok','fulfilled')===$fulfill('ok','fulfilled')&&$applied===1,'Fulfillment repeated');
+denied(fn()=>$fulfill('ok','processing'),'different commerce request');
+denied(fn()=>$fulfill('interrupted','fulfilled',true),'dropped response');
+denied(fn()=>$fulfill('interrupted','fulfilled'),'original commerce action');
+check($applied===2,'Lost provider response triggered a second fulfillment');
+echo "PASS actor, revision, payload binding, receipt lookup and interrupted fulfillment hold\n";
 $pdo->exec("UPDATE homeserver_connections SET homeserver_token_enc='replacement' WHERE user_id=1");
 check(homeserver_scheduling_v620_authenticate($tokens['scheduling'])===null
     && homeserver_commerce_agent_v1000_authenticate($tokens['commerce'])===null,'Old connection retained connector grants');
@@ -180,3 +206,82 @@ check($delivery['requests'][0]['operation']==='agent.chat' && $delivery['request
 homeserver_https_v1300_poll($session,['results'=>[['request_id'=>$id,'ok'=>true,'status'=>200,'payload'=>['reply'=>'fixture']]]]);
 check(homeserver_https_v1300_wait($id)['reply']==='fixture','Chat response unavailable');
 echo "PASS existing HTTPS session completes a synthetic agent.chat round trip\n";
+
+// Replay the exact decision over a fresh DB handle. Alter the fixture's DB
+// timestamps to cover the relay timeline without sleeping between transitions.
+function decisionRequest(string $key): string {
+    return homeserver_https_v1300_queue(2,'action.approve',['request_id'=>$key]);
+}
+function decisionResult(string $publicId,string $key): array {
+    return ['request_id'=>$publicId,'ok'=>true,'status'=>200,'payload'=>['request'=>['id'=>$key,'status'=>'executed']]];
+}
+$last=$pdo->prepare('UPDATE homeserver_https_sessions SET last_seen_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? SECOND) WHERE user_id=2');
+$age=$pdo->prepare('UPDATE homeserver_https_requests SET created_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? SECOND),
+    expires_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL ? SECOND) WHERE public_id=?');
+foreach ([24,28,120] as $second){
+    $request="appointment-$second";
+    $id=decisionRequest($request);
+    foreach([[],['approval_deadline_r7'=>1]] as $old){
+        check(!homeserver_https_v1300_poll($session,$old)['requests'],'Old worker accepted an expiring decision');
+    }
+    $batch=homeserver_https_v1300_poll($session,['approval_deadline_r7'=>true]);
+    check(count($batch['requests'])===1&&$batch['requests'][0]['payload']===['request_id'=>$request],'Leaked approval metadata');
+    $expires=$pdo->query('SELECT expires_at FROM homeserver_https_requests WHERE public_id='.$pdo->quote($id))->fetchColumn();
+    check($batch['requests'][0]['expires_at']===strtotime($expires.' UTC'),'Decision expiry must preserve the queue deadline');
+    check(!homeserver_https_v1300_poll($session,['approval_deadline_r7'=>true])['requests'],'Lost poll replayed a decision');
+    $age->execute([$second,120-$second,$id]);
+    $last->execute([$second]);
+    $state=homeserver_decision_r7_receipt(2,$request);
+    check($state['contact']==='stale'&&$state['state']===($second===120?'unknown':'waiting'),'Contact and expiry were conflated');
+    check(homeserver_decision_r7_receipt(1,$request)['state']==='unverified','Foreign receipt was disclosed');
+    $newPdo=new PDO($dsn,getenv('VP3_CONNECTION_MYSQL_USER') ?: 'root',getenv('VP3_CONNECTION_MYSQL_PASSWORD'),[
+        PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES=>false,
+        PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
+    ]);
+    $newPdo->exec("USE $database");
+    $previous=$pdo;$pdo=$newPdo;
+    $session=homeserver_https_v1300_authenticate($sessionSecret,'hs-bbbbbbbbbbbbbbbbbbbbbbbb');
+    check(decisionRequest($request)===$id,'Restart allocated a second decision ID');
+    denied(fn()=>homeserver_https_v1300_queue(2,'action.deny',['request_id'=>$request]),'existing decision');
+    denied(fn()=>homeserver_https_v1300_queue(2,'action.approve',['request_id'=>$request,'text'=>'different']),'intent');
+    $poll=homeserver_https_v1300_poll($session,['approval_deadline_r7'=>true,'results'=>[decisionResult($id,$request)]]);
+    check(!$poll['requests'],'Reconnection repeated action');
+    $state=homeserver_decision_r7_receipt(2,$request);
+    check($state['contact']==='recent'&&$state['state']===($second===120?'unknown':'executed'),'Stale action reported success');
+    if($second===120)denied(fn()=>homeserver_https_v1300_wait($id),'expired');
+    else check(homeserver_https_v1300_wait($id)['request']['id']===$request,'Receipt ID mismatch');
+    check((int)$pdo->query("SELECT COUNT(*) FROM homeserver_https_requests WHERE public_id=".$pdo->quote($id))->fetchColumn()===1,'Duplicate action');
+    $pdo=$previous;
+    echo "PASS $second seconds: lost poll, stale contact, reconnect and fresh database handle, one decision, ".$state['state']."\n";
+}
+$recover=static fn($actor,$request)=>['ok'=>true,'request'=>['id'=>$request,'status'=>'executed']];
+check(homeserver_decision_r7_receipt(2,'appointment-120',$recover)['state']==='executed','Could not reconcile with fresh status');
+check(homeserver_decision_r7_receipt(2,'appointment-120',static fn()=>['ok'=>true,'request'=>['id'=>'stale','status'=>'executed']])['state']==='unknown','Mismatched status confirmed');
+$id=decisionRequest('early-reply');
+$poll=homeserver_https_v1300_poll($session,['approval_deadline_r7'=>true,'results'=>[decisionResult($id,'early-reply')]]);
+check(count($poll['requests'])===1&&homeserver_decision_r7_receipt(2,'early-reply')['state']==='waiting','Accepted before delivery');
+homeserver_https_v1300_poll($session,['approval_deadline_r7'=>true,'results'=>[decisionResult($id,'wrong-id')]]);
+denied(fn()=>homeserver_https_v1300_wait($id),'unconfirmed');
+$id=decisionRequest('stale-authority');
+$pdo->prepare('UPDATE homeserver_https_sessions SET session_token_hash=? WHERE user_id=2')->execute([hash('sha256',$sessionSecret.'-next')]);
+$newSession=homeserver_https_v1300_session(2);
+check(!homeserver_https_v1300_poll($newSession,['approval_deadline_r7'=>true])['requests'],'Delivered old decision to a replacement');
+denied(fn()=>decisionRequest('stale-authority'),'existing decision');
+check(homeserver_decision_r7_receipt(2,'appointment-24')['state']==='unverified','Replacement accessed previous result');
+denied(fn()=>homeserver_https_v1300_wait(homeserver_decision_r7_id(2,'appointment-24')),'unconfirmed');
+echo "PASS premature and mismatched receipts, restart with replaced authority and no prior action replay\n";
+
+// A missing transient-context column never confers approval authority.
+$pdo->exec('ALTER TABLE homeserver_https_requests DROP INDEX idx_homeserver_https_transient_expiry, DROP COLUMN transient_context');
+$delivered=decisionRequest('approval-delivered');
+check(count(homeserver_https_v1300_poll($newSession,['approval_deadline_r7'=>true])['requests'])===1,'Active legacy account could not dispatch its decision');
+$queued=decisionRequest('approval-queued');
+$ordinary=homeserver_https_v1300_queue(2,'agent.chat',['message'=>'ordinary']);
+$pdo->exec('UPDATE users SET is_active=0 WHERE id=2');
+$batch=homeserver_https_v1300_poll($newSession,['approval_deadline_r7'=>true,'results'=>[decisionResult($delivered,'approval-delivered')]]);
+check(!isset($batch['requests'][0]['expires_at'])&&array_column($batch['requests'],'request_id')===[$ordinary],'Legacy account gate exposed a decision or altered ordinary delivery');
+$pdo->exec('UPDATE users SET is_active=1 WHERE id=2');
+denied(fn()=>homeserver_https_v1300_wait($queued),'expired');
+denied(fn()=>homeserver_https_v1300_wait($delivered),'expired');
+check(!homeserver_https_v1300_poll($newSession,['approval_deadline_r7'=>true])['requests'],'Restoring account activity repeated a prior decision');
+echo "PASS missing transient migration, deactivated account, queued and delivered approvals expired, ordinary delivery unchanged\n";

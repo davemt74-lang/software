@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/homeserver-connector-grants-r7.php';
+require_once __DIR__.'/homeserver-connector-intent-r7.php';
 
 const VP3_HOMESERVER_SCHEDULING_CONNECTOR_V620='homeserver-scheduling-connector-v620-20260911';
 
@@ -216,6 +217,15 @@ function homeserver_scheduling_v620_execute(int $userId,string $operation,array 
 {
     $operation = trim($operation);
     $writes=['booking.create','booking.reschedule','booking.cancel','team.booking.create','team.booking.cancel'];
+    $lookup=$operation==='receipt.lookup';
+    if($lookup){
+        if(!in_array($args['operation']??null,$writes,true)||!is_array($args['arguments']??null)
+            ||array_diff(array_keys($args),['operation','arguments'])){
+            throw new InvalidArgumentException('A scheduling action and its original arguments are required.');
+        }
+        $operation=$args['operation'];
+        $args=$args['arguments'];
+    }
     if(!in_array($operation,$writes,true)){
         if(homeserver_scheduling_v620_authenticate($rawToken)!==$userId)throw new RuntimeException('Scheduling access changed.');
         return homeserver_scheduling_v620_dispatch($userId,$operation,$args);
@@ -224,41 +234,19 @@ function homeserver_scheduling_v620_execute(int $userId,string $operation,array 
     if($key===''||strlen($key)>160)throw new InvalidArgumentException('A valid idempotency_key is required for scheduling mutations.');
     $pdo=db();
     if(!$pdo||$pdo->inTransaction())throw new RuntimeException('Scheduling actions are unavailable.');
-    $lockName='vp3_hs_sched_'.substr(hash('sha256',$userId.'|'.$operation.'|'.$key),0,48);
+    // MySQL key comparison follows the installation's collation. One
+    // actor-level admission lock closes the gap between colliding key
+    // spellings and different operations without assuming a collation.
+    $lockName='vp3_hs_sched_'.substr(hash('sha256',(string)$userId),0,48);
     $lock=$pdo->prepare('SELECT GET_LOCK(?,5)');
     $lock->execute([$lockName]);
     if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Scheduling action is already in progress.');
     try{
         // A disconnect or rotation can finish while the request waits on the lock.
         if(homeserver_scheduling_v620_authenticate($rawToken)!==$userId)throw new RuntimeException('Scheduling access changed.');
-        ksort($args,SORT_STRING);
-        $digest=hash('sha256',json_encode($args,JSON_THROW_ON_ERROR));
-        $identity=[$userId,$operation,$key];
-        $q=$pdo->prepare('SELECT response_json FROM homeserver_scheduling_idempotency WHERE user_id=? AND operation=? AND idempotency_key=? LIMIT 1');
-        $q->execute($identity);
-        $existing=$q->fetch(PDO::FETCH_ASSOC);
-        if($existing){
-            $receipt=json_decode((string)$existing['response_json'],true);
-            if(!is_array($receipt)||!isset($receipt['request_digest'])||!is_array($receipt['booking']??null)){
-                throw new RuntimeException('Check the original scheduling action before retrying.');
-            }
-            if($digest!==$receipt['request_digest'])throw new InvalidArgumentException('The action key was used for a different scheduling request.');
-            unset($receipt['request_digest']);
-            return $receipt;
-        }
-        // Reserve before the canonical booking (which can independently commit
-        // and call providers). A lost receipt must never cause a second dispatch.
-        // Older workers retry NULL responses. A structured pending marker
-        // prevents redispatch during a rollback or a mixed-version upgrade.
-        $pending='{"pending":true,"error":"Check the original scheduling action before retrying."}';
-        $pdo->prepare('INSERT INTO homeserver_scheduling_idempotency(user_id,operation,idempotency_key,response_json) VALUES(?,?,?,?)')
-            ->execute([...$identity,$pending]);
-        $result=homeserver_scheduling_v620_dispatch($userId,$operation,$args);
-        $json=json_encode($result+['request_digest'=>$digest],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
-        $stmt=$pdo->prepare('UPDATE homeserver_scheduling_idempotency SET response_json=? WHERE user_id=? AND operation=? AND idempotency_key=? AND response_json=?');
-        $stmt->execute([$json,...$identity,$pending]);
-        if($stmt->rowCount()!==1)throw new RuntimeException('Check the original scheduling action before retrying.');
-        return $result;
+        return homeserver_intent_r7_run($pdo,$userId,'scheduling',$operation,$key,$args,$lookup,
+            static fn()=>homeserver_scheduling_v620_dispatch($userId,$operation,$args),
+            static fn()=>homeserver_scheduling_v620_authenticate($rawToken)===$userId);
     }finally{
         try{$r=$pdo->prepare('SELECT RELEASE_LOCK(?)');$r->execute([$lockName]);}catch(Throwable $ignored){}
     }

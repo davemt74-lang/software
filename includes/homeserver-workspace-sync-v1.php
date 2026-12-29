@@ -146,6 +146,12 @@ function workspace_sync_select_v1(PDO $pdo,string $dataset,string $table): strin
     return implode(',',array_map(static fn($field)=>"r.`$field`",$fields));
 }
 
+function workspace_sync_reserved_path_v1(string $path): bool
+{
+    $path=str_replace('\\','/',$path);
+    return (bool)preg_match('~(?:^|/)private-r7[. ]*(?:/|$)|\.vp3b?(?:[. :/?#]|$)~i',$path);
+}
+
 function workspace_sync_project_v1(string $dataset,string $table,array $row): array
 {
     $row=array_intersect_key($row,array_flip(explode(' ',VP3_SYNC_CLOUD_FIELDS[$dataset][$table])));
@@ -166,7 +172,7 @@ function workspace_sync_project_v1(string $dataset,string $table,array $row): ar
             $row['tags_json']='[]';
     }
     foreach($row as $field=>$value){
-        if(str_ends_with($field,'_path')&&is_string($value)&&preg_match('/\.vp3(?:$|[?#])/i',$value))unset($row[$field]);
+        if(str_ends_with($field,'_path')&&is_string($value)&&workspace_sync_reserved_path_v1($value))unset($row[$field]);
     }
     return workspace_sync_safe_v1($row);
 }
@@ -182,7 +188,7 @@ function workspace_sync_predicate_v1(array $descriptor,string $alias='r'): strin
         if(in_array($flag,$columns,true))$filters.=" AND $alias.`$flag`=1";
     if(in_array('storage_destination',$columns,true))$filters.=" AND $alias.storage_destination='cloud'";
     if($table==='knowledge_items'&&in_array('file_type',$columns,true))
-        $filters.=" AND LOWER(COALESCE($alias.file_type,'')) NOT IN ('coding_canvas','private_transcript','vp3','face','grant','receipt')";
+        $filters.=" AND LOWER(COALESCE($alias.file_type,'')) NOT IN ('coding_canvas','private_transcript','vp3','vp3b','face','grant','receipt')";
     if($table==='artist_transcript_sessions_v172'&&in_array('discarded_at',$columns,true))$filters.=" AND $alias.discarded_at IS NULL";
     if(!$descriptor)return "$alias.`$column`=?".$filters;
     $parent=array_shift($descriptor);$parentKey=array_shift($descriptor);
@@ -195,7 +201,7 @@ function workspace_sync_asset_path_v1(string $path): ?string
     $root=realpath(dirname(__DIR__).'/uploads');
     if(!$root||$path===''||str_contains($path,"\0")||preg_match('~^[a-z][a-z0-9+.-]*:~i',$path))return null;
     $candidate=realpath(dirname(__DIR__).'/'.ltrim(str_replace('\\','/',$path),'/'));
-    if(!$candidate||preg_match('/\.vp3$/i',$candidate)||!is_file($candidate)||!str_starts_with($candidate,$root.DIRECTORY_SEPARATOR))return null;
+    if(!$candidate||workspace_sync_reserved_path_v1($path)||workspace_sync_reserved_path_v1($candidate)||!is_file($candidate)||!str_starts_with($candidate,$root.DIRECTORY_SEPARATOR))return null;
     return $candidate;
 }
 

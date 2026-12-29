@@ -94,6 +94,6 @@ if (!$user) redirect(url('/login.php'));
     </section>
   </main>
 </div>
-<script src="<?= e(url('/approvals-v028.js?v=agent-policy-v035-20260909')) ?>" defer></script>
+<script src="<?= e(url('/approvals-v028.js?v=decision-r7-20261228')) ?>" defer></script>
 </body>
 </html>

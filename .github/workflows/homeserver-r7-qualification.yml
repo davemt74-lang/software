@@ -23,6 +23,8 @@ on:
       - 'phone-service-worker-v1.js'
       - 'main-feed-worker-v1.js'
       - 'includes/*push*.php'
+      - 'approvals-v028.js'
+      - 'approvals.php'
 permissions:
   contents: read
 jobs:
@@ -75,6 +77,7 @@ jobs:
           node tests/ddd-pose-drafts-r7.mjs
           node tests/private-alerts-r7.mjs
           node tests/private-capture-r7.mjs
+          node tests/homeserver-decision-r7.mjs
       - name: Verify existing live camera sharing and receipts with synthetic video
         run: |
           node tests/phone-camera-e2e.mjs --receipts

@@ -11,11 +11,11 @@ $lockPdo=null;$lockName='';$failureStatus=0;$failureMessage='';$result=null;
 try{
     if($operation==='vp3.commerce.fulfillment.update'){
         $idempotencyKey=trim((string)($arguments['idempotency_key']??''));if($idempotencyKey===''||strlen($idempotencyKey)>160)throw new InvalidArgumentException('A stable idempotency key is required.');
-        $lockPdo=db();if(!$lockPdo)throw new RuntimeException('Agent Commerce is unavailable.');$lockName='vp3-commerce-agent:'.substr(hash('sha256',$userId.'|'.$operation.'|'.$idempotencyKey),0,48);$stmt=$lockPdo->prepare('SELECT GET_LOCK(?,10)');$stmt->execute([$lockName]);if((int)$stmt->fetchColumn()!==1)throw new RuntimeException('Another matching fulfillment request is still being processed.');
+        $lockPdo=db();if(!$lockPdo)throw new RuntimeException('Agent Commerce is unavailable.');$lockName='vp3-commerce-agent:'.substr(hash('sha256',$userId.'|'.$operation.'|'.$idempotencyKey),0,44);$stmt=$lockPdo->prepare('SELECT GET_LOCK(?,10)');$stmt->execute([$lockName]);if((int)$stmt->fetchColumn()!==1)throw new RuntimeException('Another matching fulfillment request is still being processed.');
     }
     // Recheck after any fulfillment lock wait, including revocation during contention.
     if(homeserver_commerce_agent_v1000_authenticate(trim($m[1]))!==$userId)throw new RuntimeException('Agent Commerce access changed.');
-    $result=homeserver_commerce_agent_v1000_execute($userId,$operation,$arguments);
+    $result=homeserver_commerce_agent_v1000_execute($userId,$operation,$arguments,trim($m[1]));
 }catch(InvalidArgumentException $e){$failureStatus=422;$failureMessage=$e->getMessage();}catch(Throwable $e){$failureStatus=409;$failureMessage=trim($e->getMessage());if($failureMessage===''||preg_match('/(?:sql|database|encrypt|decrypt|credential|stack|trace)/i',$failureMessage))$failureMessage='Agent Commerce request could not be completed.';}finally{
     if($lockPdo&&$lockName!==''){try{$stmt=$lockPdo->prepare('SELECT RELEASE_LOCK(?)');$stmt->execute([$lockName]);}catch(Throwable $ignored){}}
 }

@@ -135,6 +135,9 @@ function homeserver_governed_v233_review(int $userId,string $requestId,string $d
     $request=is_array($status['request']??null)?$status['request']:[];
     $action=strtolower(trim((string)($request['action_key']??$request['action']??'')));
     $catalog=homeserver_governed_v233_catalog();
+    if(($request['id']??null)!==$requestId||($request['status']??null)!=='pending'){
+        throw new RuntimeException('This approval request is no longer pending. Check its current result.');
+    }
 
     // File mutations and physical commands are deliberately not remotely
     // approvable. They may be denied remotely, but approval must happen from

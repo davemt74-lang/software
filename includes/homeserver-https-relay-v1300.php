@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/homeserver-decision-r7.php';
+
 class HomeServerHttpsSessionError extends RuntimeException {}
 
 const VP3_HOMESERVER_HTTPS_RELAY_V1300='homeserver-https-relay-v1300-20260924';
@@ -297,7 +299,21 @@ function homeserver_https_v1300_poll(array $session,array $body): array
         // preflight authentication snapshot cannot authorize later writes.
         $lock=$pdo->prepare('SELECT id'.($transientReady?',is_active':'').' FROM users WHERE id=? FOR UPDATE');$lock->execute([$userId]);
         $owner=$lock->fetch(PDO::FETCH_ASSOC);
-        $transientOwnerActive=!$transientReady||(int)($owner['is_active']??0)===1;
+        // Approval authority is independent of the optional inference
+        // migration. The account row is already locked for this poll.
+        $decisionOwnerActive=(int)($owner['is_active']??0)===1;
+        if(!$transientReady&&$owner){
+            try{
+                $active=$pdo->prepare('SELECT is_active FROM users WHERE id=? FOR UPDATE');
+                $active->execute([$userId]);
+                $decisionOwnerActive=(int)$active->fetchColumn()===1;
+            }catch(PDOException $ignored){
+                // A legacy schema without the activity flag cannot authorize
+                // decisions. Ordinary non-decision requests stay compatible.
+                $decisionOwnerActive=false;
+            }
+        }
+        $transientOwnerActive=!$transientReady||$decisionOwnerActive;
         $live=$pdo->prepare('SELECT * FROM homeserver_https_sessions WHERE user_id=? LIMIT 1 FOR UPDATE');
         $live->execute([$userId]);$current=$live->fetch(PDO::FETCH_ASSOC);
         if(!$current || !hash_equals((string)$current['device_id'],$deviceId)
@@ -309,6 +325,11 @@ function homeserver_https_v1300_poll(array $session,array $body): array
             if(!$transientOwnerActive)$pdo->prepare('DELETE FROM homeserver_https_requests WHERE user_id=? AND transient_context=1')->execute([$userId]);
             else homeserver_https_v1300_scrub_transient($pdo,1000,$userId);
         }
+        if(!$decisionOwnerActive){
+            $pdo->prepare("UPDATE homeserver_https_requests SET status='expired'
+                WHERE user_id=? AND operation IN ('action.approve','action.deny') AND status IN ('queued','delivered')")
+                ->execute([$userId]);
+        }
         foreach((array)($body['results']??[]) as $result){
             if(!is_array($result))continue;
             $requestId=trim((string)($result['request_id']??''));
@@ -319,7 +340,8 @@ function homeserver_https_v1300_poll(array $session,array $body): array
             $transientFence=$transientReady?($transientOwnerActive?' AND (transient_context=0 OR (transient_context=1 AND operation=\'agent.infer.local\' AND expires_at>UTC_TIMESTAMP()))':' AND transient_context=0'):'';
             $clearRequest=$transientReady?",payload_json=IF(transient_context=1,'{}',payload_json)":'';
             $pdo->prepare("UPDATE homeserver_https_requests SET status=?,response_status=?,response_json=?,completed_at=UTC_TIMESTAMP(){$clearRequest}
-              WHERE public_id=? AND user_id=? AND device_id=? AND status IN ('queued','delivered'){$transientFence}")
+              WHERE public_id=? AND user_id=? AND device_id=? AND status IN ('queued','delivered'){$transientFence}
+              AND (operation NOT IN ('action.approve','action.deny') OR (status='delivered' AND expires_at>UTC_TIMESTAMP()))")
               ->execute([$ok?'completed':'failed',$http,$json,$requestId,$userId,$deviceId]);
         }
 
@@ -333,8 +355,11 @@ function homeserver_https_v1300_poll(array $session,array $body): array
 
         $transientColumn=$transientReady?',transient_context':'';
         $transientFence=$transientReady&&!$transientOwnerActive?' AND transient_context=0':'';
-        $q=$pdo->prepare("SELECT public_id,operation,payload_json{$transientColumn} FROM homeserver_https_requests
-          WHERE user_id=? AND device_id=? AND status='queued' AND expires_at>UTC_TIMESTAMP(){$transientFence}
+        // Older workers cannot enforce an approval deadline after receiving
+        // the batch. Leave decisions undelivered until a capable poll or expiry.
+        $decisionFence=($body['approval_deadline_r7']??false)===true?'':" AND operation NOT IN ('action.approve','action.deny')";
+        $q=$pdo->prepare("SELECT public_id,operation,payload_json,expires_at{$transientColumn} FROM homeserver_https_requests
+          WHERE user_id=? AND device_id=? AND status='queued' AND expires_at>UTC_TIMESTAMP(){$transientFence}{$decisionFence}
           ORDER BY id LIMIT 8 FOR UPDATE");
         $q->execute([$userId,$deviceId]);$rows=$q->fetchAll()?:[];
         $home='';
@@ -346,11 +371,26 @@ function homeserver_https_v1300_poll(array $session,array $body): array
         $requests=[];
         foreach($rows as $row){
             $payload=json_decode((string)$row['payload_json'],true);if(!is_array($payload))$payload=[];
+            $deadline=[];
+            if(in_array($row['operation'],['action.approve','action.deny'],true)){
+                $expires=strtotime((string)$row['expires_at'].' UTC');
+                $now=time();
+                if(!$decisionOwnerActive||!homeserver_decision_r7_matches($row,$current)
+                   ||!$expires||$expires<=$now||$expires>$now+VP3_HOMESERVER_HTTPS_REQUEST_TTL_SECONDS){
+                    $pdo->prepare("UPDATE homeserver_https_requests SET status='expired' WHERE public_id=? AND status='queued'")->execute([$row['public_id']]);
+                    continue;
+                }
+                // Carry the original UTC deadline through the outer transport
+                // so a delayed worker cannot restart the lifetime at delivery.
+                $deadline=['expires_at'=>$expires];
+                // The grant proof belongs to the Cloud receipt only.
+                $payload=['request_id'=>$payload['request_id']];
+            }
             $clearRequest=!empty($row['transient_context'])?",payload_json='{}'":'';
             if(!empty($row['transient_context'])&&$row['operation']!=='agent.infer.local')throw new RuntimeException('Transient HomeServer operation is invalid.');
             $pdo->prepare("UPDATE homeserver_https_requests SET status='delivered',delivered_at=UTC_TIMESTAMP(){$clearRequest} WHERE public_id=? AND status='queued'")
               ->execute([(string)$row['public_id']]);
-            $requests[]=['request_id'=>(string)$row['public_id'],'operation'=>(string)$row['operation'],'payload'=>$payload,'bearer_token'=>$home];
+            $requests[]=['request_id'=>(string)$row['public_id'],'operation'=>(string)$row['operation'],'payload'=>$payload,'bearer_token'=>$home]+$deadline;
         }
         $pdo->commit();
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
@@ -370,6 +410,9 @@ function homeserver_https_v1300_queue(int $userId,string $operation,array $paylo
     if($transientContext&&$pdo->inTransaction())throw new RuntimeException('Transient HomeServer inference cannot queue inside a transaction.');
     $session=homeserver_https_v1300_session($userId);
     if(!$session||(string)$session['status']!=='active')throw new RuntimeException('HomeServer HTTPS session is not active.');
+    if(in_array($operation,['action.approve','action.deny'],true)){
+        return homeserver_decision_r7_reserve($pdo,$session,$operation,$payload);
+    }
     if($operation==='agent.chat'&&array_key_exists('chat_model_v1',$payload)){
         require_once __DIR__.'/homeserver-model-inventory-v1.php';
         vp3_chat_verify_local_v1($userId,$session,$payload['chat_model_v1'],$payload['_inventory_proof']??null);
@@ -420,7 +463,7 @@ function homeserver_https_v1300_wait(string $requestId,int $timeoutMs=24000): ar
     $pdo=db();if(!$pdo)throw new RuntimeException('Database connection is unavailable.');
     $transientColumn=function_exists('homeserver_https_v1300_transient_ready')&&homeserver_https_v1300_transient_ready($pdo)?',transient_context':'';
     while(microtime(true)<$deadline){
-        $q=$pdo->prepare("SELECT status,response_status,response_json{$transientColumn} FROM homeserver_https_requests WHERE public_id=? LIMIT 1");
+        $q=$pdo->prepare("SELECT operation,user_id,payload_json,status,response_status,response_json{$transientColumn} FROM homeserver_https_requests WHERE public_id=? LIMIT 1");
         $q->execute([$requestId]);$row=$q->fetch();
         if(!$row)throw new RuntimeException('HomeServer HTTPS request was not found.');
         if(!empty($row['transient_context']))throw new RuntimeException('Transient HomeServer request requires its scoped consumer.');
@@ -432,6 +475,13 @@ function homeserver_https_v1300_wait(string $requestId,int $timeoutMs=24000): ar
                 $remoteStatus=(int)$row['response_status'];
                 throw new RuntimeException($detail!==''?$detail:'HomeServer request failed.',
                     $remoteStatus>=400&&$remoteStatus<=599?$remoteStatus:503);
+            }
+            if(in_array($row['operation'],['action.approve','action.deny'],true)){
+                $request=json_decode($row['payload_json'],true)['request_id']??'';
+                $proof=homeserver_decision_r7_receipt((int)$row['user_id'],$request);
+                if(!in_array($proof['state'],['executed','denied'],true)){
+                    throw new RuntimeException('HomeServer decision is unconfirmed. Check the original request.');
+                }
             }
             return $payload;
         }

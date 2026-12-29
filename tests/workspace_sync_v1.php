@@ -16,6 +16,11 @@ class HomeServerHttpsSessionError extends RuntimeException{}
 require __DIR__.'/../includes/homeserver-workspace-sync-v1.php';
 function check(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);}
 function rejected(callable $call,string $message):void{try{$call();}catch(Throwable $e){return;}throw new RuntimeException($message);}
+foreach(['a.vp3','copy.VP3B','album.vp3b.mp3','a.vp3b?d=1','private-r7/kit/reader.exe','uploads/private-r7/backup.sqlite3'] as $reserved){
+    check(workspace_sync_reserved_path_v1($reserved),'Owner material is private');
+    check(!isset(workspace_sync_project_v1('knowledge','knowledge_items',['file_path'=>$reserved])['file_path']),'Owner material cannot sync');
+}
+check(!workspace_sync_reserved_path_v1('uploads/public.vp3bass.wav'),'Ordinary media remains eligible');
 if(in_array('--blocked-sync',$argv,true)){
     $snapshot=json_decode(file_get_contents($argv[2]),true,512,JSON_THROW_ON_ERROR);
     file_put_contents($argv[3],'ready');
