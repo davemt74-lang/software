@@ -3,6 +3,12 @@ on:
   push:
     branches: [fix/connect-artist-verification]
     paths:
+      - 'tests/vp3-windows-player.py'
+      - 'tests/vp3-player-fixture.mjs'
+      - 'vp3-player.php'
+      - 'assets/vp3-player/**'
+      - 'assets/vp3m/**'
+      - 'assets/vp3m-guest.mjs'
       - 'tools/vp3-reader/*.go'
       - 'tools/vp3-reader/go.mod'
       - '.github/workflows/vp3-reader-windows.yml'
@@ -16,7 +22,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout: tools/vp3-reader
+          sparse-checkout: |
+            tools/vp3-reader
+            tools/vp3m
+            assets/vp3-player
+            assets/vp3m
+            tests
       - name: Install and verify in a temporary Windows profile
         working-directory: tools/vp3-reader
         env:
@@ -24,3 +35,15 @@ jobs:
           GOPROXY: 'off'
           CGO_ENABLED: '0'
         run: go test -count=1 -v .
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+      - name: Prepare browser test driver
+        run: python -m pip install --disable-pip-version-check playwright==1.55.0
+      - name: Exercise the installed reader in offline Edge
+        run: python -B tests/vp3-windows-player.py
