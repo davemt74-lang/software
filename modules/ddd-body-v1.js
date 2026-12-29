@@ -276,11 +276,14 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
    // give the detector an empty plane even though the preview is playing.
    let input=video;
    attempt.queueMs+=Math.round(Math.max(0,lastFrame-queuedAt));
-   if(attempt.recovery||reduce||Math.max(video.videoWidth,video.videoHeight)>960){
+   // The bundled WASM segmentation path aborts on unaligned float mask
+   // rows. Resample the whole image without padding or cropping. DDD
+   // continues to use normalized landmarks and the original aspect.
+   if(video.videoWidth%4||attempt.recovery||reduce||Math.max(video.videoWidth,video.videoHeight)>960){
     try{
      buffer??=document.createElement('canvas');
      const ratio=Math.min(1,(reduce?480:720)/Math.max(video.videoWidth,video.videoHeight));
-     const w=Math.max(1,Math.round(video.videoWidth*ratio)),h=Math.max(1,Math.round(video.videoHeight*ratio));
+     const w=4*Math.max(1,Math.round(video.videoWidth*ratio/4)),h=Math.max(1,Math.round(video.videoHeight*ratio));
      if(buffer.width!==w||buffer.height!==h){buffer.width=w;buffer.height=h}
      const ctx=buffer.getContext('2d',{willReadFrequently:true});
      ctx.drawImage(video,0,0,w,h);
@@ -291,7 +294,10 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
       attempt.light=sum/n<90?'dark':sum/n>705?'bright':'normal';
      }
      input=buffer;if(ratio<1)attempt.scaled++;
-    }catch{ /* Keep the original input on browsers without canvas readback. */ }
+    }catch{
+     // Never fall through to an incompatible native frame on copy failure.
+     if(video.videoWidth%4)return null;
+    }
    }
    const result=tracker.detectForVideo(input,performance.now());
    try{
