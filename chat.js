@@ -7413,6 +7413,11 @@
   window.addEventListener('offline', cancelChatReads);
   window.addEventListener('online', () => { if (!document.hidden) void pollAgentActivity(true); });
 
+  // Retire the public playhead before leaving for the standalone reader.
+  // The reader never mounts inside Chat or inherits its queue and telemetry.
+  document.addEventListener('click', event => {
+    if (event.target.closest?.('a[data-open-vp3]')) pauseOtherAudio(null);
+  });
   window.addEventListener('pagehide', () => {
     clearConnectedSitePlayback();
     stopAllTrackedAudio(true);

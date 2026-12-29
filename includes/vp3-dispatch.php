@@ -225,6 +225,23 @@ SQL);
                 'Incomplete issue. Retry this unit.',409);
             $metadata['hashes'][$name]=hash_file('sha256',$tmp.'/'.$name);
         }
+        if (isset($metadata['hashes']['media.vp3'])) {
+            // Bind the range table to the verified immutable delivery. This
+            // index contains only ciphertext digests, never the listening key.
+            $fp=fopen($tmp.'/media.vp3','rb');
+            $chunks=[];
+            try {
+                while (!feof($fp)) {
+                    $piece=fread($fp,262144);
+                    vp3d_check($piece!==false,'Unable to index this copy.',409);
+                    if ($piece==='') break;
+                    $chunks[]=hash('sha256',$piece);
+                }
+            } finally { fclose($fp); }
+            $metadata['parts']=$chunks;
+            $metadata['partsSeal']=$this->token('media-parts',vp3b_hash([
+                $metadata['unit'],$metadata['hashes']['media.vp3'],$metadata['bytes'],$chunks]));
+        }
         vp3b_atomic($tmp.'/index.json',$metadata);
         vp3d_check(!file_exists($folder) && rename($tmp,$folder),'Issue already in progress.',409);
     }
@@ -382,6 +399,67 @@ SQL);
     public function ticket(string $unit,int $expiry): string {
         $row=$this->unit($unit);
         return $expiry.'.'.$this->token('download',$unit.'/'.$row['recipient'].'/'.$expiry);
+    }
+
+    // Serve a bounded authenticated window. Whole downloads and older units
+    // without a range index retain the original full-file verification path.
+    public function range(string $unit,string $path,string $digest): bool {
+        $request=$_SERVER['HTTP_RANGE'] ?? null;
+        if (!$request || $path!==$this->path($unit).'/personal/media.vp3') return false;
+        $meta=vp3b_read(dirname($path).'/index.json');
+        if (!isset($meta['parts'])) return false;
+        $size=$meta['bytes'];
+        $etag='"'.$digest.'"';
+        vp3d_check(is_file($path) && !is_link($path) && filesize($path)===$size &&
+            hash_equals($this->token('media-parts',vp3b_hash([$unit,$digest,$size,$meta['parts']])),
+                $meta['partsSeal'] ?? ''),'Private media changed. Restore your verified copy.',409);
+        header('ETag: '.$etag);
+        header('Accept-Ranges: bytes');
+        if (($_SERVER['HTTP_IF_RANGE'] ?? $etag)!==$etag) {
+            http_response_code(412);
+            return true;
+        }
+        $start=$size;
+        $end=$size-1;
+        if (preg_match('/^bytes=(\d*)-(\d*)$/D',$request,$match)) {
+            if ($match[1]==='') $start=max(0,$size-(int)$match[2]);
+            else {
+                $start=(int)$match[1];
+                if ($match[2]!=='') $end=min($end,(int)$match[2]);
+            }
+        }
+        if ($start>$end) {
+            header('Content-Range: bytes */'.$size);
+            http_response_code(416);
+            return true;
+        }
+        $fp=fopen($path,'rb');
+        try {
+            $offset=intdiv($start,262144)*262144;
+            vp3d_check($fp && fseek($fp,$offset)===0,'Cannot read this copy.',409);
+            header('Content-Type: application/octet-stream');
+            header("Content-Range: bytes $start-$end/$size");
+            header('Content-Length: '.($end-$start+1));
+            http_response_code(206);
+            if ($_SERVER['REQUEST_METHOD']==='HEAD') return true;
+            while ($offset<=$end && !connection_aborted()) {
+                $piece=fread($fp,262144);
+                if (!$piece || !hash_equals($meta['parts'][intdiv($offset,262144)] ?? '',hash('sha256',$piece))) {
+                    // Never send damaged bytes. A partial transfer fails the
+                    // reader's length check even if headers have already gone.
+                    if (!headers_sent()) {
+                        header_remove('Content-Length');
+                        header_remove('Content-Range');
+                        http_response_code(409);
+                    }
+                    return true;
+                }
+                $from=max(0,$start-$offset);
+                echo substr($piece,$from,min(262144,$end+1-$offset)-$from);
+                $offset+=262144;
+            }
+        } finally { if ($fp) fclose($fp); }
+        return true;
     }
 
     public function download(string $unit,string $name,string $ticket): array {

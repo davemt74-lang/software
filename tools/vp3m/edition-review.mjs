@@ -7,7 +7,7 @@ import {join} from 'node:path'
 export async function writeReview(directory,edition) {
     if (!/^[0-9a-f]{32}$/.test(edition)) throw Error('invalid_job')
     const sources={}
-    for(const name of ['wire','trust','owner','media','schema','stream-hash','reader']) {
+    for(const name of ['wire','noble-edwards','trust','owner','media','schema','stream-hash','reader']) {
         const file=name+'.mjs'
         const bytes=await readFile(new URL('../../assets/vp3m/'+file,import.meta.url))
         sources[file]=bytes.toString('base64')

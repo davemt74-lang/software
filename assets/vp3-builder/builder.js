@@ -190,6 +190,7 @@ function review() {
     (draft.editions.length?'<h2>Frozen editions</h2><p>Use the offline reviewer with the album file, backup and test secret. Store recovery materials separately.</p>':'')+
     [...draft.editions].reverse().map(ed=>`<article class="box"><b>${escape(ed.title)} · ${size(ed.bytes)}</b>
         <p>${escape(ed.edition)}</p>
+        <a class="outline" href="/vp3-player.php">Open .vp3 player</a>
         ${window.Vp3Desk && ed.inventory['dispatch.private']?`<button class="primary" data-dispatch="${ed.edition}">Manage distribution</button>`:''}${state.publish?'<div class="buttons">'+['media.vp3','review.html','backup.vp3b','secret','snapshot.vp3t','root'].map(name=>
         `<a class="download" href="${escape(url('file',{id:draft.id,edition:ed.edition,name}))}">${name==='secret'?'Test secret':name}</a>`).join('')+'</div>':'Publisher access required.'}</article>`).join('');
 }

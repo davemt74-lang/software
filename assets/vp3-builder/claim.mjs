@@ -170,6 +170,17 @@ function claimPanel(root,api,collector,initial,done) {
                 if(finish) finish.disabled=!(downloaded.has('media.vp3')&&downloaded.has('review.html'));});
             delivery.querySelector('.buttons').append(a);
         }
+        if(!collector) {
+            const play=document.createElement('button');
+            play.className='primary play-owned';
+            play.textContent='Open in .vp3 Player';
+            play.onclick=()=>{
+                // A one-use local pointer, never a credential or an unlock URL.
+                try { sessionStorage.setItem('vp3:delivery',result.unit); } catch {}
+                location.assign('/vp3-player.php#delivery');
+            };
+            delivery.querySelector('.buttons').prepend(play);
+        }
         if(collector) {
             finish=document.createElement('button');
             finish.textContent='Continue to read-back';

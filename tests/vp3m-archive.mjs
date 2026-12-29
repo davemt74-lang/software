@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url'
 export async function archive(dir,peer,destination) {
     const here=fileURLToPath(new URL('../assets/vp3m/',import.meta.url))
     const sources={}
-    for (const file of ['wire','trust','owner','media','schema','stream-hash','reader']) {
+    for (const file of ['wire','noble-edwards','trust','owner','media','schema','stream-hash','reader']) {
         const name=file+'.mjs'
         const source=await readFile(join(here,name))
         if (!source.equals(await readFile(join(peer,'assets/vp3m',name)))) throw Error('Readers differ')

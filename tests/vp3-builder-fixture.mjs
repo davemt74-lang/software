@@ -10,14 +10,14 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 
 // Exercise the authenticated site and the real catalog, metadata and private worker.
 // Only login/session and legacy schema use fixture adapters. No customer files.
-export async function startVp3BuilderFixture() {
+export async function startVp3BuilderFixture(seconds=1) {
   const f = await startMusicIntakeFixture();
   const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'vp3-builder-private-'));
   const close = () => { f.close(); fs.rmSync(storage, {recursive:true, force:true}); };
   try {
     for (const file of ['vp3-builder.php', 'api/vp3-builder.php', 'includes/vp3-builder-host.php',
       'includes/vp3-builder-core.php', 'includes/vp3-builder-page.php', 'assets/vp3-builder',
-      'vp3-claim.php','includes/vp3-dispatch.php','includes/vp3-ownership-policy.php',
+      'vp3-claim.php','vp3-player.php','assets/vp3-player','includes/vp3-dispatch.php','includes/vp3-ownership-policy.php',
       'includes/vp3-orders.php','includes/vp3-production.php','assets/vp3m','assets/vp3m-guest.mjs',
       'assets/vendor/qrcode-generator-2.0.4.js']) {
       fs.cpSync(path.join(repository,file),path.join(f.root,file),{recursive:true});
@@ -27,7 +27,7 @@ export async function startVp3BuilderFixture() {
     fs.appendFileSync(path.join(f.root,'includes/bootstrap.php'),
       env('VP3_BUILDER_STORAGE',storage) + env('VP3_BUILDER_WORKER',worker) + env('VP3_BUILDER_NODE',process.execPath)
       + "function vp3_participant_scope_v1(): ?array {return !empty($_SERVER['HTTP_X_PARTICIPANT']) ? ['id'=>1] : null;}\n");
-    const audio = Buffer.alloc(44+96000);
+    const audio = Buffer.alloc(44+96000*seconds);
     f.wav.copy(audio,0,0,44);
     audio.writeUInt32LE(audio.length-8,4);
     audio.writeUInt32LE(48000,24);

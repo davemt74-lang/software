@@ -424,6 +424,7 @@ if($webmcpResumeRequested){
     <?php if(isset($profileTabs['music'])): ?>
       <section id="music" class="profile-card profile-panel profile-music-discovery" data-profile-panel="music" data-profile-music data-music-arrival="<?= e($musicArrival) ?>"<?= $activeTab==='music'?'':' hidden' ?>>
         <h2 id="profileMusicTitle" tabindex="-1">Music</h2>
+        <a class="profile-music-link" href="<?= e(url('/vp3-player.php')) ?>" data-open-vp3 rel="noreferrer">Open .vp3</a>
         <?php if($isOwner&&!$preview): ?><a class="profile-music-link" href="<?= e(url('/my-soundbase.php')) ?>">My Soundbase</a><?php endif; ?>
         <?php if($musicPage['notice']): ?><p id="profileMusicNotice" class="profile-music-notice" role="status" tabindex="-1"><?= e((string)$musicPage['notice']) ?></p><?php endif; ?>
         <?php $musicExactMissing=(isset($musicSelectors['music_album'])||isset($musicSelectors['music_track']))&&!$musicPage['target']['available']; ?>

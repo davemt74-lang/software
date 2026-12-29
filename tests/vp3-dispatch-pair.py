@@ -32,7 +32,7 @@ def pair(temp):
     js="""
         import {startVp3BuilderFixture} from './tests/vp3-builder-fixture.mjs'
         import fs from 'node:fs'
-        const f=await startVp3BuilderFixture()
+        const f=await startVp3BuilderFixture(10)
         fs.appendFileSync(f.root+'/includes/bootstrap.php',"putenv('VP3_DISPATCH_ORIGIN="+f.base+"');\\n")
         console.log(JSON.stringify([f.base,f.cookie,f.csrf,f.root]))
         for await(const chunk of process.stdin)break
@@ -43,7 +43,7 @@ def pair(temp):
         try:
             base,cookie,csrf,source=json.loads(proc.stdout.readline())
             os.environ.update(VP3_DISPATCH_ORIGIN=base,VP3_DISPATCH_SITE='test-stoneward')
-            with sf['serve']() as (site,other):
+            with sf['serve'](seconds=10) as (site,other):
                 yield base,cookie,csrf,other
         finally:
             proc.stdin.close()
@@ -193,6 +193,43 @@ def browser_check(browser,brand,sites,temp):
         tail=page.request.get(getfile+'media.vp3',headers={'Range':'bytes=1024-','If-Range':head.headers['etag']})
         assert head.status==206 and tail.status==206 and head.body()+tail.body()==media
         assert admin.request.get(getfile+'media.vp3').status==403
+        assert page.request.get(getfile+'media.vp3',headers={'Range':'bytes=0-44','If-Range':'"stale"'}).status==412
+        assert page.request.get(getfile+'media.vp3',headers={'Range':'bytes=9999999999-'}).status==416
+        receipts=[]
+        page.on('response',lambda r:receipts.append((r.status,r.headers.get('content-range')))
+                if 'name=media.vp3' in r.url else None)
+        page.click('.play-owned')
+        expect(page.locator('#delivery')).to_be_visible()
+        assert page.url==vp3+'/vp3-player.php'
+        page.click('#delivery')
+        expect(page.locator('#restore')).to_be_visible()
+        page.set_input_files('#backup',dest/'owner.vp3b')
+        page.fill('#secret',secret)
+        page.click('#open')
+        expect(page.locator('#verification')).to_contain_text('Ownership checked')
+        expect(page.locator('.track')).to_have_count(1 if is_vp3 else 2)
+        page.click('#play')
+        expect(page.locator('#output')).to_have_text(re.compile('Playing|Finished'))
+        page.click('#verify')
+        expect(page.locator('#verification')).to_have_text('All tracks and pages verified',timeout=30000)
+        assert receipts and all(status==206 and cr for status,cr in receipts),receipts
+        assert len(submitted)==4
+        assert not page.evaluate("sessionStorage.getItem('vp3:delivery')")
+        assert not page.evaluate("sessionStorage.length || localStorage.length")
+        print('PASS',brand,'explicit issuer handoff, 206-only streaming, full verification, no extra POST or credentials retained',flush=True)
+        page.click('#close')
+        personal=temp/'register'/'stock'/unit/'personal'/'media.vp3'
+        assert personal.read_bytes()==media and len(media)>262144
+        damaged=bytearray(media)
+        damaged[-1]^=1
+        try:
+            personal.write_bytes(damaged)
+            assert page.request.get(getfile+'media.vp3',headers={'Range':'bytes=0-47'}).status==206
+            assert page.request.get(getfile+'media.vp3',headers={'Range':'bytes=-48'}).status==409
+            assert page.request.get(getfile+'media.vp3').status==409
+        finally:
+            personal.write_bytes(media)
+        print('PASS',brand,'stale range, unsatisfiable range and localized delivery damage',flush=True)
         guest.close()
         order=result['orders'][0]
         refund=post('orders',dict(common,action='refund',order=order['id'],unit=unit))

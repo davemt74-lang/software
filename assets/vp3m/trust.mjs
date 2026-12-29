@@ -1,8 +1,16 @@
 // Installed trust is supplied separately. A package can never nominate its own root.
+import {verifyAsync} from './noble-edwards.mjs'
 import {ascii, bytes, decode, encode, equal, hex, id, join, list, requireValid as check, uint} from './wire.mjs'
 export const digest=async data=>new Uint8Array(await crypto.subtle.digest('SHA-256',data))
 async function verify(key,signature,message) {
     check(bytes(32,key) && bytes(64,signature))
+    // Use the same strict Ed25519 policy on every platform. Pick the
+    // provider before verification. Never retry a rejected signature.
+    // Some mobile-profile WebKit runtimes cannot process large signed indexes.
+    if (message.length>=65536) {
+        check(await verifyAsync(signature,message,key,{zip215:false}))
+        return
+    }
     const pk=await crypto.subtle.importKey('raw',key,'Ed25519',false,['verify'])
     check(await crypto.subtle.verify('Ed25519',pk,signature,message))
 }

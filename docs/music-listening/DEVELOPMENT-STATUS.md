@@ -2,6 +2,10 @@
 
 ## Current state
 
+[Phase 5 · Private playback](VP3-PLAYER-PHASE-5.md) adds shared tabbed
+listening, authenticated on-demand playback and a standalone offline player.
+Physical iPhone checks remain open. Production sales stay disabled.
+
 [Phase 4 · Private distribution](VP3-DISTRIBUTION-PHASE-4.md) adds test orders,
 individual guest delivery and recovery, USB and QR runs, handoffs, counters
 and refund handling on both development branches. Both sites use one private

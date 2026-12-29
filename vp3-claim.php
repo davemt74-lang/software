@@ -14,9 +14,10 @@ try {
     if (in_array($method,['GET','HEAD'],true) && isset($_GET['name'])) {
         $unit=vp3b_hex($_GET['unit'] ?? null);
         $name=vp3b_text($_GET['name'],40);
-        [$path,$digest]=vp3d_open_unit($unit)->download($unit,$name,$_COOKIE['vp3_test_'.$unit] ?? '');
+        $issuer=vp3d_open_unit($unit);
+        [$path,$digest]=$issuer->download($unit,$name,$_COOKIE['vp3_test_'.$unit] ?? '');
         header('Content-Disposition: attachment; filename="'.$name.'"');
-        vp3b_stream($path,$digest);
+        if ($name!=='media.vp3' || !$issuer->range($unit,$path,$digest)) vp3b_stream($path,$digest);
         exit;
     }
     if ($method==='POST') {
