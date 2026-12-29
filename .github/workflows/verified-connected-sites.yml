@@ -1,0 +1,35 @@
+name: Deliver verified OB1 follow-through ZIP
+on:
+  push:
+    branches: [downloads/ob1-follow-through-ff57f90c7436]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/software' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: davemt74-lang/software
+      SOURCE: ff57f90c743685628756ed2a42a1b5331b40f5ac
+      PACKAGE: VP3-Cloud-Full-Deploy-OB1-Follow-Through-ff57f90c7436.zip
+      DIGEST: c93439f7ada37b2c357a5396fc0aff2a7846d91c81030aa35376400e7312dc88
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Restore the tested development archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          gh auth setup-git
+          git fetch --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          for n in {1..8}; do
+            git show "FETCH_HEAD:archive-$n.part" >> "$PACKAGE"
+          done
+          echo "$DIGEST  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish full development ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create vp3-cloud-followthrough-ff57f90c7436 "$PACKAGE" --repo "$GH_REPO" --prerelease --target "$SOURCE" --title "VP3 Cloud · OB1 follow-through · ff57f90c7436" --notes "Full development ZIP from fix/connect-artist-verification. Back up the sites and databases. Extract VP3 ff57f90c7436 first at the VP3 site root, then Stoneward ae1f673a0305 at the artist site root. No wrapper folder. No database upgrade from the previous decision intelligence pair. Existing approvals and worker settings remain in effect. Controlled local verification. Live hosting performance remains unverified. SHA-256 c93439f7ada37b2c357a5396fc0aff2a7846d91c81030aa35376400e7312dc88."

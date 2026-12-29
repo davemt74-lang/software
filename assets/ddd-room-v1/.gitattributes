@@ -1,5 +1,0 @@
-# Preserve exact model and runtime bytes across Windows and Unix checkouts.
-*.bin binary
-*.wasm binary
-*.glb binary
-ort*.mjs -text -whitespace linguist-vendored
