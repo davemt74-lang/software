@@ -41,3 +41,10 @@ check_status_r7(!str_contains(json_encode($verified),'PRIVATE_'),'Round-trip det
 $other=vp3_ddd_home_evidence_r7($pdo,3);
 check_status_r7($other['diagnostics']['last_roundtrip_at']===null&&$other['reconciliation']['needs_reconciliation'],'Failed round trips must not count');
 echo "PASS read-only DDD status, saved identity, stale transport, owner isolation and independent sync evidence\n";
+
+$status=vp3_ddd_gnm_r7(['version'=>'3.0.0 / v4.0','pack'=>'expression','state'=>'running',
+    'percent'=>41,'verified'=>['avatar'=>time()-5,'unexpected'=>'private'],'payload'=>'private']);
+check_status_r7(str_contains($status,'Avatar tools tested')&&str_contains($status,'Expressions installing 41%')
+    &&!str_contains($status,'private'),'Package projection exposed unknown fields.');
+check_status_r7(vp3_ddd_gnm_r7(['version'=>'private','verified'=>[]])==='','Unknown package version.');
+echo "PASS GNM installation status is bounded and omits fit and owner records\n";

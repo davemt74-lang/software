@@ -2,6 +2,27 @@
 declare(strict_types=1);
 
 /** Read recorded status only. Opening DDD never wakes a relay or provisions a device. */
+function vp3_ddd_gnm_r7(mixed $status):string
+{
+    if(!is_array($status)||($status['version']??null)!=='3.0.0 / v4.0')return '';
+    $labels=['avatar'=>'Avatar tools','expression'=>'Expressions','likeness'=>'Personal likeness'];
+    $lines=[];
+    foreach($labels as $key=>$title){
+        $at=$status['verified'][$key]??null;
+        if(is_int($at)&&$at>0&&$at<=time()+5)$lines[]=$title.' tested '.gmdate('Y-m-d H:i',$at).' UTC';
+    }
+    $pack=is_string($status['pack']??null)?($labels[$status['pack']]??null):null;
+    if($pack){
+        $state=$status['state']??'';
+        if(in_array($state,['failed','deferred','unresolved','expired','canceled'],true)){
+            $lines[]=$pack.' install '.$state.' · Check Local Apps';
+        }elseif(in_array($state,['accepted','running'],true)&&is_int($status['percent']??null)){
+            $lines[]=$pack.' installing '.max(0,min(99,$status['percent'])).'%';
+        }
+    }
+    return $lines?'3.0.0 / v4.0 · '.implode(' · ',$lines):'No verified installation';
+}
+
 function vp3_ddd_home_v1(PDO $pdo,int $owner):array
 {
     $session=homeserver_https_v1300_session($owner);
@@ -39,6 +60,7 @@ function vp3_ddd_home_v1(PDO $pdo,int $owner):array
         'transport'=>$session||($saved&&empty($row['relay_token_enc']))?'VP3 HTTPS':($saved?'Custom relay':''),
         'seen'=>$seen?gmdate('c',$seen):null,'installed'=>$displayVersion?$installed:'',
         'latest'=>homeserver_vp3_version_valid($latest)?$latest:'','update'=>$update,
+        'gnm'=>$online&&$session?vp3_ddd_gnm_r7($caps['gnm_install_r7']??null):'',
         'brain'=>$brain,'inventory'=>$brain&&$session!==null&&in_array('agent.delegation.v1',$features,true),
         'settings'=>url('/settings-homeserver.php')];
 }

@@ -2235,6 +2235,7 @@ export function mount(panel,options) {
       body.append(facts([['Connection record',data.identity],['Availability',data.state],['Transport',data.transport],
         ['Last seen',data.contact||displayTime(data.seen)],['Last verified round trip',data.verified],
         ['Capability readiness',data.capabilities],['Blocker',data.blocker],
+        ['GNM packages',data.connected&&data.gnm||'Check Local Apps on HomeServer'],
         ['Installed version',data.installed],['Latest stable',data.latest],['Update status',data.update],
         ['Agent Brain',data.capabilities||(data.brain?'Ready':'Unavailable')]]),connectionLink(data.settings,'Open HomeServer settings'));
     }else{
