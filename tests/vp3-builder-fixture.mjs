@@ -16,7 +16,10 @@ export async function startVp3BuilderFixture() {
   const close = () => { f.close(); fs.rmSync(storage, {recursive:true, force:true}); };
   try {
     for (const file of ['vp3-builder.php', 'api/vp3-builder.php', 'includes/vp3-builder-host.php',
-      'includes/vp3-builder-core.php', 'includes/vp3-builder-page.php', 'assets/vp3-builder']) {
+      'includes/vp3-builder-core.php', 'includes/vp3-builder-page.php', 'assets/vp3-builder',
+      'vp3-claim.php','includes/vp3-dispatch.php','includes/vp3-ownership-policy.php',
+      'includes/vp3-orders.php','includes/vp3-production.php','assets/vp3m','assets/vp3m-guest.mjs',
+      'assets/vendor/qrcode-generator-2.0.4.js']) {
       fs.cpSync(path.join(repository,file),path.join(f.root,file),{recursive:true});
     }
     const worker = path.join(repository,'tools/vp3m/build-edition.mjs');

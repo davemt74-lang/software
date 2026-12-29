@@ -1,0 +1,552 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/vp3-builder-core.php';
+require_once __DIR__.'/vp3-orders.php';
+require_once __DIR__.'/vp3-production.php';
+
+function vp3d_check($ok,string $msg,int $status=422): void {
+    vp3b_require($ok,$msg,$status);
+}
+
+// This isolated register has no production transport, checkout, or credentials.
+final class Vp3Dispatch {
+    public readonly PDO $db;
+    private string $key;
+    public readonly array $offer;
+
+    public function __construct(
+        public readonly string $dir,
+        public readonly string $store,
+        public readonly string $edition,
+        array $offer,
+        private array $options=[]
+    ) {
+        vp3b_hex($store);
+        vp3b_hex($edition);
+        vp3d_check(($options['environment'] ?? 'test')==='test' && ($offer['environment'] ?? 'test')==='test'
+            && (PHP_SAPI==='cli' || vp3d_enabled()),'Private rehearsal unavailable.',403);
+        $this->offer=$offer+['environment'=>'test','amount'=>1000,'currency'=>'USD'];
+        vp3b_dir($dir);
+        $this->db=self::database($dir);
+        $this->db->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS units (
+ id TEXT PRIMARY KEY, store TEXT NOT NULL, edition TEXT NOT NULL, kind TEXT NOT NULL,
+ run TEXT, slot INTEGER, state TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 1,
+ order_id TEXT, line TEXT, ordinal INTEGER, register_id TEXT, listener TEXT, recipient TEXT,
+ claimed INTEGER, created INTEGER NOT NULL, UNIQUE(run,slot)
+);
+CREATE INDEX IF NOT EXISTS stock_by_offer ON units(store,edition,kind,state);
+CREATE TABLE IF NOT EXISTS file_ids (
+ file_id TEXT PRIMARY KEY, unit TEXT NOT NULL REFERENCES units(id), position INTEGER NOT NULL,
+ UNIQUE(unit,position)
+);
+CREATE TABLE IF NOT EXISTS sealed_offers (
+ store TEXT NOT NULL, edition TEXT NOT NULL, offer TEXT NOT NULL, PRIMARY KEY(store,edition)
+);
+CREATE TABLE IF NOT EXISTS dispatch_config (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dispatch_events (
+ seq INTEGER PRIMARY KEY, store TEXT NOT NULL, edition TEXT NOT NULL,
+ event TEXT NOT NULL, ref TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS test_profiles (listener TEXT PRIMARY KEY, recipient TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS guest_routes (
+ unit TEXT PRIMARY KEY REFERENCES units(id), listener TEXT NOT NULL, recipient TEXT NOT NULL,
+ generation INTEGER NOT NULL, verified INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS challenges (
+ id TEXT PRIMARY KEY, unit TEXT NOT NULL, generation INTEGER NOT NULL, listener TEXT NOT NULL,
+ recipient TEXT NOT NULL, answer TEXT NOT NULL, expires INTEGER NOT NULL, collector INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS challenge_deadline ON challenges(expires);
+CREATE TABLE IF NOT EXISTS deliveries (
+ unit TEXT PRIMARY KEY, recipient TEXT NOT NULL, digest TEXT NOT NULL, bytes INTEGER NOT NULL, issued INTEGER NOT NULL
+);
+SQL);
+        Vp3Orders::install($this->db);
+        Vp3Production::install($this->db);
+        $this->sql("INSERT OR IGNORE INTO dispatch_config VALUES('test-key',?)",[bin2hex(random_bytes(32))]);
+        $this->key=hex2bin($this->sql("SELECT value FROM dispatch_config WHERE name='test-key'")->fetchColumn());
+    }
+
+    public static function database(string $dir): PDO {
+        $db=new PDO('sqlite:'.$dir.'/dispatch-test.sqlite',null,null,[
+            PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+        $db->exec('PRAGMA busy_timeout=8000;PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL');
+        return $db;
+    }
+
+    public function sql(string $query,array $args=[]): PDOStatement {
+        $stmt=$this->db->prepare($query);
+        $stmt->execute($args);
+        return $stmt;
+    }
+
+    public function atomic(callable $fn): mixed {
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $result=$fn();
+            $this->db->exec('COMMIT');
+            return $result;
+        } catch (Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    public function token(string $purpose,string $data): string {
+        return hash_hmac('sha256',vp3b_encode(['vp3-test-v1',$this->store,$this->edition,$purpose,$data]),$this->key);
+    }
+
+    public function code(string $unit,int $generation): string {
+        return vp3b_hex($unit).'-'.substr($this->token('invite',"$unit/$generation"),0,32);
+    }
+
+    public function url(string $unit,int $generation): string {
+        return ($this->options['origin'] ?? 'https://example.invalid').'/vp3-claim.php#'.$this->code($unit,$generation);
+    }
+
+    public function returnCode(array $u): string {
+        return $u['id'].'-'.substr($this->token('preflight',$u['id'].'/'.$u['generation']),0,32);
+    }
+
+    public function returnRoute(array $u): ?array {
+        return $this->sql('SELECT listener,recipient FROM guest_routes WHERE unit=? AND generation=?',
+            [$u['id'],$u['generation']])->fetch() ?: null;
+    }
+
+    public function claimsPaused(): bool {
+        return ($this->options['claimsPaused'] ?? false) === true;
+    }
+
+    public function current(): bool {
+        return ($this->options['current'] ?? true)===true;
+    }
+
+    public function allowed(string $capability): bool {
+        if (!in_array($capability,['sell','manufacture','publish'],true)) return false;
+        return ($this->options[$capability] ?? (PHP_SAPI==='cli'))===true;
+    }
+
+    public function requireCap(string $capability): void {
+        vp3d_check($this->allowed($capability),'This seller has no current permission for that action.',403);
+    }
+
+    public function audit(string $event,string $ref,array $detail=[]): void {
+        $this->sql('INSERT INTO dispatch_events(store,edition,event,ref,detail,at) VALUES(?,?,?,?,?,?)',
+            [$this->store,$this->edition,$event,$ref,vp3b_encode($detail),time()]);
+    }
+
+    public function allocate(string $kind,?string $run=null,?int $slot=null): string {
+        $digital=$kind==='digital';
+        vp3d_check($digital ? ($run===null && $slot===null) :
+            (in_array($kind,['usb','qr','collector'],true) && $run && $slot>0),'Choose a valid dispatch type.');
+        $this->requireCap($digital?'sell':'manufacture');
+        $id=vp3b_id();
+        $this->sql('INSERT INTO units(id,store,edition,kind,run,slot,state,created) VALUES(?,?,?,?,?,?,?,?)',
+            [$id,$this->store,$this->edition,$kind,$run,$slot,$digital?'reserved':'pending',time()]);
+        $children=($this->offer['kind'] ?? 'single')==='single' ? 0 : (int)($this->offer['tracks'] ?? 0);
+        vp3d_check($children>=0 && $children<=40,'Invalid wrapper count.');
+        for ($n=0;$n<=$children;$n++) {
+            $this->sql('INSERT INTO file_ids VALUES(?,?,?)',[vp3b_id(),$id,$n]);
+        }
+        $this->audit('reserved-unit',$id,['kind'=>$kind,'slot'=>$slot]);
+        return $id;
+    }
+
+    public function unit(string $id): array {
+        $row=$this->sql('SELECT * FROM units WHERE id=? AND store=? AND edition=?',
+            [vp3b_hex($id),$this->store,$this->edition])->fetch();
+        vp3d_check($row,'Item unavailable for this edition.',404);
+        return $row;
+    }
+
+    public function saveOffer(string $source): void {
+        $this->requireCap('publish');
+        $dest=$this->dir.'/offers/'.vp3b_hex($this->edition);
+        $digest=vp3b_hex($this->offer['dispatchDigest'],64);
+        $this->atomic(function () use ($source,$dest,$digest) {
+            $encoded=vp3b_encode($this->offer);
+            $row=$this->sql('SELECT offer FROM sealed_offers WHERE store=? AND edition=?',[$this->store,$this->edition])->fetchColumn();
+            vp3d_check(!$row || hash_equals($row,$encoded),'Frozen offer changed. Create a new edition.',409);
+            if (!$row) {
+                vp3d_check(is_file($source) && !is_link($source) && hash_file('sha256',$source)===$digest,
+                    'Restore the original frozen edition before distribution.',409);
+                vp3b_dir(dirname($dest));
+                $tmp=$dest.'.'.vp3b_id();
+                try {
+                    vp3d_check(copy($source,$tmp) && hash_file('sha256',$tmp)===$digest &&
+                        rename($tmp,$dest),'Unable to archive the issue material.',507);
+                } finally { if (is_file($tmp)) unlink($tmp); }
+                $this->sql('INSERT INTO sealed_offers VALUES(?,?,?)',[$this->store,$this->edition,$encoded]);
+                $this->audit('archived',$this->edition,['revision'=>$this->offer['revision']]);
+            }
+        });
+    }
+
+    private function worker(string $action,array $data,callable $accept): mixed {
+        $worker=$this->options['worker'] ?? '';
+        vp3d_check(is_file($worker) && function_exists('proc_open'),'Install the private VP3 dispatch worker.',503);
+        $job=vp3b_dir($this->dir.'/jobs/'.vp3b_id());
+        $proc=null;
+        try {
+            vp3b_atomic($job.'/input.json',['environment'=>'test']+$data);
+            $proc=proc_open([getenv('VP3_BUILDER_NODE') ?: 'node','--max-old-space-size=256',$worker,$action,$job],
+                [['file','/dev/null','r'],['file',$job.'/out','w'],['file','/dev/null','w']],$pipes,$job,
+                ['PATH'=>getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin','HOME'=>$job,'TMPDIR'=>$job,'LANG'=>'C.UTF-8']);
+            vp3d_check(is_resource($proc),'Worker unavailable.',503);
+            $until=microtime(true)+180;
+            while (($state=proc_get_status($proc))['running']) {
+                vp3d_check(microtime(true)<$until,'Worker timed out. Resume the same unit.',504);
+                usleep(30000);
+            }
+            $result=json_decode(file_get_contents($job.'/out',false,null,0,1048576),true);
+            vp3d_check($state['exitcode']===0 && is_array($result) && !isset($result['error']),
+                'Could not verify the private issue. Preserve your reference and retry.',409);
+            return $accept($job,$result);
+        } finally {
+            if (is_resource($proc)) {
+                if (proc_get_status($proc)['running']) proc_terminate($proc,9);
+                proc_close($proc);
+            }
+            vp3b_remove($job);
+        }
+    }
+
+    public function path(string $id): string {
+        return $this->dir.'/stock/'.vp3b_hex($id);
+    }
+
+    private function retain(string $job,string $folder,array $files,array $metadata): void {
+        $tmp=vp3b_dir($job.'/ready');
+        foreach ($files as $name) {
+            $path=$job.'/'.$name;
+            vp3d_check(is_file($path) && !is_link($path) && filesize($path)>0 && rename($path,$tmp.'/'.$name),
+                'Incomplete issue. Retry this unit.',409);
+            $metadata['hashes'][$name]=hash_file('sha256',$tmp.'/'.$name);
+        }
+        vp3b_atomic($tmp.'/index.json',$metadata);
+        vp3d_check(!file_exists($folder) && rename($tmp,$folder),'Issue already in progress.',409);
+    }
+
+    public function factory(string $unit): array {
+        $this->unit($unit);
+        if (PHP_SAPI==='cli' && isset($this->options['factory'])) return ($this->options['factory'])($unit);
+        $folder=$this->path($unit);
+        vp3b_dir(dirname($folder));
+        return vp3b_locked($folder.'.lock',function () use ($unit,$folder) {
+            $ids=$this->sql('SELECT file_id FROM file_ids WHERE unit=? ORDER BY position',[$unit])->fetchAll(PDO::FETCH_COLUMN);
+            if (!is_dir($folder)) {
+                vp3d_check(!$this->sql('SELECT 1 FROM deliveries WHERE unit=?',[$unit])->fetchColumn(),
+                    'Restore the original delivery. This unit cannot be reissued.',409);
+                $input=['dispatch'=>$this->dir.'/offers/'.$this->edition,'dispatchDigest'=>$this->offer['dispatchDigest'],
+                    'edition'=>$this->edition,'unit'=>$unit,'fileIds'=>$ids];
+                $this->worker('factory',$input,function ($job,$meta) use ($unit,$folder,$ids) {
+                    vp3d_check($meta['edition']===$this->edition && $meta['unit']===$unit &&
+                        [$meta['rootId'],...$meta['children']]===$ids &&
+                        $meta['digest']===hash_file('sha256',$job.'/factory.vp3') &&
+                        $meta['bytes']===filesize($job.'/factory.vp3') &&
+                        $meta['unitDigest']===hash_file('sha256',$job.'/unit.private'),'Factory file changed.',409);
+                    $this->retain($job,$folder,['factory.vp3','unit.private','review.html','snapshot.vp3t','root'],$meta);
+                });
+            }
+            $meta=vp3b_read($folder.'/index.json');
+            vp3d_check($meta['unit']===$unit && $meta['edition']===$this->edition && [$meta['rootId'],...$meta['children']]===$ids &&
+                $meta['digest']===hash_file('sha256',$folder.'/factory.vp3'),'Stock failed read-back.',409);
+            return array_intersect_key($meta,array_flip(['bytes','digest','rootId','children']));
+        });
+    }
+
+    public function collectorFile(string $unit): array {
+        if (PHP_SAPI==='cli' && isset($this->options['collector'])) return ($this->options['collector'])($unit);
+        $row=$this->unit($unit);
+        vp3d_check($row['kind']==='collector' && $row['recipient'],'A sealed collector kit is required.',409);
+        $file=vp3b_read($this->path($unit).'/personal/index.json');
+        vp3d_check($file['recipient']===$row['recipient'],'Check the sealed kit.',409);
+        return ['digest'=>$file['digest'],'bytes'=>$file['bytes']];
+    }
+
+    private function eligible(array $u,string $listener,string $recipient,string $code,bool $collector): void {
+        $assigned=$u['recipient']!==null;
+        vp3d_check($collector || $assigned || !$this->claimsPaused(),
+            'New activations are paused. Keep your code and try again later.',503);
+        if ($collector) {
+            vp3d_check($u['kind']==='collector' && $u['state']==='writing' && Vp3Production::writable($this,$u['id']),
+                'Select a collector kit in the active write job.',409);
+        } else {
+            $route=$u['kind']==='digital' ? $this->returnRoute($u) : null;
+            if ($route) {
+                vp3d_check($route['listener']===$listener && hash_equals($route['recipient'],$recipient),
+                    'Use the original listener backup to resume this delivery.',403);
+            }
+            if ($u['state']==='reserved' && $u['kind']==='digital' &&
+                hash_equals($this->returnCode($u),$code)) return;
+            vp3d_check($u['kind']!=='collector' && ($assigned ? $u['state']==='claimed' :
+                ($u['state']==='delivered' && ($route || hash_equals($this->code($u['id'],(int)$u['generation']),$code)))),
+                'This invitation is unavailable. Check the private handoff.',403);
+        }
+        vp3d_check(!$assigned || ($u['listener']===$listener && hash_equals($u['recipient'],$recipient)),
+            'Use the original listener backup to resume this delivery.',403);
+    }
+
+    public function challenge(array $b,bool $collector=false): array {
+        $unit=vp3b_hex($b['unit'] ?? null);
+        $recipient=vp3b_hex($b['recipient'] ?? null,64);
+        $listener=vp3b_hex($b['listener'] ?? null);
+        $code=vp3b_text($b['code'] ?? '',90);
+        $u=$this->unit($unit);
+        $this->eligible($u,$listener,$recipient,$code,$collector);
+        $this->sql('DELETE FROM challenges WHERE expires<=?',[time()]);
+        vp3d_check((int)$this->sql('SELECT count(*) FROM challenges WHERE unit=?',[$unit])->fetchColumn()<25,
+            'Too many attempts. Wait two minutes and retry.',429);
+        $r=$this->worker('challenge',compact('unit','recipient'),static fn($_,$r)=>$r);
+        $nonce=vp3b_id();
+        $answer=$this->token($u['state']==='reserved'?'preflight-proof':'proof',$nonce.vp3b_hex($r['expected'],64));
+        $this->sql('INSERT INTO challenges VALUES(?,?,?,?,?,?,?,?)',
+            [$nonce,$unit,$u['generation'],$listener,$recipient,$answer,time()+120,(int)$collector]);
+        $reply=['nonce'=>$nonce,'challenge'=>$r['challenge'],'title'=>$this->offer['title'],'unit'=>$unit,
+            'preflight'=>$u['state']==='reserved'];
+        if ($u['kind']==='usb') {
+            $reply['usb']=array_intersect_key($this->factory($unit),array_flip(['digest','bytes']));
+        }
+        return $reply;
+    }
+
+    // Consume the nonce and persist the unique assignment before doing media I/O.
+    // A lost response or failed worker leaves an owner-bound, resumable delivery.
+    public function confirm(array $b,bool $collector=false): array {
+        $unit=vp3b_hex($b['unit'] ?? null);
+        $nonce=vp3b_hex($b['nonce'] ?? null);
+        $proof=vp3b_hex($b['answer'] ?? null,64);
+        $code=vp3b_text($b['code'] ?? '',90);
+        vp3d_check(($b['confirmed'] ?? null)===true && ($b['saved'] ?? null)===true,
+            'Save recovery material and confirm this listener before assignment.');
+        $owner=$this->atomic(function () use ($nonce,$proof,$unit,$collector,$code) {
+            $r=$this->sql('SELECT * FROM challenges WHERE id=? AND unit=?',[$nonce,$unit])->fetch();
+            $this->sql('DELETE FROM challenges WHERE id=? AND unit=?',[$nonce,$unit]);
+            $u=$this->unit($unit);
+            if (!$r || $r['expires']<=time() || (bool)$r['collector']!==$collector ||
+                !hash_equals($r['answer'],$this->token($u['state']==='reserved'?'preflight-proof':'proof',$nonce.$proof))) return null;
+            $this->eligible($u,$r['listener'],$r['recipient'],$code,$collector);
+            vp3d_check($r['generation']===$u['generation'],'Start again with the current claim.',409);
+            $this->sql('INSERT OR IGNORE INTO test_profiles VALUES(?,?)',[$r['listener'],$r['recipient']]);
+            vp3d_check($this->sql('SELECT recipient FROM test_profiles WHERE listener=?',[$r['listener']])->fetchColumn()===$r['recipient'],
+                'The private listener does not match this recovery profile.',409);
+            if ($u['state']==='reserved') {
+                $fresh=$this->sql('INSERT OR IGNORE INTO guest_routes VALUES(?,?,?,?,?)',
+                    [$unit,$r['listener'],$r['recipient'],$r['generation'],time()])->rowCount();
+                if ($fresh) $this->audit('guest-route-verified',$unit);
+                return false;
+            }
+            if (!$u['recipient']) {
+                $this->sql('UPDATE units SET listener=?,recipient=?,state=?,claimed=? WHERE id=? AND recipient IS NULL',
+                    [$r['listener'],$r['recipient'],$collector?'writing':'claimed',$collector?null:time(),$unit]);
+                $this->audit($collector?'kit-sealed':'owner-assigned',$unit);
+            }
+            return $r['recipient'];
+        });
+        vp3d_check($owner!==null,'Expired or invalid proof. Confirm your profile again.',403);
+        if ($owner===false) return ['preflight'=>true,'unit'=>$unit];
+        $this->factory($unit);
+        $folder=$this->path($unit);
+        $result=vp3b_locked($folder.'/personal.lock',function () use ($unit,$folder,$owner) {
+            $index=vp3b_read($folder.'/index.json');
+            $dest=$folder.'/personal';
+            $prior=$this->sql('SELECT digest FROM deliveries WHERE unit=?',[$unit])->fetchColumn();
+            if (!is_dir($dest)) {
+                vp3d_check(!$prior,'Restore the original personal copy before resuming.',409);
+                $args=['factory'=>$folder.'/factory.vp3','private'=>$folder.'/unit.private','unitDigest'=>$index['unitDigest'],
+                    'edition'=>$this->edition,'unit'=>$unit,'recipient'=>$owner,'version'=>1];
+                $this->worker('personal',$args,function ($job,$meta) use ($dest,$owner,$unit) {
+                    vp3d_check($meta['edition']===$this->edition && $meta['unit']===$unit &&
+                        $meta['digest']===hash_file('sha256',$job.'/media.vp3') &&
+                        $meta['bytes']===filesize($job.'/media.vp3'),'Issue failed verification.',409);
+                    $this->retain($job,$dest,['media.vp3'],['recipient'=>$owner]+$meta);
+                });
+            }
+            $meta=vp3b_read($dest.'/index.json');
+            vp3d_check((!$prior || $prior===$meta['digest']) && $meta['recipient']===$owner && $meta['unit']===$unit && $meta['edition']===$this->edition &&
+                hash_file('sha256',$dest.'/media.vp3')===$meta['digest'],'Restore the previously delivered file.',409);
+            return ['bytes'=>$meta['bytes'],'digest'=>$meta['digest'],'unit'=>$unit,'edition'=>$this->edition,
+                'rootId'=>$index['rootId'],'children'=>$index['children']];
+        });
+        $this->atomic(function () use ($unit,$owner,$result,$collector) {
+            if ($collector) vp3d_check(Vp3Production::writable($this,$unit),'Kit write is no longer active.',409);
+            $new=$this->sql('INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?)',
+                [$unit,$owner,$result['digest'],$result['bytes'],time()])->rowCount();
+            $this->audit($new?'issued':'resumed',$unit,['digest'=>$result['digest']]);
+        });
+        return $result;
+    }
+
+    public function ticket(string $unit,int $expiry): string {
+        $row=$this->unit($unit);
+        return $expiry.'.'.$this->token('download',$unit.'/'.$row['recipient'].'/'.$expiry);
+    }
+
+    public function download(string $unit,string $name,string $ticket): array {
+        $row=$this->unit($unit);
+        $expiry=(int)explode('.',$ticket)[0];
+        vp3d_check($expiry>time() && $expiry<=time()+900 && $row['recipient'] &&
+            hash_equals($this->ticket($unit,$expiry),$ticket),'Resume with your listener backup.',403);
+        if ($row['kind']==='collector') {
+            vp3d_check(Vp3Production::writable($this,$unit),'Kit has left the write station.',403);
+        } else vp3d_check($row['state']==='claimed','Claim the file first.',403);
+        vp3d_check(in_array($name,['media.vp3','review.html','root','snapshot.vp3t'],true),'File unavailable.',404);
+        $dir=$this->path($unit);
+        if ($name==='media.vp3') {
+            $digest=$this->sql('SELECT digest FROM deliveries WHERE unit=? AND recipient=?',[$unit,$row['recipient']])->fetchColumn();
+            vp3d_check($digest,'Delivery still pending.',409);
+            return [$dir.'/personal/media.vp3',$digest];
+        }
+        $index=vp3b_read($dir.'/index.json');
+        return [$dir.'/'.$name,$index['hashes'][$name]];
+    }
+}
+
+function vp3d_config(): array {
+    vp3d_check(vp3d_enabled(),'The private rehearsal is disabled.',404);
+    $dir=(string)getenv('VP3_DISPATCH_STORAGE');
+    $site=(string)getenv('VP3_DISPATCH_SITE');
+    $origin=(string)getenv('VP3_DISPATCH_ORIGIN');
+    vp3d_check(preg_match('/\A[a-zA-Z0-9._-]{1,80}\z/',$site) &&
+        preg_match('~\A(?:https://[a-z0-9.-]+|http://(?:localhost|127\.0\.0\.1))(?::[0-9]{1,5})?\z~',$origin),
+        'Configure the test installation and issuer address.',503);
+    vp3d_check(str_starts_with($dir,'/') && !is_link($dir),'Configure a private test register.',503);
+    $dir=realpath(vp3b_dir($dir));
+    foreach ([realpath($_SERVER['DOCUMENT_ROOT'] ?? '') ?: dirname(__DIR__),dirname(__DIR__)] as $doc) {
+        vp3d_check($dir && $dir!=='/' && !str_starts_with($dir.'/',$doc.'/'),'Keep the register outside web roots.',503);
+    }
+    $worker=getenv('VP3_DISPATCH_WORKER') ?: dirname(getenv('VP3_BUILDER_WORKER') ?: dirname(__DIR__).'/tools/vp3m/build-edition.mjs').'/dispatch.mjs';
+    return compact('dir','site','origin','worker')+['environment'=>'test',
+        'claimsPaused'=>getenv('VP3_DISPATCH_CLAIMS_PAUSED')==='1'];
+}
+
+function vp3d_authority(array $ctx,array $row,array $settings): Vp3Dispatch {
+    $brand=$ctx['brand'];
+    require_once ($brand==='vp3'?__DIR__:dirname(__DIR__).'/api').'/vp3-ownership-policy.php';
+    $site=$settings['site'];
+    $store=substr(vp3b_hash(['test',$site,$brand,$ctx['scope']]),0,32);
+    $seller=substr(vp3b_hash([$store,$ctx['actor']]),0,32);
+    $edition=$row['edition'];
+    $offer=['edition'=>$edition,'title'=>$row['title'],'kind'=>$row['kind'],'artist'=>$row['artist'],
+        'tracks'=>$row['tracks'],'bytes'=>$row['bytes'],'digest'=>$row['digest'],'dispatchDigest'=>$row['inventory']['dispatch.private'],
+        'merchant'=>'test-'.$store,'seller'=>$seller,'currency'=>'USD','amount'=>$row['price'],'environment'=>'test',
+        'revision'=>vp3b_hash([$row['binding'],$row['inventory'],$row['price'],$row['frozen']])];
+    $target=['environment'=>'test','store'=>$brand,'installation'=>$site,'merchant'=>$offer['merchant'],'seller'=>$seller,
+        'artist'=>$seller,'publisher'=>$seller,'site'=>$site,'origin'=>str_starts_with($settings['origin'],'http://')
+            ? 'https://'.$store.'.test.invalid' : $settings['origin'],
+        'workspace'=>$store,'edition'=>$edition,'offer_digest'=>$offer['revision'],'grant_revision'=>'private-test-v1'];
+    // Only explicit local operator configuration can grant a rehearsal capability.
+    $operations=['publish'];
+    foreach (['sell'=>'VP3_DISPATCH_SELLERS','manufacture'=>'VP3_DISPATCH_MAKERS'] as $cap=>$env) {
+        $allowed=array_map('trim',explode(',',(string)getenv($env)));
+        if (in_array($brand.':'.$ctx['actor'],$allowed,true)) $operations[]=$cap;
+    }
+    $grant=$target+['issuer'=>'vp3','active'=>(bool)$ctx['publish'],'verified_site'=>true,
+        'seller_approved'=>true,'operations'=>$operations,'valid_from'=>0,'valid_until'=>PHP_INT_MAX];
+    $current=true;
+    foreach ($row['pins'] as $pin) {
+        try {
+            $live=($ctx['resolve'])($pin['ref']);
+            if (!$live || (string)$live['revision']!==$pin['revision'] ||
+                !is_file($live['path']) || hash_file('sha256',$live['path'])!==$pin['digest']) $current=false;
+        } catch (Throwable $e) { $current=false; }
+        if (!$current) break;
+    }
+    $settings['current']=$current;
+    foreach (['publish','sell','manufacture'] as $cap) {
+        $settings[$cap]=($cap==='publish' || $current) &&
+            \VP3\Ownership\Policy::authorized($target,$grant,$cap,time());
+    }
+    return new Vp3Dispatch($settings['dir'],$store,$edition,$offer,$settings);
+}
+
+function vp3d_cookie(string $unit,string $value): void {
+    setcookie('vp3_test_'.$unit,$value,['expires'=>time()+900,'path'=>'/vp3-claim.php',
+        'secure'=>!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS']!=='off','httponly'=>true,'samesite'=>'Strict']);
+}
+
+function vp3d_open_unit(string $unit): Vp3Dispatch {
+    $settings=vp3d_config();
+    $dir=$settings['dir'];
+    vp3d_check(is_file($dir.'/dispatch-test.sqlite'),'Unknown private handoff.',404);
+    $db=Vp3Dispatch::database($dir);
+    $stmt=$db->prepare('SELECT u.store,u.edition,o.offer FROM units u JOIN sealed_offers o
+        ON u.edition=o.edition AND u.store=o.store WHERE u.id=?');
+    $stmt->execute([vp3b_hex($unit)]);
+    $row=$stmt->fetch();
+    $stmt->closeCursor();
+    unset($stmt,$db);
+    vp3d_check($row,'Unknown private handoff.',404);
+    return new Vp3Dispatch($dir,$row['store'],$row['edition'],json_decode($row['offer'],true,16,JSON_THROW_ON_ERROR),
+        $settings+['sell'=>false,'manufacture'=>false,'publish'=>false]);
+}
+
+function vp3d_route(array $ctx,array $draft,string $root,string $op,array $b): ?array {
+    $settings=vp3d_config();
+    $edition=vp3b_hex($b['edition'] ?? null);
+    $row=array_column($draft['editions'],null,'edition')[$edition] ?? null;
+    vp3d_check(isset($row['inventory']['dispatch.private'],$row['frozen']),
+        'Build a new test edition with private distribution enabled. Existing personal files cannot become stock.',409);
+    $d=vp3d_authority($ctx,$row,$settings);
+    $d->saveOffer($root.'/editions/'.$edition.'/dispatch.private');
+    if ($op==='factory') {
+        $unit=vp3b_hex($b['unit'] ?? null);
+        $stock=$d->unit($unit);
+        $station=['station'=>$_SERVER['HTTP_X_VP3_STATION'] ?? '', 'job'=>$_SERVER['HTTP_X_VP3_JOB'] ?? '',
+            'signature'=>$_SERVER['HTTP_X_VP3_SIGNATURE'] ?? ''];
+        vp3d_check($stock['kind']==='usb' && $stock['state']==='writing' && Vp3Production::station($d,$unit,$station),
+            'Open the matching USB job first.',403);
+        $meta=$d->factory($unit);
+        header('Content-Disposition: attachment; filename="VP3-'.$unit.'.vp3"');
+        vp3b_stream($d->path($unit).'/factory.vp3',$meta['digest']);
+        return null;
+    }
+    $action=vp3b_text($b['action'] ?? '',40);
+    if ($op==='collector') {
+        vp3d_check(Vp3Production::station($d,vp3b_hex($b['unit'] ?? null),$b),'Use the original collector work station.',403);
+        if ($action==='challenge') return $d->challenge($b,true);
+        vp3d_check($action==='confirm','Select a collector action.');
+        $delivery=$d->confirm($b,true);
+        vp3d_cookie($delivery['unit'],$d->ticket($delivery['unit'],time()+900));
+        return $delivery;
+    }
+    return $d->atomic(function () use ($op,$action,$d,$b,$ctx) {
+        if ($op==='dispatch') {
+            $offer=$d->offer;
+            unset($offer['dispatchDigest']);
+            return ['offer'=>$offer,'sell'=>$d->allowed('sell'),'manufacture'=>$d->allowed('manufacture'),
+                'test'=>true,'productionSales'=>false,'claimsPaused'=>$d->claimsPaused(),'claimBase'=>getenv('VP3_DISPATCH_ORIGIN').'/vp3-claim.php','events'=>$d->sql('SELECT event,ref,at FROM dispatch_events
+                 WHERE store=? AND edition=? ORDER BY seq DESC LIMIT 30',[$d->store,$d->edition])->fetchAll()];
+        }
+        if ($op==='orders' && $action==='simulate' && in_array($b['result'] ?? '',['cleared','partial','free'],true)) {
+            $waiting=$d->sql("SELECT count(*) FROM units u LEFT JOIN guest_routes r ON u.id=r.unit AND u.generation=r.generation
+                WHERE u.store=? AND u.edition=? AND u.order_id=? AND u.kind='digital' AND u.state='reserved' AND r.unit IS NULL",
+                [$d->store,$d->edition,vp3b_hex($b['order'] ?? null)])->fetchColumn();
+            vp3d_check(!$waiting,'Verify a private return route for each digital recipient before payment.',409);
+        }
+        $out=match ($op) {
+            'orders'=>Vp3Orders::execute($d,$action,$b),
+            'production'=>Vp3Production::execute($d,$action,$b),
+            default=>throw new Vp3BuilderProblem('Unknown distribution operation.',400)
+        };
+        if ($op==='orders') {
+            $withRoutes=static function (array $order) use ($d): array {
+                foreach ($order['units'] as &$item) {
+                    if ($item['kind']!=='digital' || $item['state']!=='reserved') continue;
+                    $u=$d->unit($item['id']);
+                    $item['verifiedRoute']=(bool)$d->returnRoute($u);
+                    if (!$item['verifiedRoute']) {
+                        $item['setup']=getenv('VP3_DISPATCH_ORIGIN').'/vp3-claim.php#'.$d->returnCode($u);
+                    }
+                }
+                return $order;
+            };
+            if (isset($out['order'])) $out['order']=$withRoutes($out['order']);
+            if (isset($out['orders'])) $out['orders']=array_map($withRoutes,$out['orders']);
+        }
+        vp3d_check(($ctx['authorized'])(true),'Publisher permission changed.',403);
+        return $out;
+    });
+}

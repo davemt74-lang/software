@@ -5,7 +5,7 @@ import {randomBytes,createHash} from 'node:crypto'
 import {open,unlink,link} from 'node:fs/promises'
 import {openAsBlob} from 'node:fs'
 import {deflateSync} from 'node:zlib'
-import {ascii,big,BLOCK,bytes,decode,encode,ENVELOPE,equal,hex,id,join,LICENSE,list,MAGIC,
+import {ascii,big,BLOCK,bytes,decode,encode,ENVELOPE,equal,geometry,hex,id,join,LICENSE,list,MAGIC,
     MAX,requireValid as check,uint} from '../../assets/vp3m/wire.mjs'
 import {digest} from '../../assets/vp3m/trust.mjs'
 import {licenseContext} from '../../assets/vp3m/owner.mjs'
@@ -76,7 +76,11 @@ async function measured(asset,source,trust,proofs) {
     return {storage:[aid,method,source.size,hashes],source}
 }
 
-export async function packFactory({environment,unit,edition,sources,trust,distribution,extensions=[]},target) {
+export async function packFactory(input,target) {
+    return testAssignment(target,await assemble(input,target))
+}
+
+async function assemble({environment,unit,edition,sources,trust,distribution,extensions=[]},target,fileIds) {
     check(environment==='test' && id(unit) && sources instanceof Map)
     const approved=decode(encode(edition)), manifest=approved[2]
     check(list(11,manifest))
@@ -87,8 +91,11 @@ export async function packFactory({environment,unit,edition,sources,trust,distri
     trust.maySign(kid,'distribution')
     check(Array.isArray(assets) && assets.length>0 && assets.length<=1024 && sources.size===assets.length)
     check(Array.isArray(tracks) && tracks.length>=1 && tracks.length<=40)
-    const frozen=new Map(sources), root=uuid(), u=new Uint8Array(unit)
-    const children=kind==='single'?[]:tracks.map(t=>[1,uuid(),root,u,t[0],3])
+    const countFiles=kind==='single'?1:1+tracks.length
+    const ids=fileIds===undefined ? Array.from({length:countFiles},uuid) : fileIds
+    check(list(countFiles,ids) && ids.every(id) && new Set([unit,...ids].map(hex)).size===countFiles+1)
+    const frozen=new Map(sources), root=new Uint8Array(ids[0]), u=new Uint8Array(unit)
+    const children=kind==='single'?[]:tracks.map((t,i)=>[1,new Uint8Array(ids[i+1]),root,u,t[0],3])
     const parts=[],storage=[],proofs=[]
     let total=0,payload=0,count=0
     for(const asset of assets) {
@@ -131,10 +138,48 @@ export async function packFactory({environment,unit,edition,sources,trust,distri
             check(seq===count)
             return full.digest()
         })
-        const fixed={u,root,editionId,editionHash:await digest(encode(approved)),binding,
+        return {u,root,children,editionId,editionHash:await digest(encode(approved)),binding,
             header,fingerprint,material,trust,length}
-        return testAssignment(target,fixed)
     } catch (error) { material.fill(0); throw error }
+}
+
+// Private test stock only. The dispatch register must retain this record in
+// its vault, isolated from both the public download and the physical card.
+// No listener or personal license exists at the factory step.
+export async function packReservedUnit(input,target) {
+    const fixed=await assemble(input,target,input.fileIds)
+    const {u,root,editionId,editionHash,binding,header,fingerprint,material,length,children}=fixed
+    try {
+        const record=encode(['VP3/test/stock/v1',u,root,editionId,editionHash,binding,
+            header,fingerprint,material,length])
+        return {record,digest:hex(fingerprint),bytes:length,rootId:hex(root),
+            children:children.map(child=>hex(child[1]))}
+    } finally { material.fill(0) }
+}
+
+// Caller verifies the vault digest and locks the unit for this recipient.
+// The full file is checked against the sealed factory hash during the copy.
+export async function deliverReservedUnit(input,target,destination) {
+    const {environment,trust,unit,edition,record}=input
+    check(environment==='test' && id(unit) && id(edition))
+    const fields=decode(record,1024)
+    const [tag,u,root,editionId,editionHash,binding,header,fingerprint,material,length]=fields
+    try {
+        check(list(10,fields) && tag==='VP3/test/stock/v1' && equal(unit,u) && equal(edition,editionId) &&
+            id(root) && [editionHash,binding,fingerprint,material].every(v=>bytes(32,v)))
+        const file=await openAsBlob(target)
+        const {directory,mediaStart,personal}=geometry(header,file.size)
+        check(!personal && file.size===length)
+        const seal=new Uint8Array(await file.slice(0,mediaStart).arrayBuffer())
+        check(equal(header,seal.subarray(0,48)) && equal(await digest(seal),binding))
+        await trust.seal(header,seal.subarray(48,48+directory),seal.subarray(48+directory))
+        const output=testAssignment(target,{u,root,editionId,editionHash,binding,
+            header,fingerprint,material,trust,length})
+        try {
+            const digest=await output.savePersonal(destination,input)
+            return {digest,bytes:length+ENVELOPE}
+        } finally { output.dispose() }
+    } finally { if(bytes(32,material)) material.fill(0) }
 }
 
 // Test assignment is private to one process. The application may not use

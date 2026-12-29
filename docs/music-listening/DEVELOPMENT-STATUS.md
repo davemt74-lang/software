@@ -2,6 +2,11 @@
 
 ## Current state
 
+[Phase 4 · Private distribution](VP3-DISTRIBUTION-PHASE-4.md) adds test orders,
+individual guest delivery and recovery, USB and QR runs, handoffs, counters
+and refund handling on both development branches. Both sites use one private
+test issuer. Production sales and live signing remain disabled.
+
 [Phase 3 · VP3 Builder](VP3-BUILDER-PHASE-3.md) adds private test editions,
 source checks and standalone offline review on both development branches.
 Sales, manufacturing and production signing stay disabled.

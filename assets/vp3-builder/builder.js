@@ -189,7 +189,8 @@ function review() {
     <button id="freeze" class="primary">Freeze edition</button></div>`:'')+
     (draft.editions.length?'<h2>Frozen editions</h2><p>Use the offline reviewer with the album file, backup and test secret. Store recovery materials separately.</p>':'')+
     [...draft.editions].reverse().map(ed=>`<article class="box"><b>${escape(ed.title)} · ${size(ed.bytes)}</b>
-        <p>${escape(ed.edition)}</p>${state.publish?'<div class="buttons">'+['media.vp3','review.html','backup.vp3b','secret','snapshot.vp3t','root'].map(name=>
+        <p>${escape(ed.edition)}</p>
+        ${window.Vp3Desk && ed.inventory['dispatch.private']?`<button class="primary" data-dispatch="${ed.edition}">Manage distribution</button>`:''}${state.publish?'<div class="buttons">'+['media.vp3','review.html','backup.vp3b','secret','snapshot.vp3t','root'].map(name=>
         `<a class="download" href="${escape(url('file',{id:draft.id,edition:ed.edition,name}))}">${name==='secret'?'Test secret':name}</a>`).join('')+'</div>':'Publisher access required.'}</article>`).join('');
 }
 
@@ -374,6 +375,26 @@ $('panel').onclick=e=>{
     const button=e.target.closest('button');
     if(!button) return;
     const a=button.dataset;
+    if(a.dispatch) return run(async()=>{
+        await save();
+        stop();
+        const args={id:draft.id,edition:a.dispatch};
+        const desk=$('desk');
+        const close=()=>{
+            desk.hidden=true;
+            desk.replaceChildren();
+            $('editor').hidden=$('home').hidden=$('save').hidden=false;
+            status();render();
+        };
+        const request=(op,body={})=>api(op,{...body,...args});
+        const info=await request('dispatch');
+        $('editor').hidden=$('home').hidden=$('save').hidden=true;
+        desk.hidden=false;
+        try {
+            await window.Vp3Desk.open(desk,{info,request,close,status,escape,uuid,
+                factoryURL:unit=>url('factory',{...args,unit})});
+        } catch(e) {close();throw e;}
+    });
     if(button.id==='pick') return $('files').click();
     if(a.play) return heard(a.play);
     if(a.move || a.repeat || a.remove || a.part || ['addField','hold'].includes(button.id)) return changePosition(button);

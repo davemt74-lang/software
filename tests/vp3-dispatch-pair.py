@@ -1,0 +1,314 @@
+"""Local end-to-end private distribution. No payment service, real data or hardware."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from contextlib import contextmanager
+from unittest.mock import patch
+from playwright.sync_api import sync_playwright, expect
+
+ROOT=Path(__file__).resolve().parents[1]
+STORE=Path(sys.argv[1]).resolve()
+sf=runpy.run_path(str(STORE/'tests/vp3-builder-stoneward.py'))
+for f in ['includes/vp3-dispatch.php','includes/vp3-orders.php','includes/vp3-production.php',
+          'vp3-claim.php','assets/vp3m-guest.mjs','includes/vp3-builder-core.php','includes/vp3-builder-page.php']:
+    assert (ROOT/f).read_bytes()==(STORE/f).read_bytes(),f
+for path in (ROOT/'assets/vp3-builder').iterdir():
+    assert path.read_bytes()==(STORE/path.relative_to(ROOT)).read_bytes(),path
+
+
+@contextmanager
+def pair(temp):
+    env=dict(VP3_DISPATCH_MODE='private-test',VP3_DISPATCH_STORAGE=str(temp/'register'),
+             VP3_DISPATCH_ORIGIN='http://127.0.0.1',VP3_DISPATCH_SITE='test-cloud',
+             VP3_DISPATCH_SELLERS='vp3:11,stoneward:1', VP3_DISPATCH_MAKERS='vp3:11,stoneward:1',
+             VP3_DISPATCH_CENTS='999', VP3_DISPATCH_WORKER=str(ROOT/'tools/vp3m/dispatch.mjs'))
+    js="""
+        import {startVp3BuilderFixture} from './tests/vp3-builder-fixture.mjs'
+        import fs from 'node:fs'
+        const f=await startVp3BuilderFixture()
+        fs.appendFileSync(f.root+'/includes/bootstrap.php',"putenv('VP3_DISPATCH_ORIGIN="+f.base+"');\\n")
+        console.log(JSON.stringify([f.base,f.cookie,f.csrf,f.root]))
+        for await(const chunk of process.stdin)break
+        f.close()
+    """
+    with patch.dict(os.environ,env),subprocess.Popen(['node','--input-type=module','-e',js],text=True,
+                                                      cwd=ROOT,stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
+        try:
+            base,cookie,csrf,source=json.loads(proc.stdout.readline())
+            os.environ.update(VP3_DISPATCH_ORIGIN=base,VP3_DISPATCH_SITE='test-stoneward')
+            with sf['serve']() as (site,other):
+                yield base,cookie,csrf,other
+        finally:
+            proc.stdin.close()
+
+
+def browser_check(browser,brand,sites,temp):
+    vp3,cookie,csrf,stoneward=sites
+    is_vp3=brand=='vp3'
+    base=vp3 if is_vp3 else stoneward
+    url=('/vp3-builder.php?workspace=1&release=album-1' if is_vp3 else '/admin/vp3-builder.php?release=release-0')
+    api=base+('/api/vp3-builder.php?workspace=1&op=' if is_vp3 else '/admin/api/vp3-builder.php?op=')
+    width=1280 if is_vp3 else 390
+    ctx=browser.new_context(viewport={'width':width,'height':860})
+    if is_vp3:
+        name,value=cookie.split(';')[0].split('=',1)
+        ctx.add_cookies([{'name':name,'value':value,'url':vp3}])
+        ctx.set_extra_http_headers({'X-User':'11'})
+    admin=ctx.new_page()
+    errors=[]
+    admin.on('pageerror',lambda error:errors.append(str(error)))
+    admin.on('response',lambda r: print('HTTP',r.status,r.url) if r.status>=400 else None)
+    admin.set_default_timeout(16000)
+    if not is_vp3:
+        csrf=sf['login'](admin,base)
+
+    def click(selector):
+        admin.locator(selector).first.click()
+    def finished():
+        expect(admin.locator('#notice')).not_to_have_class(re.compile('busy'),timeout=30000)
+        assert not admin.locator('#notice.error').count(),admin.locator('#notice').inner_text()
+    def narrow(page):
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    def post(op,body):
+        return admin.request.post(api+op,data=body,headers={'X-VP3-Builder':csrf})
+    def shot(label):
+        if os.environ.get('VP3_SCREEN_CHECK'):
+            admin.screenshot(path=str(Path(os.environ['VP3_SCREEN_CHECK'])/(brand+'-'+label+'.png')))
+
+    print('Testing',brand,base,flush=True)
+    try:
+        admin.goto(base+url)
+        click('#attach')
+        finished()
+        admin.locator('#title').fill('Studio reference')
+        if is_vp3:
+            admin.locator('#kind').select_option('single')
+        else:
+            click('[data-repeat="0"]')
+        click('[data-section="4"]')
+        click('#prepareAll')
+        finished()
+        admin.check('#rights')
+        click('#build')
+        finished()
+        admin.check('#confirm')
+        click('#freeze')
+        finished()
+        click('[data-dispatch]')
+        finished()
+        expect(admin.locator('#total')).to_have_text('$9.99')
+        narrow(admin)
+        shot('checkout')
+        click('[data-tab=production]')
+        admin.locator('[data-prod=kind]').select_option('qr')
+        admin.locator('[data-prod=quantity]').fill('100')
+        admin.check('[data-prod=approved]')
+        click('[data-do=create]')
+        expect(admin.locator('.prod-counts')).to_contain_text('100',timeout=15000)
+        narrow(admin)
+        shot('run')
+        click('[data-tab=orders]')
+        click('[data-act=reserve]')
+        expect(admin.locator('[data-act=settle]').first).to_be_visible()
+        invitation=admin.locator('.unit-row a').first.get_attribute('href')
+        assert invitation.startswith(vp3+'/vp3-claim.php#')
+        code=invitation.split('#')[1]
+        unit=code.split('-')[0]
+        shot('invitation')
+        narrow(admin)
+        db=sqlite3.connect(temp/'register/dispatch-test.sqlite')
+        edition=db.execute('select edition from units where id=?',(unit,)).fetchone()[0]
+        did=admin.url.split('draft=')[1][:32]
+        common={'id':did,'edition':edition}
+        assert post('orders',dict(common,action='list',paid=True)).status==422
+        assert admin.request.get(api+'file&id='+did+'&edition='+edition+'&name=dispatch.private').status==404
+        assert admin.request.get(api+'factory&id='+did+'&edition='+edition+'&unit='+unit).status==403
+        print('PASS',brand,'freeze, 100 slots, untrusted payment denial, private inventory',flush=True)
+        result=post('orders',dict(common,action='list')).json()
+        assert len(result['orders'])==1
+        assert post('orders',dict(common,action='simulate',order=result['orders'][0]['id'],result='cleared')).status==409
+        guest=browser.new_context(viewport={'width':390,'height':844})
+        page=guest.new_page()
+        page.set_default_timeout(16000)
+        page.on('pageerror',lambda e:errors.append(str(e)))
+        submitted=[]
+        page.on('request',lambda req:submitted.append((req.url,req.post_data or '')) if req.method=='POST' else None)
+        page.goto(invitation)
+        expect(page.locator('.claim-code')).to_have_value(code)
+        assert '#' not in page.url
+        assert db.execute('select state from units where id=?',(unit,)).fetchone()[0]=='reserved'
+        locked=page.request.get(vp3+'/vp3-claim.php?unit='+unit+'&name=media.vp3')
+        assert locked.status==403,(locked.status,locked.body()[:120])
+        page.click('.new-profile')
+        expect(page.locator('.identity')).to_be_visible()
+        dest=temp/brand
+        dest.mkdir()
+
+        def download(page,selector,name):
+            with page.expect_download() as grab:
+                page.click(selector)
+            grab.value.save_as(dest/name)
+            return (dest/name).read_bytes()
+        backup=download(page,'.get-backup','owner.vp3b')
+        secret=download(page,'.get-secret','secret.txt').decode().strip()
+        assert len(secret)==43 and backup.startswith(b'VP3B')
+        page.check('.confirm-save')
+        page.click('.commit')
+        expect(page.locator('.delivery')).to_be_visible(timeout=30000)
+        narrow(page)
+        expect(page.locator('.delivery')).to_contain_text('Return route verified')
+        assert db.execute('select recipient from units where id=?',(unit,)).fetchone()==(None,)
+        assert page.request.get(vp3+'/vp3-claim.php?unit='+unit+'&name=media.vp3').status==403
+        click('[data-act=refresh]')
+        expect(admin.locator('.unit-row')).to_contain_text('Private return route verified')
+        click('[data-result=partial]')
+        expect(admin.locator('#desk')).to_contain_text('partial ·')
+        assert admin.locator('.unit-row a').count()==0
+        click('[data-result=cleared]')
+        expect(admin.locator('.unit-row details').first).to_be_visible()
+        click('.unit-row summary')
+        invitation=admin.locator('.unit-row a').first.get_attribute('href')
+        assert code!=invitation.split('#')[1]
+        page.click('.check-again')
+        expect(page.locator('.message')).to_contain_text('Payment confirmed')
+        page.check('.confirm-save')
+        page.click('.commit')
+        expect(page.locator('.delivery a[download="media.vp3"]')).to_be_visible(timeout=30000)
+        print('PASS',brand,'guest preflight required, no rights until payment, partial hold, final settlement',flush=True)
+        assert len(submitted)==4 and all(secret not in msg and unit not in url for url,msg in submitted)
+        media=download(page,'.delivery a[download="media.vp3"]','media.vp3')
+        download(page,'.delivery a[download="review.html"]','review.html')
+        sha=hashlib.sha256(media).hexdigest()
+        assert media.startswith(b'VP3M') and sha in page.locator('.delivery').inner_text()
+        getfile=vp3+'/vp3-claim.php?unit='+unit+'&name='
+        assert page.request.get(getfile+'unit.private').status==404
+        head=page.request.get(getfile+'media.vp3',headers={'Range':'bytes=0-1023'})
+        tail=page.request.get(getfile+'media.vp3',headers={'Range':'bytes=1024-','If-Range':head.headers['etag']})
+        assert head.status==206 and tail.status==206 and head.body()+tail.body()==media
+        assert admin.request.get(getfile+'media.vp3').status==403
+        guest.close()
+        order=result['orders'][0]
+        refund=post('orders',dict(common,action='refund',order=order['id'],unit=unit))
+        assert refund.ok,refund.text()
+        fresh=browser.new_context()
+        page=fresh.new_page()
+        page.goto(invitation)
+        page.click('.new-profile')
+        expect(page.locator('.message')).to_contain_text('original listener')
+        page.fill('.claim-code',unit)
+        page.click('.restore-profile')
+        page.set_input_files('.backup',dest/'owner.vp3b')
+        page.fill('.secret',secret)
+        page.click('.recover')
+        expect(page.locator('.identity')).to_be_visible()
+        page.check('.confirm-save')
+        page.click('.commit')
+        expect(page.locator('.delivery')).to_be_visible()
+        assert page.request.get(getfile+'media.vp3').body()==media
+        assert db.execute('select count(*) from deliveries where unit=?',(unit,)).fetchone()==(1,)
+        assert db.execute('select count(*) from units where edition=?',(edition,)).fetchone()==(101,)
+        assert db.execute('select count(*) from file_ids where unit=?',(unit,)).fetchone()[0]==(1 if is_vp3 else 3)
+        print('PASS',brand,'guest key, scan inert, 206 resume, same owner after refund, wrong listener denied',flush=True)
+        fresh.close()
+        isolated=browser.new_context()
+        offline=isolated.new_page()
+        attempts=[]
+        offline.route('http*://**',lambda route:(attempts.append(route.request.url),route.abort()))
+        offline.goto((dest/'review.html').resolve().as_uri())
+        offline.set_input_files('#album',dest/'media.vp3')
+        offline.set_input_files('#backup',dest/'owner.vp3b')
+        offline.fill('#secret',secret)
+        offline.click('#open')
+        expect(offline.locator('#status')).to_contain_text('Verified',timeout=18000)
+        expect(offline.locator('#tracks button')).to_have_count(1 if is_vp3 else 2)
+        assert not attempts and not errors, (attempts,errors)
+        isolated.close()
+        print('PASS',brand,'newly issued personal copy and offline reviewer without network',flush=True)
+
+        def api_action(op,action,**fields):
+            res=post(op,dict(common,action=action,**fields))
+            assert res.ok,(op,action,res.status,res.text()[:170])
+            return res.json()
+        def new_id():
+            return os.urandom(16).hex()
+        run=api_action('production','create',kind='usb',quantity=1,approved=True,request=new_id())['run']['id']
+        job=api_action('production','start',run=run,slot=1,station=new_id(),request=new_id())
+        card=job['cards'][0]
+        job_auth={k:job[k] for k in ('station','job','signature')}
+        stock_url=api+'factory&id='+did+'&edition='+edition+'&unit='+card['unit']
+        headers={'X-VP3-'+key:value for key,value in job_auth.items()}
+        assert admin.request.get(stock_url,headers=dict(headers,**{'X-VP3-station':new_id()})).status==403
+        factory=admin.request.get(stock_url,headers=headers)
+        assert factory.ok
+        locked=factory.body()
+        assert hashlib.sha256(locked).hexdigest()==card['digest']
+        api_action('production','verify',bytes=len(locked),digest=card['digest'],**job_auth)
+        api_action('production','finish',insert=card['insert'],ejected=True,custody=True,**job_auth)
+        assert admin.request.get(stock_url,headers=headers).status==403
+        paid=api_action('orders','reserve',request=new_id(),lines=[dict(kind='usb',quantity=1,units=[card['unit']])])['order']
+        args={'unit':card['unit'],'order':paid['id']}
+        api_action('orders','simulate',order=paid['id'],result='cleared')
+        api_action('orders','handoff',method='pickup',**args)
+        assert post('orders',dict(common,action='service',voucher=new_id(),**args)).status==409
+        receipt=api_action('orders','service',voucher=card['voucher'],**args)
+        assert card['voucher'] not in json.dumps(receipt) and card['code'] not in json.dumps(receipt)
+        usb=browser.new_context(viewport={'width':390,'height':844})
+        page=usb.new_page()
+        page.set_default_timeout(24000)
+        requests=[]
+        page.on('pageerror',lambda e:errors.append(str(e)))
+        page.on('response',lambda r:requests.append((r.status,r.headers.get('content-range')))
+                if 'name=media.vp3' in r.url else None)
+        page.goto(card['url'])
+        page.click('.restore-profile')
+        page.set_input_files('.backup',dest/'owner.vp3b')
+        page.fill('.secret',secret)
+        page.click('.recover')
+        expect(page.locator('.usb-file')).to_be_visible()
+        page.check('.confirm-save')
+        (dest/'wrong.vp3').write_bytes(locked[:-1]+bytes([locked[-1]^1]))
+        page.set_input_files('.usb-file',dest/'wrong.vp3')
+        page.click('.commit')
+        expect(page.locator('.message')).to_contain_text('does not match')
+        assert db.execute('SELECT listener FROM units WHERE id=?',(card['unit'],)).fetchone()==(None,)
+        (dest/'factory.vp3').write_bytes(locked)
+        page.set_input_files('.usb-file',dest/'factory.vp3')
+        page.click('.commit')
+        expect(page.locator('.message')).to_contain_text('USB copy verified',timeout=30000)
+        final=download(page,'.delivery a[download="media.vp3"]','import.vp3')
+        assert final.startswith(locked) and len(final)>len(locked)
+        assert requests==[(206,'bytes %d-%d/%d'%(len(locked),len(final)-1,len(final)))],requests
+        assert page.request.get(vp3+'/vp3-claim.php?unit='+card['unit']+'&name=media.vp3').body()==final
+        assert not errors,errors
+        print('PASS',brand,'USB signed job, service reference, mismatched file refusal and local assembly,',
+              len(locked),'local bytes +',len(final)-len(locked),'downloaded bytes',flush=True)
+        usb.close()
+        db.close()
+    except Exception:
+        print('Errors',errors,flush=True)
+        print('Admin',admin.locator('body').inner_text()[:620],flush=True)
+        if 'page' in locals() and not page.is_closed():
+            print('Guest',page.locator('body').inner_text()[:360])
+        raise
+    finally:
+        ctx.close()
+
+
+with tempfile.TemporaryDirectory() as td, sync_playwright() as p:
+    temp=Path(td)
+    with pair(temp) as sites:
+        for engine,brand in [('chromium','vp3'),('webkit','stoneward')]:
+            opts={'executable_path':os.environ['CHROMIUM_EXECUTABLE']} if engine=='chromium' and 'CHROMIUM_EXECUTABLE' in os.environ else {}
+            with getattr(p,engine).launch(**opts) as browser:
+                browser_check(browser,brand,sites,temp)
+    with sqlite3.connect(temp/'register/dispatch-test.sqlite') as db:
+        assert db.execute('SELECT count(DISTINCT store) FROM units').fetchone()==(2,)
+        assert db.execute('SELECT count(*) FROM deliveries').fetchone()==(4,)
+        print('PASS both storefronts, same private register, separate stores, same test issuer')

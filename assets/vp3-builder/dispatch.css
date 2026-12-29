@@ -1,0 +1,28 @@
+#desk{scroll-margin-top:56px}
+#desk h1,.handoff h1{font-size:clamp(35px,5vw,54px)}
+#desk nav{margin:16px 0}
+#desk [data-act="back"]{background:none;border-color:transparent;padding-left:0;color:var(--faint)}
+#desk .dispatch-title{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin:20px 0 8px}
+#desk .dispatch-title h2{margin:0;font-size:30px}
+#desk .desk-cols{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:22px;align-items:start}
+#desk .box h2{margin-top:2px}
+#desk .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--panel);border-radius:14px;border:1px solid var(--line);margin:20px 0}
+#desk .stats>div{padding:16px 21px}
+#desk .stats b{display:block;color:var(--green);font-size:26px}
+#desk .buttons,#desk .row{margin:12px 0}
+#desk .pick-stock{margin:14px 0}
+#desk .recent{min-height:56px}
+#desk .recent small{text-transform:capitalize}
+#desk .unit-row details{border-top:1px solid var(--line);margin-top:10px}
+#desk .unit-row summary{color:var(--green)}
+#desk input[type=number]{font-variant-numeric:tabular-nums}
+#desk .check{cursor:pointer}
+.handoff main.wrap{max-width:660px;margin:8vh auto}
+.handoff .buttons,.handoff button,.handoff .download{margin:7px 0}
+.handoff .identity,.handoff .restore{margin-top:16px}
+.handoff .listener,.handoff .file-hash{display:block;font-family:ui-monospace,monospace}
+.handoff .message{color:var(--green);margin-top:12px}
+.handoff .message:empty{display:none}
+.handoff .unit{margin:15px 0 7px}
+.handoff .delivery h2{font-size:30px}
+@media(max-width:760px){#desk .desk-cols{grid-template-columns:1fr;gap:0}#desk .stats{grid-template-columns:1fr 1fr}#desk .stats>div{padding:10px 15px}#desk .dispatch-title{margin-top:6px}#desk .dispatch-title h1{margin-bottom:5px}#desk .dispatch-title p{margin-bottom:0}#desk .pair{grid-template-columns:repeat(2,minmax(0,1fr))}#desk nav{gap:6px 12px}#desk .row,#desk .buttons{gap:8px}#desk label{min-width:0}.handoff main.wrap{margin:5vh auto}.handoff .buttons{gap:4px 8px}.handoff button,.handoff .download{min-height:44px}}

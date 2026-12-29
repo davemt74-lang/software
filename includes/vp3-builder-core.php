@@ -17,6 +17,10 @@ function vp3b_private_headers(): void {
     header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
 }
 
+function vp3d_enabled(): bool {
+    return getenv('VP3_DISPATCH_MODE')==='private-test';
+}
+
 function vp3b_page(array $ctx): void {
     vp3b_private_headers();
     require __DIR__ . '/vp3-builder-page.php';
@@ -448,13 +452,29 @@ final class Vp3PrivateBuilder {
         vp3b_require(($b['rights'] ?? false)===true && is_array($b['approved'] ?? null),'Confirm the test rights and prepared audio.');
         $approved = $b['approved'];
         [$input,$binding] = $this->package($d,$approved);
-        $this->space(3*array_sum(array_column($d['files'],'bytes')));
+        $this->space((vp3d_enabled()?5:3)*array_sum(array_column($d['files'],'bytes')));
+        $input['enableDispatch']=vp3d_enabled();
         $d['candidate'] = $this->job('build',$input,function ($job,$r) use ($d,$binding,$approved) {
             vp3b_require($binding===$this->package($d,$approved)[1], 'Source approval changed.',409);
             $edition = vp3b_hex($r['edition'] ?? null);
             $dir = $this->root.'/editions/'.$edition;
             $inventory = [];
-            foreach (self::OUTPUT as $file) {
+            $sealed=self::OUTPUT;
+            $extra=[];
+            if (vp3d_enabled()) {
+                $sealed[]='dispatch.private';
+                vp3b_require(isset($r['dispatchDigest']) && is_file($job.'/dispatch.private') &&
+                    hash_file('sha256',$job.'/dispatch.private')===$r['dispatchDigest'],'Missing private dispatch inventory.',409);
+                $pins=[];
+                foreach (array_merge($d['tracks'],$d['photos']) as $item) {
+                    $f=$d['files'][$item['source']];
+                    if ($f['ref']!=='') $pins[$item['source']]=array_intersect_key($f,array_flip(['ref','revision','digest']));
+                }
+                $price=filter_var(getenv('VP3_DISPATCH_CENTS') ?: '1000',FILTER_VALIDATE_INT);
+                vp3b_require(is_int($price) && $price>=1 && $price<=1000000,'Set a positive test price in cents.');
+                $extra=compact('pins','price')+['kind'=>$d['kind'],'artist'=>$d['artist'],'tracks'=>count($d['tracks'])];
+            }
+            foreach ($sealed as $file) {
                 $path = $job.'/'.$file;
                 vp3b_require(!is_link($path) && is_file($path) && filesize($path)>0,'Incomplete test edition.',409);
                 $inventory[$file] = hash_file('sha256',$path);
@@ -462,9 +482,9 @@ final class Vp3PrivateBuilder {
             vp3b_require(!file_exists($dir) && $inventory['media.vp3']===$r['digest'] && filesize($job.'/media.vp3')===$r['bytes'],
                 'The packaged file failed verification.',409);
             $tmp = vp3b_dir($job.'/sealed');
-            foreach (self::OUTPUT as $file) vp3b_require(rename($job.'/'.$file,$tmp.'/'.$file),'Could not stage test files.',507);
+            foreach ($sealed as $file) vp3b_require(rename($job.'/'.$file,$tmp.'/'.$file),'Could not stage test files.',507);
             vp3b_require(rename($tmp,$dir),'Could not preserve test files.',507);
-            return compact('edition','binding','approved','inventory') + ['title'=>$d['title'],'sourceRev'=>$d['rev'],
+            return $extra + compact('edition','binding','approved','inventory') + ['title'=>$d['title'],'sourceRev'=>$d['rev'],
                 'digest'=>$r['digest'],'bytes'=>$r['bytes'],'facts'=>$r['facts'] ?? [],'created'=>time()];
         });
     }
@@ -509,42 +529,7 @@ final class Vp3PrivateBuilder {
             $digest = $row['inventory'][$name];
             header('Content-Disposition: attachment; filename="'.($name==='secret'?'secret.txt':$name).'"');
         }
-        vp3b_require(is_file($path) && hash_file('sha256',$path)===$digest,'File failed verification.',409);
-        $size = filesize($path);
-        $etag = '"'.$digest.'"';
-        header('Content-Type: '.$mime);
-        header('Accept-Ranges: bytes');
-        header('ETag: '.$etag);
-        $start = 0;
-        $end = $size-1;
-        if (isset($_SERVER['HTTP_RANGE']) && ($_SERVER['HTTP_IF_RANGE'] ?? $etag)===$etag) {
-            if (!preg_match('/^bytes=(\d*)-(\d*)$/D',$_SERVER['HTTP_RANGE'],$match) ||
-                ($match[1]==='' && $match[2]==='')) $start = $size;
-            elseif ($match[1]==='') $start = max(0,$size-(int)$match[2]);
-            else {
-                $start = (int)$match[1];
-                if ($match[2]!=='') $end = min($end,(int)$match[2]);
-            }
-            if ($start>$end) {
-                header('Content-Range: bytes */'.$size);
-                http_response_code(416);
-                return;
-            }
-            http_response_code(206);
-            header("Content-Range: bytes $start-$end/$size");
-        }
-        $left = $end-$start+1;
-        header('Content-Length: '.$left);
-        if ($_SERVER['REQUEST_METHOD']==='HEAD') return;
-        $fp = fopen($path,'rb');
-        fseek($fp,$start);
-        while ($left>0 && !connection_aborted()) {
-            $data = fread($fp,min($left,262144));
-            if ($data===false || $data==='') break;
-            echo $data;
-            $left -= strlen($data);
-        }
-        fclose($fp);
+        vp3b_stream($path,$digest,$mime);
     }
 
     public function run(string $op,array $b): ?array {
@@ -569,6 +554,12 @@ final class Vp3PrivateBuilder {
         $path = $this->draftPath($b['id'] ?? null);
         $d = vp3b_read($path);
         if ($op==='open') return ['draft'=>$d];
+        if (in_array($op,['orders','dispatch','production','factory','collector'],true)) {
+            $this->check(true);
+            vp3b_require(vp3d_enabled(),'Distribution is disabled.',404);
+            require_once __DIR__.'/vp3-dispatch.php';
+            return vp3d_route($this->ctx,$d,$this->root,$op,$b);
+        }
         if ($op==='file') { $this->send($d,$b); return null; }
         if (in_array($op,['begin','chunk'],true)) return $this->transfer($op,$b);
         return vp3b_locked($path.'.lock',function () use ($op,$path,$b) {
@@ -613,7 +604,7 @@ function vp3b_api(array $ctx): void {
         $op = $_GET['op'] ?? 'list';
         $method = $_SERVER['REQUEST_METHOD'];
         vp3b_require(is_string($op) && ($method==='POST' || ($method==='GET' &&
-            in_array($op,['open','list','file','library'],true)) || ($method==='HEAD' && $op==='file')), 'Method unavailable.',405);
+            in_array($op,['open','list','file','library','factory'],true)) || ($method==='HEAD' && in_array($op,['file','factory'],true))), 'Method unavailable.',405);
         $body = $_GET;
         if ($method==='POST') {
             vp3b_require(!empty($ctx['csrf']) && hash_equals($ctx['csrf'],$_SERVER['HTTP_X_VP3_BUILDER'] ?? ''),
@@ -636,4 +627,43 @@ function vp3b_api(array $ctx): void {
         header('Content-Type: application/json; charset=utf-8');
         echo vp3b_encode(['error'=>$known ? $ex->getMessage() : 'Private processing failed. Reopen your last saved draft.']);
     } finally { umask($previous); }
+}
+
+function vp3b_stream(string $path,string $digest,string $mime='application/octet-stream'): void {
+    vp3b_require(is_file($path) && hash_file('sha256',$path)===$digest,'File failed verification.',409);
+    $size = filesize($path);
+    $etag = '"'.$digest.'"';
+    header('Content-Type: '.$mime);
+    header('Accept-Ranges: bytes');
+    header('ETag: '.$etag);
+    $start = 0;
+    $end = $size-1;
+    if (isset($_SERVER['HTTP_RANGE']) && ($_SERVER['HTTP_IF_RANGE'] ?? $etag)===$etag) {
+        if (!preg_match('/^bytes=(\d*)-(\d*)$/D',$_SERVER['HTTP_RANGE'],$match) ||
+            ($match[1]==='' && $match[2]==='')) $start = $size;
+        elseif ($match[1]==='') $start = max(0,$size-(int)$match[2]);
+        else {
+            $start = (int)$match[1];
+            if ($match[2]!=='') $end = min($end,(int)$match[2]);
+        }
+        if ($start>$end) {
+            header('Content-Range: bytes */'.$size);
+            http_response_code(416);
+            return;
+        }
+        http_response_code(206);
+        header("Content-Range: bytes $start-$end/$size");
+    }
+    $left = $end-$start+1;
+    header('Content-Length: '.$left);
+    if ($_SERVER['REQUEST_METHOD']==='HEAD') return;
+    $fp = fopen($path,'rb');
+    fseek($fp,$start);
+    while ($left>0 && !connection_aborted()) {
+        $data = fread($fp,min($left,262144));
+        if ($data===false || $data==='') break;
+        echo $data;
+        $left -= strlen($data);
+    }
+    fclose($fp);
 }

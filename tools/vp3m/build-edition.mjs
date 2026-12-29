@@ -87,8 +87,9 @@ async function picture(file) {
     throw Error('invalid_photo')
 }
 
-async function build(directory,{environment,draft,files,evidence={}}) {
-    const issuer=await reviewIssuer(environment)
+async function build(directory,{environment,draft,files,evidence={},enableDispatch=false}) {
+    check(typeof enableDispatch==='boolean','invalid_job')
+    const issuer=await reviewIssuer(environment,enableDispatch)
     check(draft && !draft.deferred?.length && typeof draft.title==='string' && draft.title.trim() &&
         typeof draft.artist==='string' && draft.artist.trim() && ['single','ep','album'].includes(draft.kind) &&
         Array.isArray(draft.tracks) && draft.tracks.length>=1 && draft.tracks.length<=(draft.kind==='single'?1:40) &&

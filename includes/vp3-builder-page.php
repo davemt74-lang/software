@@ -10,6 +10,13 @@ $client['identity'] = vp3b_hash([$ctx['brand'],$ctx['scope'],$ctx['actor'] ?? ''
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>VP3 Builder · <?= $brand ?></title>
 <link rel="stylesheet" href="/assets/vp3-builder/builder.css">
+<?php if (vp3d_enabled() && $ctx['publish']): ?>
+<link rel="stylesheet" href="/assets/vp3-builder/dispatch.css">
+<link rel="stylesheet" href="/assets/vp3-builder/production.css">
+<script defer src="/assets/vendor/qrcode-generator-2.0.4.js"></script>
+<script defer src="/assets/vp3-builder/production.js"></script>
+<script defer src="/assets/vp3-builder/dispatch.js"></script>
+<?php endif ?>
 <script defer src="/assets/vp3-builder/builder.js"></script>
 </head>
 <body data-config="<?= $e(vp3b_encode($client)) ?>">
@@ -59,6 +66,7 @@ $client['identity'] = vp3b_hash([$ctx['brand'],$ctx['scope'],$ctx['actor'] ?? ''
 </aside>
 </div>
 </section>
+<section hidden id="desk"></section>
 <footer>Private test editions only. Your public catalog stays unchanged.</footer>
 </main>
 <dialog id="library"><div class="row"><h2>Choose masters</h2><button id="close">Close</button></div>

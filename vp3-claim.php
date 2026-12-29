@@ -1,0 +1,68 @@
+<?php
+declare(strict_types=1);
+
+// No account bootstrap. One-shot proofs work for guests even if the store
+// disconnects. Never accept a bearer token from a query string or a scan.
+require_once __DIR__.'/includes/vp3-builder-core.php';
+vp3b_private_headers();
+umask(0077);
+if (!vp3d_enabled()) { http_response_code(404); exit; }
+require_once __DIR__.'/includes/vp3-dispatch.php';
+try {
+    vp3d_config();
+    $method=$_SERVER['REQUEST_METHOD'];
+    if (in_array($method,['GET','HEAD'],true) && isset($_GET['name'])) {
+        $unit=vp3b_hex($_GET['unit'] ?? null);
+        $name=vp3b_text($_GET['name'],40);
+        [$path,$digest]=vp3d_open_unit($unit)->download($unit,$name,$_COOKIE['vp3_test_'.$unit] ?? '');
+        header('Content-Disposition: attachment; filename="'.$name.'"');
+        vp3b_stream($path,$digest);
+        exit;
+    }
+    if ($method==='POST') {
+        header('Content-Type: application/json; charset=utf-8');
+        vp3d_check(($_SERVER['HTTP_X_VP3_CLAIM'] ?? '')==='private-test' &&
+            in_array($_SERVER['HTTP_SEC_FETCH_SITE'] ?? 'same-origin',['same-origin','none'],true) &&
+            explode(';',$_SERVER['CONTENT_TYPE'] ?? '')[0]==='application/json','Open the private handoff on this site.',403);
+        $b=json_decode(file_get_contents('php://input',false,null,0,4097),true,8);
+        vp3d_check(is_array($b) && !array_intersect(['secret','backup','private','payment','email'],array_keys($b)),
+            'Send the public listener reference and proof only.',400);
+        $unit=vp3b_hex($b['unit'] ?? null);
+        $d=vp3d_open_unit($unit);
+        if (($b['action'] ?? '')==='challenge') {
+            echo vp3b_encode($d->challenge($b));
+        } else {
+            vp3d_check(($b['action'] ?? '')==='confirm','Select an activation step.');
+            $delivery=$d->confirm($b);
+            if (empty($delivery['preflight'])) vp3d_cookie($unit,$d->ticket($unit,time()+900));
+            echo vp3b_encode($delivery);
+        }
+        exit;
+    }
+    vp3d_check($method==='GET','Method unavailable.',405);
+} catch (Throwable $e) {
+    if (!headers_sent()) {
+        $known=$e instanceof Vp3BuilderProblem;
+        http_response_code($known?$e->getCode():503);
+        header_remove('Content-Disposition');
+        header('Content-Type: application/json; charset=utf-8');
+        echo vp3b_encode(['error'=>$known?$e->getMessage():'Private delivery unavailable. Keep your backup and try again.']);
+    }
+    exit;
+}
+?>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Save your edition · VP3</title>
+<link rel="stylesheet" href="/assets/vp3-builder/builder.css">
+<link rel="stylesheet" href="/assets/vp3-builder/dispatch.css">
+<script type="module" src="/assets/vp3-builder/claim.mjs"></script>
+</head>
+<body class="handoff">
+<header><div class="wrap row"><strong class="logo"><i aria-hidden="true"></i> VP3</strong><span class="overline">Private test</span></div></header>
+<main class="wrap" id="guest"><h1>Save your edition.</h1>
+<p>You can listen offline after activation. No VP3 account or recurring check-in is required.</p>
+<div id="claim-app"></div></main>
+</body></html>

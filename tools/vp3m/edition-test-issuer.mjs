@@ -9,13 +9,15 @@ import {installedTrust} from '../../assets/vp3m/trust.mjs'
 import {readAlbum} from '../../assets/vp3m/reader.mjs'
 import {approveEdition} from './publish.mjs'
 import {packFactory} from './pack.mjs'
+import {saveDispatch} from './dispatch-vault.mjs'
 
 const id=()=>randomBytes(16)
 const hash=()=>createHash('sha256')
 function signer() {
     const {publicKey,privateKey}=generateKeyPairSync('ed25519')
     const pk=Buffer.from(publicKey.export({format:'jwk'}).x,'base64url')
-    return {pk,kid:hash().update(pk).digest().subarray(0,16),sign:b=>sign(null,b,privateKey)}
+    return {pk,kid:hash().update(pk).digest().subarray(0,16),sign:b=>sign(null,b,privateKey),
+        testKey:()=>privateKey.export({type:'pkcs8',format:'der'})}
 }
 function signed(key,kind,body) {
     const row=[kind,key.kid,body]
@@ -34,7 +36,7 @@ async function ownerProfile() {
     } finally { owner.fill(0); secret.fill(0) }
 }
 
-export async function reviewIssuer(environment) {
+export async function reviewIssuer(environment,enableDispatch=false) {
     check(environment==='test','test_only')
     const now=Math.floor(Date.now()/1000)
     const identity=signer(),publisher=signer(),distribution=signer(),purchase=signer(),evidence=signer()
@@ -78,7 +80,13 @@ export async function reviewIssuer(environment) {
             check(full.digest('hex')===digest,'review_failed')
             for(const [name,data] of Object.entries({root,secret,'snapshot.vp3t':snapshot,'backup.vp3b':backup}))
                 await writeFile(path(directory,name),data,{mode:0o600,flag:'wx'})
-            return {edition:hex(editionId),digest,bytes:file.size}
+            const result={edition:hex(editionId),digest,bytes:file.size}
+            // Retain the exact approved inventory and delivery bytes in a
+            // private test vault only when the publisher requests dispatch.
+            // The publisher and recording signing keys are never retained.
+            if(enableDispatch===true) result.dispatchDigest=await saveDispatch(directory,
+                {environment,root,snapshot,distribution,purchase,edition,sources})
+            return result
         }
     }
 }
