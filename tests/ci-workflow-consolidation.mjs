@@ -6,9 +6,11 @@ const root=process.cwd();
 const workflowDir=path.join(root,'.github','workflows');
 const archiveDir=path.join(root,'.github','workflow-archive');
 
-// Supplemental specialist rehearsals never replace a main release gate.
+// Supplemental development rehearsals never replace a main release gate.
 // Keep each separately pinned to the integration branch and its own evidence.
+const reader='vp3-reader-windows.yml';
 const rehearsals=new Map([
+  [reader,'python -B tests/vp3-windows-player.py'],
   ['specialist-contention.yml','tests/cloud-session-recovery-v1.mjs --phase2'],
   ['specialist-phase7.yml','tests/phase7/paired-v8.py'],
   ['specialist-remediation.yml','tests/agent-finding-proof-v9.php --chat-open'],
@@ -251,7 +253,13 @@ for(const file of active){
   const source=fs.readFileSync(path.join(workflowDir,file),'utf8');
   const push=source.match(/^  push:[^\n]*\n((?:    [^\n]*(?:\n|$))*)/m)?.[1] || '';
   if(rehearsals.has(file)){
-    assert.match(push,/^    branches: \[vp3-specialist-remediation\]$/m);
+    if(file===reader){
+      assert.match(push,/^    branches: \[fix\/connect-artist-verification\]$/m);
+      assert.match(source,/^    runs-on: windows-2025$/m);
+      assert.match(source,/^        run: go test -count=1 -v \.$/m);
+      for(const item of ['tests/vp3-windows-player.py','vp3-player.php','assets/vp3-player/**','assets/vp3m/**'])
+        assert.ok(push.includes("'"+item+"'"),'Windows recovery trigger missing '+item);
+    } else assert.match(push,/^    branches: \[vp3-specialist-remediation\]$/m);
     assert.equal(push.match(/^    branches(?:-ignore)?:/gm)?.length,1);
     assert.match(source,/^permissions:\n  contents: read\njobs:/m);
     assert.doesNotMatch(source,/continue-on-error:\s*true/);
@@ -261,7 +269,7 @@ for(const file of active){
       assert.ok(source.includes("  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}"),
         file+' only cancels superseded PR checks');
     }
-    assert.ok(source.includes(rehearsals.get(file)),file+' must retain its specialist checks');
+    assert.ok(source.includes(rehearsals.get(file)),file+' must retain its rehearsal checks');
     continue;
   }
   assert.match(push,/\bmain\b/,file+' must verify the main release');

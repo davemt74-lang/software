@@ -92,6 +92,8 @@ $pdo->rollBack();
 
 // The first task in the same ten-task group used to reset every other
 // inspection. Every reported completion must include the latest revision.
+// A ten-row group has capacity for three reads per turn. It reaches its
+// last row on turn four, then wraps to recheck task:1 if that row changed.
 $pool=[];
 for($n=1;$n<=10;++$n){
     $ref='task:'.$n;
@@ -100,27 +102,28 @@ for($n=1;$n<=10;++$n){
 $advance=static fn(array $pool,array $previous=[]):array=>vp3_brainstorm_review_page_v5(
     $pool,$previous['positions']??[],$previous['scan']??[],'current-authority');
 foreach([false,true] as $churn){
-    $page=[];$verified=[];$tasks=$pool;
+    $page=[];$verified=[];$tasks=$pool;$widths=[];
     for($i=1;$i<=12;++$i){
         if($churn)$tasks['task:1']['revision']=hash('sha256','pass '.$i);
         $page=$advance($tasks,$page);
+        $widths[]=count($page['items']);
         $verified=array_replace($verified,$page['items']);
         if(!$page['limited'])break;
         if($page['scan']['counts']['tasks']!==count(array_filter($verified,static fn(array $entry):bool=>
             $tasks[$entry['ref']]['revision']===$entry['revision'])))throw new LogicException('Incorrect partial coverage');
     }
-    scope_check($i===($churn?6:5)&&$verified===$tasks&&$page['scan']===null,
+    scope_check($widths===($churn?[3,3,3,1,3]:[3,3,3,1])&&$verified===$tasks&&$page['scan']===null,
         'Ten '.($churn?'changing':'steady').' task inputs covered on pass '.$i.' without certifying an old revision');
 }
 $a=$advance($pool);
 $b=$advance(array_diff_key($pool,['task:1'=>true]),$a);
 $c=$advance($pool,$b);
-scope_check($b['scan']['counts']['tasks']===3&&$c['scan']['counts']['tasks']===5&&!isset($c['items']['task:1']),
+scope_check($b['scan']['counts']['tasks']===5&&$c['scan']['counts']['tasks']===8&&!isset($c['items']['task:1']),
     'Removed and restored input does not revive prior credit');
 $d=$b;
 $d['scan']['seen'][]=hash('sha256','injected');
-scope_check($advance($pool,$d)['scan']['counts']['tasks']===2,'Altered membership cannot complete a review');
+scope_check($advance($pool,$d)['scan']['counts']['tasks']===3,'Altered membership cannot complete a review');
 $old=$b;
 unset($old['scan']['seen']);
-scope_check($advance($pool,$old)['scan']['counts']['tasks']===2,'Legacy count-only checkpoints retain position but earn no inherited credit');
+scope_check($advance($pool,$old)['scan']['counts']['tasks']===3,'Legacy count-only checkpoints retain position but earn no inherited credit');
 echo "AGENT_READ_COST_V11=PASS\n";

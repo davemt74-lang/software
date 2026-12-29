@@ -107,6 +107,12 @@
       "audience": "authorized private device session",
       "channels": "private history marker only",
       "exception": "No general alert, preview or independent action."
+    },
+    "connected_music": {
+      "owner": "Authorized music site or reporting grant owner",
+      "audience": "Owner’s private Main Feed",
+      "channels": "Inert Chat entry with on-demand, access-checked details",
+      "exception": "Do not copy private media, grant secrets or activity payloads into Chat text. These entries do not trigger an extra alert."
     }
   },
   "sites": {
@@ -386,6 +392,10 @@
       "event": "Music history query and selection",
       "policy": "response"
     },
+    "includes/music-hosting-activity-v1.php#music_hosting_write_v1@1": {
+      "event": "Stoneward hosted recording import or catalog sync",
+      "policy": "connected_music"
+    },
     "includes/music-performance-runtime-v1.php#vp3_music_performance_runtime_persist_v1@1": {
       "event": "Music performance result",
       "policy": "review"
@@ -466,6 +476,10 @@
       "event": "Opportunity, adjustment, assignment, due finding, verified review finding, recovery, budget or test",
       "policy": "specialist"
     },
+    "includes/stoneward-site-reports-v1.php#sw_ops_marker@1": {
+      "event": "Stoneward live activity or scheduled site report",
+      "policy": "connected_music"
+    },
     "includes/task-list-followthrough-v4.php#vp3_task_ft_deliver_v4@1": {
       "event": "Task list follow-through",
       "policy": "native"
@@ -533,6 +547,10 @@
     "initiative_product_launch_deliver_v1 <- includes/initiative-product-launch-v1.php#initiative_product_launch_sweep_v1 *1",
     "initiative_promotion_outcome_deliver_v1 <- includes/initiative-promotion-outcomes-v1.php#initiative_promotion_outcome_sweep_v1 *1",
     "music_folder_post_v1 <- includes/music-folder-v1.php#music_folder_scan_v1 *2",
+    "music_hosting_write_v1 <- includes/music-hosting-activity-v1.php#music_hosting_activity_v1 *1",
+    "music_hosting_write_v1 <- includes/music-hosting-activity-v1.php#music_hosting_progress_v1 *1",
+    "music_hosting_write_v1 <- includes/music-hosting-batches-v1.php#music_hosting_reconcile_v1 *1",
+    "music_hosting_write_v1 <- includes/music-provider-management-v1.php#music_provider_v1_backend_action *1",
     "productNotice <- includes/hardware-device-products-v5.php#productReport *1",
     "reminder_tick_v1 <- cron/agent-reminders-v1.php#@entry *1",
     "reminder_tick_v1 <- includes/agent-initiative-followups-v1.php#vp3_initiative_followup_worker_maintenance_v1 *1",
@@ -541,6 +559,7 @@
     "screen_chat_report_publish_v1 <- includes/agent-screen-chat-report-v1.php#screen_chat_report_share_v1 *1",
     "screen_chat_report_publish_v1 <- includes/agent-screen-chat-report-v1.php#screen_session_end_v1 *1",
     "stem_agent_v131_append_chat <- api/stem-agent-v105.php#@entry *2",
+    "sw_ops_marker <- includes/stoneward-site-reports-v1.php#sw_ops_deliver *2",
     "vp3_admin_report_send_inner_v1 <- includes/admin-agent-report-v1.php#vp3_admin_report_send_v1 *1",
     "vp3_agent_chat_followthrough_finish_v2160 <- api/chat-stream-v121.php#@entry *1",
     "vp3_agent_chat_followthrough_finish_v2160 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_followthrough_recover_v2160 *2",

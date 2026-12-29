@@ -48,7 +48,7 @@ function artist_music_v185_owned_path(int $workspaceId,string $storedPath): ?str
 function artist_music_v185_protected_file(string $path): bool
 {
     $magic=@file_get_contents($path,false,null,0,4);
-    return $magic===false || in_array($magic,['VP3M','VP3P','VP3B','VP3L'],true);
+    return $magic===false || in_array($magic,['VP3M','VP3P','VP3B','VP3L','VP3U'],true);
 }
 
 /** Shared content validation; callers must establish their own upload provenance. */

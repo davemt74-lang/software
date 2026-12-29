@@ -98,12 +98,12 @@ try{
   await click('Close');
   await one.evaluate(async id=>{
     const api=window.VP3LocalFilesV1;
-    for(const name of ['album.vp3','file.VP3B','snapshot.vp3t','retry.vp3r','root','recovery-secret.txt','recovery-secret 2.txt']){
+    for(const name of ['album.vp3','file.VP3B','Update-1.vp3u','Update-2.VP3U','snapshot.vp3t','retry.vp3r','root','recovery-secret.txt','recovery-secret 2.txt']){
       let read=false;
       const choice=await api.inspect({name,size:256*1024*1024,slice(){read=true;throw Error('unexpected read');}});
       if(read||!choice.music||choice.file||choice.chosen||choice.path)throw Error('private picker leaked '+name);
     }
-    for(const marker of ['VP3M\r\n\x1a\n','VP3B\x01\0\0\0','VP3L\x01\0\0\0']){
+    for(const marker of ['VP3M\r\n\x1a\n','VP3B\x01\0\0\0','VP3L\x01\0\0\0','VP3U\x01\0\0\0']){
       const choice=await api.inspect(new File([marker+'MUSIC-LOCAL-BYTES'],'renamed.txt'));
       if(!choice.music||choice.file||choice.chosen)throw Error('renamed private file');
     }

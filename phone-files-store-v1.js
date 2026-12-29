@@ -15,7 +15,7 @@
   const extension=p=>name(p).split('.').pop().toLowerCase();
   // The Music reader owns these picks, including browser-suffixed recovery
   // downloads. Never save a file handle, path or secret in the pairing store.
-  const musicName=p=>/(?:\.vp3[blrt]?|^(?:recovery-secret|test-secret)(?: ?\(\d+\)| \d+)?\.txt|^publisher-root\.bin|^root)$/i.test(name(p).trim());
+  const musicName=p=>/(?:\.vp3[blrtu]?|^(?:recovery-secret|test-secret)(?: ?\(\d+\)| \d+)?\.txt|^publisher-root\.bin|^root)$/i.test(name(p).trim());
   const musicPick=()=>({music:true,error:'Open private music and recovery files in Music.',chosen:false});
   const fail=msg=>{throw new Error(msg);};
   const validSegment=s=>{
@@ -58,9 +58,9 @@
       if(file.size>maxFile)fail('Over the 256 MB file limit.');
       let bytes;
       try{bytes=new Uint8Array(await file.slice(0,512).arrayBuffer());}catch{fail('Cannot read this file. Check access and select it again.');}
-      // Also recognize renamed VP3M packages, listener backups and licenses
+      // Also recognize renamed VP3M packages, listener backups, licenses and updates
       // before computing a generic preview. Only Music can verify the copy.
-      if(/^VP3(?:M\r\n\x1a\n|[BL]\x01\0\0\0)/.test(String.fromCharCode(...bytes.subarray(0,8))))return musicPick();
+      if(/^VP3(?:M\r\n\x1a\n|[BLU]\x01\0\0\0)/.test(String.fromCharCode(...bytes.subarray(0,8))))return musicPick();
       if(!signature(ext,bytes))fail('File contents do not match the extension.');
       const type=formats[ext],kind=type.startsWith('application/')?(ext==='json'?'text':ext==='pdf'?'pdf':'document'):type.split('/')[0];
       return {path,kind,type,size:file.size,file,chosen:true};
