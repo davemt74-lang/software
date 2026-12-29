@@ -1,0 +1,44 @@
+name: Deliver verified OB1 leadership ZIP
+on:
+  push:
+    branches: [downloads/ob1-leadership-6ab9309bd705]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/software' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: davemt74-lang/software
+      SOURCE: 6ab9309bd7058816705488f0770ce77fab5eab51
+      PACKAGE: VP3-Cloud-Full-Deploy-OB1-Leadership-6ab9309bd705.zip
+      DIGEST: 1c6b323f0bb2f89f77a60fe8a4ac35e26a31b6f0bcfcff4cf765abb1a01b7a04
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Restore the tested development archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          gh auth setup-git
+          git fetch --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          for n in {1..8}; do
+            git show "FETCH_HEAD:archive-$n.part" >> "$PACKAGE"
+          done
+          echo "$DIGEST  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish full development ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create vp3-cloud-ob1-leadership-6ab9309bd705 "$PACKAGE" --repo "$GH_REPO" --prerelease --target "$SOURCE" --title "VP3 Cloud · OB1 leadership · 6ab9309bd705" --notes "Full development ZIP from fix/connect-artist-verification. Back up both site roots and databases first. Extract VP3 Cloud 6ab9309bd705 into the VP3 root, then Stoneward 711479ea2e71 into the artist site root. No enclosing folders. No new schema migration relative to the preceding intelligence pair. Preserve worker settings and current permissions. Controlled tests only. Hosted performance, supplier availability and live decisions require confirmation. SHA-256 1c6b323f0bb2f89f77a60fe8a4ac35e26a31b6f0bcfcff4cf765abb1a01b7a04."
+      - name: Verify downloaded ZIP and source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir received
+          gh release download vp3-cloud-ob1-leadership-6ab9309bd705 --repo "$GH_REPO" --pattern "$PACKAGE" --dir received
+          echo "$DIGEST  received/$PACKAGE" | sha256sum -c -
+          cmp "$PACKAGE" "received/$PACKAGE"
+          echo "Verified SHA-256 $DIGEST for $PACKAGE"
