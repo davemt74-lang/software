@@ -21,8 +21,9 @@ function followthrough_owner_turn_v1(string $query,int $cid=170,int $owner=1):in
     db()->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(?,?,'user',?)")->execute([$cid,$owner,$query]);
     return (int)db()->lastInsertId();
 }
-function followthrough_seed_v1(string $title='Private next step',int $agent=17,int $cid=170,?string $marketingRef=null):array
+function followthrough_seed_v1(string $title='Private next step',int $agent=17,int $cid=170,?string $marketingRef=null,bool $checkIn=false):array
 {
+    if($checkIn&&$marketingRef!==null)throw new InvalidArgumentException('A calendar check-in cannot use a marketing source.');
     static $serial=0;++$serial;$user=['id'=>1,'is_active'=>1];
     scope_command($user,$agent,$cid,'on');
     followthrough_owner_turn_v1('Begin a private source review '.$serial,$cid);
@@ -36,7 +37,8 @@ function followthrough_seed_v1(string $title='Private next step',int $agent=17,i
     if($ref===null||!isset($evidence[$ref]))throw new RuntimeException('Canonical fixture source is required.');
     $goal=['binding'=>$binding,'sources'=>[$ref=>$evidence[$ref]['revision']],
         'canonical_sources'=>[$ref=>$evidence[$ref]['canonical_source_revision']??$evidence[$ref]['revision']],
-        'tool'=>$marketingRef===null?'work.prepare_private':'workbench.marketing.review','primary'=>$ref,'focus'=>$title,'report'=>true];
+        'tool'=>$checkIn?'chat.check_in':($marketingRef===null?'work.prepare_private':'workbench.marketing.review'),
+        'primary'=>$ref,'focus'=>$title,'report'=>true];
     vp3_initiative_enqueue_v1(db(),$user,'initiative.prepare',$goal,hash('sha256','followthrough-fixture-'.$serial));
     $run=(int)db()->lastInsertId();
     $q=db()->prepare("SELECT id FROM agent_workflow_runs WHERE owner_user_id=1 AND dedupe_key=?");$q->execute([hash('sha256','initiative.prepare|'.hash('sha256','followthrough-fixture-'.$serial))]);$run=(int)$q->fetchColumn();

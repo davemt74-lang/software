@@ -311,9 +311,9 @@ function music_provider_v1_playback_action(PDO $pdo,array $input,array $context=
     $context['site_id']=$siteId;
     $sessionId=music_provider_v1_uuid($input['session_id']??null);$key=music_provider_v1_playback_key($context['playback_key']??null);
     return music_provider_v1_atomic($pdo,function()use($pdo,$sessionId,$key,$input,$context,$action,$now):array{
-        $authorization=music_provider_v1_playback_session($pdo,$sessionId,$now,$key,true,$context);$session=$authorization['session'];
-        if($action==='playback.renew')return music_provider_v1_playback_renew($pdo,$session,$input,$now,$authorization['hosted']);
-        return music_provider_v1_playback_event($pdo,$session,$input,$now);
+        $authorization=music_provider_v1_playback_session($pdo,$sessionId,$now,$key,true,$context);
+        if($action==='playback.renew')return music_provider_v1_playback_renew($pdo,$authorization,$input,$now);
+        return music_provider_v1_playback_event($pdo,$authorization['session'],$input,$now);
     });
 }
 
@@ -400,8 +400,12 @@ function music_provider_v1_playback_begin(PDO $pdo,array $input,array $context,i
     });
 }
 
-function music_provider_v1_playback_renew(PDO $pdo,array $session,array $input,int $now,?array $hosted=null): array
+function music_provider_v1_playback_renew(PDO $pdo,array $authorization,array $input,int $now): array
 {
+    // The current transaction already validated the site under a shared lock
+    // and exclusively locked this session. Upgrading the site lock here would
+    // wait for other readers that are themselves waiting for the session.
+    ['session'=>$session,'site'=>$site,'hosted'=>$hosted]=$authorization;
     $id=music_provider_v1_uuid($input['request_id']??null);$hash=hash('sha256',music_provider_v1_json(['action'=>'playback.renew','request_id'=>$id]));
     $query=$pdo->prepare('SELECT * FROM music_provider_receipts_v1 WHERE session_id=? AND request_id=?');$query->execute([$session['session_id'],$id]);$saved=$query->fetch(PDO::FETCH_ASSOC);
     if($saved){
@@ -413,7 +417,6 @@ function music_provider_v1_playback_renew(PDO $pdo,array $session,array $input,i
     if((int)$query->fetchColumn()>=MUSIC_PROVIDER_V1_MAX_RENEWALS)music_provider_v1_error('session_limit',429,'This playback reached its renewal limit.',['retryable'=>false]);
     // Verify the retained pinned asset. A replacement is never substituted.
     if(!$hosted){
-        $site=music_provider_v1_authorize_site($pdo,(string)$session['site_id'],$now,true);
         $asset=music_provider_v1_open_asset($pdo,$site,(string)$session['recording_id'],(string)$session['asset_id']);
         try{music_provider_v1_playback_asset_match($session,$asset);}finally{fclose($asset['handle']);}
     }

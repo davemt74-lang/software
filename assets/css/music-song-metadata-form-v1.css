@@ -39,6 +39,8 @@
 .song-catalog-editor input:not([type=hidden]):not([type=checkbox]),.song-catalog-editor select,.song-catalog-editor textarea{box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:10px;border:1px solid #cbd2dc;border-radius:8px;background:#fff;color:#202633;font-size:14px}
 .song-catalog-editor input:focus-visible,.song-catalog-editor select:focus-visible,.song-catalog-editor textarea:focus-visible{outline:3px solid #a4c6f8;outline-offset:2px}
 .song-catalog-editor .song-editor-publish{align-content:start}
+/* WebKit can size the artwork picker to its longest option on narrow phones. */
+.song-catalog-editor select[name="cover_photo_id"]{white-space:normal;overflow-wrap:anywhere}
 .song-catalog-editor h2{margin:0 0 6px;font-size:22px}
 .song-catalog-editor .song-editor-publish input{width:18px;height:18px;vertical-align:middle;margin-right:6px}
 .song-editor-help{font-size:13px;color:#5d6676;font-weight:400}
