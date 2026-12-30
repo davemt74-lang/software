@@ -1,6 +1,7 @@
 // End-to-end clock test with the existing synthetic owner. The observer
 // never drives a job. Only the test timer invokes the offline worker.
 // Run with --minutes=45 for acceptance, or --minutes=8 for smoke checks.
+// Add --refresh-watch for the offline watch refresh control.
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {strict as assert} from 'node:assert';
@@ -34,7 +35,8 @@ try{
   const visible=()=>page.evaluate(()=>document.visibilityState==='visible'&&document.hasFocus()&&
     !!document.querySelector('#chatInput')&&window.STONEFELLOW_CHAT_CONTINUITY_V87?.isReady());
   assert.ok(await visible(),'Chat must be visible before starting');
-  worker=spawn(process.env.VP3_PHP_BINARY||'php',['tests/agent-loop-v1.php','--matched='+minutes],{stdio:['pipe','pipe','inherit']});
+  worker=spawn(process.env.VP3_PHP_BINARY||'php',['-d','display_errors=stderr','tests/agent-loop-v1.php','--matched='+minutes,
+    ...(process.argv.includes('--refresh-watch')?['--refresh-watch']:[])],{stdio:['pipe','pipe','inherit']});
   const ended=new Promise(resolve=>worker.once('close',resolve));
   let previous;
   for await(const line of createInterface({input:worker.stdout,crlfDelay:Infinity})){
@@ -49,6 +51,8 @@ try{
     }else if(line.startsWith('SAMPLE=')){
       const sample=JSON.parse(line.slice(7));
       assert.equal(sample.mode,previous?'closed':'open');
+      assert.equal(sample.end-sample.start,minutes*60);
+      if(previous)assert.ok(sample.start-previous.end>=90,'Wait for quiet before the closed sample');
       assert.equal(browser.isConnected(),!previous);
       assert.equal(Object.keys(sample.roles).length,29);
       for(const [id,row] of Object.entries(sample.roles)){
