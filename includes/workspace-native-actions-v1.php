@@ -39,7 +39,7 @@ function workspace_native_owned_row_v1(PDO $pdo,int $uid,string $dataset,string 
     $lock=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
     $s=$pdo->prepare("SELECT ".workspace_sync_select_v1($pdo,$dataset,$table)." FROM `$table` r WHERE r.id=? AND ".workspace_sync_predicate_v1($descriptor).$lock);
     $s->execute([$id,$uid]);$row=$s->fetch(PDO::FETCH_ASSOC);
-    if(!$row)throw new RuntimeException('Source record no longer available to this account.',409);
+    if(!$row||workspace_sync_private_row_v1($row))throw new RuntimeException('Source record no longer available to this account.',409);
     return [$table,workspace_sync_project_v1($dataset,$table,$row)];
 }
 

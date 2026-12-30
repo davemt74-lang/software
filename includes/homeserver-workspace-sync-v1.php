@@ -6,8 +6,9 @@ const VP3_WORKSPACE_SYNC_V1='vp3.workspace-sync.v1';
 // Bind cached Cloud downloads to the current projection without decoding the full snapshot for each chunk.
 const VP3_WORKSPACE_SYNC_CLOUD_PROJECTION_V1=2;
 require_once __DIR__.'/workspace-sync-fields-r7.php';
-// Change the prefix (preserving both wire versions) so earlier unfiltered caches fail closed.
-const VP3_WORKSPACE_SYNC_CLOUD_PREFIX_V1='{"contract":"'.VP3_WORKSPACE_SYNC_V1.'","projection_version":'.VP3_WORKSPACE_SYNC_CLOUD_PROJECTION_V1.',"source":"cloud",';
+// A distinct canonical prefix invalidates both old v1 and pre-receipt-filter v2
+// manifests, including asset retries. Keep the same field set on the wire.
+const VP3_WORKSPACE_SYNC_CLOUD_PREFIX_V1='{"projection_version":'.VP3_WORKSPACE_SYNC_CLOUD_PROJECTION_V1.',"contract":"'.VP3_WORKSPACE_SYNC_V1.'","source":"cloud",';
 const VP3_WORKSPACE_SYNC_CHUNK=65536;
 const VP3_WORKSPACE_SYNC_MAX=67108864;
 const VP3_WORKSPACE_ASSET_CHUNK=1048576;
@@ -184,7 +185,7 @@ function workspace_sync_predicate_v1(array $descriptor,string $alias='r'): strin
         if(in_array($flag,$columns,true))$filters.=" AND $alias.`$flag`=1";
     if(in_array('storage_destination',$columns,true))$filters.=" AND $alias.storage_destination='cloud'";
     if($table==='knowledge_items'&&in_array('file_type',$columns,true))
-        $filters.=" AND LOWER(COALESCE($alias.file_type,'')) NOT IN ('coding_canvas','private_transcript','vp3','vp3b','vp3t','vp3u','vp3m','vp3p','vp3l','face','grant','receipt')";
+        $filters.=" AND LOWER(COALESCE($alias.file_type,'')) NOT IN ('coding_canvas','private_transcript','vp3','vp3b','vp3t','vp3u','vp3m','vp3p','vp3l','vp3r','vp3c','vp3_receipt','vp3_retry','owned_music','face','grant','receipt')";
     if($table==='artist_transcript_sessions_v172'&&in_array('discarded_at',$columns,true))$filters.=" AND $alias.discarded_at IS NULL";
     if(!$descriptor)return "$alias.`$column`=?".$filters;
     $parent=array_shift($descriptor);$parentKey=array_shift($descriptor);
@@ -274,7 +275,7 @@ function workspace_sync_export_v1(PDO $pdo,int $userId,string $dataset): array
     $records=workspace_sync_public_records_v1($records,$descriptors,$hidden);
     usort($records,static fn($a,$b)=>[$a['table'],$a['source_id']]<=>[$b['table'],$b['source_id']]);
     $q=$pdo->prepare('SELECT path,size_bytes,modified_at,sha256 FROM homeserver_workspace_assets_v1 WHERE user_id=? AND dataset=?');$q->execute([$userId,$dataset]);$prior=$q->fetchAll(PDO::FETCH_ASSOC);
-    $payload=['contract'=>VP3_WORKSPACE_SYNC_V1,'projection_version'=>VP3_WORKSPACE_SYNC_CLOUD_PROJECTION_V1,'source'=>'cloud','dataset'=>$dataset,'records'=>$records,
+    $payload=['projection_version'=>VP3_WORKSPACE_SYNC_CLOUD_PROJECTION_V1,'contract'=>VP3_WORKSPACE_SYNC_V1,'source'=>'cloud','dataset'=>$dataset,'records'=>$records,
       'available_tables'=>$available,'unavailable_tables'=>$unavailable,'files'=>workspace_sync_assets_v1($records,$prior)];
     $body=json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
     if(strlen($body)>VP3_WORKSPACE_SYNC_MAX)throw new RuntimeException('Workspace dataset exceeds transfer capacity; existing replica preserved.');
@@ -298,6 +299,7 @@ function workspace_sync_read_v1(PDO $pdo,int $userId,string $source,string $data
 {
     $q=$pdo->prepare('SELECT * FROM homeserver_workspace_snapshots_v1 WHERE user_id=? AND source=? AND dataset=?');
     $q->execute([$userId,$source,$dataset]);$row=$q->fetch(PDO::FETCH_ASSOC);
+    if($row&&$source==='cloud'&&!str_starts_with($row['body_json'],VP3_WORKSPACE_SYNC_CLOUD_PREFIX_V1))return null;
     if($row&&$source==='homeserver'){
         if(!hash_equals($row['revision'],hash('sha256',$row['body_json'])))return null;
         try{workspace_sync_validate_home_v1($row['body_json'],$dataset);}
@@ -475,7 +477,7 @@ function workspace_sync_source_v1(PDO $pdo,int $uid,string $dataset,array $body)
     if(!$descriptor||!workspace_sync_descriptor_ready_v1($descriptor)||!column_exists($table,'id'))throw new RuntimeException('Source record unavailable.',409);
     $q=$pdo->prepare("SELECT ".workspace_sync_select_v1($pdo,$dataset,$table)." FROM `$table` r WHERE r.id=? AND ".workspace_sync_predicate_v1($descriptor));
     $q->execute([$id,$uid]);$row=$q->fetch(PDO::FETCH_ASSOC);
-    if(!$row)throw new RuntimeException('Source record no longer available to this account.',409);
+    if(!$row||workspace_sync_private_row_v1($row))throw new RuntimeException('Source record no longer available to this account.',409);
     $value=$table==='video_meetings'?(string)($row['public_id']??''):$id;
     if($value==='')throw new RuntimeException('Native workspace identity unavailable.',409);
     $params=[$route[2]=>$value];
@@ -531,7 +533,7 @@ function workspace_sync_exchange_v1(array $session,array $body): array
                 unset($snapshot['body']);$out+=$snapshot;
             }elseif($action==='pull'){
                 $snapshot=workspace_sync_read_v1($pdo,$uid,'cloud',$dataset);
-                if(!$snapshot||!str_starts_with($snapshot['body_json'],VP3_WORKSPACE_SYNC_CLOUD_PREFIX_V1)
+                if(!$snapshot
                     ||!is_string($body['revision']??null)||!hash_equals($snapshot['revision'],$body['revision'])){
                     throw new RuntimeException('Workspace export changed; retry this dataset.',409);
                 }

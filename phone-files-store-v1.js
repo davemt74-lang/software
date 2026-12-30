@@ -13,6 +13,24 @@
   const id=()=>crypto.randomUUID(),join=(p,n)=>p?p+'/'+n:n;
   const name=p=>p.split('/').pop(),parent=p=>p.slice(0,Math.max(0,p.lastIndexOf('/')));
   const extension=p=>name(p).split('.').pop().toLowerCase();
+  // The Music reader owns these picks, including browser-suffixed recovery
+  // downloads. Never save a file handle, path or secret in the pairing store.
+  const musicName=p=>{
+    let path=String(p).trim();
+    for(let i=0;i<2&&path.includes('%');i++)path=path.replace(/%([0-9a-f]{2})/gi,(_,n)=>String.fromCharCode(parseInt(n,16)));
+    path=path.replaceAll('\\','/');
+    return /(?:^|\/)(?:private-r7|music-history-r7|gnm-owner-r7|gnm-packs-r7|worker-r7|vp3-vault|vp3-staging|vp3-owner|vp3-recovery|(?:unit|dispatch)\.private)(?:[. :/?#]|$)/i.test(path)
+      ||/(?:^|\/)(?:unlock-secret|recovery-secret|test-secret|owner-receipt|vp3-receipt|owner-[a-f0-9]{32}-v[0-9]+)(?: ?\([0-9]+\)| [0-9]+)?\.txt(?:[. :/?#]|$)/i.test(path)
+      ||/\.vp3[bcutmplr]?(?:[. :/?#]|$)/i.test(path)
+      ||/^(?:publisher-root\.bin|root)$/i.test(name(path));
+  };
+  const musicType=t=>/^application\/vnd\.vp3\.(?:receipt|retry)(?:\s*;|$)/i.test(String(t).trim());
+  function musicBytes(bytes,size){
+    const sample=String.fromCharCode(...bytes.subarray(0,64));
+    return /^(?:VP3[MBPUTLRC]|\x84(?:\x65trust|\x6erecovery-proof|\x71recovery-incident)|(?:\xef\xbb\xbf)?[ \t\r\n]*VP3R\/)/.test(sample)
+      ||(size===sample.length&&/^[A-Za-z0-9_-]{43}\r?\n?$/.test(sample));
+  }
+  const musicPick=()=>({music:true,error:'Open private music and recovery files in Music.',chosen:false});
   const fail=msg=>{throw new Error(msg);};
   const validSegment=s=>{
     const v=String(s).normalize('NFC').trim();
@@ -46,13 +64,19 @@
   }
   async function inspect(file){
     const candidate=file.webkitRelativePath||file.name;
+    if(musicName(file.name)||musicName(candidate)||musicType(file.type))return musicPick();
     try{
       const path=clean(candidate),ext=extension(path);
+      if(musicName(path))return musicPick();
       if(!name(path).includes('.')||!Object.hasOwn(formats,ext))fail('Unsupported file type.');
       if(!file.size)fail('Empty file.');
       if(file.size>maxFile)fail('Over the 256 MB file limit.');
       let bytes;
       try{bytes=new Uint8Array(await file.slice(0,512).arrayBuffer());}catch{fail('Cannot read this file. Check access and select it again.');}
+      // Also recognize renamed VP3M packages, listener backups, licenses and updates
+      // before computing a generic preview. Only Music can verify the copy.
+      if(bytes.length!==Math.min(file.size,512))fail('The original changed. Select it again.');
+      if(musicBytes(bytes,file.size))return musicPick();
       if(!signature(ext,bytes))fail('File contents do not match the extension.');
       const type=formats[ext],kind=type.startsWith('application/')?(ext==='json'?'text':ext==='pdf'?'pdf':'document'):type.split('/')[0];
       return {path,kind,type,size:file.size,file,chosen:true};
@@ -81,6 +105,7 @@
     for(let offset=0;offset<file.size;offset+=chunk){
       check(signal);
       const part=await readPart(file,offset);
+      if(offset===0&&musicBytes(new Uint8Array(part),file.size))fail(musicPick().error);
       crc=updateCRC(crc,new Uint8Array(part));
       digests.set(new Uint8Array(await crypto.subtle.digest('SHA-256',part)),32*(offset/chunk));
       advance(part.byteLength);
@@ -240,6 +265,7 @@
         if(dest&&!entries.some(a=>a.kind==='folder'&&a.path===dest))fail('Choose an existing folder.');
         if(cmd.type==='create'){
           const path=clean(join(dest,validSegment(cmd.name)));
+          if(musicName(path))fail(musicPick().error);
           if(entries.some(a=>a.path.toLowerCase()===path.toLowerCase()))fail('This name is already in use.');
           return commit(current,[folder(path,!!cmd.project)]);
         }
@@ -258,6 +284,7 @@
         if(cmd.type==='recent')return commit(current,[{...row,opened:Date.now()}]);
         if(cmd.type!=='move')fail('Choose a file action.');
         const target=clean(join(dest,validSegment(cmd.name)));
+        if(musicName(target)||group.some(a=>musicName(a.path)||musicType(a.type)))fail('Choose a name outside the private Music formats.');
         if(row.kind!=='folder'&&(!name(target).includes('.')||extension(target)!==extension(row.path)))fail('Keep the original file extension.');
         if(dest===row.path||dest.startsWith(row.path+'/'))fail('A folder cannot contain itself.');
         if(entries.some(a=>a.id!==row.id&&a.path.toLowerCase()===target.toLowerCase()))fail('This name is already in use.');
@@ -290,6 +317,7 @@
         }
         if(!copies.length)return {added:[],duplicates,renamed:0};
         const planned=allocate(snapshot.entries,copies,dest);
+        if(planned.some(r=>musicName(r.path)))fail(musicPick().error);
         const renamed=planned.filter(r=>r.file&&name(r.path)!==r.file.name).length;
         // Stage chunks under random IDs. Only the final catalog transaction publishes them.
         async function stage(withPreviews){
@@ -363,6 +391,7 @@
     }
     async function fileFor(row){
       ready();
+      if(musicName(row.path)||musicType(row.type))fail(musicPick().error);
       let blob;
       try{
         if(row.backend==='opfs'){
@@ -376,9 +405,12 @@
         }
         if(blob.size!==row.size)throw Error();
       }catch{fail('This copy is unavailable. Select the original again.');}
+      // Recheck restored and pre-upgrade copies before preview, share or ZIP.
+      if(musicBytes(new Uint8Array(await blob.slice(0,64).arrayBuffer()),blob.size))fail(musicPick().error);
       live();return blob;
     }
     async function thumbnail(row){
+      if(musicName(row.path)||musicType(row.type))return;
       const data=await get(db,'thumbs',row.id);
       if(data)return new Blob([data],{type:'image/jpeg'});
     }
@@ -393,6 +425,7 @@
     let offset=0,length=0,index=0;
     for(const r of entries){
       check(signal);
+      if(musicName(r.path)||musicType(r.type))fail(musicPick().error);
       const folder=r.kind==='folder',path=encoder.encode(clean(r.path)+(folder?'/':''));
       const header=new DataView(new ArrayBuffer(30)),record=new DataView(new ArrayBuffer(46));
       const w=(d,k,n)=>d.setUint16(k,n,true),l=(d,k,n)=>d.setUint32(k,n,true);
@@ -414,5 +447,5 @@
     end.setUint32(12,length,true);end.setUint32(16,offset,true);
     return new Blob([...local,...central,end],{type:'application/zip'});
   }
-  window.VP3LocalFilesV1=Object.freeze({open,inspect,allocate,measure,capacity,name,parent,childOf,join,archive});
+  window.VP3LocalFilesV1=Object.freeze({open,inspect,allocate,measure,capacity,name,parent,childOf,join,archive,musicName});
 })();
