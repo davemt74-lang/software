@@ -5,6 +5,9 @@ import {ENVELOPE,MAX} from '../vp3m/wire.mjs';
 // secret or backup and cannot authorize delivery. Only the issuing origin and
 // the original recipient can reuse it with the normal proof of ownership.
 const text=new TextEncoder();
+// Keep the original encrypted record and issuer proof unchanged. An outer
+// type label survives renaming and MIME loss when a file moves between devices.
+const retryTag=text.encode('VP3R/1:retry:'),receiptTag='VP3R/1:receipt:';
 async function retryKey(profile,iv) {
     const source=await crypto.subtle.importKey('raw',text.encode(profile.secret),'HKDF',false,['deriveKey']);
     return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:iv,info:text.encode('VP3/1/retry')},
@@ -17,12 +20,16 @@ function retryParams(profile,iv) {
 async function makeRetry(profile,ref) {
     const iv=crypto.getRandomValues(new Uint8Array(12));
     const ciphertext=await crypto.subtle.encrypt(retryParams(profile,iv),await retryKey(profile,iv),text.encode(ref.code));
-    return new Blob([iv,ciphertext]);
+    return new Blob([retryTag,iv,ciphertext],{type:'application/vnd.vp3.retry'});
 }
 async function readRetry(file,profile) {
     try {
-        if(!file || ![60,93].includes(file.size)) throw Error();
-        const bytes=new Uint8Array(await file.arrayBuffer()),iv=bytes.slice(0,12);
+        if(!file) throw Error();
+        const legacy=[60,93].includes(file.size);
+        if(!legacy && ![60,93].includes(file.size-retryTag.length)) throw Error();
+        const saved=new Uint8Array(await file.arrayBuffer());
+        if(!legacy && !retryTag.every((byte,i)=>saved[i]===byte)) throw Error();
+        const bytes=legacy?saved:saved.subarray(retryTag.length),iv=bytes.slice(0,12);
         const plain=await crypto.subtle.decrypt(retryParams(profile,iv),await retryKey(profile,iv),bytes.slice(12));
         const code=new TextDecoder().decode(plain);
         if(!/^[0-9a-f]{32}(-[0-9a-f]{32})?$/.test(code)) throw Error();
@@ -130,7 +137,7 @@ function claimPanel(root,api,collector,initial,done) {
         <details class="assistance box" hidden>
             <summary>Lost your listener credentials?</summary>
             <p>First try your saved backup and secret offline. For a claimed copy, enter the unit ID above. A private test operator must separately verify you as the original recipient. A service code or purchase number cannot replace either proof.</p>
-            <label>Private owner receipt<input class="owner-receipt" type="password" autocomplete="off" spellcheck="false" maxlength="64"></label>
+            <label>Private owner receipt (paste the entire line)<input class="owner-receipt" type="password" autocomplete="off" spellcheck="false" maxlength="96"></label>
             <label>One-use operator approval<input class="approval" type="password" autocomplete="off" spellcheck="false" maxlength="64"></label>
             <p>Replacement changes online delivery for this unit only. Old offline kits still work. Keep every older backup until all your copies open with the new one.</p>
             <button class="replace-owner">Prepare new credentials</button>
@@ -148,12 +155,12 @@ function claimPanel(root,api,collector,initial,done) {
             <label>Import from USB or Files (optional)<input type="file" class="usb-file" accept=".vp3"></label>
             <p>Select the locked .vp3 to use the audio already on your device. Leave this blank for a complete download. The original stays unchanged.</p>
         </div>
-        <p>Save both items before continuing. Store the secret separately. Anyone with both can act as this listener.</p>
+        <p>Save both items outside shared or synced folders. Store the secret separately. Anyone with both can act as this listener.</p>
         <div class="buttons"><a class="download get-backup" download="listener.vp3b">Save backup</a>
         <a class="download get-secret" download="recovery-secret.txt">Save secret</a></div>
         <div class="read-back" hidden>
             <a class="download get-retry" download="resume.vp3r">Save retry file</a>
-            <p>Keep this encrypted reference with the backup. Reopen your saved files here before activating. A retry on this site uses the same listener even if the browser closes.</p>
+            <p>Keep this encrypted reference with your private backup. Reopen your saved files here before activating. A retry on this site uses the same listener even if the browser closes.</p>
             <label class="check-backup-label">Saved listener backup<input type="file" class="check-backup" accept=".vp3b"></label>
             <label class="check-secret-label">Separate recovery secret<input type="password" class="check-secret" autocomplete="off" spellcheck="false"></label>
             <label>Saved retry file<input type="file" class="check-retry" accept=".vp3r"></label>
@@ -211,8 +218,8 @@ function claimPanel(root,api,collector,initial,done) {
         $('message').textContent='Only the invitation moves. No purchase is claimed by scanning.';
     });
     $('clear-transfer').onclick=()=>{reset();code.value='';};
-    function setProfileFile(name,data) {
-        const url=URL.createObjectURL(new Blob([data],{type:'application/octet-stream'}));
+    function setProfileFile(name,data,type='application/octet-stream') {
+        const url=URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type}));
         urls.push(url);
         $(name).href=url;
     }
@@ -250,7 +257,8 @@ function claimPanel(root,api,collector,initial,done) {
         let target;
         try {
             if(replace) {
-                const receipt=$('owner-receipt').value.trim(),approval=$('approval').value.trim();
+                const saved=$('owner-receipt').value.trim(),approval=$('approval').value.trim();
+                const receipt=saved.startsWith(receiptTag)?saved.slice(receiptTag.length):saved;
                 if(![receipt,approval].every(v=>/^[a-f0-9]{64}$/.test(v))) throw Error('Enter both private recovery proofs.');
                 reference={code:reference.unit,unit:reference.unit,receipt,approval,replace:true};
                 target=await api('assistance',reference);
@@ -399,13 +407,13 @@ function claimPanel(root,api,collector,initial,done) {
             }
             const note=document.createElement('p');
             note.textContent=(replaced?'Keep the earlier offline kit until you have tested this replacement. ':'')+
-                'Save your private receipt separately. It can help an operator verify a future replacement. Offline playback never requires it.';
+                'Save your private receipt separately outside shared or synced folders. It can help an operator verify a future replacement. Offline playback never requires it.';
             const receipt=document.createElement('a');
             receipt.className='download get-receipt';
             receipt.download='owner-'+result.unit+'-v'+result.version+'.txt';
             receipt.textContent='Save private receipt';
             delivery.append(note,receipt);
-            setProfileFile('get-receipt',result.receipt);
+            setProfileFile('get-receipt',receiptTag+result.receipt,'application/vnd.vp3.receipt');
             const play=document.createElement('button');
             play.className='primary play-owned';
             play.textContent='Open in .vp3 Player';

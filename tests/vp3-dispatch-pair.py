@@ -201,7 +201,11 @@ def browser_check(browser,brand,sites,temp):
         backup=download(page,'.get-backup','owner.vp3b')
         secret=download(page,'.get-secret','secret.txt').decode().strip()
         retry=download(page,'.get-retry','resume.vp3r')
-        assert len(retry)==93 and code.encode() not in retry and unit.encode() not in retry
+        retry_marker=b'VP3R/1:retry:'
+        assert retry.startswith(retry_marker) and len(retry)==len(retry_marker)+93
+        assert code.encode() not in retry and unit.encode() not in retry
+        # Legacy downloads had exactly the same encrypted payload and no type marker.
+        (dest/'legacy.vp3r').write_bytes(retry[len(retry_marker):])
         assert len(secret)==43 and backup.startswith(b'VP3B')
         page.check('.confirm-save')
         page.click('.commit')
@@ -215,7 +219,14 @@ def browser_check(browser,brand,sites,temp):
         expect(page.locator('.message')).to_contain_text('Choose the saved retry file')
         assert len(submitted)==1
         page.fill('.check-secret',secret)
-        page.set_input_files('.check-retry',dest/'resume.vp3r')
+        # A malformed label must fail before a confirmation request.
+        (dest/'bad-label.vp3r').write_bytes(b'X'+retry[1:])
+        page.set_input_files('.check-retry',dest/'bad-label.vp3r')
+        page.click('.test-recovery')
+        expect(page.locator('.message')).to_contain_text('Choose the saved retry file')
+        assert len(submitted)==1
+        page.fill('.check-secret',secret)
+        page.set_input_files('.check-retry',dest/'legacy.vp3r')
         page.click('.test-recovery')
         expect(page.locator('.check-status')).to_contain_text('checked locally')
         assert len(submitted)==1
@@ -470,9 +481,25 @@ def browser_check(browser,brand,sites,temp):
               len(locked),'local bytes +',len(final)-len(locked),'downloaded bytes',flush=True)
         # The service slip and file cannot authorize replacement in a clean
         # browser. Proofs are separately held by the owner and test operator.
-        owner_receipt=download(page,'.get-receipt','receipt.txt').decode()
+        saved_receipt=download(page,'.get-receipt','receipt.txt')
+        assert saved_receipt.startswith(b'VP3R/1:receipt:')
+        owner_receipt=saved_receipt.removeprefix(b'VP3R/1:receipt:').decode()
         uid=card['unit']
-        assert len(owner_receipt)==64
+        assert len(owner_receipt)==64 and re.fullmatch('[0-9a-f]{64}',owner_receipt)
+        # The two files must stay out of Phone Files and the Cloud mirror even
+        # after a rename on a filesystem that does not preserve MIME metadata.
+        page.evaluate((ROOT/'phone-files-store-v1.js').read_text())
+        for payload in [retry,saved_receipt]:
+            assert page.evaluate('''async bytes=>{
+                const item=await VP3LocalFilesV1.inspect(new File([new Uint8Array(bytes)],'notes.txt'));
+                return item.music===true && !item.chosen && !item.path && !item.file;
+            }''',list(payload))
+            subprocess.run(['php','-r','''
+                require 'includes/workspace-private-media-v1.php';
+                $b=stream_get_contents(STDIN);
+                exit(workspace_sync_private_file_prefix_v1(substr($b,0,64),strlen($b))?0:1);
+            '''],cwd=ROOT,input=payload,check=True)
+        print('PASS',brand,'renamed claim downloads excluded from Files and Cloud',flush=True)
         media_url=vp3+'/vp3-claim.php?unit='+uid+'&name=media.vp3'
         def approval(order):
             proc=subprocess.run(['php','tools/vp3-recovery.php','--recipient-verified',uid,order],
@@ -497,7 +524,8 @@ def browser_check(browser,brand,sites,temp):
         new.fill('.claim-code',uid)
         new.click('.own-device')
         new.click('.assistance > summary')
-        new.fill('.owner-receipt',owner_receipt)
+        # Check both the current file and pre-marker receipts across storefronts.
+        new.fill('.owner-receipt',saved_receipt.decode() if is_vp3 else owner_receipt)
         new.fill('.approval',token)
         new.click('.replace-owner')
         expect(new.locator('.listener')).to_contain_text('Credential 2')
@@ -543,10 +571,8 @@ def browser_check(browser,brand,sites,temp):
         usb.close()
         db.close()
     except Exception:
-        print('Errors',errors,flush=True)
-        print('Admin',admin.locator('body').inner_text()[:620],flush=True)
-        if 'page' in locals() and not page.is_closed():
-            print('Guest',page.locator('body').inner_text()[:360])
+        # Keep the original failure and omit page text containing claim data.
+        print('Claim test failed',brand,'browser error count',len(errors),flush=True)
         raise
     finally:
         ctx.close()

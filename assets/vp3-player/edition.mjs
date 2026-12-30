@@ -34,8 +34,12 @@ export async function loadHistory(s) {
         if(!alive(s)) return
         s.history=state
         s.review=review
-        if(s.copy) s.copy.revision=state.revision
+        if(s.copy && s.copy.revision!==state.revision) {
+            s.copy.revision=state.revision
+            s.copy.backed=false
+        }
     } catch {
+        if(s.copy) s.copy.backed=false
         s.history=null
         s.review=null
         s.updateNote='The recorded history could not be verified. Credits are hidden. Keep all earlier copies for repair.'

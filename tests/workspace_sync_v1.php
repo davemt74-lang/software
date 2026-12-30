@@ -16,6 +16,11 @@ class HomeServerHttpsSessionError extends RuntimeException{}
 require __DIR__.'/../includes/homeserver-workspace-sync-v1.php';
 function check(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);}
 function rejected(callable $call,string $message):void{try{$call();}catch(Throwable $e){return;}throw new RuntimeException($message);}
+foreach(['a.vp3','copy.VP3B','album.vp3b.mp3','a.vp3b?d=1','private-r7/kit/reader.exe','uploads/private-r7/backup.sqlite3'] as $reserved){
+    check(workspace_sync_reserved_path_v1($reserved),'Owner material is private');
+    check(!isset(workspace_sync_project_v1('knowledge','knowledge_items',['file_path'=>$reserved])['file_path']),'Owner material cannot sync');
+}
+check(!workspace_sync_reserved_path_v1('uploads/public.vp3bass.wav'),'Ordinary media remains eligible');
 if(in_array('--blocked-sync',$argv,true)){
     $snapshot=json_decode(file_get_contents($argv[2]),true,512,JSON_THROW_ON_ERROR);
     file_put_contents($argv[3],'ready');
@@ -35,7 +40,7 @@ $pdo->exec("INSERT INTO crm_leads VALUES(1,1,'My lead'),(2,2,'OTHER LEAD')");
 $pdo->exec('CREATE TABLE crm_tasks(id INTEGER PRIMARY KEY,lead_id INTEGER,title VARCHAR(100))'.$tail);
 $pdo->exec("INSERT INTO crm_tasks VALUES(1,1,'My task'),(2,2,'OTHER TASK')");
 $pdo->exec('CREATE TABLE agent_commerce_products_v800(id INTEGER PRIMARY KEY,owner_user_id INTEGER,title VARCHAR(100),metadata_json TEXT)'.$tail);
-$metadata=json_encode(['sku'=>'MY-SKU','access_token'=>'NEVER_EXPORT','options'=>['api_key'=>'NEVER_EXPORT','color'=>'blue']],JSON_THROW_ON_ERROR);
+$metadata=json_encode(['sku'=>'MY-SKU','access_token'=>'NEVER_EXPORT','options'=>['api_key'=>'NEVER_EXPORT','future'=>'NEVER_EXPORT','color'=>'blue']],JSON_THROW_ON_ERROR);
 $pdo->prepare('INSERT INTO agent_commerce_products_v800 VALUES(1,1,?,?)')->execute(['My product',$metadata]);
 $pdo->exec("INSERT INTO agent_commerce_products_v800 VALUES(2,2,'OTHER PRODUCT','{}')");
 $pdo->exec('CREATE TABLE personal_workspace_notes(id INTEGER PRIMARY KEY,owner_user_id INTEGER,content TEXT)'.$tail);
@@ -50,15 +55,35 @@ $pdo->exec('CREATE TABLE search_saved_queries_v2090(id INTEGER PRIMARY KEY,user_
 $pdo->exec("INSERT INTO search_saved_queries_v2090 VALUES(1,1,'My saved search'),(2,2,'OTHER SEARCH')");
 $pdo->exec('CREATE TABLE user_entitlement_grants(id INTEGER PRIMARY KEY,user_id INTEGER,content TEXT)'.$tail);
 $pdo->exec("INSERT INTO user_entitlement_grants VALUES(1,1,'NEVER_EXPORT')");
+$pdo->exec('CREATE TABLE future_notes(id INTEGER PRIMARY KEY,owner_user_id INTEGER,title TEXT)'.$tail);
+$pdo->exec("INSERT INTO future_notes VALUES(1,1,'NEVER_EXPORT')");
+$pdo->exec('CREATE TABLE future_children(id INTEGER PRIMARY KEY,note_id INTEGER,title TEXT,FOREIGN KEY(note_id) REFERENCES personal_workspace_notes(id))'.$tail);
+$pdo->exec("INSERT INTO future_children VALUES(1,1,'NEVER_EXPORT')");
+$pdo->exec('ALTER TABLE crm_contacts ADD COLUMN future_value TEXT');
+$pdo->exec("UPDATE crm_contacts SET future_value='NEVER_EXPORT'");
+$pdo->exec('ALTER TABLE personal_workspace_notes ADD COLUMN local_only INTEGER DEFAULT 0');
+$pdo->exec("INSERT INTO personal_workspace_notes VALUES(3,1,'NEVER_EXPORT',1)");
+$pdo->exec("INSERT INTO personal_workspace_note_parts VALUES(3,3,'NEVER_EXPORT')");
+// Present even on hosts where user flags and sign-in data live alongside the catalog.
+foreach(['user_account_types','web_logins_v1','usage_intervals_v1'] as $excluded){
+    $pdo->exec("CREATE TABLE $excluded(id INTEGER PRIMARY KEY,user_id INTEGER,content TEXT)".$tail);
+    $pdo->exec("INSERT INTO $excluded VALUES(1,1,'NEVER_EXPORT')");
+}
 $catalog=workspace_sync_exchange_v1($session,['action'=>'catalog']);
 check($catalog['account_id']==='1'&&count($catalog['datasets'])===16,'Complete owned-workspace catalog');
-foreach(['profile','contacts','crm','products','music','workspace_other'] as $dataset){
+check($catalog['datasets']===array_keys(VP3_SYNC_CLOUD_FIELDS)&&$catalog['push_format']===VP3_SYNC_PUSH_V2,'Ordered workspace and protected upload capability');
+foreach(workspace_sync_registry_v1() as $name=>$rows)
+    check(array_column($rows,0)===array_keys(VP3_SYNC_CLOUD_FIELDS[$name]),'Every source has an explicit projection');
+foreach($catalog['datasets'] as $dataset){
  $manifest=workspace_sync_exchange_v1($session,['action'=>'prepare','dataset'=>$dataset]);
  $pulled=workspace_sync_exchange_v1($session,['action'=>'pull','dataset'=>$dataset,'revision'=>$manifest['revision'],'offset'=>0]);
  $raw=base64_decode($pulled['chunk'],true);
- check(!str_contains($raw,'OTHER ')&&!str_contains($raw,'two@example')&&!str_contains($raw,'NEVER_EXPORT'),'Account/secret isolation '.$dataset);
+ foreach(['user_account_types','web_logins_v1','usage_intervals_v1'] as $excluded)
+    check(!str_contains($raw,$excluded),'Unlisted source in snapshot or unavailable_tables');
+ check(str_starts_with($raw,VP3_WORKSPACE_SYNC_CLOUD_PREFIX_V1),'Projection header drift');
+ check(!str_contains($raw,'future_')&&!str_contains($raw,'OTHER ')&&!str_contains($raw,'two@example')&&!str_contains($raw,'NEVER_EXPORT'),'Account/secret isolation '.$dataset);
  if($dataset==='crm')check(str_contains($raw,'My task')&&str_contains($raw,'My lead'),'Nested ownership chain');
- if($dataset==='workspace_other')check(str_contains($raw,'My full note')&&str_contains($raw,'My child'),'Auto-discovered own data and FK children');
+ if($dataset==='workspace_other')check(str_contains($raw,'My full note')&&str_contains($raw,'My child'),'Explicitly approved notes and their children');
  if($dataset==='workspace_other')check(str_contains($raw,'My saved search'),'Personal saved search preserved');
  if($dataset==='music'){ $rows=json_decode($raw,true,512,JSON_THROW_ON_ERROR)['records'];check(count($rows)===1&&$rows[0]['data']['track_id']==7,'Own composite-key favorite preserved');}
  if($dataset==='products')check(str_contains($raw,'MY-SKU')&&str_contains($raw,'blue'),'Product fields preserved');
@@ -102,12 +127,31 @@ try{
     rejected(fn()=>workspace_sync_exchange_v1($session,['action'=>'asset','dataset'=>'products','revision'=>$manifest['revision'],'asset_id'=>$asset['asset_id'],'offset'=>0]),'Cross-dataset file leak');
     check(workspace_sync_asset_path_v1('../includes/bootstrap.php')===null&&workspace_sync_asset_path_v1('https://outside.invalid/file')===null,'File path scope');
 
+    // Recreate old manifests with valid checksums and a matching asset revision.
+    // Both discovery and direct retries must wait for a fresh, filtered export.
+    foreach([1,2] as $version){
+        $legacy=['contract'=>VP3_WORKSPACE_SYNC_V1,'projection_version'=>$version,'source'=>'cloud']+$data;
+        $legacy['records'][0]['data']['title']='owner-'.str_repeat('e',32).'-v1.txt';
+        $bytes=json_encode($legacy,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        $old=hash('sha256',$bytes);
+        workspace_sync_store_v1($pdo,1,'cloud','knowledge',['body'=>$bytes,'byte_count'=>strlen($bytes),'record_count'=>1,'revision'=>$old]);
+        $pdo->prepare("UPDATE homeserver_workspace_assets_v1 SET revision=? WHERE user_id=1 AND dataset='knowledge'")->execute([$old]);
+        $retry=['dataset'=>'knowledge','revision'=>$old,'offset'=>0];
+        check(workspace_sync_read_v1($pdo,1,'cloud','knowledge')===null,'Legacy cache still readable');
+        rejected(fn()=>workspace_sync_exchange_v1($session,$retry+['action'=>'pull']),'Stale cache downloaded');
+        rejected(fn()=>workspace_sync_exchange_v1($session,$retry+['action'=>'asset','asset_id'=>$asset['asset_id']]),'Legacy attachment resumed');
+        $fresh=workspace_sync_exchange_v1($session,['action'=>'prepare','dataset'=>'knowledge']);
+        check($fresh['revision']===$manifest['revision'],'Fresh projection failed to replace legacy cache');
+    }
+
     // A stale digest or a later chunk may not bypass a changed, renamed file.
     $stamp=filemtime($file);
     foreach(['VP3M','VP3B','VP3U','VP3P','VP3L','VP3T',"\x84\x65trust"] as $magic){
         file_put_contents($file,substr_replace($assetBytes,$magic,0,strlen($magic)));
         touch($file,$stamp);clearstatcache(true,$file);
         check(workspace_sync_asset_path_v1($relative)===null,'Renamed package offered');
+        rejected(fn()=>workspace_sync_exchange_v1($session,['action'=>'source','dataset'=>'knowledge','key'=>'knowledge_items:1']),'Private source link exposed');
+        rejected(fn()=>workspace_native_owned_row_v1($pdo,1,'knowledge','knowledge_items:1'),'Private row still editable via replica');
         foreach([0,VP3_WORKSPACE_ASSET_CHUNK] as $offset)
             rejected(fn()=>workspace_sync_exchange_v1($session,['action'=>'asset','dataset'=>'knowledge','revision'=>$manifest['revision'],'asset_id'=>$asset['asset_id'],'offset'=>$offset]),'Private retry leaked');
         $body=workspace_sync_export_v1($pdo,1,'knowledge')['body'];
@@ -135,24 +179,64 @@ $payload=['contract'=>VP3_WORKSPACE_SYNC_V1,'source'=>'homeserver','dataset'=>'k
 foreach(['owner.vp3u','private-r7/receipt.dat','VP3B_recovery'] as $name){
     $private=$payload;$private['records'][0]['data']=['title'=>$name];
     $hidden=json_encode($private,JSON_THROW_ON_ERROR);
-    rejected(fn()=>workspace_sync_exchange_v1($session,['action'=>'push','dataset'=>'knowledge','revision'=>hash('sha256',$hidden),'offset'=>0,'total_bytes'=>strlen($hidden),'chunk'=>base64_encode($hidden)]),'HomeServer owner document accepted');
+    rejected(fn()=>workspace_sync_exchange_v1($session,sealed_packets($hidden)[0]),'HomeServer owner document accepted');
 }
 $raw=json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);$revision=hash('sha256',$raw);
-$chunks=[];for($offset=0;$offset<strlen($raw);$offset+=VP3_WORKSPACE_SYNC_CHUNK)$chunks[]=['action'=>'push','dataset'=>'knowledge','revision'=>$revision,'offset'=>$offset,'total_bytes'=>strlen($raw),'chunk'=>base64_encode(substr($raw,$offset,VP3_WORKSPACE_SYNC_CHUNK))];
+function sealed_packets(string $raw,string $expected='',?string $revision=null): array{
+    $revision??=hash('sha256',$raw);
+    $key=random_bytes(32);$nonce=random_bytes(12);
+    $aad=implode('|',[VP3_SYNC_PUSH_V2,1,'knowledge',$expected,$revision,strlen($raw)]);
+    $sealed=openssl_encrypt($raw,'aes-256-gcm',$key,OPENSSL_RAW_DATA,$nonce,$tag,$aad);
+    $chunks=[];
+    for($offset=0;$offset<strlen($raw);$offset+=VP3_WORKSPACE_SYNC_CHUNK)$chunks[]=[
+        'action'=>'push','dataset'=>'knowledge','revision'=>$revision,'expected_revision'=>$expected,
+        'push_format'=>VP3_SYNC_PUSH_V2,'offset'=>$offset,'total_bytes'=>strlen($raw),
+        'chunk'=>base64_encode(substr($sealed,$offset,VP3_WORKSPACE_SYNC_CHUNK))];
+    $chunks[count($chunks)-1]['seal']=base64_encode($key.$nonce.$tag);
+    return $chunks;
+}
+$chunks=sealed_packets($raw);
+$legacy=['action'=>'push','dataset'=>'knowledge','revision'=>$revision,'offset'=>0,'total_bytes'=>strlen($raw),'chunk'=>base64_encode(substr($raw,0,VP3_WORKSPACE_SYNC_CHUNK))];
+rejected(fn()=>workspace_sync_exchange_v1($session,$legacy),'Unprotected multipart input was staged');
+check(!(int)$pdo->query('SELECT count(*) FROM homeserver_workspace_chunks_v1')->fetchColumn(),'No legacy fragment');
 check(count($chunks)>3,'Full documents span multiple packets');
 $first=workspace_sync_exchange_v1($session,$chunks[0]);check(!$first['committed'],'Incomplete transfer never becomes a replica');
 check(workspace_sync_read_v1($pdo,1,'homeserver','knowledge')===null,'No partial document visibility');
 workspace_sync_exchange_v1($session,$chunks[0]); // lost receipt retry
-foreach(array_reverse(array_slice($chunks,1)) as $chunk)$receipt=workspace_sync_exchange_v1($session,$chunk);
+$stage=$pdo->query('SELECT chunk_base64 FROM homeserver_workspace_chunks_v1')->fetchColumn();
+check(str_starts_with($stage,'v2:')&&!str_contains(base64_decode(substr($stage,3)),'Complete document'),'No plaintext in interrupted upload');
+foreach(array_reverse(array_slice($chunks,1,-1)) as $chunk)workspace_sync_exchange_v1($session,$chunk);
+$receipt=workspace_sync_exchange_v1($session,$chunks[count($chunks)-1]);
 check($receipt['committed']&&$receipt['revision']===$revision,'Out-of-order/replayed packet receipt');
 check(workspace_sync_read_v1($pdo,1,'homeserver','knowledge')['body_json']===$raw,'Exact UTF-8 full document');
 check(workspace_sync_exchange_v1($session,$chunks[count($chunks)-1])['committed'],'Lost final receipt replay');
 $empty=json_encode(['contract'=>VP3_WORKSPACE_SYNC_V1,'source'=>'homeserver','dataset'=>'knowledge','records'=>[]],JSON_THROW_ON_ERROR);
-$receipt=workspace_sync_exchange_v1($session,['action'=>'push','dataset'=>'knowledge','revision'=>hash('sha256',$empty),'offset'=>0,'total_bytes'=>strlen($empty),'chunk'=>base64_encode($empty)]);
+$receipt=workspace_sync_exchange_v1($session,['action'=>'push','dataset'=>'knowledge','expected_revision'=>$revision,'revision'=>hash('sha256',$empty),'offset'=>0,'total_bytes'=>strlen($empty),'chunk'=>base64_encode($empty)]);
 check($receipt['committed']&&workspace_sync_read_v1($pdo,1,'homeserver','knowledge')['record_count']==0,'Authoritative delete replaces replica');
-$before=workspace_sync_read_v1($pdo,1,'homeserver','knowledge');$bad=$chunks[0];$bad['revision']=str_repeat('c',64);
-foreach($chunks as $bad){$bad['revision']=str_repeat('c',64);if($bad['offset']+VP3_WORKSPACE_SYNC_CHUNK<strlen($raw))workspace_sync_exchange_v1($session,$bad);else rejected(fn()=>workspace_sync_exchange_v1($session,$bad),'Corrupt checksum accepted');}
+$before=workspace_sync_read_v1($pdo,1,'homeserver','knowledge');
+rejected(fn()=>workspace_sync_exchange_v1($session,$chunks[0]),'A stale upload resurrected deleted data');
+foreach(sealed_packets($raw,$before['revision'],str_repeat('c',64)) as $bad){
+    if(!isset($bad['seal']))workspace_sync_exchange_v1($session,$bad);
+    else rejected(fn()=>workspace_sync_exchange_v1($session,$bad),'Corrupt checksum accepted');
+}
+foreach(['unlisted_field','unlisted_table','wrong_dataset','nested_field','extra_envelope'] as $case){
+    $bad=$payload;
+    switch($case){
+        case 'unlisted_field':$bad['records'][0]['data']['future_field']='NEVER_EXPORT';break;
+        case 'unlisted_table':$bad['records'][0]['table']='home_receipts';break;
+        case 'wrong_dataset':$bad['records'][0]['table']='contacts';break;
+        case 'nested_field':$bad['records'][0]['data']['title']=['grant'=>'NEVER_EXPORT'];break;
+        case 'extra_envelope':$bad['extra']='NEVER_EXPORT';break;
+    }
+    foreach(sealed_packets(json_encode($bad,JSON_THROW_ON_ERROR),$before['revision']) as $packet){
+        if(!isset($packet['seal']))workspace_sync_exchange_v1($session,$packet);
+        else rejected(fn()=>workspace_sync_exchange_v1($session,$packet),'Unapproved payload '.$case);
+    }
+    check(!(int)$pdo->query('SELECT count(*) FROM homeserver_workspace_chunks_v1')->fetchColumn(),'No fragments after rejection');
+}
 check(workspace_sync_read_v1($pdo,1,'homeserver','knowledge')===$before,'Checksum failure preserves previous dataset');
+$duplicate=str_replace('"records":[]','"records":[{"private":"NEVER_EXPORT"}],"records":[]',$empty);
+rejected(fn()=>workspace_sync_validate_home_v1($duplicate,'knowledge'),'Duplicate JSON properties concealed data');
 rejected(fn()=>workspace_sync_exchange_v1($session,['action'=>'prepare','dataset'=>'users; DROP TABLE users']),'Client SQL allowed');
 if($mysql){
     $snapshotFile=tempnam(sys_get_temp_dir(),'ws-snapshot-');$ready=tempnam(sys_get_temp_dir(),'ws-ready-');unlink($ready);
@@ -176,7 +260,7 @@ $notice=['table'=>'notifications','source_id'=>'7','data'=>[
 ]];
 $pushNotice=static function(array $records)use($session):array{
  $raw=json_encode(['contract'=>VP3_WORKSPACE_SYNC_V1,'source'=>'homeserver','dataset'=>'notifications','records'=>$records],JSON_THROW_ON_ERROR);
- return workspace_sync_exchange_v1($session,['action'=>'push','dataset'=>'notifications','revision'=>hash('sha256',$raw),'offset'=>0,'total_bytes'=>strlen($raw),'chunk'=>base64_encode($raw)]);
+ return workspace_sync_exchange_v1($session,['action'=>'push','dataset'=>'notifications','expected_revision'=>workspace_sync_current_revision_v1(db(),1,'homeserver','notifications'),'revision'=>hash('sha256',$raw),'offset'=>0,'total_bytes'=>strlen($raw),'chunk'=>base64_encode($raw)]);
 };
 check($pushNotice([$notice])['committed'],'VRSS notice snapshot committed');
 $pushNotice([$notice]);
@@ -254,4 +338,4 @@ try{workspace_sync_exchange_v1($session,['action'=>'prepare','dataset'=>'profile
 rejected(fn()=>$pushNotice([$fake]),'Revoked session imported VRSS notifications');
 check((int)$pdo->query('SELECT count(*) FROM notifications')->fetchColumn()===7,'Revocation preserved the notification boundary');
 check(!$pdo->inTransaction(),'Failure always rolls back');
-echo "Workspace complete records, nested ownership, products, generic account data, chunk recovery, deletes, hashes and revoked sessions PASS\n";
+echo "Workspace approved sources, nested ownership, products, cache upgrades, private files, chunk recovery, deletes, hashes and revoked sessions PASS\n";

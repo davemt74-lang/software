@@ -88,7 +88,19 @@ export async function makeUpdates({publish=approveEdition,badCard=false}={}) {
         const narrow=await signCorrection({...context,statement:first,issued:130,action:'corrected',
             credit:'Shorter',range:[[0,20*48000]]})
         const [wrapped]=await sealUpdates({...context,recipient:old.recipient,records:[narrow]})
-        return {old,fresh,cardArgs,context,first,other,unrelated,narrow,wrapped,binding,header,tracks}
+        // All material is disposable. Only signed public records leave the fixture.
+        function recoveryRecords(){
+            const observer=signer()
+            const history=(n,roles)=>encode(signed(authority,'trust',[1,n,100*n,entries.map(row=>
+                [...row.slice(0,4),roles.includes(row[2])?'compromised':'retired'])]))
+            const current=history(3,['distribution'])
+            const hidden=history(4,['distribution','evidence'])
+            const incident=snapshot=>encode(signed(authority,'recovery-incident',[1,sha(snapshot),observer.pk,230]))
+            const proof=encode(signed(observer,'recovery-proof',[1,sha(root),sha(snapshot),sha(old.media),old.media.length,130]))
+            return {'retired.vp3t':history(2,[]),'current.vp3t':current,incident:incident(current),proof,
+                'hidden.vp3t':hidden,'hidden-incident':incident(hidden)}
+        }
+        return {old,fresh,cardArgs,context,first,other,unrelated,narrow,wrapped,binding,header,tracks,recoveryRecords}
     } finally { await rm(dir,{recursive:true,force:true}) }
 }
 
