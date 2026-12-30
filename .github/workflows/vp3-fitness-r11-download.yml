@@ -1,0 +1,28 @@
+name: Package VP3 Fitness R11
+on:
+  push:
+    branches: [vp3-fitness-r11-download]
+    paths: ['fitness-r11-package/*.bin']
+permissions:
+  contents: write
+jobs:
+  package:
+    if: github.repository == 'davemt74-lang/software' && github.ref == 'refs/heads/vp3-fitness-r11-download'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble the full Fitness R11 ZIP and verify every entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip=VP3-Fitness-R11-Full-0451f8b.zip
+          cat fitness-r11-package/part-1.bin fitness-r11-package/part-2.bin > "$zip"
+          echo "2fb652e9a4d87c2bf67678c83fd0d0ee6ed9700e8e156235e7c14c79634a97d5  $zip" | sha256sum -c -
+          unzip -t "$zip"
+          test "$(unzip -Z1 "$zip" | wc -l)" -eq 5
+          unzip -Z1 "$zip" | grep -x 'index.html'
+          git add -f -- "$zip"
+          test "$(git rev-parse ":$zip")" = "85f10efdf1db96aa890d90034b0aa5027011c520"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Publish verified VP3 Fitness R11 ZIP [skip ci]" -- "$zip"
+          git push origin HEAD:refs/heads/vp3-fitness-r11-download
