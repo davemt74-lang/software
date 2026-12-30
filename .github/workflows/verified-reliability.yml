@@ -1,0 +1,51 @@
+name: Deliver verified VP3 Cloud reliability ZIP
+on:
+  push:
+    branches: [downloads/reliability-646e6c830824]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/software' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_REPO: davemt74-lang/software
+      SOURCE: '646e6c8308243dac8583896e215a6a938848f123'
+      INDEX: '463c7d47e8f9ccce51d81be9e180ca0a69234732a8b623196643bace82e3cf02'
+      PACKAGE: 'VP3-Cloud-Full-Deploy-Reliability-646e6c830824.zip'
+      TAG: 'vp3-cloud-reliability-646e6c830824'
+    steps:
+      - name: Verify the 4,444 deployment files against the tested index
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git fetch --no-tags --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA" "$SOURCE"
+          git show "$GITHUB_SHA:tools/reliability-delivery/pack.py" > pack.py
+          git show "$GITHUB_SHA:tools/reliability-delivery/tested.json" > tested.json
+          git show "$GITHUB_SHA:tools/reliability-delivery/VP3_RELEASE.json" > VP3_RELEASE.json
+          python3 pack.py
+          unzip -tq "$PACKAGE"
+          sha256sum "$PACKAGE" | tee checksum
+      - name: Publish a development prerelease and compare the downloaded ZIP
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          digest=$(cut -d' ' -f1 checksum)
+          cat > notes.md <<EOF
+          Full VP3 Cloud development build from \`fix/connect-artist-verification\` at \`646e6c8308243dac8583896e215a6a938848f123\`. No merge or deployment.
+
+          Back up the existing site and database. Extract the contents directly into the VP3 root. Preserve config.php, .env, private/ and uploads/. No new migration from bb56606523eb. This development ZIP has no enclosing folder. No Stoneward package is required.
+
+          Covers DDD evidence, bounded database waits and duplicate prevention, session recovery and usage, Chat startup and proactive engagement. Tests used isolated accounts and synthetic inputs. Production hosting speed and live provider access remain unverified. Inspect DDD for a fresh, matching background receipt.
+
+          SHA-256 \`$digest\`
+          EOF
+          gh release create "$TAG" "$PACKAGE" --repo "$GH_REPO" --target "$SOURCE" --prerelease --latest=false --title "VP3 Cloud · Reliability · 646e6c830824" --notes-file notes.md
+          mkdir received
+          gh release download "$TAG" --repo "$GH_REPO" --pattern "$PACKAGE" --dir received
+          cmp "$PACKAGE" "received/$PACKAGE"
+          echo "Verified SHA-256 $digest for $PACKAGE"
