@@ -1,0 +1,29 @@
+name: Package VP3 Fitness R16
+on:
+  push:
+    branches: [vp3-fitness-r16-download]
+    paths: ['fitness-r16-package/**']
+permissions:
+  contents: write
+jobs:
+  package:
+    if: github.repository == 'davemt74-lang/software' && github.ref == 'refs/heads/vp3-fitness-r16-download'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare verified R15 input and build the full R16 download
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip=VP3-Fitness-R16-Full-2a2b7f7.zip
+          git fetch --no-tags --depth=1 origin 720077cf7b6a34b3d91e476a6f70d2dcbb12b4db
+          git show 720077cf7b6a34b3d91e476a6f70d2dcbb12b4db:VP3-Fitness-R15-Full-7429df4.zip > r15.zip
+          /usr/bin/python3 fitness-r16-package/rebuild.py "$zip" fitness-r16-package/update.dat
+          echo "ad65472f4004f0d6b36cc116156a1cd956b5e622e044569462e97f9987182adb  $zip" | sha256sum -c -
+          unzip -t "$zip"
+          test "$(unzip -Z1 "$zip" | wc -l)" -eq 27
+          git add -f -- "$zip"
+          test "$(git rev-parse ":$zip")" = "3ff892fcee129d892c0a5cfc3c2f420ed8d83cf7"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Publish verified VP3 Fitness R16 ZIP [skip ci]" -- "$zip"
+          git push origin HEAD:refs/heads/vp3-fitness-r16-download
