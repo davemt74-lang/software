@@ -574,7 +574,7 @@ if (($_GET['privacy'] ?? '') === '1') {
               <div class="account-panel-head">
                 <span>Account activity</span>
                 <h2 id="devices-usage-title">Devices &amp; usage</h2>
-                <p>Each signed-in browser profile counts once across its tabs. Different browsers on one device may appear separately. There is no device limit.</p>
+                <p>Confirmed profiles include this browser and others seen within 24 hours. Earlier or unconfirmed sign-ins may still have access. Tabs count once per profile. Different browsers on one device can appear separately. There is no device limit.</p>
               </div>
               <?php if (!site_config('web_usage_enabled', true)): ?>
                 <p>Usage tracking is off.</p>

@@ -129,7 +129,7 @@ function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=2
         $epoch=$created!==''?strtotime($created.' UTC'):false;
         if($epoch!==false&&$epoch>0&&$epoch<=time())$claimAge=time()-$epoch;
         $beganAt=microtime(true);$started=hrtime(true);
-        $execution=vp3_initiative_execute_v1($pdo,$user,$claim);
+        $execution=vp3_initiative_execute_v1($pdo,$user,$claim,claimedAt:$poll['claimed_at']);
         if(PHP_SAPI==='cli'&&defined('VP3_CLOUD_RUNNER_ACTIVE_V1')&&is_file(__DIR__.'/ddd-windows-v10.php')){
             require_once __DIR__.'/ddd-windows-v10.php';
             $binding=json_decode((string)($run['goal']??''),true)['binding']??null;

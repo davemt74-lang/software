@@ -298,12 +298,26 @@ canvas_pipeline_check($runs[0]['goal']['primary'] === $gmailRef
     && canvas_pipeline_count('chat_messages', 'conversation_id=11') === $chatBefore,
     'the Gmail finding enters the shared scheduler without an independent Chat post');
 
-$GLOBALS['coordinationModel'] = coordination_fixture_model($refs, $originalQuestion, $originalNext, $originalSummary, $firstRun);
-$lost = vp3_initiative_execute_v1($pdo, $owner, canvas_pipeline_claim($firstRun), 'coordination_fixture_infer');
-canvas_pipeline_check(($lost['reason'] ?? null) === 'execution_no_longer_active'
-    && canvas_pipeline_count('agent_workflow_receipts', "run_id=$firstRun AND status='completed'") === 0
-    && canvas_pipeline_count('chat_messages', 'conversation_id=11') === $chatBefore,
-    'a lease lost during inference cannot commit a result or post to Chat');
+if(in_array('--lost-provider',$argv??[],true)){
+    $GLOBALS['coordinationModel'] = coordination_fixture_model($refs, $originalQuestion, $originalNext, $originalSummary, $firstRun);
+    $lost = vp3_initiative_execute_v1($pdo, $owner, canvas_pipeline_claim($firstRun), 'coordination_fixture_infer');
+    canvas_pipeline_check(($lost['reason'] ?? null) === 'execution_no_longer_active'
+        && canvas_pipeline_count('agent_workflow_receipts', "run_id=$firstRun AND status='completed'") === 0
+        && canvas_pipeline_count('chat_messages', 'conversation_id=11') === $chatBefore,
+        'a lease lost during inference cannot commit a result or post to Chat');
+    $recovery=agent_job_recover_expired_v1900($pdo,$owner,1,$firstRun);
+    coordination_fixture_schedule($owner);
+    canvas_pipeline_check($recovery['failed']===1&&count(coordination_fixture_runs('coordination.review'))===1
+        &&agent_workflow_row_v1400($pdo,(int)$owner['id'],$firstRun)['last_error_class']==='outcome_uncertain'
+        &&agent_job_claim_run_v1900($pdo,$owner,$firstRun,'cloud',agent_worker_cloud_worker_id_v1910((int)$owner['id']))===null,
+        'a lease lost after dispatch cannot be replaced or automatically reclaimed');
+    exit(0);
+}
+// A lost pre-dispatch lease still follows the bounded native recovery path.
+$unstarted=canvas_pipeline_claim($firstRun);
+$pdo->prepare("UPDATE agent_workflow_runs SET lease_expires_at='2000-01-01 00:00:00' WHERE id=?")->execute([$firstRun]);
+canvas_pipeline_check(!agent_worker_cloud_active_row_v1910($pdo,$owner,$unstarted),
+    'the unstarted expired claim is no longer live');
 canvas_pipeline_check(agent_job_recover_expired_v1900($pdo, $owner, 1, $firstRun)['recovered'] === 1,
     'the native worker recovers the same review after its lease expires');
 $pdo->prepare("UPDATE agent_workflow_runs SET next_attempt_at='2000-01-01 00:00:00' WHERE id=?")->execute([$firstRun]);

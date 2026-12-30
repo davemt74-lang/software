@@ -275,6 +275,11 @@ require_once __DIR__.'/cognitive-priority-queue-v2310.php';
 require_once __DIR__.'/cognitive-opportunities-v2320.php';
 require_once __DIR__.'/cognitive-action-planning-v2330.php';
 require_once __DIR__.'/cognitive-calibration-v2350.php';
+// These release manifest helpers are used by release tools only. Avoid
+// opening them on Chat document and saved-history reads. All request,
+// subscription, identity and permission gates still execute below.
+if (!(($_SERVER['REQUEST_METHOD']??'')==='GET'&&realpath((string)($_SERVER['SCRIPT_FILENAME']??''))===STONEFELLOW_ROOT.'/chat.php')
+    && !request_performance_chat_history_read()) {
 require_once __DIR__.'/cognitive-release-v2360.php';
 require_once __DIR__.'/cognitive-release-v2370.php';
 require_once __DIR__.'/cognitive-release-v2380.php';
@@ -311,6 +316,7 @@ require_once __DIR__.'/campaigns-rewards-release-v124.php';
 require_once __DIR__.'/campaigns-rewards-release-v125.php';
 require_once __DIR__.'/campaigns-rewards-release-v126.php';
 require_once __DIR__.'/cognitive-release-v2610.php';
+}
 require_once __DIR__.'/cognitive-proactive-now-v2340.php';
 require_once __DIR__.'/cognitive-feed-v530.php';
 require_once __DIR__.'/cognitive-presentation-v510.php';

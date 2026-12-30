@@ -248,7 +248,29 @@ function request_performance_account_snapshot_v1(): bool
     $_SESSION=[];
     if(!session_start(['use_cookies'=>false,'use_strict_mode'=>true,'cache_limiter'=>'']))$stop(503);
     if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('session_rechecked');
-    if(session_id()!==$id || $binding()!==$before)$stop(403);
+    if(session_id()!==$id)$stop(403);
+    $after=$binding();
+    if($after!==$before){
+        // A concurrent first document can attach a profile to a legacy
+        // session. Discard the stale lookup. No controller has executed yet.
+        // Re-read the account once only for allowlisted history lookups.
+        if($user && $before[3]===null && is_string($after[3]) && preg_match('/^[a-f0-9]{32}$/D',$after[3])
+            && array_slice($before,0,3)===array_slice($after,0,3)){
+            header('X-VP3-Session-Transition: enrolled');
+            $history=request_performance_chat_history_read();
+            if($script===STONEFELLOW_ROOT.'/api/player-library-v76.php' && ($_SERVER['REQUEST_METHOD']??'')==='POST'){
+                $payload=json_decode((string)file_get_contents('php://input',false,null,0,65537),true);
+                $history=($payload['action']??null)==='recent_history';
+            }
+            if($history){
+                reset_current_user_cache();
+                // The new snapshot starts with a nonempty binding, so a second
+                // change (including logout) fails closed without another retry.
+                return request_performance_account_snapshot_v1();
+            }
+        }
+        $stop(403);
+    }
     if($revoked){
         unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint'],$_SESSION['vp3_web_login'],$_SESSION['vp3_web_checked']);
         if(!session_write_close())$stop(503);

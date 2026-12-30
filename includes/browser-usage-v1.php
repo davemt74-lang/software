@@ -101,6 +101,7 @@ function vp3_usage_summary_v1(PDO $db, int $owner, string $login, string $revisi
     $profiles = [];
     $history = [];
     $current = false;
+    $confirmed = 0;
     while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
         $id = $row['id'];
         $ended = $row['revoked_at'] !== null || (int)$row['expires_at'] <= $now
@@ -123,6 +124,12 @@ function vp3_usage_summary_v1(PDO $db, int $owner, string $login, string $revisi
             $history[$id] = $profile;
         } else {
             $current = $current || $profile['current'];
+            // An authorization can outlive the browser's copy of its cookie.
+            // Show every grant, but never label an old or unacknowledged
+            // profile as confirmed merely because it has not yet expired.
+            $profile['state'] = $profile['current'] ? 'current'
+                : ($profile['last'] >= $now - 86400 ? 'recent' : 'unconfirmed');
+            if ($profile['state'] !== 'unconfirmed') ++$confirmed;
             $profiles[$id] = $profile;
         }
     }
@@ -158,5 +165,6 @@ function vp3_usage_summary_v1(PDO $db, int $owner, string $login, string $revisi
         if (in_array(true, $tabs, true)) { $profiles[$id]['active'] = true; ++$active; }
     }
     return ['timezone'=>$tz->getName(),'asOf'=>$now,'usage'=>$seconds,'partial'=>$partial,
-        'authorized'=>count($profiles),'active'=>$active,'profiles'=>array_values($profiles),'history'=>array_values($history)];
+        'authorized'=>count($profiles),'confirmed'=>$confirmed,'unconfirmed'=>count($profiles)-$confirmed,
+        'active'=>$active,'profiles'=>array_values($profiles),'history'=>array_values($history)];
 }

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/ddd-proof-v13.php';
+require_once __DIR__.'/ddd-reliability-v30.php';
 
 // DDD is a passive observer. No test is allowed to request a worker pass,
 // write a Chat message, wake a provider, or alter any notification setting.
@@ -28,7 +29,13 @@ function vp3_ddd_store_v10(int $owner,callable $work,bool $create=false):mixed
         ||is_link($base.'.lock')||is_link($base.'.json')||!($lock=@fopen($base.'.lock','c+')))
         throw new RuntimeException('Test storage unavailable.');
     try{
-        if(!flock($lock,LOCK_EX))throw new RuntimeException('Test storage busy.');
+        // History is optional. Never let a slow diagnostic writer take a
+        // heartbeat or an execution lease hostage.
+        $until=hrtime(true)+12000000;
+        while(!flock($lock,LOCK_EX|LOCK_NB)){
+            if(hrtime(true)>=$until)throw new RuntimeException('Test storage busy.',503);
+            usleep(750);
+        }
         $state=[];
         if(is_file($base.'.json')){
             $raw=file_get_contents($base.'.json',false,null,0,524289);
@@ -94,6 +101,11 @@ function vp3_ddd_tick_v10(array &$state,int $now,string $event='clock',int $chat
     if($now>=$r['end']){
         $r['outcome']='complete';
         if(!$closed)$r['max_gap']=max($r['max_gap'],$r['end']-$r['last_chat']);
+        return;
+    }
+    if($event==='dispatch'){
+        if($now>=$r['start']&&$chat===$r['chat']&&$agent===$r['agent']&&$revision===$r['revision'])
+            vp3_ddd_dispatch_record_v30($r,$now,$detail);
         return;
     }
     if($event==='grant_change'){
@@ -228,7 +240,8 @@ function vp3_ddd_public_v10(array $state,int $now,string $settings):array
         if(!empty($r['signal_gap'])||!empty($r['competing_session'])||
             (!empty($r['tracked'])&&$r['mode']==='closed'&&empty($r['departed'])))$r['evidence']['repeated']=false;
         $r['leadership']=vp3_ddd_compare_v14($r,$now);
-        unset($r['last_cycle'],$r['proof'],$r['expected'],$r['document'],$r['sequence'],$r['sites'],$r['coverage'],$r['obligations'],$r['prior_holds']);
+        $r['reliability']=vp3_ddd_reliability_v30($r,$now);
+        unset($r['dispatch'],$r['dispatch_clock'],$r['last_cycle'],$r['proof'],$r['expected'],$r['document'],$r['sequence'],$r['sites'],$r['coverage'],$r['obligations'],$r['prior_holds']);
         $r['settings_match']=hash_equals($r['settings'],$settings);
         unset($r['agent'],$r['chat'],$r['revision'],$r['settings']);
         if($r['mode']==='closed'&&$r['outcome']==='running'&&$now<$r['start'])$r['outcome']='armed';
@@ -272,7 +285,8 @@ function vp3_ddd_public_v10(array $state,int $now,string $settings):array
     $matched=$current&&$runs['open']['leadership']['matched_commits']>0
         &&$runs['closed']['leadership']['matched_commits']>0;
     $execution=$current&&$runs['open']['evidence']['commits']>0&&$runs['closed']['evidence']['independent']>0;
-    return ['matched_workers'=>$matched,'current_pair'=>$current,'repeated_independent'=>$execution&&$runs['closed']['evidence']['repeated'],
+    $coverage=$current&&$runs['open']['reliability']['complete']&&$runs['closed']['reliability']['complete'];
+    return ['all_specialists_served'=>$coverage,'matched_workers'=>$matched,'current_pair'=>$current,'repeated_independent'=>$execution&&$runs['closed']['evidence']['repeated'],
         'execution_comparable'=>$execution,'now'=>$now,'active'=>$active,'runs'=>(object)$runs,'comparable'=>$comparable,
         'last_issue'=>$state['last_issue']??null,'grace'=>VP3_DDD_QUIET_V10];
 }

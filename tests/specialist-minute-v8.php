@@ -91,6 +91,12 @@ try{
         $actual=agent_worker_admission_v11($start,$start+$elapsed*1_000_000_000);
         if($actual!==[$start+$until*1_000_000_000,$budget])throw new LogicException('Wrong admission window');
     }
+    foreach([91,12,54,91] as $owner){
+        $pick=agent_worker_primary_order_v30([91,12,54]);
+        if($pick[0]!==$owner||count(array_unique($pick))!==3)throw new LogicException('Slow owner rotation failed');
+        agent_worker_primary_yield_v30(count($pick),1);
+    }
+    echo "PASS repeated interruptions rotate the first admitted owner\n";
     $owners=[91=>['tasks'],12=>['gmail'],54=>['ob1']];
     foreach([91,12,54,91] as $owner){
         $pick=agent_worker_independent_order_v11($owners);

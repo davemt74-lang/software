@@ -72,7 +72,8 @@ function vp3_engagement_summary_v1(PDO $db,array $scope,int $now):array
     $context=$messages?'m.context_json':'NULL';
     $join=$messages?"LEFT JOIN chat_messages m ON m.id=d.message_id AND m.conversation_id=d.chat_id
         AND m.role='assistant' AND m.user_id IS NULL":'';
-    $q=$db->prepare("SELECT a.disposition,a.basis,a.reviewed_epoch,d.message_id,d.role_id,d.run_id,
+    $pending=[];
+    $q=$db->prepare("SELECT a.disposition,a.basis,a.reviewed_epoch,d.message_id,d.role_id,d.run_id,d.created_epoch,
         d.decision_id,d.report_id,d.owner_priority,d.importance,d.topic,d.authority,d.snooze_until,$context AS receipt
         FROM vp3_owner_decisions_v6 d JOIN vp3_report_attention_v8 a ON a.decision_id=d.decision_id $join
         WHERE d.owner_id=? AND d.agent_id=? AND d.chat_id=? AND d.policy_revision=?
@@ -111,6 +112,9 @@ function vp3_engagement_summary_v1(PDO $db,array $scope,int $now):array
         if(count($summary['rows'])<40){
             $timing=[];
             if(in_array($status,['held','pending'],true)){
+                $binding=['agent'=>(int)$scope[1],'chat'=>(int)$scope[2],'revision'=>$scope[3]];
+                $event=hash('sha256',json_encode([(int)$scope[0],$row['role_id'],'review_finding',$row['report_id'],$binding],JSON_THROW_ON_ERROR));
+                $pending[$event]=count($summary['rows']);
                 if((int)$row['snooze_until']>$now){
                     $timing=['pause'=>'owner_pause','next_eligible_at'=>(int)$row['snooze_until']];
                 }elseif($reason==='quiet'){
@@ -125,9 +129,29 @@ function vp3_engagement_summary_v1(PDO $db,array $scope,int $now):array
                 }
             }
             $summary['rows'][]=['role'=>$row['role_id'],'reason'=>$reason,'run_id'=>(int)$row['run_id'],
-                'at'=>(int)$row['reviewed_epoch'],'status'=>$status]+$timing;
+                'at'=>(int)$row['reviewed_epoch'],'status'=>$status,
+                'decision_age_seconds'=>max(0,$now-(int)$row['created_epoch']),
+                'review_age_seconds'=>max(0,$now-(int)$row['reviewed_epoch'])]+$timing;
         }
         $summary['reasons'][$reason]=($summary['reasons'][$reason]??0)+1;
+    }
+    // Read the actual queue time in one indexed lookup. A worker recheck
+    // cannot promise delivery. Quiet hours, edits and access are rechecked.
+    if($pending&&schema_metadata_table_exists($db,'vp3_specialist_events_v1')){
+        $slots=implode(',',array_fill(0,count($pending),'?'));
+        $retry=$db->prepare("SELECT dedupe,next_epoch FROM vp3_specialist_events_v1
+            WHERE dedupe IN ($slots) AND owner_id=? AND agent_id=? AND chat_id=? AND policy_revision=?
+            AND kind='review_finding' AND state='pending' AND next_epoch>0");
+        $retry->execute([...array_keys($pending),...$scope]);
+        foreach($retry as $event){
+            $index=$pending[$event['dedupe']]??null;
+            if($index===null)continue;
+            $summary['rows'][$index]['next_check_at']=(int)$event['next_epoch'];
+            if($summary['rows'][$index]['reason']==='composing'){
+                $summary['rows'][$index]['pause']='composing';
+                $summary['rows'][$index]['next_eligible_at']=(int)$event['next_epoch'];
+            }
+        }
     }
     return $summary;
 }
@@ -330,4 +354,30 @@ function vp3_engagement_routes_v2(array $rights):array
         };
     }
     return $routes;
+}
+
+/** Eligibility only, never permission to deliver. A specialist with one Ask
+ * rule may also have Watch-only sources. Reuse the live routing validator. */
+function vp3_engagement_triggers_v1(array $rights,int $now,int $mediaUntil=0):array
+{
+    require_once __DIR__.'/agent-coordination-rules-v1.php';
+    $out=[];
+    foreach(vp3_coordination_rule_definitions_v1() as $id=>$definition){
+        $entry=$rights[$id]??null;
+        if(($entry['review']??null)!=='eligible'||!is_array($entry['routes']??null))continue;
+        $settings=['rules'=>[$id=>$entry['routes']]];
+        foreach($definition['triggers'] as $trigger=>$rule){
+            $route=vp3_coordination_route_v1($settings,$id,[$trigger]);
+            $action=$route['action'];
+            if(($entry['routes'][$trigger]??null)!==$action)$action='unavailable';
+            $detail=['action'=>$action];
+            if($id==='media'&&$mediaUntil>$now&&in_array($action,['ask','report'],true)
+                &&!in_array($trigger,['production_project','production_attention'],true)){
+                $detail['pause']='offer_cooldown';
+                $detail['next_eligible_at']=$mediaUntil;
+            }
+            $out[$id][$trigger]=$detail;
+        }
+    }
+    return $out;
 }

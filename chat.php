@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 $chatRequestStarted = hrtime(true);
+$chatPhpEntry = microtime(true);
 // Keep the original destination before legacy selection or return-token routing can rewrite GET.
 $profileAnalyticsOriginalQuery = (string)($_SERVER['QUERY_STRING'] ?? '');
 $marketingFollowthroughOriginalQuery = $profileAnalyticsOriginalQuery;
@@ -1026,6 +1027,14 @@ if(is_file(__DIR__.'/includes/chat-fast-open-v1.php')){
     }
 }
 if (!headers_sent()) {
+    // Optional trusted FastCGI parameter in epoch seconds, never an HTTP header.
+    $accepted=(float)($_SERVER['VP3_SERVER_ACCEPTED_AT']??0);
+    $requestAt=(float)($_SERVER['REQUEST_TIME_FLOAT']??0);
+    if($requestAt>0&&$chatPhpEntry>=$requestAt){
+        header(sprintf('Server-Timing: vp3_entry;dur=%.1F',($chatPhpEntry-$requestAt)*1000),false);
+        if($accepted>0&&$accepted<=$requestAt&&$requestAt-$accepted<3600)
+            header(sprintf('Server-Timing: vp3_queue;dur=%.1F',($requestAt-$accepted)*1000),false);
+    }
     header(sprintf('Server-Timing: chat_shell;dur=%.1F, chat_assembly;dur=%.1F',
         ($chatShellRendered-$chatRequestStarted)/1e6, (hrtime(true)-$chatShellRendered)/1e6), false);
 }

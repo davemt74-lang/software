@@ -146,7 +146,11 @@ function vp3_loop_targets_v1(array $state,array $rows,array $epochs,array $work,
         $rule=vp3_loop_rule_v1($id,$facts);
         if(!$nativeDue&&(!$early||(!$rule['inspect']&&!$freshWork)))continue;
         $targets[$id]=['stamp'=>$row['stamp'],'epoch'=>$epochs[$id],'attempt'=>$attempt];
-        $order[$id]=[$attempt,$id];
+        // A skipped inspection keeps its first due instant until it is
+        // offered. Never bypass an active lease, backoff or changed grant.
+        $carried=(int)($prior['unserved_since']??0);
+        if($carried<=$attempt||$carried>$now)$carried=0;
+        $order[$id]=[$carried?0:1,$carried,$attempt,$id];
         if($directed||$siteDue||isset($inbox[$id])||$freshWork||$counts['expired']||$facts['finished']||$first){
             // Preserve the first eligible instant even when a short pass
             // exhausts its budget before reserving this reader.
@@ -456,6 +460,23 @@ function vp3_loop_retry_management_v13(PDO $db,array $live,array $policy,array $
     return vp3_mgmt_tick_v1($db,$live,$policy,$scope,$grants,$epochs,$retry);
 }
 
+/** A budget skip and a reservation refusal are different outcomes. */
+function vp3_loop_debt_v30(array &$roles,array $dueAt,array $offered,array $claimed,array $accepted):void
+{
+    foreach($roles as $id=>&$role){
+        $skipped=isset($dueAt[$id])&&!isset($offered[$id]);
+        if($skipped){
+            $role['unserved_since']=$dueAt[$id];
+            $role['budget_skips']=min(65535,1+(int)($role['budget_skips']??0));
+        }else unset($role['unserved_since'],$role['budget_skips']);
+        if(isset($dueAt[$id])){
+            $role['last_offer']=isset($accepted[$id])?'finished':(isset($claimed[$id])?'uncommitted':
+                (isset($offered[$id])?'unreserved':'budget'));
+        }
+    }
+    unset($role);
+}
+
 /** CLI only. The timer and scheduled worker share the same lease and reducer.
  * Source IO is outside the owner transaction. Native discovery performs its
  * own permission, lease and evidence checks before publishing the observation. */
@@ -490,7 +511,9 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
     $dueAt=[];
     foreach($targets as $id=>$target){
         $due=(int)($rows[$id]['next_review_epoch']??0);
-        $dueAt[$id]=min($due>0&&$due<=$now?$due:$now,$target['urgent_since']??$now);
+        $carried=(int)($prior['roles'][$id]['unserved_since']??0);
+        $dueAt[$id]=min($due>0&&$due<=$now?$due:$now,$target['urgent_since']??$now,
+            $carried>($rows[$id]['attempt_epoch']??0)?$carried:$now);
     }
     // Claim only a single bounded slice at a time, never speculatively.
     // Leave room in the runner budget for committing and the next owner.
@@ -516,6 +539,7 @@ function vp3_agent_loop_pass_v1(PDO $db,array $user,array $policy,int $now,strin
     $presence=vp3_loop_presence_v1($db,$live,$scope[2]);
     $next=vp3_loop_reduce_v1($prior,$scope,$epochs,$rows,$jobs,$journal,$presence,$now,$origin);
     $next['version_v13']=vp3_loop_version_v13($epochs,$rows,$journal);
+    vp3_loop_debt_v30($next['roles'],$dueAt,$offered,$claimed,$accepted);
     foreach($next['roles'] as $id=>&$role){
         $urgent=$targets[$id]['urgent_since']??$role['urgent_since']??0;
         if($urgent>$now-VP3_LOOP_WINDOW_V1&&$urgent>($rows[$id]['attempt_epoch']??0)&&!isset($accepted[$id]))
@@ -624,6 +648,13 @@ function vp3_agent_loop_diagnostics_v1(PDO $db,array $user,int $agent,int $cid,i
             'inspections','blocked','changes','away_cycles','last_change','last_inspection','last_ob1'] as $k)
             $role[$k]=max(0,(int)$r[$k]);
         if(!empty($r['urgent_since']))$role['urgent_since']=max(0,(int)$r['urgent_since']);
+        if(!empty($r['unserved_since'])){
+            $role['unserved_since']=max(0,(int)$r['unserved_since']);
+            $role['budget_skips']=min(65535,max(0,(int)$r['budget_skips']));
+            $role['repeated_skip']=$role['budget_skips']>=2;
+        }
+        if(in_array($r['last_offer']??'', ['budget','unreserved','uncommitted','finished'],true))
+            $role['last_offer']=$r['last_offer'];
         $check=$trace['checks'][$id]??null;
         if($check)$role+=['review_at'=>$check['at'],'review_state'=>$check['state']]+
             (isset($state['roles'][$check['peer']??''])?['review_peer'=>$check['peer']]:[]);
