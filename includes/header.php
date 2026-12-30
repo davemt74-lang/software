@@ -135,7 +135,7 @@ $headerCanManageArtist = $headerUser
 
             <div class="user-menu-links">
               <?php foreach ($headerUserMenuLinks as $menuLink): ?>
-                <a<?= !empty($menuLink['danger']) ? ' class="user-menu-logout"' : '' ?> href="<?= e((string)$menuLink['url']) ?>"><span><?= e((string)$menuLink['label']) ?></span><span>↗</span></a>
+                <?php if (($menuLink['group'] ?? '') === 'session' && function_exists('vp3_web_logout_form_v1')): ?><?= vp3_web_logout_form_v1((string)$menuLink['label'],'user-menu-logout') ?><?php else: ?><a<?= !empty($menuLink['danger']) ? ' class="user-menu-logout"' : '' ?> href="<?= e((string)$menuLink['url']) ?>"><span><?= e((string)$menuLink['label']) ?></span><span>↗</span></a><?php endif; ?>
               <?php endforeach; ?>
             </div>
           </div>
@@ -177,7 +177,7 @@ $headerCanManageArtist = $headerUser
     <?php if (has_permission('producer.access')): ?><a href="<?= e(url('/admin/producer-tracks.php')) ?>"><span>Producer Workspace</span><span>↗</span></a><?php endif; ?>
     <?php if (has_permission('investor.access')): ?><a href="<?= e(url('/investor.php')) ?>"><span>Investor Area</span><span>↗</span></a><?php endif; ?>
     <?php if (has_permission('admin.access')): ?><a href="<?= e(url('/admin/index.php')) ?>"><span>Admin</span><span>↗</span></a><?php endif; ?>
-    <a href="<?= e(url('/logout.php')) ?>"><span>Log Out</span><span>↗</span></a>
+    <?= vp3_web_logout_form_v1('Log Out','user-menu-logout') ?>
   <?php else: ?>
     <a href="<?= e(url('/index.php')) ?>"><span>Home</span><span>↗</span></a>
     <a href="<?= e(url('/about.php')) ?>"><span>Artist Bio</span><span>↗</span></a>

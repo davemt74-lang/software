@@ -764,3 +764,42 @@ CREATE TABLE IF NOT EXISTS agent_activity_events (
 
 CREATE TABLE IF NOT EXISTS tv_watching_state_v1 (owner_user_id BIGINT PRIMARY KEY, settings_json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tv_watching_records_v1 (owner_user_id BIGINT NOT NULL, record_key VARCHAR(128) NOT NULL, kind VARCHAR(24) NOT NULL, revision INT NOT NULL DEFAULT 1, updated_at VARCHAR(32) NOT NULL, search_text TEXT NOT NULL, first_seen VARCHAR(32) NOT NULL DEFAULT '', last_seen VARCHAR(32) NOT NULL DEFAULT '', body_json TEXT NOT NULL, PRIMARY KEY(owner_user_id,record_key));
+
+CREATE TABLE IF NOT EXISTS vp3_web_logins_v1 (
+    id CHAR(32) NOT NULL PRIMARY KEY,
+    user_id INT UNSIGNED NOT NULL,
+    credential_hash CHAR(64) NOT NULL,
+    previous_hash CHAR(64) DEFAULT NULL,
+    previous_until BIGINT UNSIGNED DEFAULT NULL,
+    password_revision CHAR(64) NOT NULL,
+    device VARCHAR(32) NOT NULL,
+    browser VARCHAR(32) NOT NULL,
+    platform VARCHAR(32) NOT NULL,
+    signed_in_at BIGINT UNSIGNED NOT NULL,
+    last_seen_at BIGINT UNSIGNED NOT NULL,
+    expires_at BIGINT UNSIGNED NOT NULL,
+    restored_at BIGINT UNSIGNED DEFAULT NULL,
+    last_active_at BIGINT UNSIGNED DEFAULT NULL,
+    revoked_at BIGINT UNSIGNED DEFAULT NULL,
+    revoke_reason VARCHAR(32) NOT NULL DEFAULT '',
+    KEY vp3_browser_owner_v1 (user_id, revoked_at, expires_at),
+    KEY vp3_browser_expiry_v1 (expires_at),
+    KEY vp3_browser_revoked_v1 (revoked_at),
+    CONSTRAINT vp3_browser_owner_v1 FOREIGN KEY (user_id)
+        REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS vp3_usage_intervals_v1 (
+    login_id CHAR(32) NOT NULL,
+    tab_key CHAR(24) NOT NULL,
+    first_seq INT UNSIGNED NOT NULL,
+    last_seq INT UNSIGNED NOT NULL,
+    start_at BIGINT UNSIGNED NOT NULL,
+    end_at BIGINT UNSIGNED NOT NULL,
+    is_active TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    has_gap TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (login_id,tab_key,first_seq),
+    KEY vp3_usage_expiry_v1 (end_at),
+    CONSTRAINT vp3_usage_login_v1 FOREIGN KEY (login_id)
+        REFERENCES vp3_web_logins_v1(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

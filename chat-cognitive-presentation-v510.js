@@ -1229,6 +1229,9 @@
       out.push([row.trace===trace?'This page':'',operation(row),time(row.at*1000),/^[a-f0-9]{12}$/.test(row.build||'')?'build '+row.build:'',
         Number.isInteger(row.status)?'HTTP '+row.status:'','session wait '+ms(row.session),'held '+held(row),'startup '+ms(row.setup),
         row.ms===null?'in progress':'total '+ms(row.ms),row.trace].filter(Boolean).join(' · '));
+      const decisions=Object.entries(row.decisions||{}).filter(([k,v])=>
+        /^(auth|job)\.[a-z_]{2,22}$/.test(k)&&Number.isSafeInteger(v)&&v>0&&v<=1000000);
+      if(decisions.length)out.push('  Decisions · '+decisions.map(([k,v])=>k+' × '+v).join(' · '));
       const prior=row.overlap;
       if(route(prior)&&prior.ms>0&&prior.ms<=row.session){
         out.push('  Session overlap · '+operation(prior)+' · '+ms(prior.ms)+' of '+ms(row.session)+' · held '+held(prior)+
@@ -2811,7 +2814,7 @@
     const {snapshot,tiles,detail,summary} = current;
     const release = /^[a-f0-9]{12}$/.test(snapshot?.release || '') ? `Build ${snapshot.release}` : '';
     const taken = initiativeDebugTime(snapshot?.observed_at);
-    current.meta.textContent = [release,taken === '—' ? '' : taken].filter(Boolean).join(' · ');
+    current.meta.textContent = [release,taken === '—' ? '' : taken,debugAgeNotice(current)].filter(Boolean).join(' · ');
     current.readNotice.textContent = debugReadNotice(current);
     if (current.activityLanes) renderDebugActivity(current,signals);
     const post = debugVerifiedPosts(snapshot?.engagement)[0];
@@ -2907,7 +2910,7 @@
       bar.max=Math.max(1,reads.length);bar.value=waiting;
     }
     const processes=processDiagnostics(current.snapshot,connection,current);
-    const connectionLines=[...browserConnectionLines(connection),...processes.lines];
+    const connectionLines=[debugAgeNotice(current),...browserConnectionLines(connection),...processes.lines].filter(Boolean);
     current.connection.textContent=connectionLines.join('\n');
     current.phoneReport.textContent=processes.phone.slice(1).join('\n');
     const startupLines=eyesStartupDebugLines(browserEyes?.startup);
@@ -3067,6 +3070,23 @@
     return initiativeDebug===current;
   }
 
+  // Keep independent server section timestamps. A fallback checkpoint cannot
+  // refresh an older assessment, and age uses no browser/server clock offset.
+  function debugAgeNotice(current) {
+    const clock=debugActivityClock(current);
+    if(!clock)return 'No snapshot received';
+    const age=ms=>Math.max(0,Math.floor(ms/1000))+'s';
+    const detail=current.snapshot;
+    if(!detail)return 'No snapshot received';
+    const parts=[(current.readFailed||clock.age>=debugSnapshotMaxAge?'Stale overview':'Overview')+' · '+age(clock.age)+' old'];
+    if(detail.remaining==='extras')parts.push('Optional reports incomplete');
+    else if(Number.isFinite(debugActivityDate(detail.optional_observed_at)))
+      parts.push('Optional reports · '+age(clock.now-debugActivityDate(detail.optional_observed_at))+' old');
+    if(current.checkpoint)parts.push('OB1 checkpoint · '+age(performance.now()-current.checkpoint.started)+' old');
+    if(current.readFailed&&current.refreshDue>performance.now())parts.push('Retry in '+age(current.refreshDue-performance.now()));
+    return parts.join(' · ');
+  }
+
   function debugReadNotice(current) {
     const check=current.checkpoint;
     if(!check||initiativeSupersededRevisions.has(check.revision))return current.readStatus||'';
@@ -3168,17 +3188,13 @@
     const previous=debugOptionalRead(current,automatic,requestedAt);
     window.clearTimeout(current.refreshTimer);
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(),8000);
+    const timeout = window.setTimeout(() => controller.abort(),12000);
     current.request = controller;
     if(current.checkpoint&&(initiativeSupersededRevisions.has(current.checkpoint.revision)
       ||performance.now()-current.checkpoint.started>=debugSnapshotMaxAge))current.checkpoint=null;
     current.refresh.disabled = true;
-    // Give a slow first snapshot a short head start. One independent scoped
-    // read can report OB1 while the expensive specialist panels are pending.
-    let checkpoint=null;
-    const early=current.snapshot&&!current.readFailed?null:window.setTimeout(()=>{
-      if(!controller.signal.aborted)checkpoint=readAssessmentCheckpoint(current,controller);
-    },700);
+    // Only issue the smaller checkpoint after the full read has ended.
+    // Racing these against each other adds pressure when the host is busy.
     if (!automatic || !current.snapshot) {
       current.readStatus = 'Reading a fresh diagnostic snapshot…';
       updateInitiativeDebug();
@@ -3233,7 +3249,6 @@
       }
       current.optionalStarted=null;
       if(snapshot.remaining==='extras'){
-        window.clearTimeout(early);
         current.readFailed=false;
         current.readStatus='Overview ready. Reading Gmail, learning and marketing…';
         updateInitiativeDebug();
@@ -3265,13 +3280,11 @@
         ? 'The diagnostic request timed out. Retrying automatically.' : 'The diagnostic request failed. Retrying automatically.';
     } finally {
       window.clearTimeout(timeout);
-      window.clearTimeout(early);
       if(!received&&canRefreshInitiativeDebug(current)&&requireCurrentConfiguration()){
         current.readStatus+=' Last full snapshot · '+initiativeDebugTime(current.snapshot?.observed_at)+'.';
         current.readFailed=true;
         updateInitiativeDebug();
-        if(!scopeMismatch&&navigator.onLine!==false){
-          if(checkpoint)await checkpoint;
+        if(!scopeMismatch&&navigator.onLine!==false&&(!automatic||!current.refreshFailures)){
           // A timeout of the overview does not invalidate a separately scoped
           // checkpoint. Give it one chance after congestion clears.
           if((!current.checkpoint||current.checkpoint.started<requestedAt)&&canRefreshInitiativeDebug(current))await readAssessmentCheckpoint(current,controller);
@@ -3281,10 +3294,10 @@
         current.request = null;
         current.refresh.disabled = false;
         current.readFailed = !received;
-        current.refreshFailures = received ? 0 : Math.min(2,(current.refreshFailures || 0)+1);
+        current.refreshFailures = received&&current.snapshot?.remaining!=='extras' ? 0 : Math.min(4,(current.refreshFailures || 0)+1);
         updateInitiativeDebug();
         if (canRefreshInitiativeDebug(current)) {
-          const delay = received ? debugRefreshInterval : 5000;
+          const delay = Math.min(60000,debugRefreshInterval*2**Math.max(0,current.refreshFailures-1));
           current.refreshDue = performance.now() + delay;
           current.refreshTimer = window.setTimeout(() => {
             current.refreshTimer = null;

@@ -324,14 +324,34 @@ function vp3_ddd_media_snapshot_v10(PDO $db,int $owner):?array
     }catch(Throwable){return null;}
 }
 
+/** Sample the observer connection once on arming. No session variable changes.
+ * A worker can use a different isolation level for a particular transaction. */
+function vp3_ddd_database_v10(PDO $db):array
+{
+    $engine=$isolation='unknown';
+    try{
+        $driver=$db->getAttribute(PDO::ATTR_DRIVER_NAME);
+        if($driver==='sqlite')return ['engine'=>'SQLite','isolation'=>'unknown'];
+        if($driver==='mysql'){
+            $version=(string)$db->getAttribute(PDO::ATTR_SERVER_VERSION);
+            $engine=stripos($version,'mariadb')!==false?'MariaDB':'MySQL';
+            $field=$engine==='MariaDB'||version_compare($version,'5.7.20','<')?'tx_isolation':'transaction_isolation';
+            $level=strtoupper((string)$db->query('SELECT @@SESSION.'.$field)->fetchColumn());
+            if(in_array($level,['READ-UNCOMMITTED','READ-COMMITTED','REPEATABLE-READ','SERIALIZABLE'],true))$isolation=$level;
+        }
+    }catch(Throwable){}
+    return compact('engine','isolation');
+}
+
 function vp3_ddd_tests_v10(PDO $db,array $user,int $agent,int $chat,string $action,string $mode,int $minutes,string $id):array
 {
     [$live,$policy,$scope,$access,$settings,$interval,$media,$versions]=vp3_ddd_test_scope_v10($db,$user,$agent,$chat);
     $owner=(int)$user['id'];
     $now=time();
+    $database=$action==='start'?vp3_ddd_database_v10($db):null;
     $expected=$action==='start'?vp3_ddd_expected_v13($db,$live,$policy,$now+($mode==='open'?1:VP3_DDD_QUIET_V10)):[];
     $gap=(int)@filemtime(vp3_ddd_path_v10($owner).'.gap');
-    $state=vp3_ddd_store_v10($owner,static function(array &$s)use($access,$scope,$settings,$now,$mode,$minutes,$id,$action,$interval,$expected,$versions,$gap){
+    $state=vp3_ddd_store_v10($owner,static function(array &$s)use($access,$scope,$settings,$now,$mode,$minutes,$id,$action,$interval,$expected,$versions,$gap,$database){
         foreach(['active','open','closed'] as $modeKey){
             if($modeKey==='active'&&isset($s['active']))$run=&$s['active'];
             elseif(isset($s['runs'][$modeKey]))$run=&$s['runs'][$modeKey];
@@ -370,6 +390,7 @@ function vp3_ddd_tests_v10(PDO $db,array $user,int $agent,int $chat,string $acti
             if(($s['runs'][$mode]['id']??'')!==$id)throw new RuntimeException('Test changed.',409);
             vp3_ddd_begin_v10($s,$scope,$access,$settings,$mode,$minutes,$now,$interval);
             $s['active']['expected']=$expected;
+            $s['active']['observer_database']=$database;
             $tab=$_SERVER['HTTP_X_VP3_DDD_TAB']??'';
             if(is_string($tab)&&preg_match('/^[0-9a-f]{32}$/D',$tab)){
                 $s['active']['tracked']=true;
@@ -403,7 +424,12 @@ function vp3_ddd_tests_v10(PDO $db,array $user,int $agent,int $chat,string $acti
             $s['active']['sampled']=$now;
             $s['active']['metrics']=$metrics;
             if($row['outcome']!=='running'){
-                if($row['outcome']==='complete'){
+                $prior=$s['runs'][$row['mode']]??null;
+                // An incomplete read cannot replace the last full report.
+                if($row['outcome']==='complete'&&!empty($metrics['partial'])&&isset($prior['metrics']['totals'])
+                    &&empty($prior['metrics']['partial'])){
+                    $s['last_issue']='partial_retest';
+                }elseif($row['outcome']==='complete'){
                     $s['runs'][$row['mode']]=$s['active'];
                     unset($s['invalidated'][$row['mode']]);
                     if(($s['runs']['open']['pair']??'')===($s['runs']['closed']['pair']??null))unset($s['pair_pending']);

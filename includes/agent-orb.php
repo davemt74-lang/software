@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 $orbUser=current_user();
+if ($orbUser) require_once __DIR__.'/browser-usage-assets-v1.php';
 if(preg_match('~(?:^|/)admin(?:/|$)~',(string)($_SERVER['SCRIPT_NAME']??'')))return;
 if(!$orbUser||!has_permission('chat.access',$orbUser)||!empty($GLOBALS['VP3_AGENT_ORB_RENDERED']))return;
 $GLOBALS['VP3_AGENT_ORB_RENDERED']=true;

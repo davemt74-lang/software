@@ -1,9 +1,10 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/web-login-v1.php';
 
 function reset_current_user_cache(): void
 {
-    unset($GLOBALS['__stonefellow_current_user']);
+    unset($GLOBALS['__stonefellow_current_user'],$GLOBALS['vp3_auth_unavailable']);
 }
 
 function auth_password_fingerprint(int $userId,string $passwordHash): string
@@ -24,32 +25,44 @@ function current_user(): ?array
         return null;
     }
 
-    $pdo = db();
-    if (!$pdo) {
-        $GLOBALS['__stonefellow_current_user'] = null;
-        return null;
-    }
-
+    $started = hrtime(true);
     try {
-        $stmt = $pdo->prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
-        $stmt->execute([$userId]);
+        $pdo = db();
+        if (!$pdo) throw new RuntimeException('Account unavailable.');
+        if (isset($_SESSION['vp3_web_login'])) {
+            $stmt = $pdo->prepare('SELECT u.*,b.password_revision AS web_revision FROM users u
+                LEFT JOIN vp3_web_logins_v1 b ON b.user_id=u.id AND b.id=? AND b.revoked_at IS NULL
+                    AND b.expires_at>? WHERE u.id=? LIMIT 1');
+            $stmt->execute([$_SESSION['vp3_web_login'],time(),$userId]);
+        } else {
+            $stmt = $pdo->prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
+            $stmt->execute([$userId]);
+        }
         $user = $stmt->fetch();
+        if (isset($_SESSION['vp3_web_login']) && $user && (!is_string($user['web_revision'])
+            || !hash_equals($user['web_revision'],(string)($_SESSION['auth_password_fingerprint'] ?? '')))) {
+            vp3_web_diag_v1('revoked');
+            $user = false;
+        }
 
         if (!$user) {
-            unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']);
+            unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint'],$_SESSION['vp3_web_login'],$_SESSION['vp3_web_checked']);
             $GLOBALS['__stonefellow_current_user'] = null;
             return null;
         }
 
         if (array_key_exists('is_active', $user) && (int)$user['is_active'] !== 1) {
-            unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']);
+            vp3_web_diag_v1('disabled');
+            if (isset($_SESSION['vp3_web_login'])) vp3_web_revoke_v1($pdo,$userId,$_SESSION['vp3_web_login'],'disabled');
+            unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint'],$_SESSION['vp3_web_login'],$_SESSION['vp3_web_checked']);
             $GLOBALS['__stonefellow_current_user'] = null;
             return null;
         }
 
         $revision=(string)($_SESSION['auth_password_fingerprint']??'');
         if($revision===''||!hash_equals(auth_password_fingerprint((int)$user['id'],(string)$user['password_hash']),$revision)){
-            unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']);
+            unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint'],$_SESSION['vp3_web_login'],$_SESSION['vp3_web_checked']);
+            vp3_web_diag_v1('changed');
             $GLOBALS['__stonefellow_current_user']=null;
             return null;
         }
@@ -67,8 +80,15 @@ function current_user(): ?array
         $GLOBALS['__stonefellow_current_user'] = $current;
         return $current;
     } catch (Throwable $e) {
+        $GLOBALS['vp3_auth_unavailable'] = true;
+        vp3_web_diag_v1('lookup_unavailable');
         $GLOBALS['__stonefellow_current_user'] = null;
+        if (PHP_SAPI !== 'cli' && basename($_SERVER['SCRIPT_NAME'] ?? '') !== 'logout.php') {
+            vp3_web_unavailable_v1();
+        }
         return null;
+    } finally {
+        if (method_exists('Vp3CloudProcessV1','duration')) Vp3CloudProcessV1::duration('db.account_read',$started);
     }
 }
 
@@ -80,6 +100,7 @@ function is_logged_in(): bool
 function require_login(): void
 {
     if (!is_logged_in()) {
+        vp3_web_diag_v1('login_required');
         flash('error', 'Please sign in to continue.');
         redirect(url('/login.php'));
     }
@@ -116,12 +137,21 @@ function login_attempt(string $email, string $password): bool
     $_SESSION['user_id'] = (int)$user['id'];
     $_SESSION['auth_password_fingerprint']=auth_password_fingerprint((int)$user['id'],(string)$user['password_hash']);
     $_SESSION['login_attempts'] = [];
+    unset($_SESSION['vp3_web_login'],$_SESSION['vp3_web_checked']);
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    vp3_web_issue_v1($pdo,(int)$user['id'],$_SESSION['auth_password_fingerprint']);
     reset_current_user_cache();
 
     if (column_exists('users', 'last_login_at')) {
         try {
-            $stmt = $pdo->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?');
-            $stmt->execute([(int)$user['id']]);
+            // last_login_at is advisory. A worker holding users.PRIMARY must
+            // never hold every tab behind the full database timeout.
+            $update = static function() use ($pdo,$user): void {
+                $stmt = $pdo->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?');
+                $stmt->execute([(int)$user['id']]);
+            };
+            if (function_exists('request_performance_poll_transaction_v1')) request_performance_poll_transaction_v1($pdo,$update);
+            else $update();
         } catch (Throwable $e) {
             error_log('VP3 last login update failed: ' . $e->getMessage());
         }
@@ -147,7 +177,8 @@ function redirect_logged_in_public_page(): void
 function logout_user(): void
 {
     $user = current_user();
-    if ($user && function_exists('agent_activity_v101_logout')) agent_activity_v101_logout($user);
+    $lastBrowser = vp3_web_end_v1(db());
+    if ($user && $lastBrowser && function_exists('agent_activity_v101_logout')) agent_activity_v101_logout($user);
     if ($user && session_id() !== '') {
         try {
             $pdo=db();
@@ -157,7 +188,7 @@ function logout_user(): void
             }
         } catch (Throwable) { error_log('VP3 Main Feed subscription logout cleanup unavailable.'); }
     }
-    unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']);
+    $_SESSION = isset($_SESSION['vp3_logout_pending']) ? ['vp3_logout_pending'=>$_SESSION['vp3_logout_pending']] : [];
     reset_current_user_cache();
     session_regenerate_id(true);
 }
@@ -176,6 +207,17 @@ function auth_change_password(PDO $pdo,int $userId,string $currentPassword,strin
     if((int)($_SESSION['user_id']??0)===$userId){
         session_regenerate_id(true);
         $_SESSION['auth_password_fingerprint']=auth_password_fingerprint($userId,$after);
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        if (isset($_SESSION['vp3_web_login'])) {
+            $pdo->prepare("UPDATE vp3_web_logins_v1 SET revoked_at=?,revoke_reason='password_change'
+                WHERE user_id=? AND revoked_at IS NULL AND id<>?")->execute([time(),$userId,$_SESSION['vp3_web_login']]);
+            $new = bin2hex(random_bytes(32));
+            $change = $pdo->prepare('UPDATE vp3_web_logins_v1 SET password_revision=?,credential_hash=?,
+                previous_hash=NULL,previous_until=NULL,expires_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL');
+            $change->execute([$_SESSION['auth_password_fingerprint'],hash('sha256',$new),time()+VP3_WEB_LIFETIME,
+                $_SESSION['vp3_web_login'],$userId]);
+            if ($change->rowCount() === 1) vp3_web_cookie_v1($_SESSION['vp3_web_login'].'.'.$new);
+        }
         reset_current_user_cache();
     }
     return true;
@@ -351,6 +393,10 @@ function password_reset_complete(string $token, string $password): bool
             (int)$record['user_id'],
         ]);
         $pdo->prepare('UPDATE password_reset_tokens SET used_at=NOW() WHERE user_id=? AND used_at IS NULL')->execute([(int)$record['user_id']]);
+        if (vp3_web_schema_ready_v1($pdo)) {
+            $pdo->prepare("UPDATE vp3_web_logins_v1 SET revoked_at=?,revoke_reason='password_reset'
+                WHERE user_id=? AND revoked_at IS NULL")->execute([time(),(int)$record['user_id']]);
+        }
         $pdo->commit();
         return true;
     } catch (Throwable $e) {

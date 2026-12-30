@@ -21,6 +21,10 @@ return [
         // Checkout/Portal callbacks. Use scheme + host only, no trailing slash.
         // Example: 'https://vp3.example.com'
         'base_url' => '',
+        // Disable new persistent sign-ins and restoration separately from usage collection.
+        // Existing sessions still check server revocation when either switch is off.
+        'web_login_enabled' => true,
+        'web_usage_enabled' => true,
 
         // Optional trusted OSRM base URL for opt-in companion driving estimates.
         // Example: 'https://routing.example.com'. An empty value disables ETA.

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 $memberHeaderUser = $memberHeaderUser ?? current_user();
 if (!$memberHeaderUser) return;
+require_once __DIR__.'/browser-usage-assets-v1.php';
 
 $memberHeaderTitle = trim((string)($memberHeaderTitle ?? ''));
 $memberHeaderSubtitle = trim((string)($memberHeaderSubtitle ?? ''));

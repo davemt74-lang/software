@@ -818,4 +818,16 @@ do{
         $pushCheck=vp3_agent_runner_push_tick_v1($pdo,$executor);
     }
 }while($loop);
+
+// Retention runs only after the scheduled sweep releases its runner and
+// delivery work. Never hold up Chat or couple cleanup to browser activity.
+if ($executor === 'minute' && defined('VP3_SCHEDULE_DEFAULT_V1') && function_exists('vp3_web_cleanup_v1')) {
+    try {
+        if ($pdo instanceof PDO && !$pdo->inTransaction() && vp3_web_upgrade_ready_v1($pdo)) {
+            request_performance_poll_transaction_v1($pdo, static fn() => vp3_web_cleanup_v1($pdo));
+        }
+    } catch (Throwable) {
+        error_log('Browser usage retention deferred to the next scheduled pass.');
+    }
+}
 if(!empty($scheduledCalls['errors']))exit(1);

@@ -42,6 +42,7 @@ $adminUserMenuLinks[]=['label'=>'Sign out','url'=>url('/logout.php'),'group'=>'s
 <link rel="stylesheet" href="<?= e(url('/site-branding.css?v=1')) ?>">
 <link rel="stylesheet" href="<?= e(url('/admin/admin-header-standard-v1.css?v='.substr(hash_file('sha256',__DIR__.'/admin-header-standard-v1.css'),0,12))) ?>">
 <link rel="stylesheet" href="<?= e(url('/admin/admin-agent-v1.css?v='.substr(hash_file('sha256',__DIR__.'/admin-agent-v1.css'),0,12))) ?>">
+<?php require_once dirname(__DIR__).'/includes/browser-usage-assets-v1.php'; ?>
 </head>
 <body class="<?= $adminCanvasMode ? 'admin-canvas-mode' : '' ?>"<?= defined('VP3_SPECIALIST_USAGE_READ_ONLY') && VP3_SPECIALIST_USAGE_READ_ONLY === true ? ' data-specialist-usage-read-only="true"' : '' ?>>
 
@@ -152,7 +153,7 @@ $adminUserMenuLinks[]=['label'=>'Sign out','url'=>url('/logout.php'),'group'=>'s
                 $groupLinks=array_filter($adminUserMenuLinks,static fn($link)=>$link['group']===$group);if(!$groupLinks)continue; ?>
                 <div class="admin-user-menu-group" role="group" aria-label="<?= e($groupLabel?:'Session') ?>">
                   <?php if($groupLabel): ?><span class="admin-user-menu-group-label"><?= e($groupLabel) ?></span><?php endif; ?>
-                  <?php foreach($groupLinks as $menuLink): ?><a<?= !empty($menuLink['danger'])?' class="admin-user-logout"':'' ?> href="<?= e($menuLink['url']) ?>"><span><?= e($menuLink['label']) ?></span></a><?php endforeach; ?>
+                  <?php foreach($groupLinks as $menuLink): ?><?php if (($menuLink['group'] ?? '') === 'session' && function_exists('vp3_web_logout_form_v1')): ?><?= vp3_web_logout_form_v1((string)$menuLink['label'],'admin-user-logout') ?><?php else: ?><a<?= !empty($menuLink['danger'])?' class="admin-user-logout"':'' ?> href="<?= e($menuLink['url']) ?>"><span><?= e($menuLink['label']) ?></span></a><?php endif; ?><?php endforeach; ?>
                 </div>
               <?php endforeach; ?>
             </nav>

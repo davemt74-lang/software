@@ -125,6 +125,10 @@
         body:JSON.stringify({action:'heartbeat',csrf_token:pageCsrf,surface:cfg.surface||'chat',state,reason,context:{...sentContext,...observation()}})});
       const d=await r.json().catch(()=>null);
       if(controller.signal.aborted){publishCoreError('timeout',sentContext,sentKey);return;}
+      if((r.status===401||r.status===403||r.status===419||(r.status===409&&d?.code==='activity_changed'))
+        &&reason!=='timer'&&reason!=='busy_retry'&&document.hasFocus()&&!document.hidden){
+        window.dispatchEvent(new Event('vp3:browser-check'));
+      }
       if(r.status===409&&d?.code==='activity_changed'){
         // A stale tab may never send a new observation under a different owner.
         closed=true;clearTimeout(liveTimer);return;

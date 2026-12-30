@@ -502,7 +502,7 @@ async function runStandard(){
     if(url.searchParams.get('action')==='initiative_diagnostics'&&scopes.length<2){
       scopes.push(url.searchParams.get('scope')||'full');
       if(scopes.length===1)beganFull=Date.now();
-      else assert.ok(Date.now()-beganFull<6500,'OB1 check starts before the full report times out');
+      else assert.ok(Date.now()-beganFull>=11500,'a hung overview does not race a second diagnostic read');
       await stalled;
       return route.abort().catch(()=>{});
     }
@@ -523,7 +523,7 @@ async function runStandard(){
     window.dispatchEvent(new Event('vp3:chat-context-ready'));
   });
   assert.ok(await page.evaluate(()=>firstDDD.isConnected),'local report follows the first authorized restore');
-  await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]').disabled,null,{timeout:16000});
+  await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]').disabled,null,{timeout:20000});
   assert.deepEqual(scopes,['full','assessment']);
   assert.deepEqual(blocked,[],'no separate core DDD assets are needed');
   await locator('[data-initiative-debug-copy]').click();
@@ -536,7 +536,7 @@ async function runStandard(){
   assert.match(await locator('a[href*="process-debug-v1.php"]').first().getAttribute('href'),/trace=1111111111111111$/);
   assert.doesNotMatch(stalledReport,/SECRET_/);
   unstick();
-  await page.waitForFunction(()=>document.querySelector('.ddd-objective')?.innerText.includes('Prepare morning briefing'),null,{timeout:9500});
+  await page.waitForFunction(()=>document.querySelector('.ddd-objective')?.innerText.includes('Prepare morning briefing'),null,{timeout:18000});
   assert.ok(await page.evaluate(()=>firstDDD.isConnected),'automatic retry fills the same dashboard');
   await page.evaluate(()=>{
     const runtime=window.STONEFELLOW_CHAT_CONTINUITY_V87;
@@ -549,8 +549,8 @@ async function runStandard(){
   await page.evaluate(()=>{window.cid=61;window.dispatchEvent(new Event('vp3:chat-context-ready'));});
   assert.equal(await locator('.chat-initiative-debug').count(),0,'new id clears old diagnostics');
   await page.unroute(origin+'/**',offline);
-  // A small scoped result can arrive before a slow full report and never
-  // claims the stale assessment was verified or supplies a snapshot time.
+  // A scoped fallback starts only after the full read times out. It cannot
+  // claim the stale assessment was verified or supply a snapshot time.
   let releaseFull;
   const waitForFull=new Promise(resolve=>{releaseFull=resolve;});
   const slowFull=async route=>{
@@ -560,15 +560,15 @@ async function runStandard(){
   };
   await page.route('**/cognitive-presentation-v510.php*',slowFull);
   await page.reload();await open();
-  await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-read]')?.textContent.includes('Run 13268'),null,{timeout:6500});
-  assert.equal(await locator('[data-initiative-debug-refresh]').isDisabled(),true);
+  await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-read]')?.textContent.includes('Run 13268'),null,{timeout:17500});
+  await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]').disabled);
   await locator('[data-initiative-debug-copy]').click();
   const earlyReport=await page.evaluate(()=>window.report);
   assert.match(earlyReport,/No snapshot received/);
   assert.match(earlyReport,/Run 13268 · unverified/);
   assert.doesNotMatch(earlyReport,/SECRET_/);
   releaseFull();
-  await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]').disabled);
+  await refresh();
   assert.equal(await locator('[data-initiative-debug-read]').textContent(),'');
   await page.unroute('**/cognitive-presentation-v510.php*',slowFull);
   // A busy optional panel cannot hold the dashboard or replace a new revision.

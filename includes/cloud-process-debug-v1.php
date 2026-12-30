@@ -9,6 +9,21 @@ final class Vp3CloudProcessV1
     private static ?string $bufferedTiming=null;
     private static array $clock=[];
     private static array $durations=[];
+    private static array $decisions=[],$jobEvents=[];
+    private static float $jobFloor=0;
+    private static int $claimId=0;
+    private static float $claimStart=0;
+    private const CODES=[
+        'auth'=>['signed_in','restored','session_missing','credential_missing','session_unavailable',
+            'lookup_unavailable','invalid','revoked','disabled','expired','logout','logout_pending','changed','login_required','retry','active'],
+        'job'=>['claim','claimed','stale','conflict','busy','deadlock','rollback','retry','timeout','committed','ambiguous',
+            'reconciled','duplicate','failed','save_failed','provider_rejected','source_changed']
+    ];
+    private const SQL=['db.commit','db.rollback','db.owner_lock','db.owner_hold','db.job_claim','db.job_save','db.receipt'];
+    private const HTTP=['session.open'=>'open','session.restore'=>'restore','db.account_read'=>'account',
+        'db.device_write'=>'device','db.team_read'=>'teamread','db.team_write'=>'teamwrite',
+        'db.owner_hold'=>'hold','db.commit'=>'commit','db.rollback'=>'rollback','db.job_claim'=>'claim','db.job_save'=>'save'];
+
     private const SPANS=['db.owner_lock','db.chat_access','db.review_save','db.find_owners','db.schema',
         'provider.routing','session.routing','provider.voice','db.phone_owner','coordination','ob1','followups','inbox','initiative'];
     private static string $prior='';
@@ -70,11 +85,64 @@ final class Vp3CloudProcessV1
     // Keep a bounded aggregate, never identifiers, queries or argument values.
     private static function validSpan(string $key):bool
     {
-        if(in_array($key,self::SPANS,true))return true;
+        if(in_array($key,self::SPANS,true)||isset(self::HTTP[$key])||in_array($key,self::SQL,true))return true;
         if(!preg_match('/\A(?:source|review)[.]([a-z0-9-]{1,40})\z/D',$key,$m))return false;
         if(!function_exists('vp3_specialist_catalog_v1')&&is_file(__DIR__.'/agent-specialist-catalog-v1.php'))
             require_once __DIR__.'/agent-specialist-catalog-v1.php';
         return function_exists('vp3_specialist_catalog_v1')&&isset(vp3_specialist_catalog_v1()[$m[1]]);
+    }
+    /** Only fixed reason codes. Do not capture IDs, exception messages or SQL. */
+    public static function decision(string $kind,string $code):void
+    {
+        if(!self::$start||!in_array($code,self::CODES[$kind]??[],true))return;
+        $key=$kind.'.'.$code;
+        self::$decisions[$key]=min(1000000,(self::$decisions[$key]??0)+1);
+        if($kind==='job')self::jobEvent($key,1);
+        if($kind==='auth'&&in_array($code,['restored','signed_in'],true)
+            &&($_SESSION['vp3_trace_owner_v1']??null)!==($_SESSION['user_id']??null)){
+            // Restoration follows the initial session marker. Associate this
+            // single navigation with the new account without moving the timer.
+            self::stage('authenticated');
+        }
+    }
+    private static function jobEvent(string $key,int $value):void
+    {
+        if(count(self::$jobEvents)>=128)self::$jobFloor=array_shift(self::$jobEvents)[0];
+        self::$jobEvents[]=[microtime(true),$key,$value];
+    }
+    /** Workers can process different owners in one PHP invocation. A request-wide
+     * aggregate must never be treated as evidence for a single workflow attempt. */
+    public static function claim(int $runId):void
+    {
+        if(!self::$start)return;
+        // In memory only. Claim timestamps travel with the lease *after* the
+        // lock work, so count the earlier wait only for this exact run.
+        self::$claimId=$runId;
+        self::$claimStart=microtime(true);
+        self::decision('job','claim');
+    }
+    public static function jobEvidence(float $since,int $runId):array
+    {
+        if(!self::$start||$since<=0||!is_finite($since))return [];
+        if($runId>0&&self::$claimId===$runId)$since=self::$claimStart;
+        self::$claimId=0;
+        self::$claimStart=0;
+        $details=[];
+        foreach(self::$jobEvents as [$at,$key,$value])if($at>=$since)
+            $details[$key]=min(86400000000,($details[$key]??0)+$value);
+        if(self::$jobFloor>=$since)$details['truncated']=1;
+        return $details;
+    }
+    private static function safeDecisions(mixed $values):array
+    {
+        if(!is_array($values))return [];
+        $out=[];
+        foreach(self::CODES as $kind=>$codes)foreach($codes as $code){
+            $key=$kind.'.'.$code;
+            $n=$values[$key]??null;
+            if(is_int($n)&&$n>0&&$n<=1000000)$out[$key]=$n;
+        }
+        return $out;
     }
     public static function duration(string $key,int|float $since):void
     {
@@ -82,6 +150,7 @@ final class Vp3CloudProcessV1
         try{
             $us=(int)min(86400000000,max(0,round((hrtime(true)-$since)/1000)));
             if(!self::validSpan($key))return;
+            if(in_array($key,self::SQL,true))self::jobEvent($key,$us);
             [$count,$total,$max]=self::$durations[$key]??[0,0,0];
             if($count<1000000)self::$durations[$key]=[$count+1,min(86400000000,$total+$us),max($max,$us)];
         }catch(Throwable){}
@@ -107,16 +176,17 @@ final class Vp3CloudProcessV1
     public static function stage(string $phase):void
     {
         if(!self::$start)return;
-        if($phase==='session' && PHP_SAPI!=='cli' && session_status()===PHP_SESSION_ACTIVE && !empty($_SESSION['user_id'])){
+        if(in_array($phase,['session','authenticated'],true) && PHP_SAPI!=='cli' && session_status()===PHP_SESSION_ACTIVE && !empty($_SESSION['user_id'])){
             // No session id, hash, account or payload is logged.
             if(($_SESSION['vp3_trace_owner_v1']??null)!==$_SESSION['user_id']){
                 unset($_SESSION['vp3_annotation_traces_v1'],$_SESSION['vp3_previous_process_v1'],$_SESSION['vp3_page_traces_v1'],
                     $_SESSION['vp3_phone_traces_v1'],$_SESSION['vp3_wait_traces_v1'],
                     $_SESSION['vp3_activity_traces_v1'],$_SESSION['vp3_eyes_traces_v1']);
+                self::$prior='';
                 $_SESSION['vp3_trace_owner_v1']=$_SESSION['user_id'];
             }
             $prior=$_SESSION['vp3_previous_process_v1']??null;
-            if(self::ms()>=250 && is_string($prior)&&preg_match('/\A[a-f0-9]{16}\z/D',$prior))self::$prior=$prior;
+            if($phase==='session'&&self::ms()>=250 && is_string($prior)&&preg_match('/\A[a-f0-9]{16}\z/D',$prior))self::$prior=$prior;
             $_SESSION['vp3_previous_process_v1']=self::$id;
             $get=($_SERVER['REQUEST_METHOD']??'')==='GET';
             self::$page=$get && (in_array(self::$route,['chat.php','upgrade.php'],true)
@@ -127,7 +197,7 @@ final class Vp3CloudProcessV1
             if (self::isAnnotationRoute(self::$route) && !isset($_SERVER['HTTP_AUTHORIZATION'])
                 && !isset($_SERVER['REDIRECT_HTTP_AUTHORIZATION']) && !isset($_SERVER['HTTP_X_VP3_CONTRACT_VERSION'])
                 && self::$route !== 'api/browser-trust-v2080.php') self::remember('vp3_annotation_traces_v1',4);
-            if(self::$page){
+            if(self::$page||$phase==='authenticated'){
                 self::remember('vp3_page_traces_v1',8);
             }elseif(self::$route==='api/phone-workspace-v1.php'){
                 self::remember('vp3_phone_traces_v1',10);
@@ -178,6 +248,9 @@ final class Vp3CloudProcessV1
         if(isset(self::$clock['session']))$latency.=', vp3_session;dur='.self::$clock['session'];
         if(isset(self::$clock['bootstrap']))$latency.=', vp3_init;dur='.self::$clock['bootstrap'];
         if(isset(self::$clock['held']))$latency.=', vp3_held;dur='.self::$clock['held'];
+        foreach(self::HTTP as $key=>$field){
+            if(isset(self::$durations[$key]))$latency.=', vp3_'.$field.';dur='.(int)round(self::$durations[$key][1]/1000);
+        }
         if(isset(self::$clock['owner_lock'],self::$clock['owner_locked']))
             $latency.=', vp3_owner;dur='.max(0,self::$clock['owner_locked']-self::$clock['owner_lock']);
         if(isset(self::$clock['account_read'],self::$clock['session_rechecked']))
@@ -187,11 +260,20 @@ final class Vp3CloudProcessV1
         }
         return $latency;
     }
+    private static string $bufferedAuth='';
+    private static function authCodes():string
+    {
+        $codes=[];
+        foreach(self::CODES['auth'] as $code)if(isset(self::$decisions['auth.'.$code]))$codes[]=$code;
+        return implode(',',$codes);
+    }
     public static function headers():void
     {
         try{
             $latency=self::$bufferedTiming??self::timing();
             header('X-VP3-Process: '.self::$id);
+            $auth=self::$bufferedAuth?:self::authCodes();
+            if($auth!=='')header('X-VP3-Auth-Decision: '.$auth);
             $action=self::action();
             if($action!=='')header('X-VP3-Operation: '.$action);
             header('Server-Timing: '.$latency,false);
@@ -240,12 +322,16 @@ final class Vp3CloudProcessV1
             // With output buffering, PHP may run shutdown handlers before
             // sending headers. Preserve the measured duration and stages
             // before clearing the clock for the next worker cycle.
-            if(!$cli&&!headers_sent())self::$bufferedTiming=self::timing();
+            if(!$cli&&!headers_sent()){
+                self::$bufferedTiming=self::timing();
+                self::$bufferedAuth=self::authCodes();
+            }
             $item=['at'=>time(),'trace'=>self::$id,'route'=>self::$route,'action'=>self::action(),
                 'method'=>$cli?'CLI':match($_SERVER['REQUEST_METHOD']??''){'POST'=>'POST','GET'=>'GET','PUT'=>'PUT','PATCH'=>'PATCH','DELETE'=>'DELETE','HEAD'=>'HEAD',default=>'OTHER'},
                 'phase'=>self::$phase,'status'=>$cli?0:(http_response_code()?:200),
                 'issue'=>$fatal?'fatal':self::$issue,'ms'=>self::ms(),'timing'=>self::$clock];
             if(self::$durations)$item['durations']=self::$durations;
+            if(self::$decisions)$item['decisions']=self::$decisions;
             if(!$cli){
                 $item['started_ms']=self::$startedAt;
                 if(self::$page)$item['build']=self::build();
@@ -260,7 +346,7 @@ final class Vp3CloudProcessV1
             if(!$cli&&(self::$page||$item['ms']>=2000))self::write('navigation',$item);
             self::write($cli?'jobs':'requests',$item);
         }catch(Throwable){} // Never change a response because observation failed.
-        finally{self::$start=0;self::$clock=[];self::$durations=[];self::$locations=[];self::$prior='';self::$issue='';self::$phase='entry';}
+        finally{self::$start=0;self::$clock=[];self::$durations=[];self::$decisions=[];self::$jobEvents=[];self::$jobFloor=0;self::$claimId=0;self::$claimStart=0;self::$locations=[];self::$prior='';self::$issue='';self::$phase='entry';}
     }
     private static function write(string $name,array $item):void
     {
@@ -326,6 +412,8 @@ final class Vp3CloudProcessV1
                 asort($marks,SORT_NUMERIC);
                 foreach($marks as $stage=>$ms)$stages[]=$stage.' +'.$ms.' ms';
                 array_push($stages,...self::durationDetails($v['durations']??null));
+                $decisions=self::safeDecisions($v['decisions']??null);
+                foreach($decisions as $code=>$n)$stages[]=$code.' × '.$n;
                 foreach(['annotation','image','initiative'] as $part){
                     $location=$v['locations'][$part]??null;
                     if(is_string($location)&&preg_match('/\A[a-zA-Z0-9_-]{1,92}\.php:[1-9][0-9]{0,6}\z/D',$location))
@@ -335,7 +423,7 @@ final class Vp3CloudProcessV1
                 $held=$v['timing']['held']??$v['timing']['held_min']??null;
                 $started=$v['started_ms']??null;
                 $rows[]=array_intersect_key($v,array_flip(['at','route','action','trace','method','phase','issue','status','ms']))+
-                    ['stages'=>$stages,'prior'=>is_string($prior)&&preg_match('/\A[a-f0-9]{16}\z/D',$prior)?$prior:'',
+                    ['stages'=>$stages,'decisions'=>$decisions,'prior'=>is_string($prior)&&preg_match('/\A[a-f0-9]{16}\z/D',$prior)?$prior:'',
                      'held'=>is_int($held)&&$held>=0&&$held<=$v['ms']?$held:null,
                      'minimum'=>isset($v['timing']['held_min']),'marks'=>$marks,
                      'build'=>is_string($v['build']??null)&&preg_match('/\A[a-f0-9]{12}\z/D',$v['build'])?$v['build']:'',
@@ -407,7 +495,7 @@ final class Vp3CloudProcessV1
                     ||!in_array($row['method'],['GET','POST','PUT','PATCH','DELETE','HEAD'],true))return null;
                 if(!isset($allowed[$row['action']]))$row['action']='';
                 return array_intersect_key($row,array_flip(['at','trace','route','action','method','prior','status','session',
-                    'held','minimum','setup','ms','total','build','marks']));
+                    'held','minimum','setup','ms','total','build','marks','decisions']));
             };
             foreach(self::recent() as $row){
                 if(!in_array($row['trace'],$ids,true)||!($safe=$clean($row)))continue;

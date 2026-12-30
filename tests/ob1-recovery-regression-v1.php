@@ -100,3 +100,41 @@ $res=vp3_initiative_execute_v1($pdo,$one,$lostClaim,static function()use(&$attem
 scope_check($attempts===1&&!$res['ok']&&$res['reason']==='execution_no_longer_active'
     &&!(int)$pdo->query("SELECT count(*) FROM agent_workflow_receipts WHERE run_id=$lost")->fetchColumn(),
     'A superseded lease cannot save or fail another worker’s run');
+
+// The database commits successfully, but the driver loses the acknowledgement.
+// The checked writer must consult the committed proof once, even if the error
+// looks like a statement conflict, and cannot enter the write callback twice.
+final class Ob1LostAckPDO extends PDO
+{
+    public function commit():bool
+    {
+        parent::commit();
+        $e=new PDOException('Simulated missing commit response');
+        $e->errorInfo=['HY000',2013,'fixture'];
+        throw $e;
+    }
+}
+$lostAck=new Ob1LostAckPDO('sqlite::memory:');
+$lostAck->exec('CREATE TABLE durable(id INTEGER PRIMARY KEY)');
+foreach([true,false] as $proof){
+    $writes=$reads=0;
+    $lostAck->exec('DELETE FROM durable');
+    try{
+        $value=vp3_ob1_save_checked_v1($lostAck,
+            static function()use($lostAck,&$writes):array{
+                ++$writes;
+                $lostAck->exec('INSERT INTO durable VALUES(1)');
+                return ['receipt_id'=>1];
+            },false,
+            static function(array $value)use($lostAck,$proof,&$reads):bool{
+                ++$reads;
+                return $proof&&(int)$lostAck->query('SELECT id FROM durable')->fetchColumn()===$value['receipt_id'];
+            });
+        $accepted=$value['receipt_id']===1;
+    }catch(PDOException $e){
+        if(($e->errorInfo[1]??0)!==2013)throw $e;
+        $accepted=false;
+    }
+    scope_check($accepted===$proof&&$reads===1&&$writes===1&&!$lostAck->inTransaction(),
+        $proof?'A committed receipt settles a lost response without replay':'Missing proof never authorizes replay or a success claim');
+}
