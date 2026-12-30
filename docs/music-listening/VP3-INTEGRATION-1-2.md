@@ -12,9 +12,15 @@ A documented dispute with a complete chain withholds the affected credit. A miss
 
 New receipt and retry downloads carry explicit type markers. Readers accept earlier receipt and retry formats. Keep old copies named as delivered and outside general document sync. A renamed, unmarked legacy checksum or retry blob cannot always be identified. The album, backup, secret and retry should never be posted in a support ticket.
 
+## Check the listening device before resuming
+
+VP3, Stoneward and a newly generated standalone reader share the same output check. A device notification, audio sink change or interrupted audio context pauses playback and disconnects temporary controls. A browser can signal a change without listing a different device, so even an ambiguous input or output notification pauses this session. The player does not ask for microphone access. A film loses its media source while playback is blocked. Confirm the current output locally, then press play. Confirmation restores the film controls, previous position and mute choice without starting either source. Replace an older standalone reader separately after approval.
+
+HomeServer resolves the selected speaker before decoding, checks it before opening the stream and before each write, and stops on a missing or changed output. Choose the position locally and press Play again. A fixed output does not follow a system default change. A browser or driver that never reports the physical reroute remains a risk. Test actual audio with wired and wireless devices before distribution.
+
 ## Reproduce the cross-store exercise
 
-Use isolated checkouts of VP3, Stoneward and native R7 and the same Cloud workspace policy on the R7 Cloud line. Use Node 24, PHP with PDO SQLite, the HomeServer Python dependencies and local Playwright Chromium and WebKit. Start in the VP3 tree. Set STORE and HOME_TREE to the other absolute source paths. Keep the generated QA directory private and disposable. Do not reuse its data for production.
+Use isolated checkouts of VP3, Stoneward and native R7 and the same Cloud workspace policy on the R7 Cloud line. Use Node 24, FFmpeg with H.264 and AAC, PHP with PDO SQLite, the HomeServer Python dependencies and local Playwright Chromium and WebKit. Start in the VP3 tree. Set STORE and HOME_TREE to the other absolute source paths. Keep the generated QA directory private and disposable. Do not reuse its data for production.
 
 ```sh
 export VP3_CLOUD_SOURCE="$PWD"
@@ -27,6 +33,9 @@ python3 "$HOME_TREE/tests/workspace_sync_http.py"
 python3 "$HOME_TREE/tests/owned_music_history_r7.py" "$QA" --browser
 python3 tests/vp3-backup-archive.py "$STORE" --owner-qa "$QA"
 python3 tests/vp3-backup-archive.py "$STORE" --owner-qa "$QA" --engine webkit
+python3 tests/vp3-private-output.py "$STORE"
+python3 tests/vp3-private-output.py "$STORE" --engine webkit
+python3 "$HOME_TREE/tests/owned_music_r7.py"
 python3 tests/vp3-dispatch-pair.py "$STORE"
 python3 tests/vp3-ownership-regression.py "$STORE"
 ```

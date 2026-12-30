@@ -66,12 +66,14 @@ export function albumNotes(s,panel,fields,valid) {
 export function stopFilm(s) {
     const film=s?.film
     if(!film) return
+    s.setFilmBlocked=null
     s.film=null
+    film.muted=true
     film.pause()
     film.removeAttribute('src')
     film.load()
 }
-export async function showFilm(s,panel,asset,valid,lang) {
+export async function showFilm(s,panel,asset,valid,lang,devices) {
     const name=hex(asset)
     const [width,height,duration,description,cues]=s.assets.get(name)[4]
     const state=add(panel,'p','Verifying this film…')
@@ -81,7 +83,7 @@ export async function showFilm(s,panel,asset,valid,lang) {
         if(!valid()) return
         const film=s.film=add(panel,'video','','edition-film')
         const current=()=>valid() && s.film===film
-        film.controls=true
+        film.controls=false
         film.playsInline=true
         film.preload='metadata'
         film.disableRemotePlayback=true
@@ -102,7 +104,7 @@ export async function showFilm(s,panel,asset,valid,lang) {
             for(const [start,,line] of cues) {
                 const b=add(text,'button',String(Math.floor(start/60000))+':'+String(Math.floor(start/1000)%60).padStart(2,'0')+'   '+line,'cue')
                 b.lang=lang||''
-                b.onclick=()=>{if(current()&&film.readyState) film.currentTime=start/1000}
+                b.onclick=()=>{if(current()&&!devices.blocked&&film.readyState) film.currentTime=start/1000}
             }
         }
         const refresh=()=>{
@@ -111,26 +113,55 @@ export async function showFilm(s,panel,asset,valid,lang) {
             captions.textContent=cues.find(([a,b])=>a<=at&&at<b)?.[2]||''
         }
         film.ontimeupdate=film.onseeked=refresh
-        film.onplay=()=>{
-            if(!current()||document.hidden||document.body.classList.contains('masked')) film.pause()
-            else s.engine.pause()
+        const url=URL.createObjectURL(file)
+        s.photos.push(url)
+        let suspended=null,position=0,muted=false
+        // A paused element with a live source can be restarted by native
+        // controls. Remove the source until the owner confirms locally.
+        s.setFilmBlocked=blocked=>{
+            if(!current() || suspended===blocked) return
+            suspended=blocked
+            if(blocked) {
+                if(film.readyState) position=film.currentTime
+                muted=film.muted
+                film.muted=true
+                film.controls=false
+                film.pause()
+                film.removeAttribute('src')
+                film.load()
+                state.textContent='Check the audio output before playing this film.'
+                return
+            }
+            film.pause()
+            film.muted=muted
+            film.controls=true
+            state.textContent='Loading this film…'
+            film.src=url
+        }
+        film.onplay=film.onplaying=()=>{
+            if(!current()||devices.blocked||document.hidden||document.body.classList.contains('masked')) {
+                film.pause()
+                return
+            }
+            if(!film.paused) s.engine.pause()
         }
         film.onerror=()=>{
-            if(current()) state.textContent='This browser cannot play the included film. Keep your original file and try a compatible reader.'
+            if(current()&&!devices.blocked) state.textContent='This browser cannot play the included film. Keep your original file and try a compatible reader.'
         }
         film.onloadedmetadata=()=>{
-            if(!current()) return
+            if(!current()||devices.blocked) return
             if(film.videoWidth!==width||film.videoHeight!==height||!Number.isFinite(film.duration)||
                 Math.abs(1000*film.duration-duration)>120) {
                 stopFilm(s)
                 state.textContent='Video details differ from the approved edition.'
                 return
             }
+            if(position>0) film.currentTime=Math.min(position,film.duration)
+            position=0
             state.textContent=description||'Included video'
             refresh()
         }
-        const url=URL.createObjectURL(file)
-        s.photos.push(url)
-        film.src=url
+        // Recheck after readTab, even when loading started before the change.
+        s.setFilmBlocked(devices.blocked)
     } catch {if(valid()) state.textContent='The included film could not be verified.'}
 }

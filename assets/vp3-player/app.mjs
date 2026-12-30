@@ -72,11 +72,11 @@ function mediaActions(s) {
         seekforward:v=>seek(s,player.currentTime+(v.seekOffset||10)),
         nexttrack:()=>advance(s,1),previoustrack:()=>advance(s,-1)
     }
-    const token=s?.generation
+    const token=s?.generation, route=devices.revision
     for(const key of events) {
         try {
             ms.setActionHandler(key,s?args=>{
-                if(live(s)&&s.generation===token) commands[key](args)
+                if(live(s)&&s.generation===token&&!devices.blocked&&devices.revision===route) commands[key](args)
             }:null)
         } catch {}
     }
@@ -98,7 +98,7 @@ function revoke(urls) {
     urls.length=0
 }
 const recovery=recoveryPanel(proofs,fullHash,message)
-const devices=devicePanel({owner:()=>session,play,advance,seek,select:load,
+const devices=devicePanel({owner:()=>session,play,advance,seek,select:load,onConfirm:mediaActions,
     canSelect:(s,i)=>!!s.tracks[i]&&!damaged(s,i)})
 function mask(hide) {
     if(hide) devices.disconnect()
@@ -473,7 +473,7 @@ async function cover(s) {
 function title(t) { return [t[5],t[6]].filter(Boolean).join(' · ') }
 const damaged=(s,i)=>s.full?.info.damaged.includes(hex(s.tracks[i][7]))
 function load(s,i,autoplay,seconds=0) {
-    if(!live(s)||!s.tracks[i]) return
+    if(!live(s)||!s.tracks[i]||(devices.blocked && s.engine.occurrence)) return
     if(damaged(s,i)) {
         s.engine.clear()
         $('output').textContent='Track damaged'
@@ -503,7 +503,7 @@ function play(s) {
     s.engine.play()
 }
 function advance(s,dir,ended=false,autoplay=true) {
-    if(!live(s)||!s.engine) return
+    if(devices.blocked||!live(s)||!s.engine) return
     let i=s.index
     for(let checked=0;checked<s.tracks.length;checked++) {
         if(!ended || s.repeat!==2) i+=dir
@@ -520,7 +520,7 @@ function advance(s,dir,ended=false,autoplay=true) {
     $('output').textContent='No playable tracks'
 }
 function seek(s,seconds) {
-    if(live(s)&&s.engine.occurrence&&Number.isFinite(seconds)) {
+    if(!devices.blocked&&live(s)&&s.engine.occurrence&&Number.isFinite(seconds)) {
         s.lastMedia=-Infinity
         s.engine.seek(seconds)
         tick(s)
@@ -578,7 +578,7 @@ function listen(s) {
             interrupted:'Interrupted · Tap play',ended:'Finished',error:'Unable to play'})[p.status]
         if(p.status==='idle') $('seek').disabled=$('play').disabled=true
         if(p.status==='paused'||p.status==='interrupted') save(s,true)
-        if(p.status==='interrupted') devices.disconnect()
+        if(p.status==='interrupted') devices.interrupt()
         if(document.hidden && ['paused','ended','error'].includes(p.status))
             queueMicrotask(()=>{if(document.hidden && live(s) && p.paused) clearSession()})
         if(p.status==='playing'&&!s.firstScheduled) s.firstScheduled=performance.now()
@@ -657,7 +657,7 @@ function render(s) {
                 $('verification').textContent=$('verification').textContent.replace('Backup verified','Backup unchecked')
             render(s)
         })
-        if(type==='video') return void showFilm(s,panel,value,valid,lang)
+        if(type==='video') return void showFilm(s,panel,value,valid,lang,devices)
         if(type==='custom'&&label==='Album notes') return albumNotes(s,panel,value,valid)
         if(key==='details') {
             const info=s.album.track(s.album.info.order[s.index])
