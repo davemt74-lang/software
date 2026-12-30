@@ -118,11 +118,42 @@ try{
     check($copied===$assetBytes&&$asset['sha256']===hash('sha256',$copied),'Full original file and checksum');
     rejected(fn()=>workspace_sync_exchange_v1($session,['action'=>'asset','dataset'=>'products','revision'=>$manifest['revision'],'asset_id'=>$asset['asset_id'],'offset'=>0]),'Cross-dataset file leak');
     check(workspace_sync_asset_path_v1('../includes/bootstrap.php')===null&&workspace_sync_asset_path_v1('https://outside.invalid/file')===null,'File path scope');
+
+    // A stale digest or a later chunk may not bypass a changed, renamed file.
+    $stamp=filemtime($file);
+    foreach(['VP3M','VP3B','VP3U','VP3P','VP3L','VP3T',"\x84\x65trust"] as $magic){
+        file_put_contents($file,substr_replace($assetBytes,$magic,0,strlen($magic)));
+        touch($file,$stamp);clearstatcache(true,$file);
+        check(workspace_sync_asset_path_v1($relative)===null,'Renamed package offered');
+        foreach([0,VP3_WORKSPACE_ASSET_CHUNK] as $offset)
+            rejected(fn()=>workspace_sync_exchange_v1($session,['action'=>'asset','dataset'=>'knowledge','revision'=>$manifest['revision'],'asset_id'=>$asset['asset_id'],'offset'=>$offset]),'Private retry leaked');
+        $body=workspace_sync_export_v1($pdo,1,'knowledge')['body'];
+        check(!str_contains($body,'Original file')&&!str_contains($body,basename($file)),'Private metadata leaked');
+    }
+    file_put_contents($file,str_repeat('a',43));clearstatcache(true,$file);
+    check(workspace_sync_asset_path_v1($relative)===null,'Renamed owner credential offered');
+    file_put_contents($file,$assetBytes);touch($file,$stamp);clearstatcache(true,$file);
+    check(workspace_sync_asset_path_v1($relative)===realpath($file),'Public document suppressed');
+    foreach(['album.VP3','backup.vp3b','trust.vp3t','card.Vp3U.mp3','copy%252Evp3b','vp3-vault/original.wav','private-r7/receipt.txt','dispatch.private','owner-receipt.txt'] as $id=>$name)
+        $pdo->prepare('INSERT INTO knowledge_items VALUES(?,1,?,?,?)')->execute([$id+2,'PRIVATE_OMIT',$name,'uploads/'.$name]);
+    $pdo->exec("CREATE TABLE knowledge_chunks(id INTEGER PRIMARY KEY,knowledge_id INTEGER,chunk_text TEXT)".$tail);
+    $pdo->exec("INSERT INTO knowledge_chunks VALUES(1,1,'Ordinary text'),(2,2,'PRIVATE_OMIT')");
+    $body=workspace_sync_export_v1($pdo,1,'knowledge')['body'];
+    check(!str_contains($body,'PRIVATE_OMIT')&&str_contains($body,'Ordinary text')&&str_contains($body,'Original file'),'Owner metadata exclusion');
+    check(workspace_sync_private_value_v1(['metadata_json'=>'{"nested":{"listenerBackup":"value"}}']),'Structured credential retained');
+    check(workspace_sync_private_value_v1(['metadata'=>['unit'=>'demo','receipt'=>str_repeat('a',64)]]),'Private receipt retained');
+    check(!workspace_sync_private_value_v1(['content'=>'Notes about .vp3 files']),'Unrelated note excluded');
 }finally{unlink($file);}
 $pdo->exec('UPDATE users SET is_active=0 WHERE id=1');
 rejected(fn()=>workspace_sync_exchange_v1($session,['action'=>'catalog']),'Inactive owner allowed');
 $pdo->exec('UPDATE users SET is_active=1 WHERE id=1');
 $payload=['contract'=>VP3_WORKSPACE_SYNC_V1,'source'=>'homeserver','dataset'=>'knowledge','records'=>[['table'=>'knowledge_items','source_id'=>'1','data'=>['title'=>'Complete document','content'=>str_repeat('完整 💡 ',17000)]]]];
+// A restored HomeServer must not republish an owner record.
+foreach(['owner.vp3u','private-r7/receipt.dat','VP3B_recovery'] as $name){
+    $private=$payload;$private['records'][0]['data']=['title'=>$name];
+    $hidden=json_encode($private,JSON_THROW_ON_ERROR);
+    rejected(fn()=>workspace_sync_exchange_v1($session,sealed_packets($hidden)[0]),'HomeServer owner document accepted');
+}
 $raw=json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);$revision=hash('sha256',$raw);
 function sealed_packets(string $raw,string $expected='',?string $revision=null): array{
     $revision??=hash('sha256',$raw);

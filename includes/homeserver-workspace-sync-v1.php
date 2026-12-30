@@ -6,13 +6,15 @@ const VP3_WORKSPACE_SYNC_V1='vp3.workspace-sync.v1';
 // Bind cached Cloud downloads to the current projection without decoding the full snapshot for each chunk.
 const VP3_WORKSPACE_SYNC_CLOUD_PROJECTION_V1=2;
 require_once __DIR__.'/workspace-sync-fields-r7.php';
-const VP3_WORKSPACE_SYNC_CLOUD_PREFIX_V1='{"contract":"'.VP3_WORKSPACE_SYNC_V1.'","source":"cloud","projection_version":'.VP3_WORKSPACE_SYNC_CLOUD_PROJECTION_V1.',';
+// Change the prefix (preserving both wire versions) so earlier unfiltered caches fail closed.
+const VP3_WORKSPACE_SYNC_CLOUD_PREFIX_V1='{"contract":"'.VP3_WORKSPACE_SYNC_V1.'","projection_version":'.VP3_WORKSPACE_SYNC_CLOUD_PROJECTION_V1.',"source":"cloud",';
 const VP3_WORKSPACE_SYNC_CHUNK=65536;
 const VP3_WORKSPACE_SYNC_MAX=67108864;
 const VP3_WORKSPACE_ASSET_CHUNK=1048576;
 require_once __DIR__.'/workspace-native-actions-v1.php';
 require_once __DIR__.'/vrss-v2b.php';
 require_once __DIR__.'/participant-memory-sync.php';
+require_once __DIR__.'/workspace-private-media-v1.php';
 
 function workspace_sync_registry_v1(): array
 {
@@ -146,12 +148,6 @@ function workspace_sync_select_v1(PDO $pdo,string $dataset,string $table): strin
     return implode(',',array_map(static fn($field)=>"r.`$field`",$fields));
 }
 
-function workspace_sync_reserved_path_v1(string $path): bool
-{
-    $path=str_replace('\\','/',$path);
-    return (bool)preg_match('~(?:^|/)private-r7[. ]*(?:/|$)|\.vp3b?(?:[. :/?#]|$)~i',$path);
-}
-
 function workspace_sync_project_v1(string $dataset,string $table,array $row): array
 {
     $row=array_intersect_key($row,array_flip(explode(' ',VP3_SYNC_CLOUD_FIELDS[$dataset][$table])));
@@ -172,7 +168,7 @@ function workspace_sync_project_v1(string $dataset,string $table,array $row): ar
             $row['tags_json']='[]';
     }
     foreach($row as $field=>$value){
-        if(str_ends_with($field,'_path')&&is_string($value)&&workspace_sync_reserved_path_v1($value))unset($row[$field]);
+        if(str_ends_with($field,'_path')&&is_string($value)&&workspace_sync_private_upload_v1($value))unset($row[$field]);
     }
     return workspace_sync_safe_v1($row);
 }
@@ -188,7 +184,7 @@ function workspace_sync_predicate_v1(array $descriptor,string $alias='r'): strin
         if(in_array($flag,$columns,true))$filters.=" AND $alias.`$flag`=1";
     if(in_array('storage_destination',$columns,true))$filters.=" AND $alias.storage_destination='cloud'";
     if($table==='knowledge_items'&&in_array('file_type',$columns,true))
-        $filters.=" AND LOWER(COALESCE($alias.file_type,'')) NOT IN ('coding_canvas','private_transcript','vp3','vp3b','face','grant','receipt')";
+        $filters.=" AND LOWER(COALESCE($alias.file_type,'')) NOT IN ('coding_canvas','private_transcript','vp3','vp3b','vp3t','vp3u','vp3m','vp3p','vp3l','face','grant','receipt')";
     if($table==='artist_transcript_sessions_v172'&&in_array('discarded_at',$columns,true))$filters.=" AND $alias.discarded_at IS NULL";
     if(!$descriptor)return "$alias.`$column`=?".$filters;
     $parent=array_shift($descriptor);$parentKey=array_shift($descriptor);
@@ -196,12 +192,12 @@ function workspace_sync_predicate_v1(array $descriptor,string $alias='r'): strin
         workspace_sync_predicate_v1(array_merge([$parent],$descriptor),'p').')'.$filters;
 }
 
-function workspace_sync_asset_path_v1(string $path): ?string
+function workspace_sync_local_upload_v1(string $path): ?string
 {
     $root=realpath(dirname(__DIR__).'/uploads');
     if(!$root||$path===''||str_contains($path,"\0")||preg_match('~^[a-z][a-z0-9+.-]*:~i',$path))return null;
     $candidate=realpath(dirname(__DIR__).'/'.ltrim(str_replace('\\','/',$path),'/'));
-    if(!$candidate||workspace_sync_reserved_path_v1($path)||workspace_sync_reserved_path_v1($candidate)||!is_file($candidate)||!str_starts_with($candidate,$root.DIRECTORY_SEPARATOR))return null;
+    if(!$candidate||!is_file($candidate)||!str_starts_with($candidate,$root.DIRECTORY_SEPARATOR))return null;
     return $candidate;
 }
 
@@ -235,8 +231,19 @@ function workspace_sync_asset_chunk_v1(PDO $pdo,int $uid,string $dataset,array $
         throw new RuntimeException('Workspace attachment changed; retry.',409);
     if(!is_int($offset)||$offset<0||$offset%VP3_WORKSPACE_ASSET_CHUNK!==0||($size>0&&$offset>=$size)||($size===0&&$offset!==0))
         throw new InvalidArgumentException('Invalid workspace attachment offset.');
-    $handle=fopen($path,'rb');if(!$handle)throw new RuntimeException('Workspace attachment unavailable.');
-    try{if(fseek($handle,$offset)!==0)throw new RuntimeException('Workspace attachment unavailable.');$chunk=fread($handle,VP3_WORKSPACE_ASSET_CHUNK);if($chunk===false)throw new RuntimeException('Workspace attachment unavailable.');}
+    $handle=@fopen($path,'rb');if(!$handle)throw new RuntimeException('Workspace attachment unavailable.');
+    try{
+        // Check the actual handle on every offset, including restored or retried copies.
+        $info=fstat($handle);
+        $prefix=fread($handle,64);
+        if(!$info||$info['size']!==$size||$info['mtime']!==(int)$asset['modified_at']||
+           $prefix===false||workspace_sync_private_file_prefix_v1($prefix,$size))
+            throw new RuntimeException('Workspace attachment changed; retry.',409);
+        if(fseek($handle,$offset)!==0)throw new RuntimeException('Workspace attachment unavailable.');
+        $chunk=fread($handle,VP3_WORKSPACE_ASSET_CHUNK);
+        if($chunk===false||($offset===0&&workspace_sync_private_bytes_v1($chunk)))
+            throw new RuntimeException('Workspace attachment unavailable.');
+    }
     finally{fclose($handle);}
     return ['revision'=>$asset['revision'],'asset_id'=>$asset['asset_id'],'sha256'=>$asset['sha256'],'offset'=>$offset,'total_bytes'=>$size,'chunk'=>base64_encode($chunk)];
 }
@@ -245,23 +252,29 @@ function workspace_sync_export_v1(PDO $pdo,int $userId,string $dataset): array
 {
     workspace_sync_dataset_v1($dataset);
     if($userId<1)throw new InvalidArgumentException('Invalid workspace owner.');
-    $records=[];$available=[];$unavailable=[];
-    foreach(workspace_sync_registry_v1()[$dataset] as $descriptor){
+    $records=[];$available=[];$unavailable=[];$hidden=[];
+    $descriptors=workspace_sync_registry_v1()[$dataset];
+    foreach($descriptors as $descriptor){
         $table=$descriptor[0];
         if(!workspace_sync_descriptor_ready_v1($descriptor)){$unavailable[]=$table;continue;}
         $available[]=$table;
         $stmt=$pdo->prepare("SELECT ".workspace_sync_select_v1($pdo,$dataset,$table)." FROM `$table` r WHERE ".workspace_sync_predicate_v1($descriptor));
         $stmt->execute([$userId]);
         while($row=$stmt->fetch(PDO::FETCH_ASSOC)){
+            if(workspace_sync_private_row_v1($row)){
+                if(isset($row['id']))$hidden[$table][$row['id']]=true;
+                continue;
+            }
             $row=workspace_sync_project_v1($dataset,$table,$row);
             ksort($row);
             $encoded=json_encode($row,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
             $records[]=['table'=>$table,'source_id'=>(string)($row['id']??hash('sha256',$encoded)),'data'=>$row,'record_revision'=>hash('sha256',$encoded)];
         }
     }
+    $records=workspace_sync_public_records_v1($records,$descriptors,$hidden);
     usort($records,static fn($a,$b)=>[$a['table'],$a['source_id']]<=>[$b['table'],$b['source_id']]);
     $q=$pdo->prepare('SELECT path,size_bytes,modified_at,sha256 FROM homeserver_workspace_assets_v1 WHERE user_id=? AND dataset=?');$q->execute([$userId,$dataset]);$prior=$q->fetchAll(PDO::FETCH_ASSOC);
-    $payload=['contract'=>VP3_WORKSPACE_SYNC_V1,'source'=>'cloud','projection_version'=>VP3_WORKSPACE_SYNC_CLOUD_PROJECTION_V1,'dataset'=>$dataset,'records'=>$records,
+    $payload=['contract'=>VP3_WORKSPACE_SYNC_V1,'projection_version'=>VP3_WORKSPACE_SYNC_CLOUD_PROJECTION_V1,'source'=>'cloud','dataset'=>$dataset,'records'=>$records,
       'available_tables'=>$available,'unavailable_tables'=>$unavailable,'files'=>workspace_sync_assets_v1($records,$prior)];
     $body=json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
     if(strlen($body)>VP3_WORKSPACE_SYNC_MAX)throw new RuntimeException('Workspace dataset exceeds transfer capacity; existing replica preserved.');
@@ -345,6 +358,8 @@ function workspace_sync_validate_home_v1(string $full,string $dataset): int
            !is_string($record['source_id']??null)||!preg_match('/^[a-zA-Z0-9._:-]{1,190}$/D',$record['source_id'])||!is_array($record['data']??null))
             throw new InvalidArgumentException('Invalid workspace record.');
         $table=$record['table'];$data=$record['data'];$key=$table.':'.$record['source_id'];
+        if(workspace_sync_private_table_v1($record['table'])||workspace_sync_private_value_v1($record))
+            throw new InvalidArgumentException('Unsupported workspace record.');
         if(isset($seen[$key]))throw new InvalidArgumentException('Duplicate workspace record.');
         $seen[$key]=true;
         if(array_diff(array_keys($data),explode(' ',VP3_SYNC_HOME_FIELDS[$dataset][$table])))
