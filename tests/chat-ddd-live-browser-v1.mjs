@@ -1857,7 +1857,13 @@ async function runStandard(){
       await panel.waitFor({state:'visible',timeout:4000});
     };
     await pressStatus('home');await inside.getByText('Update available').waitFor();
-    check((await inside.innerText()).includes('1.4.1')&&await inside.locator('a').getAttribute('href')===origin+'/settings-homeserver.php','installed version and latest release');
+    const settingsLink=inside.getByRole('link',{name:'Open HomeServer settings',exact:true});
+    const localHealth=inside.getByRole('link',{name:/^Open System Health on this PC/});
+    check((await inside.innerText()).includes('1.4.1')&&
+      await settingsLink.getAttribute('href')===origin+'/settings-homeserver.php'&&
+      await localHealth.getAttribute('href')==='http://127.0.0.1:4377/assets/phone-check-r7.html'&&
+      await localHealth.getAttribute('rel')==='noopener noreferrer',
+      'installed version, latest release and separate local health destination');
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/server.png'});
     await click('dismiss');await pressStatus('hardware');await inside.getByText('Audio starter kit').waitFor();
     check((await inside.locator('a.ddd-product').evaluateAll(all=>all.map(n=>n.getAttribute('href')))).join()===origin+'/shop.php?item=kit,'+origin+'/chat.php?hardware_store=1&hardware_item=camera','actual product destinations');
