@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS production_cells (
  unit TEXT PRIMARY KEY, active TEXT, attempts INTEGER NOT NULL DEFAULT 0,
  high_water INTEGER NOT NULL DEFAULT 0, verified INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS card_service_approvals (
+ unit TEXT PRIMARY KEY REFERENCES units(id), proof TEXT NOT NULL, expires INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS production_history (
  seq INTEGER PRIMARY KEY, run TEXT NOT NULL, job TEXT, slots TEXT NOT NULL,
  event TEXT NOT NULL, created INTEGER NOT NULL
@@ -43,6 +46,7 @@ SQL);
             'create' => $service->create($b),
             'close-press' => $service->closePress($b),
             'get', 'report' => $service->snapshot($service->run($b['run'] ?? null), $op === 'report'),
+            'repair' => $service->repair($b),
             'start', 'print', 'reprint' => $service->begin($op, $b),
             'resume', 'verify', 'finish', 'confirm', 'abort' => $service->decide($op, $b),
             'hold', 'cancel' => $service->isolate($op, $b),
@@ -72,7 +76,17 @@ SQL);
     // The signed handle is supplied by the authorized writer outside the URL.
     public static function station(Vp3Dispatch $d, string $unit, array $input): bool
     {
-        if (!self::writable($d,$unit)) return false;
+        if (!self::writable($d,$unit)) {
+            $u=$d->unit($unit);
+            if ($u['kind']!=='usb' || !$u['order_id']) return false;
+            $job=$d->sql("SELECT j.* FROM production_jobs j JOIN production_cells c ON c.active=j.id
+                WHERE c.unit=? AND j.run=? AND j.mode='write' AND j.status='open'",[$unit,$u['run']])->fetch();
+            if (!$job || ($input['job']??null)!==$job['id'] || ($input['station']??null)!==$job['station']
+                || !is_string($input['signature']??null) || !hash_equals($job['signature'],$input['signature'])) return false;
+            $service=new self($d);
+            $manifest=$service->open($job,$service->run($u['run']));
+            return ($manifest['repair']??null)===$u['order_id'] && $manifest['cards'][0]['unit']===$unit;
+        }
         $job=(new self($d))->query("SELECT j.id,j.station,j.signature FROM production_jobs j
             JOIN production_cells c ON c.active=j.id WHERE c.unit=? AND j.status='open' AND j.mode='write'",
             [$unit])->fetch(PDO::FETCH_ASSOC);
@@ -137,7 +151,18 @@ SQL);
             LEFT JOIN production_jobs j ON j.id=c.active WHERE u.run=? ORDER BY u.slot', [$run['id']]);
         $slots = $rows->fetchAll(PDO::FETCH_ASSOC);
         vp3d_check(count($slots)===(int)$run['quantity'], 'Unexpected number of production records.',409);
+        $repairs=[];
+        if (!$report && $run['kind']!=='collector' && !empty($this->d->offer['seller'])
+            && $this->d->allowed('sell') && $this->d->allowed('manufacture')) {
+            $repairs=$this->query("SELECT u.id,p.order_id FROM units u
+                JOIN test_positions p ON p.unit=u.id AND p.order_id=u.order_id
+                JOIN test_orders o ON o.id=p.order_id AND o.store=u.store AND o.edition=u.edition
+                WHERE u.run=? AND u.state IN ('delivered','claimed') AND p.dispatched IS NOT NULL
+                AND p.refund IS NULL AND p.hold='damaged' AND o.seller=? AND o.settled IS NOT NULL
+                AND o.status IN ('paid','partial_refund')",[$run['id'],$this->d->offer['seller']])->fetchAll(PDO::FETCH_KEY_PAIR);
+        }
         foreach ($slots as &$cell) {
+            if (isset($repairs[$cell['unit']])) $cell['repair']=$repairs[$cell['unit']];
             if ($cell['register_id'] !== null && $cell['state']==='ready') $cell['state']='counter';
             unset($cell['register_id']);
         }
@@ -180,6 +205,7 @@ SQL);
             return $this->snapshot($existing);
         }
         $d->requireCap('manufacture');
+        $d->requireFulfillment();
         if ($numbered) {
             $d->requireCap('publish');
             vp3d_check($d->current() && $d->offer['bytes']+4096<=268435456,
@@ -211,6 +237,117 @@ SQL);
         return $row;
     }
 
+    // The private issuer attests independent verification of the original
+    // recipient. No customer secrets, personal files or credentials are shared.
+    public static function approveRepair(Vp3Dispatch $d,string $unit,string $order): string
+    {
+        vp3d_check(PHP_SAPI==='cli','Operator verification required.',403);
+        $service=new self($d);
+        return $d->atomic(function () use ($service,$d,$unit,$order) {
+            $run=$service->run($d->unit($unit)['run']);
+            $row=$service->repairCell($run,$unit,$order,null);
+            if ($row['state']==='delivered') {
+                // A report by a payer alone cannot revoke a gift. Once the
+                // operator verifies the actual recipient, retire the insert
+                // even if a station has not yet opened the repair.
+                $row['generation']=$row['high_water']=(int)$row['high_water']+1;
+                $d->sql('UPDATE units SET generation=? WHERE id=?',[$row['generation'],$unit]);
+                $d->sql('UPDATE production_cells SET high_water=? WHERE unit=?',[$row['generation'],$unit]);
+                $d->sql('DELETE FROM challenges WHERE unit=?',[$unit]);
+            }
+            $token=bin2hex(random_bytes(32));
+            $d->sql('INSERT OR REPLACE INTO card_service_approvals VALUES(?,?,?)',
+                [$unit,$service->approvalHash($row,$token),time()+900]);
+            $service->record('repair-approved',$run['id'],[$row['slot']]);
+            return $token;
+        });
+    }
+
+    private function approvalHash(array $row,string $token): string
+    {
+        return $this->d->token('card-repair',vp3b_hash([$row['order_id'],$row['id'],$row['generation'],
+            $row['high_water'],$row['state'],$row['listener'],$row['recipient'],vp3b_hex($token,64)]));
+    }
+
+    private function repairCell(array $run,string $unit,string $order,?string $active): array
+    {
+        $d=$this->d;
+        $row=$this->query("SELECT u.*, c.active, c.high_water, o.offer
+            FROM units u JOIN production_cells c ON c.unit=u.id
+            JOIN test_positions p ON p.order_id=u.order_id AND p.line=u.line AND p.ordinal=u.ordinal
+                AND p.unit=u.id AND p.run=u.run AND p.slot=u.slot AND p.kind=u.kind
+            JOIN test_orders o ON o.id=p.order_id AND o.store=u.store AND o.edition=u.edition
+            WHERE u.id=? AND u.run=? AND u.store=? AND u.edition=? AND u.kind=? AND o.id=? AND o.seller=?
+                AND o.settled IS NOT NULL AND o.status IN ('paid','partial_refund')
+                AND p.dispatched IS NOT NULL AND p.hold='damaged' AND p.refund IS NULL AND c.verified=1",
+            [vp3b_hex($unit),$run['id'],$d->store,$d->edition,$run['kind'],vp3b_hex($order),$d->offer['seller']??null])->fetch(PDO::FETCH_ASSOC);
+        vp3d_check($row && $row['active']===$active && $this->matches($run) && in_array($row['kind'],['usb','qr'],true)
+            && $this->matches(json_decode($row['offer'],true,24,JSON_THROW_ON_ERROR))
+            && (($row['state']==='delivered' && !$row['listener'] && !$row['recipient'] && !$row['claimed']) ||
+                ($row['state']==='claimed' && $row['listener'] && $row['recipient'] && $row['claimed'])),
+            'Check the original handoff, recipient and damage report. Sealed kits cannot be reissued.',409);
+        return $row;
+    }
+
+    private function canRepair(): void
+    {
+        $this->d->requireCap('sell');
+        $this->d->requireCap('manufacture');
+        vp3d_check($this->d->current(),'Restore the approved edition before replacing a card.',409);
+    }
+
+    // One unit per repair. A sold position never becomes available stock.
+    private function repair(array $b): array
+    {
+        $this->canRepair();
+        $run=$this->run($b['run']??null);
+        $station=vp3b_hex($b['station']??null);
+        $request=vp3b_hex($b['request']??null);
+        $unit=vp3b_hex($b['unit']??null);
+        $order=vp3b_hex($b['order']??null);
+        vp3d_check(($b['proof']??null)===true && ($b['custody']??null)===true,
+            'Check a test print and isolate every damaged card and exposed insert.');
+        $prior=$this->query('SELECT * FROM production_jobs WHERE run=? AND request=?',[$run['id'],$request])->fetch(PDO::FETCH_ASSOC);
+        if ($prior) {
+            $cell=json_decode($prior['cells'],true,8,JSON_THROW_ON_ERROR)[0];
+            vp3d_check($prior['station']===$station && ($cell['order']??null)===$order && $cell['unit']===$unit,
+                'This request belongs to another service attempt.',409);
+            return $this->open($prior,$run);
+        }
+        $u=$this->repairCell($run,$unit,$order,null);
+        $hash=$this->approvalHash($u,$b['approval']??'');
+        vp3d_check($this->query('DELETE FROM card_service_approvals WHERE unit=? AND proof=? AND expires>?',
+            [$unit,$hash,time()])->rowCount()===1,'Obtain a fresh independent recipient approval.',403);
+        $id=vp3b_id();
+        // A discarded insert never becomes active on a later attempt.
+        $generation=(int)$u['high_water']+2;
+        $this->query('UPDATE units SET generation=? WHERE id=?',[$generation-1,$unit]);
+        $this->query('DELETE FROM challenges WHERE unit=?',[$unit]);
+        $this->query('UPDATE production_cells SET active=?,high_water=?,attempts=attempts+1 WHERE unit=?',
+            [$id,$generation,$unit]);
+        $slot=(int)$u['slot'];
+        $mode=$run['kind']==='usb'?'write':'reprint';
+        $cells=[compact('order','unit','slot','generation')+['before'=>$u['state']]];
+        $job=['id'=>$id,'station'=>$station,'mode'=>$mode,'cells'=>vp3b_encode($cells),'status'=>'open'];
+        $result=$this->manifest($job,$run);
+        $this->query('INSERT INTO production_jobs(id,run,request,station,mode,cells,signature,status,created)
+            VALUES(?,?,?,?,?,?,?,?,?)',[$id,$run['id'],$request,$station,$mode,$job['cells'],$result['signature'],'open',time()]);
+        $this->record('repair-started',$run['id'],[$slot],$id);
+        $this->d->audit('repair.original-order',$unit,['order'=>$order,'job'=>$id]);
+        return $result;
+    }
+
+    public static function stopRepair(Vp3Dispatch $d,string $unit): void
+    {
+        $d->sql('DELETE FROM card_service_approvals WHERE unit=?',[$unit]);
+        $row=$d->sql('SELECT u.run,u.slot,c.active FROM units u JOIN production_cells c ON c.unit=u.id
+            WHERE u.id=? AND u.order_id IS NOT NULL AND c.active IS NOT NULL',[$unit])->fetch();
+        if (!$row) return;
+        $d->sql("UPDATE production_jobs SET status='held' WHERE id=?",[$row['active']]);
+        $d->sql('UPDATE production_cells SET active=NULL WHERE unit=?',[$unit]);
+        (new self($d))->record('repair-held',$row['run'],[(int)$row['slot']],$row['active']);
+    }
+
     private function begin(string $op, array $b): array
     {
         $run = $this->run($b['run'] ?? null);
@@ -236,7 +373,7 @@ SQL);
             [$run['id'],$request])->fetch(PDO::FETCH_ASSOC);
         if ($previous) {
             $cells = json_decode($previous['cells'],true,8,JSON_THROW_ON_ERROR);
-            vp3d_check($previous['mode']===$mode && $previous['station']===$station && array_column($cells,'slot')===$slots,
+            vp3d_check(!isset($cells[0]['order']) && $previous['mode']===$mode && $previous['station']===$station && array_column($cells,'slot')===$slots,
                 'This request is already associated with another batch.',409);
             return $this->open($previous,$run);
         }
@@ -273,22 +410,42 @@ SQL);
         $cards = [];
         foreach (json_decode($job['cells'], true, 8, JSON_THROW_ON_ERROR) as $cell) {
             $slot = $cell['slot'];
-            $u = $this->cell($run,$slot);
             $unit = $cell['unit'];
+            $repair=isset($cell['order']);
+            if ($repair) {
+                $this->canRepair();
+                $u=$this->repairCell($run,$unit,$cell['order'],$job['id']);
+                vp3d_check((int)$u['slot']===$slot && (int)$u['generation']+1===$cell['generation'],
+                    'The original service position changed.',409);
+                $this->d->checkRepairDelivery($u);
+            } else $u = $this->cell($run,$slot);
             $generation = $cell['generation'];
             vp3d_check($u['id']===$unit && $u['active']===$job['id'] && (int)$u['high_water']===$generation &&
-                $u['state']===($job['mode']==='write'?'writing':'printing'), 'Production assignment changed.',409);
+                $u['state']===($repair?$cell['before']:($job['mode']==='write'?'writing':'printing')), 'Production assignment changed.',409);
             $serial = strtoupper(substr($run['id'],0,7)).'-'.sprintf('%03d',$slot);
             $insert = strtoupper(substr($this->d->token('insert', "$unit:$generation"),0,10));
             $card = compact('slot','unit','serial','insert','generation');
             if ($run['kind']!=='collector') {
-                $card['code']=$this->d->code($unit,$generation);
-                $card['url']=$this->d->url($unit,$generation);
+                if ($repair && $u['state']==='claimed') {
+                    $card['restore']=true;
+                    $card['code']=$unit;
+                    $card['url']=explode('#',$this->d->url($unit,$generation),2)[0].'#'.$unit;
+                } else {
+                    $card['code']=$this->d->code($unit,$generation);
+                    $card['url']=$this->d->url($unit,$generation);
+                }
             }
             if ($run['kind']==='usb') {
                 $card['voucher']=strtoupper(substr($this->d->token('service', "$unit:$generation"),0,32));
                 if ($job['mode']==='write') {
-                    $factory=$this->d->factory($unit);
+                    $factory=$this->d->factory($unit,$repair);
+                    if ($repair) {
+                        $original=$this->query("SELECT readback FROM production_jobs
+                            WHERE run=? AND status='finish' AND mode='write'
+                            AND json_extract(cells,'$[0].unit')=? ORDER BY rowid LIMIT 1",[$run['id'],$unit])->fetchColumn();
+                        vp3d_check($original && hash_equals($original,$factory['digest']),
+                            'Restore the exact USB image from the original verified write.',409);
+                    }
                     $card+=array_intersect_key($factory,array_flip(['digest','bytes','rootId','children']));
                 }
             }
@@ -296,6 +453,7 @@ SQL);
         }
         $payload=['job'=>$job['id'],'run'=>$run['id'],'kind'=>$run['kind'],'station'=>$job['station'],
             'mode'=>$job['mode'],'edition'=>$run['edition'],'revision'=>$run['revision'],'digest'=>$run['digest'],'cards'=>$cards];
+        if ($repair) $payload['repair']=$cell['order'];
         $payload['signature']=$this->d->token('production',vp3b_hash($payload));
         return $payload;
     }
@@ -327,6 +485,11 @@ SQL);
         $cards = $manifest['cards'];
         $slots = array_column($cards,'slot');
         $spoiled = [];
+        $repair=isset($manifest['repair']);
+        if ($repair && in_array($op,['confirm','finish'],true)) {
+            vp3d_check(($b['recipientChecked']??false)===true && empty($b['spoiled']),
+                'Confirm the original recipient and the intact replacement before handoff.',409);
+        }
         if ($job['mode']==='write') {
             $c = $cards[0];
             $collector = $run['kind']==='collector';
@@ -336,7 +499,10 @@ SQL);
                 $verified=($b['digest'] ?? null)===$expected['digest'] && ($b['bytes'] ?? null)===$expected['bytes'];
                 $this->query('UPDATE production_jobs SET status=?,decision=?,readback=? WHERE id=?',
                     [$verified?'verified':'failed',$decision,$verified?$expected['digest']:null,$id]);
-                if (!$verified) $this->quarantine($c['unit']);
+                if (!$verified) {
+                    if ($repair) self::stopRepair($this->d,$c['unit']);
+                    else $this->quarantine($c['unit']);
+                }
                 $this->record($verified?'verified':'failed-readback',$run['id'],$slots,$id);
                 return ['verified'=>$verified];
             }
@@ -365,6 +531,17 @@ SQL);
             }
         }
         foreach (json_decode($job['cells'],true,8,JSON_THROW_ON_ERROR) as $cell) {
+            if ($repair) {
+                if ($op==='abort') {
+                    self::stopRepair($this->d,$cell['unit']);
+                    continue;
+                }
+                $this->query('UPDATE units SET generation=? WHERE id=?',[$cell['generation'],$cell['unit']]);
+                $this->query('UPDATE production_cells SET active=NULL WHERE unit=?',[$cell['unit']]);
+                $this->query('UPDATE test_positions SET hold=NULL WHERE order_id=? AND unit=?',[$cell['order'],$cell['unit']]);
+                $this->record('repair-handed-over',$run['id'],[$cell['slot']],$id);
+                continue;
+            }
             if (in_array($cell['slot'],$spoiled,true) || ($op==='abort' && $job['mode']!=='reprint')) {
                 $this->quarantine($cell['unit']);
                 continue;
@@ -393,6 +570,17 @@ SQL);
     {
         $run = $this->run($b['run'] ?? null);
         $slot = $b['slot'] ?? null;
+        if ($op==='hold' && is_int($slot)) {
+            $sold=$this->query("SELECT u.id,c.active FROM units u JOIN production_cells c ON c.unit=u.id
+                WHERE u.run=? AND u.slot=? AND u.order_id IS NOT NULL AND c.active IS NOT NULL",
+                [$run['id'],$slot])->fetch(PDO::FETCH_ASSOC);
+            if ($sold) {
+                $this->canRepair();
+                vp3d_check(($b['job']??null)===$sold['active'],'Check the active replacement attempt.',409);
+                self::stopRepair($this->d,$sold['id']);
+                return $this->snapshot($run);
+            }
+        }
         $u = $this->cell($run,$slot);
         if ($op==='cancel') {
             vp3d_check(in_array($u['state'],['pending','cancelled'],true) && !$u['active'] && !(int)$u['attempts'],

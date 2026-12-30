@@ -18,6 +18,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('stoneward', type=Path)
 parser.add_argument('--examples', type=Path)
 parser.add_argument('--engine', choices=['chromium', 'webkit'])
+parser.add_argument('--desk', action='store_true', help='Verify the signed profile on the private order desk')
 parser.add_argument('--volume', action='store_true', help='Run the two large transfer tests alone')
 parser.add_argument('--extras', action='store_true', help='Build and reopen a signed interactive edition on each platform')
 args = parser.parse_args()
@@ -192,7 +193,12 @@ def editor(browser, details, output, engine):
                 loc('#kind').select_option(kind)
                 loc('#title').fill('Field Studies · Single')
             tab(4)
+            if args.extras:
+                # Loading film metadata must not move the approval target.
+                expect(loc('#panel video').first).to_have_css('aspect-ratio', re.compile('16 */ *9'))
+                expect(loc('#panel video').first).to_have_css('object-fit', 'contain')
             loc('#rights').check()
+            expect(loc('#rights')).to_be_checked()
             loc('#build').click()
             complete()
             expect(loc('#reviewBuilt')).to_be_visible()
@@ -200,6 +206,15 @@ def editor(browser, details, output, engine):
             loc('#confirm').check()
             loc('#freeze').click()
             complete()
+            if args.desk:
+                loc('[data-dispatch]').first.click()
+                complete()
+                profile='VP3M 1.1' if args.extras else 'VP3M 1.0'
+                expect(loc('.dispatch-title')).to_contain_text(profile)
+                expect(loc('[data-act="reserve"]')).to_be_enabled()
+                print('PASS order desk',engine,brand,kind,profile,flush=True)
+                loc('[data-act="back"]').click()
+                complete()
             dest = output/(brand+'-'+kind)
             dest.mkdir(parents=True, exist_ok=True)
             links = loc('.download')
@@ -314,6 +329,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     for engine in ([args.engine] if args.engine else ['chromium','webkit']):
         output=args.examples.resolve() if args.examples and engine!='webkit' else Path(tmp)/engine
         options={'executable_path':os.environ['CHROMIUM_EXECUTABLE']} if engine=='chromium' and os.getenv('CHROMIUM_EXECUTABLE') else {}
+        if args.desk:
+            os.environ.update(VP3_DISPATCH_MODE='private-test',VP3_DISPATCH_STORAGE=str(Path(tmp)/(engine+'-register')),
+                VP3_DISPATCH_ORIGIN='http://127.0.0.1',VP3_DISPATCH_SITE='test-desk',
+                VP3_DISPATCH_SELLERS='vp3:11,stoneward:1',VP3_DISPATCH_MAKERS='vp3:11,stoneward:1',
+                VP3_DISPATCH_WORKER=str(root/'tools/vp3m/dispatch.mjs'))
         with getattr(p,engine).launch(**options) as browser, hosts() as sites:
             for details in sites:
                 editor(browser,details,output,engine)

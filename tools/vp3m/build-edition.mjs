@@ -277,12 +277,13 @@ async function build(directory,{environment,draft,files,evidence={},enableDispat
 
 async function main() {
     const [op,directory]=process.argv.slice(2)
-    check(['prepare','build'].includes(op) && typeof directory==='string' && isAbsolute(directory) &&
+    check(['prepare','build','preflight'].includes(op) && typeof directory==='string' && isAbsolute(directory) &&
         (await lstat(directory)).isDirectory(),'invalid_job')
     const input=join(directory,'input.json')
     const info=await lstat(input)
     check(info.isFile() && info.size<=32*1048576,'invalid_job')
     const job=JSON.parse(await readFile(input,'utf8'))
+    if(op==='preflight') return (await import('./worker-check.mjs')).preflight(job,'builder',directory)
     return op==='prepare'?prepare(directory,job):build(directory,job)
 }
 

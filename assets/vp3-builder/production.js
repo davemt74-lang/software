@@ -83,7 +83,7 @@
         const top=end/2-13;
         line(design.artist,x,top-6,max,9,false,color);
         line(design.title,x,top+11,max,13,true);
-        line(design.instruction,x,top+26,max,8.5);
+        line(card.restore?'Open with your listener backup':design.instruction,x,top+26,max,8.5);
         line(card.serial+'   ·   '+card.insert,x,end-10,max,7.6,true,color,'monospace');
 
         // Rasterize in integral output pixels at 288 dpi. No external QR API.
@@ -105,7 +105,7 @@
         }
         g.restore();
         g.fillStyle=color;g.fillRect(0,end,w,h-end);
-        line(proof?'TEST PROOF · No active claim':'Internet required to claim and download',10,end+11,w-20,8,true,'#0b1614');
+        line(proof?'TEST PROOF · No active claim':card.restore?'Restore the original listener · No new claim':'Internet required to claim and download',10,end+11,w-20,8,true,'#0b1614');
         // Preserve case and punctuation exactly, including manual entry.
         const half=Math.ceil(card.code.length/2);
         g.fillStyle='#0b1614';g.font='bold 8.5px monospace';
@@ -240,7 +240,7 @@
               ${input('Number of copies','quantity','1','number','min="1" max="100" step="1"')}
             </div>
             <p data-prod="terms"></p>
-            <p>Test the finished album on the intended reader. Keep exposed or returned cards out of new stock. Replace a failed card against its original order and unit. Never issue a second purchase for the same copy.</p>
+            <p>Test the finished album on the intended reader. Keep exposed or returned cards out of new stock. For a handed-over USB or QR card, record damage under Orders first. Return here to replace its original position after independent recipient approval. Sealed collector kits require separate support.</p>
             ${check('Include an artist-approved numbered issue in each encrypted copy, signed by the test distributor.','numbered')}
             ${check('I confirm this frozen edition, quantity and handling terms.','approved')}
             <div class="buttons">${button('Create print run','create',true)}${button('Refresh stock','reload')}</div>
@@ -327,7 +327,13 @@
                     ${write?button(c.state==='pending'?'Start writing':'Retry drive','start:'+c.slot):''}
                     ${c.state==='pending'&&!c.attempts?button('Cancel slot','cancel:'+c.slot):''}
                     ${job||c.state==='ready'?button('Hold','hold:'+c.slot):''}
-                  </div></article>`;
+                  </div>
+                  ${c.repair&&!job?`<details><summary>Replace damaged card</summary>
+                    <p>Order ${escape(c.repair)} · Unit ${escape(c.unit)}</p>
+                    <p>Have the private operator verify the original recipient and their consent. Keep the damaged card out of stock. Never ask for the listener’s receipt, secret or files.</p>
+                    ${input('One-use card service approval','approval-'+c.slot,'','password','autocomplete="off" spellcheck="false" maxlength="64"')}
+                    ${check('I secured the original card and all exposed inserts for disposal.','custody-'+c.slot)}
+                    ${button('Begin same-unit replacement','repair:'+c.slot,true)}</details>`:''}</article>`;
             };
             area.innerHTML=`<div class="prod-panel"><div class="row"><h3>${slug(run)} · ${formats[run.kind]}</h3>
               ${button('Download receipt','report')}</div><div class="prod-counts">${counts}<span><b>${run.quantity}</b> total</span></div>
@@ -360,21 +366,22 @@
             if(!pending){area.replaceChildren();return;}
             const card=pending.cards[0],batch=pending.mode!=='write',kit=pending.kind==='collector';
             const label=batch?`${pending.cards.length} private inserts`:`Card ${serial(card.slot)} of ${selected.run.quantity}`;
+            const release=pending.repair?check('I checked the original recipient and am handing over this replacement only.','recipient-checked'):'';
             let body='';
             if(batch) {
                 body=`<p>Compare the trimmed cards to these serials. Conceal the QR and manual code together. Protect or destroy the PDF after use.</p>
                     <details><summary>Sheet map</summary><div class="prod-map">${pending.cards.map(c=>escape(c.serial+' · '+c.insert)).join('<br>')}</div></details>
                     ${button('Download private PDF','pdf',true)}
-                    ${input('Spoiled positions, separated by commas','spoiled')}
+                    ${release||input('Spoiled positions, separated by commas','spoiled')}
                     ${check('I matched every usable insert and quarantined any spoiled cells.','matched')}
-                    <div class="buttons">${button('Confirm printed stock','confirm',true)}${button('Discard this print','abort')}</div>`;
+                    <div class="buttons">${button(pending.repair?'Complete replacement handoff':'Confirm printed stock','confirm',true)}${button('Discard this print','abort')}</div>`;
             } else if(pending.verified) {
                 body=`<p>The complete read-back matched. Safely remove the USB, then compare its serial with the sealed insert. Do not scan the private claim.</p>
                     ${kit?`<p>Label the sealed collector insert with ${escape(card.insert)}.</p>`:''}
                     ${input('Public insert reference','insert','','text','autocomplete="off" maxlength="10"')}
                     ${check('I safely ejected the card, matched the sealed insert and retained custody.','ejected')}
                     ${kit?check('I checked the offline reader and sealed the matching credential separately.','sealed'):''}
-                    ${button('Mark ready','finish',true)}`;
+                    ${release}${button(pending.repair?'Complete replacement handoff':'Mark ready','finish',true)}`;
             } else {
                 const expected=prepared?.bytes||card.bytes||ctx.offer.bytes;
                 body=`<p>${escape(card.serial)} · ${Number(expected).toLocaleString()} bytes ${kit&&!prepared?'estimated':'required'}.
@@ -394,6 +401,7 @@
             }
             area.innerHTML=`<div class="prod-panel prod-job"><div class="row"><h3>${label}</h3>
                 <small>Attempt ${escape(pending.job.slice(0,8))}</small></div>
+                ${pending.repair?`<p>Replacement · ${escape(card.serial)} · Order ${escape(pending.repair)}. ${card.restore?'Only the existing listener can recover this album.':'The new insert activates only at handoff.'} Never return this card to stock. If a write was interrupted, verify the existing copy or hold the job for inspection.</p>`:''}
                 ${body}<div class="buttons">${button('Pause','pause')}${button('Hold for inspection','interrupt')}</div></div>`;
         }
         async function complete(next,message) {
@@ -454,9 +462,24 @@
                 const report=await ctx.api('report',{run});
                 download(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}),'VP3-stock-'+slug(selected.run)+'.json');
                 info('Stock receipt saved without claim credentials.');
-            } else if(action==='start'||action==='print'||action==='reprint'||action==='resume') {
+            } else if(action==='start'||action==='print'||action==='reprint'||action==='resume'||action==='repair') {
                 if(action==='resume') {
                     pending=await ctx.api('resume',{station,job:c.job});
+                } else if(action==='repair') {
+                    canPrint();
+                    const custody=checked('custody-'+index);
+                    const approval=value('approval-'+index);
+                    ensure(custody && /^[a-f0-9]{64}$/.test(approval),'Check the service approval and secure the originals first.');
+                    field('approval-'+index).value='';
+                    const key=run+'/repair/'+c.unit;
+                    try {
+                        pending=await ctx.api('repair',{run,station,request:req(key),proof:true,custody,approval,unit:c.unit,order:c.repair});
+                    } catch(error) {
+                        // A lost response may have committed. Recover the same
+                        // job through its station instead of starting a new one.
+                        await load(run);
+                        throw error;
+                    } finally {requests.delete(key);}
                 } else {
                     const write=action==='start';
                     if(!write||selected.run.kind==='usb') canPrint();
@@ -494,8 +517,10 @@
             } else if(action==='confirm') {
                 ensure(applied && checked('matched'),'Print the private sheet, then inspect and match its inserts.');
                 const spoiled=value('spoiled')?value('spoiled').split(',').map(Number):[];
-                const result=await ctx.api('confirm',{...jobParams(),spoiled,matched:true,custody:true});
-                await complete(result,'Usable stock confirmed. Spoiled positions are on hold.');
+                const repair=pending.repair;
+                const result=await ctx.api('confirm',{...jobParams(),spoiled,matched:true,custody:true,
+                    ...(repair?{recipientChecked:checked('recipient-checked')}:{})});
+                await complete(result,repair?'Replacement handed over on the same order.':'Usable stock confirmed. Spoiled positions are on hold.');
             } else if(action==='abort') {
                 if(!confirm('Have you destroyed all copies of this unfinished print, including its saved PDF?')) return;
                 await complete(await ctx.api('abort',{...jobParams(),destroyed:true}),'Print discarded. Check the updated stock before continuing.');
@@ -513,7 +538,7 @@
                 const resume=await ctx.api('resume',{station,job:pending.job});
                 ensure(resume.signature===pending.signature&&!resume.verified,'Inspect the latest status before continuing.');
                 const response=await fetch(ctx.factoryURL(card.unit),{cache:'no-store',credentials:'same-origin',
-                    headers:{'X-VP3-Station':station,'X-VP3-Job':pending.job,'X-VP3-Signature':pending.signature}});
+                    headers:{...ctx.factoryHeaders?.(),'X-VP3-Station':station,'X-VP3-Job':pending.job,'X-VP3-Signature':pending.signature}});
                 ensure(response.ok,'Cannot retrieve this factory file. Recheck the active job.');
                 const blob=await response.blob();
                 if(picker) {
@@ -537,8 +562,10 @@
                 await verify(field('readback').files[0]);
             } else if(action==='finish') {
                 ensure(checked('ejected'),'Eject the written USB and check the sealed insert.');
-                const result=await ctx.api('finish',{...jobParams(),ejected:true,custody:true,insert:value('insert'),collectorSealed:checked('sealed')});
-                await complete(result,'Card verified. Choose a new blank target for the next position.');
+                const repair=pending.repair;
+                const result=await ctx.api('finish',{...jobParams(),ejected:true,custody:true,insert:value('insert'),collectorSealed:checked('sealed'),
+                    ...(repair?{recipientChecked:checked('recipient-checked')}:{})});
+                await complete(result,repair?'Replacement handed over on the same order.':'Card verified. Choose a new blank target for the next position.');
             } else if(action==='pause') {
                 pending=prepared=null;applied=locked=false;
                 showJob();
