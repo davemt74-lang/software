@@ -23,3 +23,5 @@ with ZipFile(target) as check:
     assert len(check.namelist())==32 and all('/' not in n for n in check.namelist())
     assert {'index.html','.htaccess','studio.html','fitness-body.php','body15.js','progress15.js','capture15.js'}<=set(check.namelist())
 print('All 32 files verified on Python',sys.version,'with zlib',zlib.ZLIB_RUNTIME_VERSION)
+
+# The same SHA-256 is required on every runner architecture.

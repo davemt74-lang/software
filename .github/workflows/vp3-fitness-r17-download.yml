@@ -8,7 +8,7 @@ permissions:
 jobs:
   package:
     if: github.repository == 'davemt74-lang/software' && github.ref == 'refs/heads/vp3-fitness-r17-download'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -16,6 +16,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" != "$GITHUB_SHA" ]]; then exit 0; fi
           zip=VP3-Fitness-R17-Full-1721809.zip
           git fetch --no-tags --depth=1 origin ce8eb05edadeb5ac0802f87652b996b37e8cf56c
           git show ce8eb05edadeb5ac0802f87652b996b37e8cf56c:VP3-Fitness-R16-Full-2a2b7f7.zip > r16.zip
