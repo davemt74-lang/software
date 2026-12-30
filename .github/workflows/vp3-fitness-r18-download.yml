@@ -1,0 +1,29 @@
+name: Package VP3 Fitness R18 installer
+on:
+  push:
+    branches: [vp3-fitness-r18-download]
+    paths: ['fitness-r180-package/**']
+permissions:
+  contents: write
+jobs:
+  package:
+    if: github.repository == 'davemt74-lang/software' && github.ref == 'refs/heads/vp3-fitness-r18-download'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the full R18 installer using the verified R17.7 release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" != "$GITHUB_SHA" ]]; then exit 0; fi
+          zip=VP3-Fitness-R18-Full-Install-1f59263.zip
+          git fetch --no-tags --depth=1 origin d64cac89b0fc2875da5bbb477136bddc1ee9bc11
+          git show d64cac89b0fc2875da5bbb477136bddc1ee9bc11:VP3-Fitness-R17.7-Full-Install-c3d70bd.zip > VP3-Fitness-R17.7-Full-Install-c3d70bd.zip
+          python3 fitness-r180-package/rebuild.py "$zip" fitness-r180-package/update.dat
+          echo "eb9d63e0240a60a4b72f5bf2534976f1df70ff5802481097f89ff9e717347821  $zip" | sha256sum -c -
+          python3 -m zipfile -t "$zip"
+          git add -f -- "$zip"
+          test "$(git rev-parse ":$zip")" = "fbfdf893258a4a962934bfeb0d079182ada7e6b9"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Publish verified VP3 Fitness R18 installer ZIP [skip ci]" -- "$zip"
+          git push origin HEAD:refs/heads/vp3-fitness-r18-download
