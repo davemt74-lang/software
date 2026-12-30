@@ -24,4 +24,4 @@ with ZipFile(target) as check:
     assert {'index.html','.htaccess','studio.html','fitness-body.php','body15.js','progress15.js','capture15.js'}<=set(check.namelist())
 print('All 32 files verified on Python',sys.version,'with zlib',zlib.ZLIB_RUNTIME_VERSION)
 
-# The same SHA-256 is required on every runner architecture.
+# Validate all 32 root entries including phone and studio on the lightweight runner.
