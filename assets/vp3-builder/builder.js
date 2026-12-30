@@ -262,6 +262,7 @@ function review() {
     const c=draft.candidate;
     return `<h3>Check the delivery</h3><p>VP3M ${draft.videos.length?'1.1 · Requires a compatible MP4 decoder':'1.0'} · Offline playback</p>
     <p>${deliverySummary()}</p>
+    <p>Reader 10 supports VP3M 1.0 and 1.1. Test this edition on the buyer’s player before making copies. ${draft.videos.length?'HomeServer R7 plays the audio and can show caption text. Use a compatible browser for the film. Older audio-only readers may refuse this edition. ':''}A USB card stores the file. It does not qualify a powered player for offline use.</p>
     <p>Review every included item and any video captions. Keep separately promised originals, lossless files, stems and PDF booklets with their own delivery. Add a hold in Liner notes if anything is missing.</p>
     ${draft.live?'<p>Online only · Your private checklist stays outside the file.</p>':''}
     ${draft.ask?'<p>Approved context · '+escape(draft.ask)+'</p>':''}

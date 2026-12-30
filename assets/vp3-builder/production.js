@@ -240,6 +240,7 @@
               ${input('Number of copies','quantity','1','number','min="1" max="100" step="1"')}
             </div>
             <p data-prod="terms"></p>
+            <p>Test the finished album on the intended reader. Keep exposed or returned cards out of new stock. Replace a failed card against its original order and unit. Never issue a second purchase for the same copy.</p>
             ${check('Include an artist-approved numbered issue in each encrypted copy, signed by the test distributor.','numbered')}
             ${check('I confirm this frozen edition, quantity and handling terms.','approved')}
             <div class="buttons">${button('Create print run','create',true)}${button('Refresh stock','reload')}</div>

@@ -37,7 +37,7 @@ if (!in_array($_SERVER['REQUEST_METHOD']??'GET',['GET','HEAD'],true)) { http_res
 if (($_SERVER['QUERY_STRING']??'')!=='' || !empty($_SERVER['PATH_INFO'])) { http_response_code(404); exit; }
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: private, no-store, max-age=0');
-header('Content-Security-Policy: default-src \'none\'; base-uri \'none\'; frame-ancestors \'none\'; form-action \'none\'; style-src \'self\'; script-src \'self\' \'wasm-unsafe-eval\'; img-src \'self\' blob:; media-src blob:; connect-src \'self\'; manifest-src \'self\'; worker-src \'self\'');
+header('Content-Security-Policy: default-src \'none\'; base-uri \'none\'; frame-ancestors \'none\'; frame-src \'self\'; form-action \'none\'; style-src \'self\'; script-src \'self\' \'wasm-unsafe-eval\'; img-src \'self\' blob:; media-src blob:; connect-src \'self\'; manifest-src \'self\'; worker-src \'self\'');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 header('Cross-Origin-Opener-Policy: same-origin');

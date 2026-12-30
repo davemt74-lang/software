@@ -1,3 +1,4 @@
+import {devicePanel} from './devices.mjs'
 import {recordPanel,editionPanel,loadHistory,applyCorrections,practiceHistory} from './edition.mjs'
 import {theme,albumNotes,showFilm,stopFilm} from './extras.mjs'
 import {openRecovery,recoveryPanel,restoreOptions,records} from './recovery.mjs'
@@ -22,6 +23,7 @@ const create=(parent,type,value='')=>{
     return el
 }
 const messages={
+    reset_interrupted:'Reset interrupted. Finish the local reset before opening a library.',
     history_required:'Keep the file. This signer needs independent proof for this exact copy from before the incident. Use the original player or request reissue.',
     trust_history:'The signed update omits earlier trust history. Retain your verified reader.',
     incomplete_history:'Keep these files. Earlier changes are missing or this history conflicts. Check the album separately.',
@@ -52,7 +54,7 @@ const messages={
 const message=err=>messages[err.message]||(['NotReadableError','NotFoundError'].includes(err.name)?
     'The source was disconnected. Reconnect it and reselect the file to restart.':messages.invalid)
 const say=text=>$('notice').textContent=text
-let session=null,delivery=null,browse=null
+let session=null,delivery=null,browse=null,resetting=false
 let channel=null,persist=false
 try {if(online) channel=new BroadcastChannel('vp3-music-local-v1')} catch {}
 try {persist=online && !!globalThis.indexedDB} catch {}
@@ -95,7 +97,10 @@ function revoke(urls) {
     urls.length=0
 }
 const recovery=recoveryPanel(proofs,fullHash,message)
+const devices=devicePanel({owner:()=>session,play,advance,seek,select:load,
+    canSelect:(s,i)=>!!s.tracks[i]&&!damaged(s,i)})
 function mask(hide) {
+    if(hide) devices.disconnect()
     if(hide) session?.film?.pause()
     document.body.classList.toggle('masked',hide)
     $('conceal').setAttribute('aria-pressed',String(hide))
@@ -104,6 +109,7 @@ function mask(hide) {
 }
 $('conceal').onclick=()=>mask(!document.body.classList.contains('masked'))
 function clearSession() {
+    devices.reset()
     recovery.reset()
     $('open-changes').value=''
     $('status-files').open=false
@@ -148,7 +154,8 @@ function clearSession() {
     $('album').hidden=$('restore').hidden=$('close').hidden=footer.hidden=true
     $('welcome').hidden=false
     $('erase').hidden=true
-    if(online) savedAccess().then(exists=>{if(exists&&!session&&!browse) $('erase').hidden=false}).catch(()=>{})
+    $('reset-state').textContent=''
+    if(online) savedAccess().then(exists=>{if(exists&&!session&&!browse&&!resetting) $('erase').hidden=false}).catch(()=>{})
     $('welcome').classList.remove('selected')
     $('drop').classList.remove('chosen')
     $('pick-label').textContent='Choose .vp3 file'
@@ -164,6 +171,7 @@ function clearSession() {
     $('delivery').hidden=!delivery
     $('download').hidden=!online||document.documentElement.dataset.offlineLaunch==='true'
     $('claim').hidden=true
+    if(resetting) quarantine(true)
     $('intro').textContent='Choose an owned .vp3 file from your device or a USB drive. Your music stays here.'
     say('')
 }
@@ -198,6 +206,7 @@ function manual(s) {
     $('open').textContent='Use once'
 }
 async function select(file,unit=null) {
+    if(resetting) return
     clearSession()
     const s=session={unit,controller:new AbortController(),photos:[],cover:[],generation:0,tab:0,repeat:0,started:performance.now(),lastMedia:0}
     $('close').hidden=false
@@ -364,6 +373,8 @@ async function unlock(s) {
         s.assets=new Map(s.edition[8].map(row=>[hex(row[0]),row]))
         s.writer=hex(crypto.getRandomValues(new Uint8Array(16)))
         s.engine=new PrivateAudio()
+        s.engine.addEventListener('outputchange',()=>{if(live(s)) devices.interrupt()})
+        $('reader-capability').textContent=result.info.profile.format+' · MP3 · Local output. Owned playback works without a control session.'
         s.engine.volume=Number($('volume').value)
         const position=s.copy?.position
         $('open-changes').value=$('backup').value=$('proof').value=''
@@ -480,13 +491,14 @@ function load(s,i,autoplay,seconds=0) {
     if(autoplay) play(s)
 }
 function play(s) {
+    if(devices.blocked) return
     if(!live(s)||!s.engine?.occurrence) return
     s.film?.pause()
     try { if(navigator.audioSession) navigator.audioSession.type='playback' } catch {}
     save(s,true,true)
     s.engine.play()
 }
-function advance(s,dir,ended=false) {
+function advance(s,dir,ended=false,autoplay=true) {
     if(!live(s)||!s.engine) return
     let i=s.index
     for(let checked=0;checked<s.tracks.length;checked++) {
@@ -496,7 +508,7 @@ function advance(s,dir,ended=false) {
             i=dir>0?0:s.tracks.length-1
         }
         if(damaged(s,i)) continue
-        load(s,i,true)
+        load(s,i,autoplay)
         save(s,true)
         return
     }
@@ -562,6 +574,7 @@ function listen(s) {
             interrupted:'Interrupted · Tap play',ended:'Finished',error:'Unable to play'})[p.status]
         if(p.status==='idle') $('seek').disabled=$('play').disabled=true
         if(p.status==='paused'||p.status==='interrupted') save(s,true)
+        if(p.status==='interrupted') devices.disconnect()
         if(document.hidden && ['paused','ended','error'].includes(p.status))
             queueMicrotask(()=>{if(document.hidden && live(s) && p.paused) clearSession()})
         if(p.status==='playing'&&!s.firstScheduled) s.firstScheduled=performance.now()
@@ -705,6 +718,7 @@ function render(s) {
 // The library is always locked on entry, on navigation and after closing an
 // album. No automatic lookup by pairing ID, account, cookie or selected file.
 function showLibrary() {
+    if(resetting) return
     clearSession()
     browse={controller:new AbortController(),links:[]}
     $('practice').hidden=true
@@ -880,22 +894,58 @@ function endDelivery() {
     delivery=null
     try {sessionStorage.removeItem('vp3:delivery')} catch {}
 }
-$('reset-music').onclick=async()=>{
-    if(prompt('This deletes ALL local Music albums, access and private history in this browser. Make sure all listeners have backups. Type RESET to continue.')!=='RESET') return
+function quarantine(hold) {
+    resetting=hold
+    $('reset-alert').hidden=!hold
+    $('library-open').disabled=$('file').disabled=$('delivery').disabled=hold
+    if(hold) {
+        $('privacy').hidden=false
+        $('privacy').open=true
+        $('erase').hidden=true
+    }
+}
+async function reviewReset() {
+    if(!persist) return
+    try {
+        const state=await library.eraseState()
+        if(state==='interrupted') {
+            endDelivery()
+            clearSession()
+            quarantine(true)
+        } else if(state==='cleared') {
+            quarantine(false)
+            $('reset-state').textContent='Previous reset cleared this site’s Music databases. External files and other profiles were not checked.'
+        }
+    } catch {
+        // Use once still works when browser storage is unavailable.
+        $('reset-state').textContent='Unable to verify Music storage. Do not hand over this device.'
+    }
+}
+$('reset-music').onclick=async e=>{
+    if(!e.isTrusted || $('reset-music').disabled ||
+        prompt('This deletes ALL local Music albums, access and private history in this browser. Make sure all listeners have backups. Type RESET to continue.')!=='RESET') return
     endDelivery()
     clearSession()
+    quarantine(true)
+    $('reset-music').disabled=true
+    $('reset-state').textContent='Reset requested. Checking both Music databases…'
     channel?.postMessage({reset:true})
     try {
         await library.reset()
-        await forget()
+        quarantine(false)
         $('erase').hidden=true
-        channel?.postMessage({reset:true})
+        channel?.postMessage({reset:true,check:true})
+        $('reset-state').textContent='Cleared and checked both Music databases for this site. This is not proof of physical erasure.'
         say('Music storage reset. Files saved elsewhere are unchanged.')
-    } catch {say('Reset incomplete. Check browser storage before sharing this device.')}
+    } catch {
+        $('reset-state').textContent='Reset interrupted. Do not transfer this device. Retry after checking browser storage.'
+        say('Reset incomplete. Check browser storage before sharing this device.')
+    } finally {$('reset-music').disabled=false}
 }
 if(channel) channel.onmessage=({data})=>{
-    if(data?.reset) endDelivery()
+    if(data?.reset) {endDelivery();quarantine(true)}
     if(data?.reset || data?.lock || (data?.history && (browse||data.history===session?.copy?.id)) || (data?.remove && (browse || data.remove===session?.copy?.id))) clearSession()
+    if(data?.check) reviewReset()
 }
 // iOS Files can background Safari while the trusted system picker owns the
 // screen. Preserve the form for that round trip only, with a bounded grace.
@@ -990,5 +1040,6 @@ if(online && location.hash==='#delivery') {
 }
 clearSession()
 $('file').disabled=false
+reviewReset()
 $('practice').removeAttribute('inert')
 if(!online) $('offline-note').textContent=recovery.pinned?'Offline player · Signed test history included. Keep your earlier reader.':'Offline player · Keep your previous working player until you have successfully opened the album here.'

@@ -47,7 +47,7 @@ if (!$offline) {
     if ($available) {
         $template=str_replace('<!--READER-->', '<a download href="/vp3-player.php?windows=1">Keep Windows x64 reader</a>', $template);
     }
-    header('Content-Security-Policy: '.$policy."frame-ancestors 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
+    header('Content-Security-Policy: '.$policy."frame-ancestors 'none'; frame-src 'self'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
     echo str_replace('<!--PACK-->', '<link rel="stylesheet" href="/assets/vp3-player/player.css">'.
         '<script type="module" src="/assets/vp3-player/app.mjs"></script>', $template);
     exit;
@@ -56,8 +56,8 @@ if (!$offline) {
 // Save one versioned, self-contained reader. Only public source files are
 // included. No album, listener credentials or previous browser state travel.
 $map=[];
-foreach (['wire','stream-hash','noble-edwards','trust','schema','media','owner','reader','corrections','recovery-trust','range-source','vp3m-guest','offline-decoder','audio','private-state','library','fast-hash','edition','extras','recovery','app'] as $name) {
-    $sub=in_array($name,['offline-decoder','audio','private-state','library','fast-hash','edition','extras','recovery','app'],true)?'vp3-player':'vp3m';
+foreach (['wire','stream-hash','noble-edwards','trust','schema','media','owner','reader','corrections','recovery-trust','range-source','vp3m-guest','offline-decoder','audio','private-state','library','fast-hash','edition','extras','recovery','control','devices','app'] as $name) {
+    $sub=in_array($name,['offline-decoder','audio','private-state','library','fast-hash','edition','extras','recovery','control','devices','app'],true)?'vp3-player':'vp3m';
     $path=__DIR__.'/assets/'.$sub.'/'.$name.'.mjs';
     if ($name==='vp3m-guest') $path=__DIR__.'/assets/vp3m-guest.mjs';
     if (!is_readable($path) || !filesize($path)) { http_response_code(503); exit; }

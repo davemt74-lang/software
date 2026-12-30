@@ -226,6 +226,9 @@ export class PrivateAudio extends EventTarget {
                 this.#gain=ctx.createGain()
                 this.#gain.gain.value=this.#volume
                 this.#gain.connect(ctx.destination)
+                ctx.addEventListener?.('sinkchange',()=>{
+                    if(ctx===this.#context) this.dispatchEvent(new Event('outputchange'))
+                })
                 ctx.onstatechange=()=>{
                     if(ctx===this.#context && ctx.state!=='running' && !this.paused)
                         this.#stopAt(this.currentTime,'interrupted')

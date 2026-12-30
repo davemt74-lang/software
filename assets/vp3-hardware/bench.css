@@ -1,0 +1,70 @@
+:root {
+    color-scheme:dark;
+    --ink:#f6f9f8;
+    --quiet:#b3c3bf;
+    --accent:#92edc8;
+    --edge:#384a47;
+    --surface:#132321;
+    font:16px/1.52 system-ui,sans-serif;
+    background:#0b1514;
+    color:var(--ink);
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {margin:0 auto;max-width:910px;padding:0 clamp(14px,4vw,34px);overflow-wrap:anywhere}
+header,footer,.row {display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,footer {justify-content:space-between;padding:22px 0;color:var(--quiet)}
+header {border-bottom:1px solid var(--edge)}
+footer {padding:20px 0 50px;font-size:.85rem}
+.brand {font-size:1.4rem;font-weight:760;letter-spacing:-.04em;text-decoration:none}
+.brand span {color:var(--ink);font-weight:450}
+.tag,.eyebrow {font-size:.76rem;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);font-weight:670}
+.tag {border-radius:20px;border:1px solid #40705f;padding:6px 12px}
+a,summary {color:var(--accent)}
+h1,h2,h3 {line-height:1.12;letter-spacing:-.035em}
+h1 {margin:42px 0 14px;font-size:clamp(2rem,7vw,3.5rem)}
+h2 {font-size:clamp(1.5rem,4vw,2rem);margin:8px 0 12px}
+h3 {margin:30px 0 8px;font-size:1.25rem}
+p {margin:0 0 18px;max-width:68ch;color:var(--quiet)}
+b {color:var(--ink)}
+.lead {font-size:1.1rem;max-width:55ch}
+nav {display:flex;flex-wrap:wrap;gap:8px 20px;margin:16px 0}
+nav a,footer a {display:inline-flex;min-height:44px;align-items:center;text-underline-offset:4px}
+section {scroll-margin-top:12px;background:var(--surface);padding:clamp(16px,4vw,32px);border:1px solid var(--edge);border-radius:18px;margin:18px 0}
+.eyebrow {margin:0}
+.row {align-items:flex-end}
+.grid,.readings {display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr))}
+.row label {width:min(100%,190px)}
+.grid label {min-width:0}
+label {display:block;font-size:.9rem;font-weight:530}
+select,input,button {display:block;font:inherit;font-size:1rem;color:var(--ink);padding:10px 12px;min-height:46px;max-width:100%;border:1px solid #586f6b;background:#0c1918;border-radius:9px}
+select,input {width:100%;margin-top:6px}
+button,summary,select,label.check {cursor:pointer}
+button {font-weight:670;padding-inline:20px;background:var(--accent);color:#10271f;border-color:transparent;border-radius:24px}
+button.quiet {background:transparent;border-color:#69827d;color:var(--ink)}
+button:disabled {opacity:.52;cursor:default}
+button:not(:disabled):hover {filter:brightness(1.1);border-color:var(--accent)}
+:focus-visible {outline:3px solid #ffd387;outline-offset:4px}
+progress,input {accent-color:var(--accent)}
+progress {width:100%;height:10px;margin:22px 0 12px;background:#243936;border:none;border-radius:10px}
+progress::-webkit-progress-bar {background:#243936;border-radius:10px}
+progress::-webkit-progress-value {background:var(--accent);border-radius:10px}
+.readings {grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;color:var(--quiet);font-size:.85rem;border-bottom:1px solid var(--edge);padding-bottom:16px;margin-bottom:14px}
+.readings strong {display:block;color:var(--ink);font-size:1.24rem;font-variant-numeric:tabular-nums}
+details {margin-top:12px}
+summary {font-weight:540;line-height:1.35;padding:12px 0}
+.info {background:#1c3431;padding:16px;border-radius:12px;color:var(--accent);margin:18px 0}
+.info p:last-child,details p:last-child,section>.info:last-child {margin-bottom:0}
+.info strong {display:block;margin-bottom:4px}
+fieldset {min-width:0;border:0;padding:0;margin:28px 0 0}
+legend {padding:0;font-size:1.15rem;font-weight:680;margin-bottom:8px}
+label.check {display:flex;font-size:.95rem;font-weight:430;gap:11px;padding:12px 0;border-bottom:1px solid var(--edge)}
+.check input {flex:none;min-height:0;width:20px;height:20px;margin:2px 0 0}
+#decision {color:#ffd387}
+@media (max-width:610px) {
+    .readings {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .row label {width:100%}
+    button {width:100%;padding-inline:10px}
+    nav {display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+    select {white-space:normal;overflow-wrap:anywhere}
+}

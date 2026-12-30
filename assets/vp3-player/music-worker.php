@@ -14,7 +14,7 @@ header('Content-Security-Policy: default-src \'none\'; connect-src \'self\'');
 $files=['music.php'=>hash('sha256',vp3_music_shell()),
     'music-icon.php'=>hash('sha256',vp3_music_icon(192)),
     'music-icon.php?size=512'=>hash('sha256',vp3_music_icon(512))];
-$names=['music.webmanifest','player.css','offline.mjs','app.mjs','edition.mjs','extras.mjs','recovery.mjs','../vp3m-guest.mjs','private-state.mjs','audio.mjs','library.mjs','fast-hash.mjs'];
+$names=['music.webmanifest','player.css','offline.mjs','app.mjs','control.mjs','devices.mjs','edition.mjs','extras.mjs','recovery.mjs','../vp3m-guest.mjs','private-state.mjs','audio.mjs','library.mjs','fast-hash.mjs'];
 foreach (['wire','trust','media','noble-edwards','owner','range-source','reader','corrections','recovery-trust','schema','stream-hash'] as $name) {
     $names[]='../vp3m/'.$name.'.mjs';
 }

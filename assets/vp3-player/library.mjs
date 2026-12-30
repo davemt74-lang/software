@@ -2,6 +2,7 @@
 // in VP3M form. A separate local passphrase protects the device grant, display
 // metadata, publisher pins and bookmarks even if a phone changes hands.
 import {ascii,encode,decode,equal,hex,MAX} from '../vp3m/wire.mjs'
+import {forget,clearedAccess} from './private-state.mjs'
 import {digest} from '../vp3m/trust.mjs'
 import {headerOf} from '../vp3m/reader.mjs'
 
@@ -54,9 +55,11 @@ function drop(store,id) {
     store('staging').delete(id)
 }
 function bootstrap() {
-    return tx(['state','staging','pieces'],'readwrite',(store,done)=>{
-        const state=store('state'),r=state.get('install')
+    return tx(['state','staging','pieces'],'readwrite',(store,done,stop)=>{
+        const state=store('state'),fence=state.get('erase'),r=state.get('install')
         r.onsuccess=()=>{
+            if(fence.result && fence.result.phase!=='cleared') return stop('reset_interrupted')
+            if(fence.result) state.delete('erase')
             if(r.result) done(r.result)
             else {
                 const first={salt:random(24),epoch:token()}
@@ -251,9 +254,41 @@ export async function removeCopy(copy) {
         }
     })
 }
-export function reset() {
-    return tx(['state','albums','staging','pieces'],'readwrite',store=>{
-        for(const name of ['state','albums','staging','pieces']) store(name).clear()
+// Clear the current library and commit an erasure fence together. Until
+// the old reader's separate database is checked, a new profile cannot enroll.
+// A power loss leaves either the old transaction or a resumable quarantine.
+const stores=['state','albums','staging','pieces']
+export async function eraseState() {
+    return tx(['state'],'readwrite',(store,done)=>{
+        const state=store('state'),read=state.get('erase')
+        read.onsuccess=()=>{
+            const prior=read.result
+            if(!prior) return done('none')
+            if(prior.phase==='cleared') return done('cleared')
+            if(prior.phase==='requested') state.put({phase:'interrupted',id:prior.id},'erase')
+            done('interrupted')
+        }
+    })
+}
+export async function reset() {
+    const id=token()
+    await tx(stores,'readwrite',store=>{
+        for(const name of stores) store(name).clear()
+        store('state').put({phase:'requested',id},'erase')
+    })
+    const generation=await forget()
+    assert(await clearedAccess(generation),'reset_interrupted')
+    await tx(stores,'readwrite',(store,done,stop)=>{
+        const state=store('state')
+        const counts=stores.map(name=>store(name).count())
+        const fence=state.get('erase')
+        fence.onsuccess=()=>{
+            if(fence.result?.id!==id || counts.some((req,i)=>req.result!==(i?0:1)))
+                return stop('reset_interrupted')
+            // Only a statement about this browser's two database inventories.
+            // No hardware proof, serial, listener, clock or prior identifier.
+            state.put({phase:'cleared'},'erase')
+        }
     })
 }
 async function amend(copy,change) {

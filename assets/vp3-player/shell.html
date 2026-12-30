@@ -132,7 +132,9 @@
         </details>
         <details id="privacy" hidden>
             <summary>Shared device and privacy</summary>
-            <p>Use once on a borrowed device. Close and lock before handing it back. Removing a download keeps other copies intact. A reset erases every private Music library on this browser, including saved positions and old player access. Back up all purchases first.</p>
+            <p>Use once on a borrowed device. Close and lock before handing it back. Removing a download keeps other copies intact. Reset removes all Music libraries for this site in this browser profile. It leaves other sites, profiles, files and device pairing alone. Back up all purchases first.</p>
+            <p id="reset-alert" role="alert" hidden>Keep this device private until reset finishes. If interrupted, run reset again. A browser check cannot approve a device for resale.</p>
+            <p id="reset-state" role="status"></p>
             <button id="discard-imports">Discard unfinished imports</button>
             <button id="reset-music">Reset Music on this device</button>
         </details>
@@ -153,6 +155,22 @@
             <span id="verification" role="status"></span>
             <button id="verify">Verify all</button>
         </div>
+        <div id="output-warning" role="alert" hidden>
+            <p>Audio output changed. Check your headphones before resuming playback.</p>
+            <button id="output-confirm">I checked the output</button>
+        </div>
+        <details id="devices">
+            <summary>Playback devices</summary>
+            <p id="reader-capability"></p>
+            <div id="local-controls" hidden>
+                <p>Try this player’s isolated controller. It can change tracks and playback in this album. Your files, library and keys stay private. No device is enrolled.</p>
+                <button id="allow-control">Allow temporary controls</button>
+                <button id="end-control" hidden>Disconnect controls</button>
+                <p id="control-note" role="status"></p>
+                <div id="control-client"></div>
+                <a href="/vp3-hardware-check.php" target="_blank" rel="noopener noreferrer">Check player hardware</a>
+            </div>
+        </details>
         <nav id="tabs" aria-label="Album pages"></nav>
         <div id="panel"></div>
     </div>

@@ -46,8 +46,17 @@ export function recall(id) {
 }
 export const forget=()=>transact('readwrite',store=>{
     store.clear()
-    return store.put(hex(crypto.getRandomValues(new Uint8Array(16))),epochKey)
+    const value=hex(crypto.getRandomValues(new Uint8Array(16)))
+    store.put(value,epochKey)
+    return {result:value}
 })
+// Count every record, including keys outside the old player lookup range.
+export function clearedAccess(expected) {
+    return transact('readonly',store=>{
+        const count=store.count(),stamp=store.get(epochKey)
+        return {get result(){return !!expected && count.result===1 && stamp.result===expected}}
+    })
+}
 export function keep(id,data,epoch) {
     return transact('readwrite',store=>{
         const stamp=store.get(epochKey)
