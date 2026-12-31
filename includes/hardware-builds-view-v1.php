@@ -30,6 +30,12 @@
   </div>
   <div class="compatibility" aria-live="polite"><span class="status-word" id="vhs-fit">Check battery polarity</span><span class="hw-small hw-muted" id="vhs-fit-detail">Physical fit does not establish firmware support.</span></div>
 
+  <details class="studio-block hw-live">
+    <summary class="hw-label">.vp3 playback · hardware verification pending</summary>
+    <p id="vhs-player-board" class="hw-small">Audio Starter can record a short mono clip in RAM. USB audio transport and full album playback are unverified.</p>
+    <p class="hw-small hw-muted">Reader requirement · VP3M 1.0 with protected local unlock and MP3 decoding. Video editions require VP3M 1.1 and compatible video codecs. Board codec support, protected storage capacity, firmware and measured power budget are unverified. A fitted speaker or connected badge cannot qualify a player.</p>
+    <a id="vhs-player-check" href="/vp3-hardware-check.php#starter" target="_blank" rel="noopener noreferrer">Open .vp3 hardware checks</a>
+  </details>
   <section class="studio-block hw-live" aria-labelledby="vhs-live-heading">
     <h3 id="vhs-live-heading">Live kit diagnostics</h3>
     <p class="hw-small hw-muted">Select the purchased kit and installation to overlay its reports on this schematic. Driver readiness does not verify sound, image quality or wiring.</p>

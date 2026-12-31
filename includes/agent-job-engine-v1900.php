@@ -43,6 +43,57 @@ function agent_job_engine_ensure_schema_v1900(?PDO $pdo=null): void
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_workflow_action_dependencies (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,run_id BIGINT UNSIGNED NOT NULL,owner_user_id INT UNSIGNED NOT NULL,action_id BIGINT UNSIGNED NOT NULL,depends_on_action_id BIGINT UNSIGNED NOT NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE KEY uq_agent_job_dependency (action_id,depends_on_action_id),INDEX idx_agent_job_dependency_run (run_id,action_id),CONSTRAINT fk_agent_job_dependency_run FOREIGN KEY (run_id) REFERENCES agent_workflow_runs(id) ON DELETE CASCADE,CONSTRAINT fk_agent_job_dependency_action FOREIGN KEY (action_id) REFERENCES agent_workflow_actions(id) ON DELETE CASCADE,CONSTRAINT fk_agent_job_dependency_on_action FOREIGN KEY (depends_on_action_id) REFERENCES agent_workflow_actions(id) ON DELETE CASCADE,CONSTRAINT fk_agent_job_dependency_owner FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_workflow_receipts (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,run_id BIGINT UNSIGNED NOT NULL,action_id BIGINT UNSIGNED NOT NULL,owner_user_id INT UNSIGNED NOT NULL,receipt_key CHAR(64) NOT NULL,executor VARCHAR(24) NOT NULL DEFAULT 'cloud',worker_id VARCHAR(120) NOT NULL DEFAULT '',attempt_no INT UNSIGNED NOT NULL DEFAULT 1,status VARCHAR(24) NOT NULL DEFAULT 'completed',summary VARCHAR(500) NOT NULL DEFAULT '',result_json MEDIUMTEXT NULL,error_class VARCHAR(80) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE KEY uq_agent_job_owner_receipt (owner_user_id,receipt_key),INDEX idx_agent_job_receipt_run (run_id,action_id,id),CONSTRAINT fk_agent_job_receipt_run FOREIGN KEY (run_id) REFERENCES agent_workflow_runs(id) ON DELETE CASCADE,CONSTRAINT fk_agent_job_receipt_action FOREIGN KEY (action_id) REFERENCES agent_workflow_actions(id) ON DELETE CASCADE,CONSTRAINT fk_agent_job_receipt_owner FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 }
+/**
+ * Never borrow a long host timeout for a short worker operation. Restrict
+ * both metadata and row-lock waits, including the very first statement.
+ * Existing tighter limits and caller-owned transactions stay untouched.
+ */
+function vp3_job_wait_scope_v30(PDO $db,callable $work):mixed
+{
+    if($db->inTransaction())return $work();
+    $driver=$db->getAttribute(PDO::ATTR_DRIVER_NAME);
+    if($driver==='mysql'){
+        [$row,$metadata]=array_map('intval',$db->query('SELECT @@SESSION.innodb_lock_wait_timeout,@@SESSION.lock_wait_timeout')->fetch(PDO::FETCH_NUM));
+        if($row<=1&&$metadata<=1)return $work();
+        $restore="SET SESSION innodb_lock_wait_timeout=$row, SESSION lock_wait_timeout=$metadata";
+        $db->exec("SET SESSION innodb_lock_wait_timeout=".min(1,$row).", SESSION lock_wait_timeout=".min(1,$metadata));
+    }elseif($driver==='sqlite'){
+        $ms=(int)$db->query('PRAGMA busy_timeout')->fetchColumn();
+        if($ms<=750)return $work();
+        $restore='PRAGMA busy_timeout='.$ms;
+        $db->exec('PRAGMA busy_timeout=750');
+    }else return $work();
+    try{return $work();}
+    finally{
+        try{$db->exec($restore);}
+        catch(PDOException $error){
+            // A disconnected session has no settings left to restore.
+            // Do not mask an exact receipt reconciled on a fresh connection.
+            if(!in_array((int)($error->errorInfo[1]??0),[2006,2013,2055],true))throw $error;
+        }
+    }
+}
+
+/** Initiative attempts use the same immutable run/action reference across retries. */
+function vp3_job_operation_v30(int $owner,int $run,int $action):string
+{
+    return substr(hash('sha256',"vp3-job|$owner|$run|$action"),0,24);
+}
+
+/** Only inspect while the run lock is held. An unreadable intent is not proof of safety. */
+function vp3_job_pending_v30(PDO $db,int $owner,int $run,int $action,int $attempt):bool
+{
+    $q=$db->prepare("SELECT metadata_json FROM agent_workflow_events
+        WHERE owner_user_id=? AND run_id=? AND event_type='model_intent' ORDER BY id DESC LIMIT 1");
+    $q->execute([$owner,$run]);
+    $raw=$q->fetchColumn();
+    if($raw===false)return false;
+    $event=json_decode((string)$raw,true);
+    if(!is_int($event['attempt']??null)||!is_string($event['operation']??null)
+        ||!preg_match('/^[a-f0-9]{24}$/D',$event['operation']))return true;
+    return $event['operation']===vp3_job_operation_v30($owner,$run,$action)&&$event['attempt']>=$attempt;
+}
+
 function agent_job_retry_delay_v1900(int $attempt,int $baseSeconds): int{return min(3600,max(5,$baseSeconds)*(2**min(5,max(0,$attempt-1))));}
 function agent_job_release_sql_v1900(): string{return "lease_owner='',lease_token='',lease_expires_at=NULL,heartbeat_at=NULL,current_action_id=NULL";}
 function agent_job_control_ready_v1900(?PDO $pdo=null): bool
@@ -104,7 +155,42 @@ function agent_job_utc_timestamp_v1900(?string $value): int
     return $value === null || $value === '' ? 0 : (strtotime($value.' UTC') ?: 0);
 }
 
+/**
+ * Event/receipt inserts acquire an InnoDB shared lock on users via their
+ * foreign key. Take it before locking a run, just like the owner-first
+ * Initiative save. Native specialist checks also update-lock the owner, so
+ * request that mode up front instead of upgrading two concurrent readers.
+ * The capability hint is never an authorization or a substitute for the
+ * locked run and action checks.
+ */
+function agent_job_begin_owner_v1900(PDO $pdo,int $uid,int $runId,bool $nativeCheck=true):void
+{
+    $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+    $mode=' LOCK IN SHARE MODE';
+    // Read only the immutable routing hint before the transaction. Never
+    // open a repeatable-read snapshot before waiting for the owner lock.
+    if($mysql&&$nativeCheck){
+        $hint=$pdo->prepare('SELECT capability_key FROM agent_workflow_runs WHERE id=? AND owner_user_id=?');
+        $hint->execute([$runId,$uid]);
+        if(vp3_specialist_native_capability_v1((string)$hint->fetchColumn())!==null)$mode=' FOR UPDATE';
+    }
+    $pdo->beginTransaction();
+    if(!$mysql)return;
+    $at=hrtime(true);
+    try{
+        $owner=$pdo->prepare('SELECT id FROM users WHERE id=?'.$mode);
+        $owner->execute([$uid]);
+        if((int)$owner->fetchColumn()!==$uid)throw new RuntimeException('Workflow owner unavailable.',403);
+    }finally{
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.owner_lock',$at);
+    }
+}
+
 function agent_job_claim_run_v1900(PDO $pdo,array $user,int $runId,string $executor,string $workerId,int $leaseSeconds=VP3_AGENT_JOB_DEFAULT_LEASE_SECONDS_V1900): ?array
+{
+    return vp3_job_wait_scope_v30($pdo,static fn()=>agent_job_claim_run_bounded_v30($pdo,$user,$runId,$executor,$workerId,$leaseSeconds));
+}
+function agent_job_claim_run_bounded_v30(PDO $pdo,array $user,int $runId,string $executor,string $workerId,int $leaseSeconds=VP3_AGENT_JOB_DEFAULT_LEASE_SECONDS_V1900): ?array
 {
     $uid=(int)($user['id']??0);$executor=strtolower(trim($executor));$workerId=agent_workflow_text_v1400($workerId,120);if($uid<1||$runId<1||!in_array($executor,['cloud','homeserver'],true)||$workerId===''||!agent_job_engine_schema_ready_v1900($pdo))return null;$leaseSeconds=max(30,min(900,$leaseSeconds));
     if(function_exists('vp3_cognitive_portfolio_claim_admission_v2480')){
@@ -118,7 +204,11 @@ function agent_job_claim_run_v1900(PDO $pdo,array $user,int $runId,string $execu
             // durable work; leases/approvals/dependencies still gate execution.
         }
     }
-    try{$pdo->beginTransaction();$run=agent_workflow_row_v1400($pdo,$uid,$runId,true);if(!$run||agent_workflow_owner_chat_action_v1400($run)||!in_array((string)$run['status'],['approved','executing'],true)||(int)($run['current_action_id']??0)>0){$pdo->rollBack();return null;}
+    $claimAt=hrtime(true);
+    if(method_exists('Vp3CloudProcessV1','claim'))Vp3CloudProcessV1::claim($runId);
+    try{
+        agent_job_begin_owner_v1900($pdo,$uid,$runId);
+        $run=agent_workflow_row_v1400($pdo,$uid,$runId,true);if(!$run||agent_workflow_owner_chat_action_v1400($run)||!in_array((string)$run['status'],['approved','executing'],true)||(int)($run['current_action_id']??0)>0){$pdo->rollBack();return null;}
         if(agent_job_control_ready_v1900($pdo)&&agent_job_pause_requested_v1900($run)){$pdo->rollBack();return null;}
         if(!agent_work_dependencies_satisfied_v174($pdo,$uid,$runId)){$pdo->rollBack();return null;}
         if(agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)>time()||agent_job_utc_timestamp_v1900($run['next_attempt_at']??null)>time()){$pdo->rollBack();return null;}
@@ -137,8 +227,10 @@ function agent_job_claim_run_v1900(PDO $pdo,array $user,int $runId,string $execu
         $pdo->prepare("UPDATE agent_workflow_actions SET status='executing',attempt_count=attempt_count+1,started_at=COALESCE(started_at,UTC_TIMESTAMP()),heartbeat_at=UTC_TIMESTAMP(),progress_percent=0,progress_message='' WHERE id=? AND owner_user_id=? AND status='queued'")->execute([$actionId,$uid]);
         $pdo->prepare("UPDATE agent_workflow_runs SET status='executing',current_action_id=?,attempt_count=attempt_count+1,started_at=COALESCE(started_at,UTC_TIMESTAMP()),lease_owner=?,lease_token=?,lease_expires_at=?,heartbeat_at=UTC_TIMESTAMP(),progress_percent=0,progress_message='Execution started' WHERE id=? AND owner_user_id=?")->execute([$actionId,$workerId,$leaseId,$expires,$runId,$uid]);
         agent_workflow_event_v1400($pdo,$uid,$runId,'job_claimed',(string)$run['status'],'executing','executor','Durable job lease claimed.',['action_id'=>$actionId,'executor'=>$executor,'worker_id'=>$workerId,'lease_seconds'=>$effectiveLease]);$pdo->commit();$action['status']='executing';$action['attempt_count']=(int)$action['attempt_count']+1;
+        if(method_exists('Vp3CloudProcessV1','decision'))Vp3CloudProcessV1::decision('job','claimed');
         return ['run_id'=>$runId,'action'=>agent_workflow_public_action_v1400($action),'lease_token'=>$leaseId,'lease_expires_at'=>$expires,'worker_id'=>$workerId,'executor'=>$executor,'build'=>VP3_AGENT_JOB_ENGINE_V1900];
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+    finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.job_claim',$claimAt);}
 }
 /** A per-host search hint, never a claim or a permission. A missing hint always restarts at the front. */
 function agent_job_window_v2(string $scope,?int $next=null):int
@@ -300,30 +392,41 @@ function agent_job_receipt_key_v1900(int $uid,int $runId,int $actionId,string $k
 /** Server-only receipt-backed result commit. */
 function agent_job_record_result_v1900(PDO $pdo,array $user,int $runId,int $actionId,string $leaseToken,string $idempotencyKey,bool $success,string $summary,array $result=[],string $errorClass='',bool $retryable=true): array
 {
+    return vp3_job_wait_scope_v30($pdo,static fn()=>agent_job_record_result_bounded_v30($pdo,$user,$runId,$actionId,$leaseToken,$idempotencyKey,$success,$summary,$result,$errorClass,$retryable));
+}
+function agent_job_record_result_bounded_v30(PDO $pdo,array $user,int $runId,int $actionId,string $leaseToken,string $idempotencyKey,bool $success,string $summary,array $result=[],string $errorClass='',bool $retryable=true): array
+{
     $uid=(int)($user['id']??0);if($uid<1)throw new RuntimeException('A signed-in account is required.');$receiptKey=agent_job_receipt_key_v1900($uid,$runId,$actionId,$idempotencyKey);$summary=agent_workflow_text_v1400($summary,500);$errorClass=agent_workflow_text_v1400($errorClass,80);$terminal='';$receiptId=0;
     $ownsTransaction=!$pdo->inTransaction();
     try{
-        if($ownsTransaction)$pdo->beginTransaction();
-        // The run is the existing serialization point for every attempt.
-        // Locking an absent receipt first takes an InnoDB gap lock that can
-        // deadlock unrelated inserts. A fresh, active writer can read the
-        // immutable receipt normally. A replay may be using an older snapshot
-        // after waiting for another writer. Use a current read in that case.
+        if($ownsTransaction){
+            agent_job_begin_owner_v1900($pdo,$uid,$runId,$success);
+        }
+        // The run serializes every transition. A currently leased, single-action
+        // Initiative attempt has never committed this attempt-specific key:
+        // committing it would release the lease in the same transaction.
+        // Even a plain missing-key SELECT takes a gap lock at SERIALIZABLE.
+        // Skip that probe for the active writer only. The unique key remains
+        // authoritative. Replays always use a current read after the run lock.
+        $receiptAt=hrtime(true);
         $run=agent_workflow_row_v1400($pdo,$uid,$runId,true);
-        // An active, single-action OB1 plan has a receipt key unique to this
-        // attempt. Its outer save transaction already owns the run lock. Avoid
-        // taking a second, gap lock on an absent receipt for that same attempt.
-        $currentPlan=($run['source_kind']??null)==='agent_initiative'
-            &&($run['capability_key']??null)==='initiative.plan'&&($run['execution_target']??null)==='cloud'
+        $active=($run['status']??'')==='executing'&&(int)($run['current_action_id']??0)===$actionId
+            &&hash_equals((string)($run['lease_token']??''),$leaseToken);
+        $newAttempt=$active&&($run['source_kind']??null)==='agent_initiative'
+            &&in_array($run['capability_key']??null,['initiative.plan','initiative.prepare'],true)
+            &&($run['execution_target']??null)==='cloud'
             &&$idempotencyKey==='v1910-cloud-'.$runId.'-'.$actionId.'-'.(int)($run['attempt_count']??0);
-        $writer=($ownsTransaction||$currentPlan)&&($run['status']??'')==='executing'
-            &&(int)($run['current_action_id']??0)===$actionId&&hash_equals((string)($run['lease_token']??''),$leaseToken);
-        $e=$writer
-            ?$pdo->prepare('SELECT id FROM agent_workflow_receipts WHERE owner_user_id=? AND receipt_key=? LIMIT 1')
-            :$pdo->prepare('SELECT * FROM agent_workflow_receipts WHERE owner_user_id=? AND receipt_key=? LIMIT 1 FOR UPDATE');
-        $e->execute([$uid,$receiptKey]);
-        $receipt=$e->fetch();
+        $receipt=false;
+        if(!$newAttempt){
+            $e=$ownsTransaction&&$active
+                ?$pdo->prepare('SELECT id FROM agent_workflow_receipts WHERE owner_user_id=? AND receipt_key=? LIMIT 1')
+                :$pdo->prepare('SELECT * FROM agent_workflow_receipts WHERE owner_user_id=? AND receipt_key=? LIMIT 1 FOR UPDATE');
+            $e->execute([$uid,$receiptKey]);
+            $receipt=$e->fetch();
+        }
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.receipt',$receiptAt);
         if(is_array($receipt)){
+            if(method_exists('Vp3CloudProcessV1','decision'))Vp3CloudProcessV1::decision('job','duplicate');
             if($ownsTransaction)$pdo->commit();
             return ['duplicate'=>true,'receipt_id'=>(int)$receipt['id'],'run'=>$run?agent_job_public_run_v1900($pdo,$run,true):null,'build'=>VP3_AGENT_JOB_ENGINE_V1900];
         }
@@ -359,17 +462,52 @@ function agent_job_record_result_v1900(PDO $pdo,array $user,int $runId,int $acti
         if(function_exists('agent_objective_verification_after_result_v176')){$verification=agent_objective_verification_after_result_v176($pdo,$user,$run,$action,$success,$summary,$safe,$receiptId,$receiptStatus);if(!empty($verification['reopened']))$terminal='';}
         if($ownsTransaction)$pdo->commit();
     }catch(Throwable $e){if($ownsTransaction&&$pdo->inTransaction())$pdo->rollBack();throw $e;}
-    $row=agent_workflow_row_v1400($pdo,$uid,$runId);if($row&&$ownsTransaction){agent_job_brain_memory_v1900($user,$row,$terminal!==''?$terminal:'progress');if($terminal!=='')agent_job_brain_outcome_v1900($user,$row,$terminal);}return ['duplicate'=>false,'receipt_id'=>$receiptId,'run'=>$row?agent_job_public_run_v1900($pdo,$row,true):null,'build'=>VP3_AGENT_JOB_ENGINE_V1900];
+    $row=agent_workflow_row_v1400($pdo,$uid,$runId);
+    if($row&&$ownsTransaction){
+        agent_job_brain_memory_v1900($user,$row,$terminal!==''?$terminal:'progress');
+        if($terminal!=='')agent_job_brain_outcome_v1900($user,$row,$terminal);
+    }
+    // The internal single-action writer needs the current run and receipt
+    // only. Do not scan action/event/receipt history under SERIALIZABLE.
+    $history=$ownsTransaction||!$newAttempt;
+    return ['duplicate'=>false,'receipt_id'=>$receiptId,'run'=>$row?agent_job_public_run_v1900($pdo,$row,$history):null,
+        'build'=>VP3_AGENT_JOB_ENGINE_V1900];
 }
 
 function agent_job_recover_expired_v1900(PDO $pdo,array $user,int $limit=25,int $onlyRunId=0): array
 {
+    return vp3_job_wait_scope_v30($pdo,static fn()=>agent_job_recover_expired_bounded_v30($pdo,$user,$limit,$onlyRunId));
+}
+function agent_job_recover_expired_bounded_v30(PDO $pdo,array $user,int $limit=25,int $onlyRunId=0): array
+{
+    $until=hrtime(true)+2_000_000_000;
     $uid=(int)($user['id']??0);if($uid<1||!agent_job_engine_schema_ready_v1900($pdo))return ['recovered'=>0,'failed'=>0];$limit=max(1,min(100,$limit));$exact=$onlyRunId>0?' AND id=?':'';$s=$pdo->prepare("SELECT id FROM agent_workflow_runs WHERE owner_user_id=? AND status='executing' AND lease_expires_at IS NOT NULL AND lease_expires_at<UTC_TIMESTAMP()".$exact." ORDER BY lease_expires_at,id LIMIT ".$limit);$s->execute($onlyRunId>0?[$uid,$onlyRunId]:[$uid]);$recovered=0;$failed=0;
-    foreach($s->fetchAll()?:[] as $item){$runId=(int)$item['id'];$terminal=false;try{$pdo->beginTransaction();$run=agent_workflow_row_v1400($pdo,$uid,$runId,true);if(!$run||agent_workflow_owner_chat_action_v1400($run)||(string)$run['status']!=='executing'||agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)>=time()){$pdo->rollBack();continue;}$control=agent_job_control_ready_v1900($pdo);$pauseAfterCurrent=$control&&agent_job_pause_requested_v1900($run);$actionId=(int)($run['current_action_id']??0);$q=$pdo->prepare('SELECT * FROM agent_workflow_actions WHERE id=? AND run_id=? AND owner_user_id=? LIMIT 1 FOR UPDATE');$q->execute([$actionId,$runId,$uid]);$action=$q->fetch();if(!$action){$pdo->rollBack();continue;}$attempt=(int)($action['attempt_count']??1);$max=max(1,(int)($action['max_attempts']??$run['max_attempts']??3));
-        if($attempt<$max){$when=gmdate('Y-m-d H:i:s',time()+agent_job_retry_delay_v1900($attempt,(int)($run['retry_backoff_seconds']??60)));$pdo->prepare("UPDATE agent_workflow_actions SET status='queued',available_at=?,heartbeat_at=NULL,error_class='lease_expired',progress_percent=0,progress_message='Recovered after expired lease' WHERE id=? AND owner_user_id=?")->execute([$when,$actionId,$uid]);
+    foreach($s->fetchAll()?:[] as $item){
+        if(hrtime(true)+1_000_000_000>=$until)break;
+        $runId=(int)$item['id'];$terminal=false;try{
+        agent_job_begin_owner_v1900($pdo,$uid,$runId,false);
+        $run=agent_workflow_row_v1400($pdo,$uid,$runId,true);if(!$run||agent_workflow_owner_chat_action_v1400($run)||(string)$run['status']!=='executing'||agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)>=time()){$pdo->rollBack();continue;}$control=agent_job_control_ready_v1900($pdo);$pauseAfterCurrent=$control&&agent_job_pause_requested_v1900($run);$actionId=(int)($run['current_action_id']??0);$q=$pdo->prepare('SELECT * FROM agent_workflow_actions WHERE id=? AND run_id=? AND owner_user_id=? LIMIT 1 FOR UPDATE');$q->execute([$actionId,$runId,$uid]);$action=$q->fetch();if(!$action){$pdo->rollBack();continue;}$attempt=(int)($action['attempt_count']??1);$max=max(1,(int)($action['max_attempts']??$run['max_attempts']??3));
+        // A lease may expire after a provider accepted work, including when
+        // BOTH the save and the failure receipt were rolled back. An intent
+        // without a durable outcome cannot be automatically redispatched.
+        if(($run['source_kind']??null)==='agent_initiative'&&vp3_job_pending_v30($pdo,$uid,$runId,$actionId,$attempt)){
+            $pdo->prepare("UPDATE agent_workflow_actions SET status='failed',error_class='outcome_uncertain',
+                completed_at=UTC_TIMESTAMP(),progress_message='Held for provider reconciliation' WHERE id=? AND owner_user_id=?")->execute([$actionId,$uid]);
+            $pdo->prepare("UPDATE agent_workflow_runs SET status='failed',".agent_job_release_sql_v1900().",
+                last_error_class='outcome_uncertain',next_attempt_at=NULL,progress_message='Held for provider reconciliation'
+                WHERE id=? AND owner_user_id=?")->execute([$runId,$uid]);
+            if($control)agent_job_clear_control_state_v1900($pdo,$uid,$runId);
+            agent_workflow_event_v1400($pdo,$uid,$runId,'outcome_uncertain','executing','failed','system',
+                'Provider result unconfirmed. Reconcile the original operation before repeating.',
+                ['operation'=>vp3_job_operation_v30($uid,$runId,$actionId),'attempt'=>$attempt]);
+            $terminal=true;
+        }elseif($attempt<$max){$when=gmdate('Y-m-d H:i:s',time()+agent_job_retry_delay_v1900($attempt,(int)($run['retry_backoff_seconds']??60)));$pdo->prepare("UPDATE agent_workflow_actions SET status='queued',available_at=?,heartbeat_at=NULL,error_class='lease_expired',progress_percent=0,progress_message='Recovered after expired lease' WHERE id=? AND owner_user_id=?")->execute([$when,$actionId,$uid]);
             if($pauseAfterCurrent){$pdo->prepare("UPDATE agent_workflow_runs SET status='paused',".agent_job_release_sql_v1900().",last_error_class='lease_expired',next_attempt_at=?,progress_percent=0,progress_message='Paused · recovered retry waiting',pause_requested_at=NULL,paused_at=UTC_TIMESTAMP(),paused_from_status='approved' WHERE id=? AND owner_user_id=?")->execute([$when,$runId,$uid]);agent_workflow_event_v1400($pdo,$uid,$runId,'paused','executing','paused','system','Expired lease recovered and the requested pause was honored before retry.',['action_id'=>$actionId,'retry_at'=>$when]);}
-            else{$pdo->prepare("UPDATE agent_workflow_runs SET status='approved',".agent_job_release_sql_v1900().",last_error_class='lease_expired',next_attempt_at=?,progress_percent=0,progress_message='Recovered after expired lease' WHERE id=? AND owner_user_id=?")->execute([$when,$runId,$uid]);agent_workflow_event_v1400($pdo,$uid,$runId,'lease_recovered','executing','approved','system','Expired execution lease recovered and retry scheduled.',['action_id'=>$actionId,'retry_at'=>$when]);}$recovered++;}
-        else{$pdo->prepare("UPDATE agent_workflow_actions SET status='failed',error_class='lease_expired',completed_at=UTC_TIMESTAMP(),progress_message='Lease expired' WHERE id=? AND owner_user_id=?")->execute([$actionId,$uid]);$pdo->prepare("UPDATE agent_workflow_runs SET status='failed',".agent_job_release_sql_v1900().",last_error_class='lease_expired',next_attempt_at=NULL,progress_message='Lease expired' WHERE id=? AND owner_user_id=?")->execute([$runId,$uid]);if($control)agent_job_clear_control_state_v1900($pdo,$uid,$runId);agent_workflow_event_v1400($pdo,$uid,$runId,'failed','executing','failed','system','Execution lease expired after the maximum attempt count.',['action_id'=>$actionId]);$failed++;$terminal=true;}$pdo->commit();$row=agent_workflow_row_v1400($pdo,$uid,$runId);if($row){agent_job_brain_memory_v1900($user,$row,$terminal?'failed':'recovered');if($terminal)agent_job_brain_outcome_v1900($user,$row,'failed');}}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();}}
+            else{$pdo->prepare("UPDATE agent_workflow_runs SET status='approved',".agent_job_release_sql_v1900().",last_error_class='lease_expired',next_attempt_at=?,progress_percent=0,progress_message='Recovered after expired lease' WHERE id=? AND owner_user_id=?")->execute([$when,$runId,$uid]);agent_workflow_event_v1400($pdo,$uid,$runId,'lease_recovered','executing','approved','system','Expired execution lease recovered and retry scheduled.',['action_id'=>$actionId,'retry_at'=>$when]);}}
+        else{$pdo->prepare("UPDATE agent_workflow_actions SET status='failed',error_class='lease_expired',completed_at=UTC_TIMESTAMP(),progress_message='Lease expired' WHERE id=? AND owner_user_id=?")->execute([$actionId,$uid]);$pdo->prepare("UPDATE agent_workflow_runs SET status='failed',".agent_job_release_sql_v1900().",last_error_class='lease_expired',next_attempt_at=NULL,progress_message='Lease expired' WHERE id=? AND owner_user_id=?")->execute([$runId,$uid]);if($control)agent_job_clear_control_state_v1900($pdo,$uid,$runId);agent_workflow_event_v1400($pdo,$uid,$runId,'failed','executing','failed','system','Execution lease expired after the maximum attempt count.',['action_id'=>$actionId]);$terminal=true;}
+        $pdo->commit();
+        if($terminal)++$failed;else ++$recovered;
+        $row=agent_workflow_row_v1400($pdo,$uid,$runId);if($row){agent_job_brain_memory_v1900($user,$row,$terminal?'failed':'recovered');if($terminal)agent_job_brain_outcome_v1900($user,$row,'failed');}}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();}}
     return ['recovered'=>$recovered,'failed'=>$failed,'build'=>VP3_AGENT_JOB_ENGINE_V1900];
 }
 function agent_job_cancel_v1900(PDO $pdo,array $user,int $runId,string $actorKind='user'): array

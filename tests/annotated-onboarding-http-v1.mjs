@@ -23,7 +23,7 @@ try {
   mkdirSync(join(root,'includes'));
   mkdirSync(join(root,'api'));
   copy(endpoint);
-  for (const name of ['functions','music-catalog','permissions','schema-metadata','auth',
+  for (const name of ['functions','music-catalog','permissions','schema-metadata','web-login-v1','auth',
     'extension-device-auth-v2000','extension-device-auth-v2001','extension-device-token-v2100',
     'annotated-onboarding-v1','annotated-limits-v1','annotated-schema-v1','cloud-process-debug-v1']) {
     copy('includes/' + name + '.php');

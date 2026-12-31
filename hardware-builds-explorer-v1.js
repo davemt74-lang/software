@@ -100,6 +100,13 @@
       root.querySelectorAll('[data-preset]').forEach(btn=>btn.setAttribute('aria-pressed',String((btn.dataset.preset==='audio'&&state.board==='lyrat'&&state.battery==='lipo')||(btn.dataset.preset==='screen'&&state.board==='s31'&&state.battery==='v25'))));
       el('fit').textContent=state.board==='custom'?'Board specifications needed':state.board==='s31'&&state.battery==='lipo'?'Power module missing':state.battery==='lipo'?'Battery polarity check required':state.board==='s31'&&state.speaker?'Speaker housing check required':'USB power connection matches';
       el('fit-detail').textContent='Firmware support and physical testing remain separate.';
+      const playback=el('player-board'), checks=el('player-check');
+      if(playback&&checks){
+        playback.textContent=state.board==='lyrat'?'Audio Starter can record a short mono clip in RAM. USB audio transport and full album playback are unverified.':
+          state.board==='s31'?'Screen + camera remains a bench kit. Check its output route and the full album before considering a player build.':
+          'A custom board needs an identified revision, supported decoder and independent output measurements.';
+        checks.hash=state.board==='lyrat'?'starter':state.board==='s31'?'s31':'custom';
+      }
       el('camera-ready').textContent=state.camera?'Camera installed ≠ camera enabled':'No camera in this build';
       el('camera-readiness').textContent=state.camera?'Capture integration required; camera and mic permissions remain OFF.':'Mic access remains off until the user grants permission.';
       el('cable-note').textContent=state.board==='s31'?'Kit leads: 2 × USB-A → USB-C, 3 ft each. Only the connection view changes; unused leads remain in the kit.':'Kit leads: 2 × USB-A → Micro-B, 3 ft each. A V25 also includes its USB-C charging lead.';

@@ -103,7 +103,32 @@ $retry=vp3_response_brief_retry_v1($pdo,$owner,$due);
 canvas_pipeline_check($retry&&$retry[3]===$run&&$retry[1]===$binding,'A due retry targets the exact original private Chat');
 $reclaimed=canvas_pipeline_claim($run);
 canvas_pipeline_check(!vp3_response_brief_retry_v1($pdo,$owner,$due)&&!$retryRows(),'An overlapping worker cannot claim again');
+// Force a conflict after the private result was prepared. The same
+// approved input must survive without another model request or lease.
+$injectSaveConflict=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+if($injectSaveConflict){
+    $saveAttempts=0;
+    $pdo->sqliteCreateFunction('brainstorm_conflict',static function()use(&$saveAttempts):int{
+        if(++$saveAttempts<=2){
+            $e=new PDOException('Fixture rollback');
+            $e->errorInfo=['40001',1213,'fixture'];throw $e;
+        }
+        return 1;
+    });
+    $pdo->exec("CREATE TEMP TRIGGER brainstorm_conflict BEFORE UPDATE OF status ON agent_workflow_runs
+        WHEN NEW.id=$run AND NEW.status='completed' BEGIN SELECT brainstorm_conflict(); END");
+}
 $result=vp3_initiative_execute_v1($pdo,$owner,$reclaimed,$model,null,false);
+if($injectSaveConflict){
+    $pdo->exec('DROP TRIGGER brainstorm_conflict');
+    canvas_pipeline_check($saveAttempts===3&&$calls===1&&$result['ok']
+        &&(int)$pdo->query("SELECT COUNT(*) FROM agent_workflow_receipts WHERE run_id=$run")->fetchColumn()===1,
+        'Two save conflicts preserve a single Brainstorm model call and one private receipt');
+    canvas_pipeline_check(vp3_initiative_committed_v1($pdo,$owner,$reclaimed,$result['receipt'])
+        &&!vp3_initiative_committed_v1($pdo,['id'=>2],$reclaimed,$result['receipt'])
+        &&!vp3_initiative_committed_v1($pdo,$owner,$reclaimed,['receipt_id'=>999999]),
+        'Only the exact completed owner and attempt can confirm a lost commit response');
+}
 canvas_pipeline_check(!$retryRows()&&$calls===1,'Recovered private work finishes once and leaves the retry queue');
 canvas_pipeline_check($result['ok']&&$calls===1,'One leased creative assignment commits one verified report');
 $finished=$briefStatus($binding);

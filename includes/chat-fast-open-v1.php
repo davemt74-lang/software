@@ -121,9 +121,16 @@ function vp3_chat_fast_open_v1(string $html):string
         $secondary[parse_url(url('/'.$file),PHP_URL_PATH)]=true;
     $youtube=parse_url(url('/chat-youtube-v1.js'),PHP_URL_PATH);
     $hasChatYoutube=str_contains($html,'<script src="'.url('/chat-youtube-v1.js').'?');
-    $lateStyles=[];$latePlayer='';
+    // Self-initializing optional panels, in dependency order. Keep scripts
+    // needed by the composer, identity, calls and restored Chat in place.
+    $panels=[];
+    foreach(['chat-marketing-creative-render-v1.js','chat-marketing-canvas-v1.js','chat-initiative-workbench-v1.js',
+        'chat-marketing-followthrough-v1.js','chat-marketing-workspace-v1.js','chat-marketing-editor-v1.js',
+        'chat-marketing-canvas-link-v1.js','chat-marketing-product-media-v1.js','chat-marketing-activation-v1.js'] as $file)
+        $panels[url('/'.$file)]=true;
+    $lateStyles=[];$latePlayer='';$latePanels=[];
     $out=preg_replace_callback('~<script\b([^<>]*?) src="([^"]+)"([^<>]*)></script>|<link rel="stylesheet"[^<>]*? href="([^"]+)">~i',
-        static function(array $m)use($sources,$optional,$critical,$secondary,&$seen,$last,$youtube,$hasChatYoutube,&$lateStyles,&$latePlayer):string{
+        static function(array $m)use($sources,$optional,$critical,$secondary,&$seen,$last,$youtube,$hasChatYoutube,&$lateStyles,&$latePlayer,$panels,&$latePanels):string{
             $end=$m[0][1]+strlen($m[0][0]);
             $m=array_column($m,0);
             if(isset($m[4])){
@@ -148,6 +155,10 @@ function vp3_chat_fast_open_v1(string $html):string
                 if($seen[$path])return '';
                 $seen[$path]=true;
             }
+            if(isset($panels[explode('?',$m[2],2)[0]])&&trim($m[1])===''&&trim($m[3])==='defer'){
+                $latePanels[]=html_entity_decode($m[2],ENT_QUOTES|ENT_HTML5,'UTF-8');
+                return '';
+            }
             if(isset($secondary[$path])&&str_contains($m[0],' defer')&&!str_contains($m[0],'fetchpriority'))
                 return '<script fetchpriority="low" '.substr($m[0],8);
             if(!isset($sources[$path])||preg_match('/\b(?:async|defer|type)\b/i',$m[1].$m[3]))return $m[0];
@@ -164,16 +175,16 @@ function vp3_chat_fast_open_v1(string $html):string
     $out=preg_replace_callback('~<img\b[^<>]*\bsrc="[^"<>]*/media[.]php[?][^"<>]*"[^<>]*>~i',
         static fn($tag)=>preg_match('~\bloading=~i',$tag[0])?$tag[0]:'<img loading="lazy" decoding="async" '.substr($tag[0],5),
         $out)??$out;
-    if(!$lateStyles&&$latePlayer==='')return $out;
+    if(!$lateStyles&&$latePlayer===''&&!$latePanels)return $out;
     $end=strrpos($out,'</body>');
     if($end===false)return $html;
-    $urls=json_encode([$lateStyles,$latePlayer],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_UNESCAPED_SLASHES);
+    $urls=json_encode([$lateStyles,$latePlayer,$latePanels],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_UNESCAPED_SLASHES);
     if(!is_string($urls))return $html;
     // Print styles and async scripts also hold the load event. Keep each
     // stylesheet's cascade position, then attach the original trusted URLs.
     $later=<<<'JS'
 <script data-chat-later-loader>
-(([styles,player])=>{
+(([styles,player,panels])=>{
   let started=false;
   function attach(){
     if(started)return;
@@ -181,6 +192,37 @@ function vp3_chat_fast_open_v1(string $html):string
     for(const link of document.querySelectorAll('link[data-chat-later]')){
       const href=styles[Number(link.dataset.chatLater)];
       if(href)link.href=href;
+    }
+    if(panels.length){
+      const pending=new Set(panels),failed=new Set();
+      let notice;
+      function status(){
+        if(!pending.size&&!failed.size){notice?.remove();return;}
+        if(!notice){
+          notice=document.createElement('div');
+          notice.setAttribute('role','status');
+          notice.dataset.chatPanelStatus='marketing';
+          notice.style.cssText='position:fixed;top:64px;right:12px;background:#142932;color:white;border-radius:8px;padding:10px;z-index:1005';
+          document.body.append(notice);
+        }
+        notice.textContent=failed.size?'Some campaign tools failed to load. ':'Loading campaign tools…';
+        if(failed.size){
+          const button=document.createElement('button');
+          button.type='button';button.textContent='Retry';
+          button.onclick=()=>{for(const url of [...failed])load(url);status();};
+          notice.append(button);
+        }
+      }
+      function load(url){
+        failed.delete(url);pending.add(url);
+        const s=document.createElement('script');
+        s.async=false;s.fetchPriority='low';s.src=url;
+        s.onload=()=>{pending.delete(url);if(notice)status();};
+        s.onerror=()=>{pending.delete(url);failed.add(url);s.remove();status();};
+        document.head.append(s);
+      }
+      for(const url of panels)load(url);
+      setTimeout(status,5000);
     }
     if(player){
       const script=document.createElement('script');

@@ -191,6 +191,7 @@ if (($_GET['privacy'] ?? '') === '1') {
 <title><?= e(system_agent_name()) ?> | My Account</title>
 <link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>">
 <link rel="stylesheet" href="<?= e(url('/account.css?v=account-light-20260904')) ?>">
+<link rel="stylesheet" href="<?= e(url('/browser-usage-v1.css?v=1')) ?>">
 </head>
 <body>
 <div class="chat-app">
@@ -306,7 +307,7 @@ if (($_GET['privacy'] ?? '') === '1') {
 
             <nav class="chat-profile-links">
               <?php foreach ($accountUserMenuLinks as $menuLink): ?>
-                <a<?= !empty($menuLink['danger']) ? ' class="logout"' : '' ?> href="<?= e((string)$menuLink['url']) ?>"><span><?= e((string)$menuLink['label']) ?></span><span>↗</span></a>
+                <?php if (($menuLink['group'] ?? '') === 'session' && function_exists('vp3_web_logout_form_v1')): ?><?= vp3_web_logout_form_v1((string)$menuLink['label'],'logout') ?><?php else: ?><a<?= !empty($menuLink['danger']) ? ' class="logout"' : '' ?> href="<?= e((string)$menuLink['url']) ?>"><span><?= e((string)$menuLink['label']) ?></span><span>↗</span></a><?php endif; ?>
               <?php endforeach; ?>
             </nav>
           </div>
@@ -354,6 +355,7 @@ if (($_GET['privacy'] ?? '') === '1') {
             <a href="#profile">Profile & Photo</a>
             <a href="#agent-phone">Phone &amp; Agent Calls</a>
             <a href="#security">Security</a>
+            <a href="#devices-usage">Devices &amp; usage</a>
             <a href="#privacy">Privacy</a>
             <a href="#agent-brain">Agent Brain</a>
             <a href="#access">Your Access</a>
@@ -566,6 +568,26 @@ if (($_GET['privacy'] ?? '') === '1') {
 
                 <button class="account-submit" type="submit">Update Password</button>
               </form>
+            </section>
+
+            <section class="account-panel" id="devices-usage" aria-labelledby="devices-usage-title">
+              <div class="account-panel-head">
+                <span>Account activity</span>
+                <h2 id="devices-usage-title">Devices &amp; usage</h2>
+                <p>Confirmed profiles include this browser and others seen within 24 hours. Earlier or unconfirmed sign-ins may still have access. Tabs count once per profile. Different browsers on one device can appear separately. There is no device limit.</p>
+              </div>
+              <?php if (!site_config('web_usage_enabled', true)): ?>
+                <p>Usage tracking is off.</p>
+              <?php elseif (empty($_SESSION['vp3_web_login'])): ?>
+                <p>Device history will appear after your next verified browser sign-in.</p>
+              <?php else: ?>
+                <div class="usage-tools">
+                  <button type="button" class="account-shell-button" data-usage-refresh>Refresh</button>
+                  <span role="status" data-usage-status>Waiting for device data.</span>
+                </div>
+                <div data-usage-report></div>
+                <p class="usage-explainer">Active time counts focused use and up to two minutes of reading after an interaction. Overlaps count once. Background workers add no time. The report uses 35 days of recent activity records. Sign-ins remain authorized when the browser closes.</p>
+              <?php endif; ?>
             </section>
 
             <section class="account-panel" id="privacy">

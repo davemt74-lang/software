@@ -323,7 +323,7 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
             <?php if ($lastGroup !== ''): ?><div class="agent-menu-divider" aria-hidden="true"></div><?php endif; ?>
             <div class="agent-menu-group-label"><?= e(function_exists('member_navigation_group_label') ? member_navigation_group_label($group) : ucfirst($group)) ?></div>
           <?php endif; ?>
-          <a class="agent-menu-link<?= $footerActive ? ' active' : '' ?><?= !empty($link['danger']) ? ' logout' : '' ?>" data-vp3-nav-key="<?= e($footerKey) ?>" href="<?= e((string)$link['url']) ?>"<?= $footerActive ? ' aria-current="page"' : '' ?>><span><?= e((string)$link['label']) ?></span><span>↗</span></a>
+          <?php if (($link['group'] ?? '') === 'session' && function_exists('vp3_web_logout_form_v1')): ?><?= vp3_web_logout_form_v1((string)$link['label'],'agent-menu-link logout') ?><?php else: ?><a class="agent-menu-link<?= $footerActive ? ' active' : '' ?><?= !empty($link['danger']) ? ' logout' : '' ?>" data-vp3-nav-key="<?= e($footerKey) ?>" href="<?= e((string)$link['url']) ?>"<?= $footerActive ? ' aria-current="page"' : '' ?>><span><?= e((string)$link['label']) ?></span><span>↗</span></a><?php endif; ?>
         <?php $lastGroup=$group; endforeach; ?>
       </nav>
     </footer>

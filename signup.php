@@ -69,6 +69,8 @@ if ($isPost) {
                     session_regenerate_id(true);
                     $_SESSION['user_id'] = $userId;
                     $_SESSION['auth_password_fingerprint']=auth_password_fingerprint($userId,$passwordHash);
+                    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+                    vp3_web_issue_v1($pdo,$userId,$_SESSION['auth_password_fingerprint']);
                     $_SESSION['subscription_onboarding'] = 1;
                     reset_current_user_cache();
                     $trial = subscription_current_for_user_id($userId);

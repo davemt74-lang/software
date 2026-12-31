@@ -67,7 +67,10 @@ function vp3_ddd_attempt_v13(array $claim,array $result,float $began,float $clai
         ||isset($goal['followup'])||isset($goal['followthrough'])?'requested':
         (($run['action_capability_key']??$run['capability_key']??'')==='initiative.plan'?'routine':'background'));
     $created=$run['created_epoch']??(!empty($run['created_at'])?strtotime($run['created_at'].' UTC'):0);
-    return ['pass'=>$process,'cause'=>$cause,'created'=>(int)$created,'job'=>(int)($claim['run_id']??0),
+    $trace=method_exists('Vp3CloudProcessV1','jobEvidence');
+    return ['trace'=>$trace?Vp3CloudProcessV1::requestId():'',
+        'diagnostic'=>$trace?Vp3CloudProcessV1::jobEvidence($claimed,(int)($claim['run_id']??0)):[],
+        'receipt_ref'=>(int)($receipt['receipt_id']??0),'pass'=>$process,'cause'=>$cause,'created'=>(int)$created,'job'=>(int)($claim['run_id']??0),
         'attempt'=>(int)($claim['action']['attempt_count']??0),
         'role'=>$role,'claimed'=>$claimed,'began'=>$began,'committed'=>!empty($result['ok'])
             &&!empty($receipt['receipt_id'])&&empty($receipt['duplicate'])
@@ -93,6 +96,23 @@ function vp3_ddd_attempt_record_v13(array &$r,int $now,array $d,string $origin):
     $created=max(0,(int)($d['created']??0));
     $cause=in_array($d['cause']??'',['routine','background','requested'],true)?$d['cause']:'unknown';
     $unique=!empty($d['committed'])&&!empty($d['ok'])&&!isset($proof['commits'][$id]);
+    // Small, scope-bound trace. Counts above remain complete when the detail
+    // ring rotates. No global pass ID, internal receipt key or raw SQL escapes.
+    $facts=[];
+    foreach(['db.commit','db.rollback','db.owner_lock','db.owner_hold','db.job_claim','db.job_save','db.receipt',
+        'job.claim','job.claimed','job.stale','job.conflict','job.busy','job.deadlock','job.rollback','job.retry',
+        'job.timeout','job.committed','job.ambiguous','job.reconciled','job.duplicate','job.failed','job.save_failed',
+        'job.provider_rejected','job.source_changed','truncated'] as $name){
+        $n=$d['diagnostic'][$name]??null;
+        if(is_int($n)&&$n>=0&&$n<=86400000000)$facts[$name]=$n;
+    }
+    $trace=$d['trace']??'';
+    $receipt=$d['receipt_ref']??null;
+    $proof['detail'][$key]=[
+        'trace'=>is_string($trace)&&preg_match('/^[a-f0-9]{16}$/D',$trace)?vp3_ddd_key_v14($r,'process',$trace):null,
+        'receipt'=>is_int($receipt)&&$receipt>0?vp3_ddd_key_v14($r,'receipt',(string)$receipt):null,
+        'facts'=>$facts];
+    if(count($proof['detail'])>32)array_shift($proof['detail']);
     $proof['attempts'][$key]=[$d['pass'],$origin,$role,(int)floor($claim*1000),(int)floor($start*1000),
         $now,!empty($d['committed']),$created<=$claim?$created:0,$cause,$unique?$id:null,
         min($claim,$start)>$r['start']+VP3_DDD_WAKE_V10-VP3_DDD_QUIET_V10];
@@ -109,9 +129,15 @@ function vp3_ddd_proof_summary_v13(array $r):array
 {
     $p=$r['proof']??[];
     $due=$observed=$unknown=0;
-    $rows=[];$execution=[];
-    foreach($p['attempts']??[] as $a){
+    $rows=[];$execution=[];$timeline=[];
+    foreach($p['attempts']??[] as $key=>$a){
         [$pass,$origin,$id,$claim,$start,$end,$committed]=$a;
+        if(isset($p['detail'][$key])){
+            [$job,$attempt]=explode('.',$key,2);
+            $timeline[]=$p['detail'][$key]+['job'=>$job,'attempt'=>(int)$attempt,'role'=>$id,'origin'=>$origin,
+                'cause'=>$a[8],'claimed_ms'=>$claim,'began_ms'=>$start,'ended'=>$end,'committed'=>$committed,
+                'distinct'=>isset($a[9]),'matched'=>!empty($a[10])&&$origin!=='foreground'&&$end<$r['end']];
+        }
         $x=&$execution[$id];
         $x??=['worker'=>0,'foreground'=>0,'uncommitted'=>0,'max_claim_to_start_ms'=>0];
         ++$x[$origin==='foreground'?'foreground':'worker'];
@@ -131,7 +157,7 @@ function vp3_ddd_proof_summary_v13(array $r):array
         $rows[$role]=$status;
     }
     return ['due_at_start'=>$due,'observed'=>$observed,'unknown'=>$unknown,'roles'=>$rows,'by_role'=>$execution,
-        'attempts'=>count($p['attempts']??[]),'commits'=>count($p['commits']??[]),
+        'timeline'=>$timeline,'attempts'=>count($p['attempts']??[]),'commits'=>count($p['commits']??[]),
         'independent'=>$p['independent']??0,'passes'=>count($p['passes']??[]),
         'repeated'=>count($p['passes']??[])>=2&&empty($r['proof_gap'])&&empty($r['settings_changed'])];
 }

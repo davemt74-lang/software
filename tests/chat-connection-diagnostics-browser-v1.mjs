@@ -34,7 +34,11 @@ try{
     if(url.pathname==='/missing.js')return route.fulfill({status:404,body:'missing asset'});
     if(url.pathname==='/api/player-library-v76.php')return route.abort('failed');
     if(url.pathname==='/api/agent-activity-v94.php')return route.fulfill({status:409,
-      headers:{'X-VP3-Activity-Issue':'activity_busy'},json:{code:'activity_busy'}});
+      headers:{'X-VP3-Activity-Issue':'activity_busy',
+        'X-VP3-Auth-Decision':'session_missing,restored,PRIVATE_QUERY_CANARY',
+        'Server-Timing':'vp3_total;dur=50, vp3_open;dur=1, vp3_held;dur=3, vp3_owner;dur=25, vp3_PRIVATE_CANARY;dur=10'},json:{code:'activity_busy'}});
+    if(url.pathname==='/api/team-chat-v320.php')return route.fulfill({status:200,
+      headers:{'Server-Timing':'vp3_total;dur=602, vp3_teamwrite;dur=452, vp3_teamread;dur=130'},json:{ok:true}});
     if(url.pathname==='/api/agent-top-of-mind-v1.php')return route.fulfill({status:503,
       headers:{'X-VP3-Work-Stage':'specialists','X-VP3-Work-Failure':'storage_contention'},json:{ok:false,error:'PRIVATE_BACKEND_ERROR'}});
     if(url.pathname==='/api/agent-phone-shell-v1.php')return route.fulfill({status:503,json:{ok:false,error:'PRIVATE_RESPONSE_CANARY'}});
@@ -105,6 +109,8 @@ try{
     VP3ChatConnectionDiagnosticsV1.beginReport('top-of-mind',scope)('loaded',200,5);
     VP3ChatConnectionDiagnosticsV1.beginReport('activity-center',scope)('partial',200,2,{
       issues:{summary:'storage_error',session:'PRIVATE_CANARY'},sources:{eyes:{state:'unavailable',reason:'source_missing',rows:0,ms:53}}});
+    await fetch('/api/team-chat-v320.php?private=PRIVATE_CANARY');
+    await fetch('/api/cognitive-presentation-v510.php?action=initiative_diagnostics&scope=assessment&key=PRIVATE_CANARY');
     await fetch('/api/agent-activity-v94.php',{method:'POST',body:JSON.stringify({action:'heartbeat'})});
    });
    await page.evaluate(()=>{void fetch('/api/phone-workspace-v1.php?action=state&held=1');});
@@ -117,6 +123,10 @@ try{
    assert.match(log,/Top of Mind full report last issue.*HTTP 503.*specialists.*storage_contention/);
    assert.match(log,/Activity Center state.*partial.*summary storage_error.*eyes unavailable source_missing/);
    assert.match(log,/Chat heartbeat HTTP 409.*activity_busy 1/);
+   assert.match(log,/Time to headers .*retained samples/);
+   assert.match(log,/PHP session open 1 ms.*PHP session held 3 ms.*account decision session_missing \+ restored/);
+   assert.match(log,/Team Chat read 130 ms.*Team Chat presence write 452 ms/);
+   assert.match(log,/initiative_diagnostics .*checkpoint/);
    assert.doesNotMatch(log,/PRIVATE_/);
    assert.equal(panelState.features.find(row=>row.name==='Top of Mind').latest.action,'report');
    releasePhone();

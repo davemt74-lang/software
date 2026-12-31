@@ -25,9 +25,18 @@ const docs=read('docs/VP3_COGNITIVE_PORTFOLIO_V2480.md');
 
 const claimStart=portfolio.indexOf('function vp3_cognitive_portfolio_claim_admission_v2480');
 const claimBody=portfolio.slice(claimStart);
-const jobClaimStart=jobs.indexOf('function agent_job_claim_run_v1900');
-const jobClaimEnd=jobs.indexOf('\nfunction ',jobClaimStart+10);
-const jobClaimBody=jobs.slice(jobClaimStart,jobClaimEnd<0?jobs.length:jobClaimEnd);
+function jobFunction(name){
+  const start=jobs.indexOf('function '+name+'(');
+  assert.ok(start>=0,'Missing job function '+name);
+  const end=jobs.indexOf('\nfunction ',start+10);
+  return jobs.slice(start,end<0?jobs.length:end);
+}
+const claimEntry=jobFunction('agent_job_claim_run_v1900');
+const jobClaimBody=jobFunction('agent_job_claim_run_bounded_v30');
+const ownerBegin=jobFunction('agent_job_begin_owner_v1900');
+const admission=jobClaimBody.indexOf('$portfolioAdmission=vp3_cognitive_portfolio_claim_admission_v2480(');
+const denial=jobClaimBody.indexOf("if(empty($portfolioAdmission['allowed']))return null;");
+const lock=jobClaimBody.indexOf('agent_job_begin_owner_v1900($pdo,$uid,$runId)');
 const runStart=portfolio.indexOf('function vp3_cognitive_portfolio_run_owner_v2480');
 const runBody=portfolio.slice(runStart,claimStart);
 
@@ -71,8 +80,11 @@ const checks=[
     &&!/agent_job_claim_next_v1900\(/.test(portfolio)
     &&/'worker_claim_authority'=>false/.test(portfolio)],
   ['existing job claimant asks v24.80 before leasing autonomous project work',
-    /vp3_cognitive_portfolio_claim_admission_v2480/.test(jobClaimBody)
-    &&jobClaimBody.indexOf('vp3_cognitive_portfolio_claim_admission_v2480')<jobClaimBody.indexOf('$pdo->beginTransaction()')],
+    claimEntry.includes('return vp3_job_wait_scope_v30($pdo,static fn()=>agent_job_claim_run_bounded_v30(')
+    &&admission>=0&&admission<denial&&denial<lock
+    &&!claimEntry.includes('beginTransaction(')&&!jobClaimBody.slice(0,lock).includes('beginTransaction(')
+    &&ownerBegin.includes('$pdo->beginTransaction()')
+    &&lock<jobClaimBody.indexOf('agent_workflow_row_v1400($pdo,$uid,$runId,true)')],
   ['portfolio failure cannot deadlock already-authorized durable work',
     /Portfolio coordination is an admission policy/.test(jobs)
     &&/Fail open/.test(jobs)],

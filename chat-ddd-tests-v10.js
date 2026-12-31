@@ -5,6 +5,7 @@ const reasons={
   chat_returned:'Chat returned before the end. The closed test was interrupted.',
   chat_still_open:'Chat was still checking in after ten minutes. Arm a new test and close all Chat windows.',
   cancelled:'Test cancelled. Any previous completed results are still available.',
+  partial_retest:'The latest read was incomplete. The previous full report is preserved. Repeat the interrupted measurement.',
   history_expired:'The test expired. Read the results within 24 hours.',
   access_changed:'Specialist access changed. Start a new test.'
 };
@@ -92,6 +93,23 @@ function coverage(r){
   const roles=Object.values(r?.metrics?.roles||{}).filter(x=>x.eligible);
   return roles.length?roles.filter(x=>x.events>0).length+' / '+roles.length:'—';
 }
+function attemptTimeline(r){
+  const rows=r.evidence?.timeline;
+  if(!Array.isArray(rows)||!rows.length)return [];
+  const iso=n=>Number.isSafeInteger(n)&&n>=0&&n<=8640000000000000?new Date(n).toISOString():'unknown';
+  const out=['Recent job attempts · '+rows.length+' of '+r.evidence.attempts+' retained · measurement-local references'];
+  for(const row of rows){
+    const facts=Object.entries(row.facts||{}).filter(([k,v])=>
+        /^(?:truncated|(?:job|db)\.[a-z_]{2,20})$/.test(k)&&Number.isSafeInteger(v)&&v>=0&&v<=86400000000)
+      .map(([k,v])=>k.startsWith('db.')?k.slice(3)+' '+(v/1000).toFixed(2)+' ms':k==='truncated'?'partial timing':k.slice(4)+' × '+v);
+    out.push([r.metrics?.roles?.[row.role]?.label||row.role,row.origin,row.cause,'job '+row.job,'attempt '+row.attempt,
+      'claimed '+iso(row.claimed_ms),'began '+iso(row.began_ms),'ended '+iso(row.ended*1000),
+      row.distinct?'unique commit':row.committed?'repeat commit':'commit unverified',
+      row.matched?'inside matched interval':'outside matched sample',
+      row.trace?'trace '+row.trace:'',row.receipt?'receipt '+row.receipt:'',...facts].filter(Boolean).join(' · '));
+  }
+  return out;
+}
 function proof(r){
   const first=r.first_worker,last=r.last_worker,end=r.start+r.elapsed;
   const gap=first?duration(Math.max(first-r.start,r.longest_worker_gap,end-last)):'—';
@@ -101,6 +119,9 @@ function proof(r){
     r.loops+' worker cycles · '+r.sweeps+' sweep visits · '+r.jobs+' timed jobs · '+r.worker_ms+' ms total',
     'First worker '+date(first)+' · Last '+date(last)+' · Longest silence '+gap
   ];
+  if(r.observer_database)facts.push('DDD connection · '+r.observer_database.engine+' · isolation '+r.observer_database.isolation+
+    ' · worker isolation may differ');
+  if(r.sampled)facts.push('Report sampled '+date(r.sampled)+' · UTC window '+new Date(r.start*1000).toISOString()+' to '+new Date(r.end*1000).toISOString());
   if(r.leadership){
     const c=r.leadership,l=c.leadership||{},q=r.metrics?.observer_queries;
     facts.push('Service · '+c.full+' of '+c.due+' due specialists fully checked · '+c.served+'/'+c.events+' due checks');
@@ -121,7 +142,7 @@ function proof(r){
   }
   if(r.evidence){
     const e=r.evidence;
-    facts.push('Run '+r.id+' · pair '+(r.pair||'legacy')+' · VP3 '+(r.build||'unknown')+
+    facts.push('Run '+r.id.slice(0,12)+' · pair '+(r.pair||'legacy')+' · VP3 '+(r.build||'unknown')+
       ' · Stoneward '+(r.stoneward?.join(', ')||'no linked build'));
     facts.push(e.due_at_start+' due at baseline · '+e.observed+' full checks · '+e.unknown+' unknown or unconfirmed');
     facts.push(e.attempts+' attempts · '+e.commits+' distinct commits · '+e.independent+' qualifying worker jobs in '+e.passes+' distinct passes');
@@ -226,6 +247,34 @@ function mediaNow(data){
     ' playable repeat selections · '+m.on_demand+' on demand · '+m.unavailable+' unavailable · Last verified '+date(m.last_verified)+
     '. Current saved evidence only. Site publishing has separate permissions.';
 }
+function reliabilityLines(r){
+  const a=r.reliability;
+  if(!a)return [];
+  const rows=['Complete service '+a.served+' / '+a.specialists+' specialists · '+a.due+' due · '+a.partial+
+    ' partial · '+a.unconfirmed+' unconfirmed · '+a.unresolved+' attempts without a final outcome',
+    'Local rules evaluated for '+a.evaluated+' roles · OB1 validated reviews for '+a.reviewed+' specialists · '+r.loops+' source cycles'];
+  if(r.proof_gap)rows.push('Evidence missing. Repeat this window before comparison.');
+  for(const [origin,t] of Object.entries(a.turns)){
+    rows.push(origin+' planning visits · '+t.turns+' observed · '+(t.expected==null?'cadence unknown':
+      t.expected+' estimated at '+t.interval+'s intervals · '+t.missed+' short of estimate')+' · Last '+date(t.last));
+  }
+  const when=t=>t?date(t):'—',n=v=>Number.isFinite(v)?v:'—';
+  rows.push('Role | Service | Due / offered / checked / skipped | Inspection | Local evaluation | OB1 review | Calls / saved / held / posts | Next check');
+  for(const [key,x] of Object.entries(a.rows)){
+    const m=r.metrics?.roles?.[key],v=m?.review;
+    rows.push([m?.label||key,x.state,[x.due,x.offered,x.checked,x.skipped].join(' / '),
+      when(x.inspected_at),when(x.rule_at),when(x.review_at),[x.calls,x.saved,x.holds,x.posts].map(n).join(' / '),
+      when(x.next_at),x.finding_age!=null?'finding age '+duration(x.finding_age):'',
+      x.waiting_after_turn?'review unconfirmed after a planning visit':'',
+      v?.receipt_ref?'review '+v.receipt_ref+' · evidence '+v.source_ref:''].filter(Boolean).join(' | '));
+  }
+  for(const x of a.operations){
+    rows.push([x.role,x.kind,x.origin,'operation '+x.operation,'attempt '+x.attempt,x.stage,x.outcome,'provider '+x.provider,
+      x.saw_start?'started '+when(x.start_ms/1000):'start outside evidence','claim '+when(x.claim_ms/1000),
+      'last change '+when(x.at)].join(' · '));
+  }
+  return rows;
+}
 function comparison(data){
   const {open,closed}=data.runs;
   if(!open||!closed)return 'Complete one test in each mode to compare.';
@@ -233,6 +282,7 @@ function comparison(data){
   if(data.current_pair===false&&data.comparable)return 'Historical or incomplete pair. Check the run IDs, builds, visibility and settings before comparing.';
   if(!data.comparable)return 'Limited comparison. Review missing evidence or changed settings below.';
   return 'Matched '+open.minutes+' minute windows. Differences show closed minus open. Workload may vary. '+
+    (data.all_specialists_served===false?'Full specialist coverage is unconfirmed. ':'')+
     (data.matched_workers===false?'A matched worker sample is missing. ':'')+
     (data.execution_comparable?'Timed jobs were observed in both windows, including after the five-minute wake period.':'Timed execution in both windows remains unverified.');
 }
@@ -243,7 +293,7 @@ function summary(data){
   if(reasons[data.last_issue])lines.push(reasons[data.last_issue]);
   for(const r of [data.active,data.runs.open,data.runs.closed].filter(Boolean)){
     lines.push('',modes[r.mode]+' · '+r.outcome+' · '+r.minutes+' min · '+date(r.start)+' – '+date(r.end),
-      ...proof(r),...warnings(r));
+      ...proof(r),...warnings(r),...reliabilityLines(r),...attemptTimeline(r));
     if(!r.metrics)continue;
     lines.push(...decisionSummary(r),...decisionDetails(r),'Measured through '+date(r.metrics.end)+' · '+activity(r),
       ['Role',...Object.values(fields),'Last observation and holds'].join(' | '));
@@ -349,6 +399,21 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
       block.append(el('h3','',modes[r.mode]+' · '+r.minutes+' min · '+r.outcome),
         el('p','ddt-dates',date(r.start)+' – '+date(r.end)),
         el('p','ddt-facts',proof(r).join('\n')));
+      const reliability=reliabilityLines(r);
+      if(reliability.length){
+        const section=el('details','ddt-more');
+        section.dataset.key='reliability-'+r.mode;section.open=expanded.has(section.dataset.key);
+        section.append(el('summary','',reliability[1]));
+        for(const item of reliability.slice(2))section.append(el('p','ddt-role-note',item));
+        block.append(el('p',r.reliability.complete?'ddt-info':'ddt-warn',reliability[0]),section);
+      }
+      const timeline=attemptTimeline(r);
+      if(timeline.length){
+        const trail=el('details','ddt-more');trail.dataset.key='attempts-'+r.mode;trail.open=expanded.has(trail.dataset.key);
+        trail.append(el('summary','',timeline[0]));
+        for(const item of timeline.slice(1))trail.append(el('p','ddt-role-note',item));
+        block.append(trail);
+      }
       for(const warning of warnings(r))block.append(el('p','ddt-warn',warning));
       if(r.metrics){
         block.append(el('p','ddt-info',decisionSummary(r).join('\n')),
@@ -430,7 +495,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
     $('.ddt-setup').hidden=compare||!!active;
     $('.ddt-active').hidden=!active;
     $('.ddt-setup p').textContent=mode==='open'?
-      'Keep the Main Feed open. You can switch tabs. A gap of more than two minutes between Chat signals interrupts the test.':
+      'Keep one Main Feed tab visible and focused. Hidden tabs invalidate the comparison. A gap of more than two minutes between Chat signals interrupts the test.':
       'Arm the test, then close the browser and every VP3 Chat on other devices. Measurement begins after 90 seconds of silence. Return after the full duration plus two minutes.';
     const prior=data?.runs[mode];
     start.textContent=mode==='open'?'Start test':'Arm test';
@@ -455,6 +520,9 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
       if(data.runs[mode])body.set('id',data.runs[mode].id);
     }
     if(action==='cancel')body.set('id',data.active.id);
+    const slow=setTimeout(()=>{
+      if(valid()&&request===controller)status.textContent=data?'Stale · last snapshot '+date(data.now)+' · still reading…':'Still reading…';
+    },5000);
     const timeout=setTimeout(()=>controller.abort(),15000);
     start.disabled=cancel.disabled=refreshButton.disabled=true;status.textContent='Reading…';
     try{
@@ -467,17 +535,26 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
       data=result.data;lastRead=performance.now();error='';
       if(initial){
         mode=data.active?.mode||(data.runs.open&&data.runs.closed?'compare':data.runs.closed?'closed':'open');
-        select.value=String(data.active?.minutes||data.runs.open?.minutes||data.runs.closed?.minutes||30);
+        select.value=String(data.active?.minutes||data.runs.open?.minutes||data.runs.closed?.minutes||45);
         initial=false;
       }
       cached=[summary(data),...siteDiagnostics(data)].join('\n');
     }catch(code){
       if(!valid()||request!==controller)return;
+      // Only a transient status read can reuse a prior complete public result.
+      // Never reuse on scope, credential or binding errors, or after a mutation.
+      const transient=action==='status'&&data&&!data.active&&
+        (code===502||code===503||code===504||code?.name==='AbortError'||code?.name==='TypeError');
+      if(transient){
+        error='Test data unavailable. Showing the previous report from '+date(data.now)+'. Refresh to retry.';
+        cached=error+'\n'+[summary(data),...siteDiagnostics(data)].join('\n');
+        return;
+      }
       data=null;cached='';
       error=code===403?'Open the linked private Main Feed with proactive work enabled.':
         code===419?'Session expired. Reload Chat.':code===409?'Test changed or another test is active. Refresh.':'Test data unavailable. Refresh to retry.';
     }finally{
-      clearTimeout(timeout);
+      clearTimeout(slow);clearTimeout(timeout);
       if(request===controller){
         request=null;
         if(valid()){draw();changed();}

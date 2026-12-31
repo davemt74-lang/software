@@ -54,7 +54,7 @@ function request_performance_chat_route_v8(PDO $pdo,callable $infer):array
 {
     if($pdo->inTransaction())throw new Vp3ChatSessionExceptionV8('Chat routing cannot run inside a transaction.',503);
     $resume=session_status()===PHP_SESSION_ACTIVE;
-    $identity=static fn()=>[$_SESSION['user_id']??null,$_SESSION['auth_password_fingerprint']??null,$_SESSION['csrf_token']??null];
+    $identity=static fn()=>[$_SESSION['user_id']??null,$_SESSION['auth_password_fingerprint']??null,$_SESSION['csrf_token']??null,$_SESSION['vp3_web_login']??null];
     if($resume){
         $before=$identity();
         $id=session_id();
@@ -117,6 +117,12 @@ function request_performance_snapshot_v1(): bool
     // (including automatic Operator claims) persist their state in the DB.
     // Do not dispatch unrelated request housekeeping on a Phone poll.
     if(in_array($route,['api/phone-workspace-v1.php','api/agent-eyes.php'],true))return in_array($method,['GET','POST'],true);
+    // These dedicated endpoints keep durable state outside the PHP session.
+    // Authentication, current scope and CSRF checks still run in the controller.
+    if($route==='api/browser-return-v1.php')return $method==='GET' && !empty($_SESSION['user_id']);
+    if($route==='api/browser-usage-v1.php')return in_array($method,['GET','POST'],true);
+    if($route==='api/ddd-tests-v10.php'&&$method==='POST')
+        return in_array($_POST['action']??null,['status','start','cancel'],true);
     if($method==='GET'&&$route==='admin/index.php')return empty($_SESSION['flash']);
     if(request_performance_media_read() && !str_contains($route,'/'))return true;
     if($method==='GET'){
@@ -151,6 +157,13 @@ function request_performance_snapshot_v1(): bool
         };
     }
     if($method!=='POST')return false;
+    // The departing document uses a multipart beacon. Only the explicit
+    // departure shape may take this path. Never detach generic form uploads.
+    if($route==='api/agent-activity-v94.php'&&($_POST['action']??null)==='heartbeat'
+        &&($_POST['reason']??null)==='pagehide'&&($_POST['state']??null)==='idle'
+        &&empty($_FILES)&&is_string($_POST['context']??null)&&strlen($_POST['context'])<=65536
+        &&is_string($_POST['working_attention_binding']??null)&&$_POST['working_attention_binding']!==''
+        &&is_string($_POST['csrf_token']??null)&&$_POST['csrf_token']!=='')return true;
     $reads=match($route){
         // Receipt and activity updates persist in SQL. Authenticate and recheck the
         // live session, then keep all DB work and maintenance outside its lock.
@@ -204,34 +217,62 @@ function request_performance_account_snapshot_v1(): bool
     if((!$document && !str_starts_with($script,STONEFELLOW_ROOT.'/api/'))
         || empty($_SESSION['user_id']) || empty($_SESSION['auth_password_fingerprint'])
         || empty($_SESSION['csrf_token']) || headers_sent())return false;
-    $binding=static fn()=>[$_SESSION['user_id']??null,$_SESSION['auth_password_fingerprint']??null,$_SESSION['csrf_token']??null];
+    $binding=static fn()=>[$_SESSION['user_id']??null,$_SESSION['auth_password_fingerprint']??null,$_SESSION['csrf_token']??null,$_SESSION['vp3_web_login']??null];
     $before=$binding();
     $id=session_id();
     $stop=static function(int $status): void {
         if(session_status()===PHP_SESSION_ACTIVE)session_abort();
         reset_current_user_cache();
         $_SESSION=[];
+        if(class_exists('Vp3CloudProcessV1',false)){
+            Vp3CloudProcessV1::issue($status===503?'account_unavailable':'session_changed');
+            Vp3CloudProcessV1::decision('auth',$status===503?'retry':'changed');
+        }
+        if($status===503&&function_exists('vp3_web_unavailable_v1'))vp3_web_unavailable_v1();
         http_response_code($status);
         header('Content-Type: application/json; charset=UTF-8');
         header('Cache-Control: private, no-store');
         if($status===503)header('Retry-After: 3');
-        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue($status===503?'account_unavailable':'session_changed');
         echo json_encode(['ok'=>false,'error'=>$status===503?'Account check temporarily unavailable.':'Session changed.']);
         exit;
     };
     if(!session_write_close())$stop(503);
     if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
+    // current_user checks durable authorization while we hold no session lock.
     $user=current_user();
     if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('account_read');
+    if(!empty($GLOBALS['vp3_auth_unavailable']))$stop(503);
     $revoked=!$user && !isset($_SESSION['user_id']);
     // Never put snapshot data back. In particular, a concurrent logout,
     // password change or account switch must win, without setting a cookie.
     $_SESSION=[];
     if(!session_start(['use_cookies'=>false,'use_strict_mode'=>true,'cache_limiter'=>'']))$stop(503);
     if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('session_rechecked');
-    if(session_id()!==$id || $binding()!==$before)$stop(403);
+    if(session_id()!==$id)$stop(403);
+    $after=$binding();
+    if($after!==$before){
+        // A concurrent first document can attach a profile to a legacy
+        // session. Discard the stale lookup. No controller has executed yet.
+        // Re-read the account once only for allowlisted history lookups.
+        if($user && $before[3]===null && is_string($after[3]) && preg_match('/^[a-f0-9]{32}$/D',$after[3])
+            && array_slice($before,0,3)===array_slice($after,0,3)){
+            header('X-VP3-Session-Transition: enrolled');
+            $history=request_performance_chat_history_read();
+            if($script===STONEFELLOW_ROOT.'/api/player-library-v76.php' && ($_SERVER['REQUEST_METHOD']??'')==='POST'){
+                $payload=json_decode((string)file_get_contents('php://input',false,null,0,65537),true);
+                $history=($payload['action']??null)==='recent_history';
+            }
+            if($history){
+                reset_current_user_cache();
+                // The new snapshot starts with a nonempty binding, so a second
+                // change (including logout) fails closed without another retry.
+                return request_performance_account_snapshot_v1();
+            }
+        }
+        $stop(403);
+    }
     if($revoked){
-        unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']);
+        unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint'],$_SESSION['vp3_web_login'],$_SESSION['vp3_web_checked']);
         if(!session_write_close())$stop(503);
     }else{
         if(!$user)$stop(503);

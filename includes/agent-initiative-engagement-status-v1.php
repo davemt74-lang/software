@@ -84,6 +84,16 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
             try{
                 require_once __DIR__.'/agent-coordination-rules-v1.php';
                 $settings=vp3_coordination_rules_v1($pdo,$live,$agentId);
+                if(!empty($view['role_reviews']['authority'])){
+                    $rights=$view['role_reviews']['authority'];
+                    $until=0;
+                    if(($rights['media']['review']??null)==='eligible'&&schema_metadata_table_exists($pdo,'settings')){
+                        $query=$pdo->prepare('SELECT setting_value FROM settings WHERE setting_key=?');
+                        $query->execute(['media_next_offer_owner_'.$owner]);
+                        $until=(int)$query->fetchColumn();
+                    }
+                    $view['role_reviews']['trigger_routes']=vp3_engagement_triggers_v1($rights,time(),$until);
+                }
                 $rule=$settings['rules']['curiosity']['open_question']??null;
                 if(in_array($rule,['ask','watch'],true))$view['curiosity_rule']=$rule;
             }catch(Throwable $error){
@@ -91,6 +101,13 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
             }
             try{
                 $recent=vp3_initiative_runtime_runs_v1($pdo,$owner,$agentId,$policy);
+                try{
+                    require_once __DIR__.'/agent-route-proof-v1.php';
+                    $view['provider_proof']=vp3_background_route_proof_v1($pdo,$live,$agentId,$policy,time(),$health,$recent);
+                }catch(Throwable $error){
+                    $view['provider_proof']=null;
+                    vp3_initiative_engagement_trace_v1('initiative.provider_proof_unavailable',$error);
+                }
                 foreach($recent as $run){
                     if(($run['capability_key']??null)!=='initiative.prepare')continue;
                     $view['latest_preparation']=vp3_initiative_engagement_preparation_v1($pdo,$owner,$run);

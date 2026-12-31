@@ -32,7 +32,7 @@
     meeting_action:'Meeting actions', meeting_prep:'Meeting preparation', card_dispatch:'Other card handling'
   };
   const endpoints=new Set([...(Array.isArray(cfg.processRoutes)?cfg.processRoutes:[]),'chat.php','chat-v236.php','agent-phone-shell-v1.php','agent-missions-cloud-v1.php',
-    'agent-activity-v94.php','chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php',
+    'agent-activity-v94.php','team-chat-v320.php','ddd-tests-v10.php','browser-usage-v1.php','chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php',
     'phone-workspace-v1.php','gmail-inbox-initial-v1.php','main-feed-push-v1.php',...Object.values(featureRoutes).flat()]);
   const actions=new Set(['heartbeat','phone_test','phone_enable','phone_disable','enable','disable','restore','test','preview','load','list','activity','messages_after','history_findings','new','send','state','history','attention','recent_history',
     'progress.feed','sidebar','acknowledge','phone_context','initiative_diagnostics','status','advance','check_overdue','analyze_recent','replacement_pending','shopping_recap_read','shopping_recap_decide','replacement_pref_read','replacement_pref_save']);
@@ -61,6 +61,11 @@
     else if(reason==='aborted')cancelled++;
     else{failed++;issues.push(row);if(issues.length>24)issues.shift();}
   }
+  const authCodes=new Set(('signed_in restored session_missing credential_missing session_unavailable '+
+    'lookup_unavailable invalid revoked disabled expired logout logout_pending changed login_required retry active').split(' '));
+  const phaseNames={open:'PHP session open',held:'PHP session held',restore:'session restore',account:'account check',
+    device:'device write',teamread:'Team Chat read',teamwrite:'Team Chat presence write',hold:'owner hold',
+    commit:'commit',rollback:'rollback',claim:'job claim',save:'job save'};
   function recordHeaders(row,response){
     try{
       const id=response.headers.get('X-VP3-Process');
@@ -72,13 +77,15 @@
         row.heartbeatIssue=['activity_changed','activity_busy'].includes(issue)?issue:'unclassified';
         heartbeatConflicts[row.heartbeatIssue]++;
       }
+      const codes=(response.headers.get('X-VP3-Auth-Decision')||'').split(',').filter(k=>authCodes.has(k));
+      if(codes.length)row.auth=[...new Set(codes)].join(' + ');
       const stage=response.headers.get('X-VP3-Work-Stage');
       if(row.endpoint==='agent-top-of-mind-v1.php'&&['access','policy','worker','gmail','specialists','coordination','encoding','context','music','video','recheck','workflows','evidence','report'].includes(stage))row.stage=stage;
       const note=response.headers.get('X-VP3-Work-Component');
       const fault=response.headers.get('X-VP3-Work-Failure');
       if(row.endpoint==='agent-top-of-mind-v1.php'&&/^(?:storage_(?:schema|contention|collation|duplicate|error)|invalid_internal_type|invalid_data|verification_unavailable|code_error|unconfirmed)$/.test(fault||''))row.fault=fault;
       if(row.endpoint==='agent-top-of-mind-v1.php'&&/^(?:planning|curiosity|annotation|hardware|location|operator|profile|transcripts|tasks|checkpoints|engagements|cycle|coordination|image|gmail|connected-sites|opportunities)(?:,(?:planning|curiosity|annotation|hardware|location|operator|profile|transcripts|tasks|checkpoints|engagements|cycle|coordination|image|gmail|connected-sites|opportunities)){0,15}$/.test(note||''))row.component=note;
-      for(const [,key,value] of (response.headers.get('Server-Timing')||'').matchAll(/(?:^|,)\s*vp3_(session|init|total|owner|recheck);dur=(\d{1,8})(?=,|$)/g))row[key]=+value;
+      for(const [,key,value] of (response.headers.get('Server-Timing')||'').matchAll(/(?:^|,)\s*vp3_(session|init|total|owner|recheck|open|held|restore|account|device|teamread|teamwrite|hold|commit|rollback|claim|save);dur=(\d{1,8})(?=,|$)/g))row[key]=+value;
     }catch{}
   }
   function processLog(){
@@ -170,6 +177,11 @@
     const start=performance.now(),signal=init?.signal||input?.signal;
     const row={id:++sequence,endpoint:name,action,method:String(init?.method||input?.method||'GET').toUpperCase()==='POST'?'POST':'GET',
       at:new Date().toISOString(),status:null,reason:'pending',durationMs:null};
+    if(name==='cognitive-presentation-v510.php'&&action==='initiative_diagnostics'){
+      const fields=new URL(input instanceof Request?input.url:String(input),location.href).searchParams;
+      row.scope=fields.get('scope')==='assessment'?'checkpoint':
+        ['overview','extras'].includes(fields.get('parts'))?fields.get('parts'):'full';
+    }
     started.set(row,start);remember(row);
     if(Object.values(featureRoutes).some(routes=>routes.includes(name)))latestFeature.set(name,row);
     const panel=name==='agent-top-of-mind-v1.php'&&action==='report'?'top-of-mind':
@@ -332,10 +344,15 @@
     const nav=performance.getEntriesByType?.('navigation')?.[0];
     if(!nav)return null;
     const elapsed=(start,end)=>Number.isFinite(start)&&Number.isFinite(end)&&end>0&&end>=start?Math.round(end-start):null;
-    const server=Object.fromEntries(Array.from(nav.serverTiming||[]).filter(t=>['bootstrap','vp3_session','vp3_held','chat_shell','chat_assembly'].includes(t.name)&&Number.isFinite(t.duration)).map(t=>[t.name,Math.round(t.duration)]));
+    const server=Object.fromEntries(Array.from(nav.serverTiming||[]).filter(t=>['bootstrap','vp3_session','vp3_held','vp3_init','vp3_open','vp3_entry','vp3_queue','vp3_total','vp3_restore','vp3_account','vp3_recheck','vp3_device','vp3_owner','chat_shell','chat_assembly'].includes(t.name)&&Number.isFinite(t.duration)).map(t=>[t.name,Math.round(t.duration)]));
     const trace=Array.from(nav.serverTiming||[]).find(t=>t.name==='vp3_trace')?.description;
     if(/^[0-9a-f]{16}$/.test(trace||''))server.trace=trace;
-    return {server,...startupDetails(nav),...loadWindow(nav),requestDelay:elapsed(nav.startTime,nav.requestStart),
+    const first=elapsed(nav.requestStart,nav.responseStart);
+    const feed=performance.getEntriesByType('resource').find(e=>e.initiatorType==='fetch'&&/\/chat-v236\.php(?:[?#]|$)/.test(e.name));
+    return {server,unattributed:first!==null&&Number.isFinite(server.vp3_total)?Math.max(0,first-server.vp3_total-(server.vp3_queue||0)):null,
+      firstChatApi:feed?Math.round(feed.responseEnd):null,
+      afterFirstByte:elapsed(nav.responseStart,firstChatReady),
+      ...startupDetails(nav),...loadWindow(nav),requestDelay:elapsed(nav.startTime,nav.requestStart),
       afterDownload:elapsed(nav.responseEnd,nav.domInteractive),downloadEnd:elapsed(nav.startTime,nav.responseEnd),
       dns:elapsed(nav.domainLookupStart,nav.domainLookupEnd),connect:elapsed(nav.connectStart,nav.connectEnd),
       worker:nav.workerStart>0?elapsed(nav.workerStart,nav.requestStart):null,beforeListeners:elapsed(nav.domInteractive,nav.domContentLoadedEventStart),
@@ -360,12 +377,23 @@
     }
     if(Object.values(heartbeatConflicts).some(Boolean))lines.push('Chat heartbeat HTTP 409 · '+
       Object.entries(heartbeatConflicts).map(([key,value])=>key+' '+value).join(' · '));
+    if(log.entries.length<log.total)lines.push('Bounded request history · '+log.entries.length+' of '+log.total+
+      ' detail rows retained. Totals include earlier requests.');
+    const measured=log.entries.filter(r=>Number.isFinite(r.total)&&Number.isFinite(r.durationMs));
+    if(measured.length){
+      const sum=f=>measured.reduce((n,r)=>n+f(r),0);
+      lines.push('Time to headers · '+measured.length+' retained samples · '+sum(r=>r.durationMs)+' ms browser · '+
+        sum(r=>r.total)+' ms measured PHP · '+sum(r=>Math.max(0,r.durationMs-r.total))+
+        ' ms outside measured PHP, cause unknown. Stages can overlap.');
+    }
     if(log.evicted)lines.push('Pending observations outside the buffer · '+log.evicted);
     for(const row of log.entries){
-      lines.push([row.at,row.method,row.endpoint,row.action,row.status?'HTTP '+row.status:row.reason,
+      lines.push([row.at,row.method,row.endpoint,row.action,row.scope,row.status?'HTTP '+row.status:row.reason,
         (row.durationMs??row.waitMs)+' ms',row.heartbeatIssue,row.stage,row.component?'Partial · '+row.component+(row.fault?' · '+row.fault:''):'',
         ...['session','recheck','owner','init','total'].filter(key=>Number.isFinite(row[key])&&(row[key]||!['recheck','owner'].includes(key)))
           .map(key=>(key==='owner'?'account row lock':key==='recheck'?'session recheck':key)+' '+row[key]+' ms'),
+        ...Object.entries(phaseNames).filter(([k])=>Number.isFinite(row[k])).map(([k,v])=>v+' '+row[k]+' ms'),
+        row.auth?'account decision '+row.auth:'',
         Number.isFinite(row.total)&&row.durationMs-row.total>=250?(row.durationMs-row.total)+' ms outside measured PHP':'',
         row.trace?'Trace '+row.trace:''].filter(Boolean).join(' · '));
     }

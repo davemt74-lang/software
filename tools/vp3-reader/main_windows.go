@@ -19,7 +19,7 @@ var pin string // Compiled by build.py, independent of media and delivery.
 var dialog = syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW")
 
 func message(text string, flags uintptr) bool {
-	title, _ := syscall.UTF16PtrFromString("VP3 Reader 8 • Development")
+	title, _ := syscall.UTF16PtrFromString("VP3 Reader 10 • Development")
 	body, _ := syscall.UTF16PtrFromString(text)
 	answer, _, _ := dialog.Call(0, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), flags)
 	return answer == 1

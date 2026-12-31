@@ -39,7 +39,7 @@ final class Vp3DddMetricsV10
     private bool $sqlite;
     private ?array $siteHandoffs=null;
     private ?array $routing=null;
-    private array $fresh=[];
+    private array $fresh=[],$latestFinding=[],$ruleAt=[];
     private array $leadership=['reports'=>0,'acknowledged'=>0,'pending'=>0,'receipts'=>0,'unverified'=>0];
     private array $diagnosticCost=['queries'=>0,'rows'=>0,'sql_us'=>0];
     private array $requestedResults=[];
@@ -157,6 +157,7 @@ final class Vp3DddMetricsV10
                 $this->fresh[$role]=max($this->fresh[$role]??0,$at);
             }
             if($row['kind']==='report'&&$row['status']==='verified'&&$this->event($role,'findings',$at)){
+                $this->latestFinding[$role]=max($this->latestFinding[$role]??0,$at);
                 ++$this->leadership['reports'];
                 $seen=(int)$row['ob1_epoch'];
                 $ack=(int)$row['run_id']>0&&$seen>=$at&&$this->in($seen);
@@ -210,6 +211,10 @@ final class Vp3DddMetricsV10
         $loop=vp3_loop_load_v1($this->db,$this->scope,$this->epochs);
         if(!$loop)$this->issue('loop_missing');
         else $this->routing=$this->decisions($loop);
+        foreach($loop['management']['trace']['checks']??[] as $role=>$rule){
+            $at=(int)($rule['at']??0);
+            if(isset($this->epochs[$role])&&$this->in($at))$this->ruleAt[$role]=$at;
+        }
         // Count only timestamped milestones that were inside this sample.
         // Keep no grant, case reference, order, site name or evidence text.
         if($loop&&isset($this->epochs['connected-sites'])){
@@ -459,6 +464,11 @@ final class Vp3DddMetricsV10
                     if(($this->latestReview[$reviewed]['at']??0)<$at){
                         $this->latestReview[$reviewed]=['at'=>$at,'outcome'=>$review['outcome'],
                             'basis'=>$valid?$review['basis']:null,'next'=>$valid?$review['next']:null];
+                        if($grounded&&isset($this->window['id'])){
+                            $this->latestReview[$reviewed]['receipt_ref']=vp3_ddd_key_v14($this->window,'review',"$id.$attempt");
+                            $this->latestReview[$reviewed]['source_ref']=vp3_ddd_key_v14($this->window,'review-source',
+                                $reviewed.'|'.json_encode($review['review_source']));
+                        }
                         if($grounded&&$advisor!==null){
                             $this->latestReview[$reviewed]['effect']=$review['comparison']['effect'];
                             if(isset($review['comparison']['measurement'])){
@@ -806,6 +816,7 @@ final class Vp3DddMetricsV10
                 'availability'=>$r['eligible']?'enabled':($this->unavailable[$role]??'access_unavailable'),
                 'review'=>$this->latestReview[$role]??null,
                 'next_hold_check'=>$this->nextCheck[$role]??null,
+                'rule_at'=>$this->ruleAt[$role]??null,'finding_at'=>$this->latestFinding[$role]??null,
                 'fresh_at'=>$this->fresh[$role]??null,'observation'=>$this->status[$role]??null,'hold_reasons'=>$r['eligible']?($this->holds[$role]??[]):null,
             ];
         }

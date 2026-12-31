@@ -115,7 +115,13 @@ function vp3_attention_busy_v8(PDO $db,array $user,int $conversation,bool $askin
 {
     $observation=null;
     if(!schema_metadata_table_exists($db,'agent_activity_state'))return false;
-    vp3_initiative_presence_v1($db,$user,$conversation,true,$observation);
+    $presence=vp3_initiative_presence_v1($db,$user,$conversation,true,$observation);
+    // A background tab can keep reporting a saved textarea for hours. It
+    // cannot be actively typing. Keep drafts intact, and keep protecting a
+    // foreground draft or an unfinished request / voice turn in either tab.
+    // Apply this only to new questions. Existing alert paths are unchanged.
+    if($askingQuestion&&$presence==='not_visible'&&($observation['chat_focused']??true)===false
+        &&in_array($observation['busy_reason']??null,['draft','typed_draft','restored_draft'],true))return false;
     // Let the current spoken reply finish before asking a new question.
     // Existing reports and alert deliveries keep their own timing.
     if($askingQuestion&&($observation['busy_reason']??null)==='voice_playback')return true;

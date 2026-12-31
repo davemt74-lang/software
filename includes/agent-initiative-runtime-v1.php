@@ -1030,7 +1030,7 @@ function vp3_initiative_pump_once_v1(PDO $pdo,array $user,int $agentId,int $cid,
                 if(!$coordinationOnly&&$executionReady&&(int)$run['created_epoch']<=time()-VP3_AGENT_PICKUP_SECONDS_V1)
                     vp3_initiative_fair_claim_v1((int)$live['id'],(string)$run['capability_key'],vp3_initiative_fair_role_v1($run));
                 $beganAt=microtime(true);
-                $result=vp3_initiative_execute_v1($pdo,$live,$claim,$model,allowDelivery:$allowDelivery);
+                $result=vp3_initiative_execute_v1($pdo,$live,$claim,$model,allowDelivery:$allowDelivery,claimedAt:$claimedAt,dispatchOrigin:PHP_SAPI==='cli'?'wake':'foreground');
                 if(is_file(__DIR__.'/ddd-windows-v10.php')){
                     require_once __DIR__.'/ddd-windows-v10.php';
                     vp3_ddd_observe_v10((int)$live['id'],PHP_SAPI==='cli'?'jobs':'foreground',$cid,$agentId,$policy['revision'],0,$run['capability_key'],

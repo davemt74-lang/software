@@ -140,6 +140,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $openaiKey = trim((string)($_POST['openai_api_key'] ?? ''));
             $anthropicKey = trim((string)($_POST['anthropic_api_key'] ?? ''));
 
+            // Prevent a recent background receipt from certifying a replacement key.
+            if ($openaiKey !== '' || !empty($_POST['remove_openai_key'])) save_setting('ai_openai_changed_epoch', (string)time());
+            if ($anthropicKey !== '' || !empty($_POST['remove_anthropic_key'])) save_setting('ai_anthropic_changed_epoch', (string)time());
             if (!empty($_POST['remove_openai_key'])) {
                 save_setting('ai_openai_api_key', '');
             } elseif ($openaiKey !== '') {

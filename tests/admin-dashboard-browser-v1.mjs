@@ -32,7 +32,7 @@ function chat_settings_agent_orb_shape_v237($p,$u){return 'orbit';}
 function chat_settings_agent_orb_shape_schema_ready_v237($p){return false;}
 require ${JSON.stringify(root+'/includes/phone-workspace-ui-v1.php')};
 `);
-for(const file of ['admin-dashboard-v1.php','admin-dashboard-ui-v1.php','admin-platform-records-v1.php','admin-agent-v1.php'])fs.symlinkSync(path.join(root,'includes',file),path.join(temp,'includes',file));
+for(const file of ['admin-dashboard-v1.php','admin-dashboard-ui-v1.php','admin-platform-records-v1.php','browser-usage-assets-v1.php','admin-agent-v1.php'])fs.symlinkSync(path.join(root,'includes',file),path.join(temp,'includes',file));
 function render(u){
  const entry=u.pathname==='/admin/platform-records.php'?'platform-records.php':'index.php';
  const code=`$_GET=json_decode($argv[1],true);$_SERVER['SCRIPT_NAME']=${JSON.stringify('/admin/'+entry)};$_SERVER['HTTP_X_USER']=$_GET['restricted']??1;ob_start();require ${JSON.stringify(temp+'/admin/'+entry)};$html=ob_get_clean();echo json_encode(['status'=>http_response_code()?:200,'html'=>$html],JSON_THROW_ON_ERROR);`;

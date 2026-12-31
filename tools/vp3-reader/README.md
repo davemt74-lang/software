@@ -1,4 +1,4 @@
-# VP3 Reader 8 for Windows x64
+# VP3 Reader 10 for Windows x64
 
 This test reader plays personal VP3M 1.0 and 1.1 files locally. Its test signing identities are disposable. A supplied certificate establishes internal consistency only. Use a separately authenticated digest to identify the intended package. Never add a test certificate to Windows trust or disable operating system security.
 

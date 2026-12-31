@@ -221,3 +221,10 @@ body[data-album-theme=ink]{--green:#bcc7ff;--panel:#191d27;--line:#333a4e}
  #panel .cue{font-size:17px}
  .status-row{align-items:flex-start}
 }
+
+#devices,#output-warning{margin:12px 0;padding:12px 15px;border:1px solid var(--line);border-radius:14px;background:#141c1c;color:#f3faf6;font-size:.91rem;line-height:1.45}
+#devices summary{color:var(--green);cursor:pointer;font-weight:650}
+#devices p,#output-warning p{margin:.65em 0}
+#control-client iframe{width:100%;border:0;height:87px;display:block}
+#devices a{display:inline-block;padding:8px 0;text-decoration:underline}
+#output-warning{border-color:var(--amber)}

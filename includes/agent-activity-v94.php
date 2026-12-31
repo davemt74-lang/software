@@ -96,6 +96,17 @@ function agent_activity_v94_record(array $user,string $surface,string $state,arr
         throw new RuntimeException('Activity owner is unavailable.',403);
     $s=$pdo->prepare('SELECT *,CURRENT_TIMESTAMP AS checked_at FROM agent_activity_state WHERE user_id=? LIMIT 1');$s->execute([$uid]);$prev=$s->fetch()?:null;
     $prevDetails=json_decode((string)($prev['details_json']??''),true);if(!is_array($prevDetails))$prevDetails=[];
+    // The UI may have signed out while another browser was becoming active.
+    // Never overwrite that profile's presence or close its live-session bridge.
+    if ($state === 'logged_out' && isset($_SESSION['vp3_web_login'])) {
+        $others = $pdo->prepare('SELECT 1 FROM vp3_web_logins_v1 WHERE user_id=? AND revoked_at IS NULL
+            AND expires_at>? AND password_revision=? AND id<>? LIMIT 1');
+        $others->execute([$uid,time(),$_SESSION['auth_password_fingerprint'] ?? '',$_SESSION['vp3_web_login']]);
+        if ($others->fetchColumn()) {
+            if ($ownsTransaction) $pdo->commit();
+            return agent_activity_v94_snapshot($user,$surface,$context);
+        }
+    }
     $tab=is_string($context['activity_tab']??null)&&preg_match('/\A[a-f0-9]{32}\z/D',$context['activity_tab'])?$context['activity_tab']:'';
     $focused=is_bool($context['focused']??null)?($context['focused']&&!empty($context['visible'])):null;
     $observed=$context['activity_observed_at']??null;$sequence=$context['activity_sequence']??null;
