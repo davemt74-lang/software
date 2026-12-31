@@ -56,7 +56,25 @@ $captureR5Acceptance=static function(PDO $pdo,array $user,array $session,array $
     denied(fn()=>capture_r5_edit($pdo,$user,$attempt,static function():void{throw new RuntimeException('Grant revoked before commit.',403);}));
     check(capture_r5_list($pdo,$user,['id'=>$old['id']])['items'][0]['revision']===$changed['revision']&&!$pdo->inTransaction(),'Final authority failure partially saved metadata.');
     $GLOBALS['grant']=false;denied(fn()=>capture_r5_list($pdo,$user));$GLOBALS['grant']=true;
-    if($export=(string)getenv('VP3_CAPTURE_R5_EXPORT'))file_put_contents($export,json_encode(['before'=>$before,'after'=>$snapshot(),'item'=>$changed],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+    $after=$snapshot();
+    $row=capture_r5_rows($pdo,$user,$old['id'])[0];
+    $receipt=['capture_id'=>$old['id']];
+    foreach(['delivery'=>'browser_capture_deliveries_r4','share'=>'browser_shares_v2010','knowledge'=>'knowledge_items'] as $part=>$table){
+        $dataset=$part==='knowledge'?'knowledge':'chats';
+        foreach($after[$dataset]['records'] as $record){
+            if($record['table']!==$table||$record['source_id']!==(string)$row[$part]['id'])continue;
+            check(!array_intersect(['request_key','request_hash','device_id','snapshot_hash'],array_keys($record['data'])),'Cloud-only evidence escaped the workspace projection.');
+            $receipt[$part.'_revision']=$record['record_revision'];
+        }
+    }
+    $acknowledged=static fn(array $r):bool=>capture_r5_item($pdo,$user,$r,[$row['share']['id']=>['data'=>$receipt,'synced_at'=>'2026-01-01']])['sync']['state']==='received';
+    check($acknowledged($row),'Exact workspace projection did not confirm the receipt.');
+    foreach(['delivery'=>'folder_id','share'=>'user_note','knowledge'=>'content_text'] as $part=>$field){
+        $newer=$row;
+        $newer[$part][$field]=$field==='folder_id'?1:'Changed independently';
+        check(!$acknowledged($newer),'A stale '.$part.' revision confirmed a newer capture.');
+    }
+    if($export=(string)getenv('VP3_CAPTURE_R5_EXPORT'))file_put_contents($export,json_encode(['before'=>$before,'after'=>$after,'item'=>$changed],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
     if($receiptFile=(string)getenv('VP3_CAPTURE_R5_RECEIPTS')){
         // The optional paired test produces an actual native outbound snapshot from this Cloud export.
         $command=(string)getenv('VP3_CAPTURE_R5_NATIVE_COMMAND');if($command==='')throw new RuntimeException('Paired receipt command required.');
