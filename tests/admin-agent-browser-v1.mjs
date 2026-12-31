@@ -9,7 +9,7 @@ const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODUL
 const root=path.resolve(new URL('..',import.meta.url).pathname),temp=fs.mkdtempSync(path.join(os.tmpdir(),'vp3-admin-agent-'));
 for(const dir of ['admin','includes'])fs.mkdirSync(path.join(temp,dir));
 for(const file of ['_header.php','_footer.php','_music-summary-v1.php','admin-header-standard-v1.css','admin-agent-v1.css'])fs.copyFileSync(path.join(root,'admin',file),path.join(temp,'admin',file));
-for(const file of ['agent-orb.php','phone-workspace-ui-v1.php'])fs.copyFileSync(path.join(root,'includes',file),path.join(temp,'includes',file));
+for(const file of ['agent-orb.php','browser-usage-assets-v1.php','phone-workspace-ui-v1.php'])fs.copyFileSync(path.join(root,'includes',file),path.join(temp,'includes',file));
 for(const file of ['participant-updates-v1.php','agent-catch-up-v1.php','chat-settings-v237.php'])fs.writeFileSync(path.join(temp,'includes',file),'<?php');
 fs.symlinkSync(path.join(root,'includes/admin-music-summary-v1.php'),path.join(temp,'includes/admin-music-summary-v1.php'));
 fs.symlinkSync(path.join(root,'includes/admin-agent-v1.php'),path.join(temp,'includes/admin-agent-v1.php'));
