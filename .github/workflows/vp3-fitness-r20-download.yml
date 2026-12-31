@@ -1,0 +1,29 @@
+name: Package VP3 Fitness R20 installer
+on:
+  push:
+    branches: [vp3-fitness-r20-download]
+    paths: ['fitness-r200-package/**']
+permissions:
+  contents: write
+jobs:
+  package:
+    if: github.repository == 'davemt74-lang/software' && github.ref == 'refs/heads/vp3-fitness-r20-download'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the full R20 installer using the verified R19 release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" != "$GITHUB_SHA" ]]; then exit 0; fi
+          zip=VP3-Fitness-R20-Full-Install-af7a103.zip
+          git fetch --no-tags --depth=1 origin d7cbfb57dd16adef5e946e54d42fcd68cfe42dca
+          git show d7cbfb57dd16adef5e946e54d42fcd68cfe42dca:VP3-Fitness-R19-Full-Install-29a0ccf.zip > VP3-Fitness-R19-Full-Install-29a0ccf.zip
+          python3 fitness-r200-package/rebuild.py "$zip" fitness-r200-package/update.dat
+          echo "3a939bf0e8ab44063608497353746022bde9cd2b476abdcab9e8cd1df638c44e  $zip" | sha256sum -c -
+          python3 -m zipfile -t "$zip"
+          git add -f -- "$zip"
+          test "$(git rev-parse ":$zip")" = "9b9bb169d8fe75dbd4afbc82b63405c5b14eb143"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Publish verified VP3 Fitness R20 installer ZIP [skip ci]" -- "$zip"
+          git push origin HEAD:refs/heads/vp3-fitness-r20-download
