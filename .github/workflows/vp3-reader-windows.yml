@@ -1,7 +1,7 @@
 name: VP3 offline reader Windows tests
 on:
   push:
-    branches: [fix/connect-artist-verification, codex/vp3-integration-stages-1-2]
+    branches: [fix/connect-artist-verification]
     paths:
       - 'tests/vp3-windows-player.py'
       - 'tests/vp3-player-fixture.mjs'
