@@ -39,6 +39,13 @@ require __DIR__.'/includes/bootstrap.php';
 if (isset($_POST['new'])) {
     if (!login_attempt('user@example.invalid','Local-test-Only!' )) exit('test login failed');
 }
+if (isset($_POST['reset'])) {
+    password_reset_ensure_schema();
+    $token = bin2hex(random_bytes(32));
+    db()->prepare('INSERT INTO password_reset_tokens (user_id,token_hash,expires_at) VALUES (1,?,DATE_ADD(NOW(),INTERVAL 1 HOUR))')
+       ->execute([hash('sha256',$token)]);
+    if (!password_reset_complete($token,'Local-test-Only!')) exit('fixture reset failed');
+}
 if (isset($_POST['change'])) {
     if(!auth_change_password(db(),1,'Local-test-Only!','Changed-password!')) exit('test password change failed');
 }
@@ -114,10 +121,15 @@ def main(folder):
             if os.getenv('VP3_LOGIN_CHROMIUM'):
                 from playwright.sync_api import sync_playwright
                 with sync_playwright() as pw:
-                    path='http://127.0.0.1:'+str(ports[0])+'/browser.php'
+                    tls=subprocess.Popen(['node',str(ROOT/'tests/fixtures/browser-tls-v30.mjs'),str(ports[0])],
+                                         stdout=subprocess.PIPE,text=True)
+                    servers.append(tls)
+                    origin=tls.stdout.readline().strip()
+                    check(origin.startswith('https://127.0.0.1:'),'local HTTPS browser fixture')
+                    path=origin+'/browser.php'
                     def launch():
                         return pw.chromium.launch_persistent_context(str(root/'profile'),
-                           executable_path=os.environ['VP3_LOGIN_CHROMIUM'],args=['--no-sandbox'])
+                           executable_path=os.environ['VP3_LOGIN_CHROMIUM'],ignore_https_errors=True,args=['--no-sandbox'])
                     browser=launch()
                     page=browser.new_page()
                     page.goto(path)
@@ -161,6 +173,53 @@ def main(folder):
             check(call(stalled)['id']==1 and COOKIE in stalled,'deferred enrollment on next authenticated visit')
             call(stalled,'/logout.php',{'csrf_token':call(stalled)['csrf']},302)
             sql('$pdo->exec("USE $name");$pdo->exec("DELETE FROM vp3_web_logins_v1");')
+            # Discard the entire renewal response. A second tab can resume
+            # even after sleep, and a late response must carry the SAME key.
+            sleeping={}
+            call(sleeping,form={'new':1})
+            sleeping.pop('PHPSESSID')
+            delayed=dict(sleeping)
+            check(call(delayed)['id']==1 and delayed[COOKIE]!=sleeping[COOKIE],'pending renewal staged')
+            check(rows('MAX(previous_until)-UNIX_TIMESTAMP()').isdigit()
+                and int(rows('MAX(previous_until)-UNIX_TIMESTAMP()'))>45,'pending renewal survives initial overlap')
+            if os.getenv('VP3_LOGIN_REAL_INTERRUPTION'):
+                time.sleep(46)
+            else:
+                sql('$pdo->exec("USE $name");$pdo->exec("UPDATE vp3_web_logins_v1 SET last_seen_at=UNIX_TIMESTAMP()-46");')
+            parallel=dict(sleeping)
+            with ThreadPoolExecutor(2) as pool:
+                returned=list(pool.map(lambda p:call(p[1],worker=p[0]),enumerate([sleeping,parallel])))
+            check(all(r['id']==1 for r in returned),'two interrupted tabs recover')
+            check(sum(j[COOKIE]==delayed[COOKIE] for j in [sleeping,parallel])==1,'one identical replacement cookie')
+            if parallel[COOKIE]==delayed[COOKIE]: sleeping,parallel=parallel,sleeping
+            check(call(sleeping)['id']==1 and 0<int(rows('MAX(previous_until)-UNIX_TIMESTAMP()'))<=45,
+                  'delivery acknowledged on next document')
+            check(rows()=='1','renewal uses a single profile')
+            check(call(sleeping,form={'new':1})['id']==1 and rows('COUNT(*)','revoked_at IS NULL')=='1',
+                  'fresh password entry replaces only the presented profile')
+            check(call(delayed)['id']==0 and call(parallel)['id']==0,'old tabs do not regain replaced access')
+            sleeping.pop('PHPSESSID')
+            delayed=dict(sleeping)
+            check(call(delayed)['id']==1 and call(sleeping)['id']==1,'both pre-ack tabs recognized')
+            call(sleeping,'/logout.php',{'csrf_token':call(sleeping)['csrf']},302)
+            check(call(delayed)['id']==0 and call({COOKIE:delayed[COOKIE]})['id']==0,
+                  'logout wins over a late pending response')
+            reset={}
+            call(reset,form={'new':1})
+            delayed={COOKIE:reset[COOKIE]}
+            check(call(delayed)['id']==1,'pending before password reset')
+            call({},form={'reset':1})
+            check(call(reset)['id']==0 and call(delayed)['id']==0 and call({COOKIE:delayed[COOKIE]})['id']==0,
+                'password reset wins over late pending response')
+            disabled={}
+            call(disabled,form={'new':1})
+            late={COOKIE:disabled[COOKIE]}
+            check(call(late)['id']==1,'disabled fixture has a pending renewal')
+            sql('$pdo->exec("USE $name");$pdo->exec("UPDATE users SET is_active=0 WHERE id=1");')
+            check(call({COOKIE:late[COOKIE]})['id']==0 and call(disabled)['id']==0,'disable blocks both credentials')
+            sql('$pdo->exec("USE $name");$pdo->exec("UPDATE users SET is_active=1 WHERE id=1");')
+            check(call(late)['id']==0,'reactivation cannot resurrect a revoked session')
+            sql('$pdo->exec("USE $name");$pdo->exec("DELETE FROM vp3_web_logins_v1");')
             a,b={},{}
             first=call(a,form={'new':1}); call(b,form={'new':1})
             check(first['id']==1 and COOKIE in a and a[COOKIE]!=b[COOKIE] and rows()=='2','distinct browsers')
@@ -200,8 +259,11 @@ def main(folder):
             check(call(b)['id']==1 and rows('COUNT(*)','revoked_at IS NULL')=='1','other browser unaffected')
             third={}
             call(third,form={'new':1})
+            late={COOKIE:third[COOKIE]}
+            check(call(late)['id']==1,'pending before password change')
             check(call(b,form={'change':1})['id']==1 and call(third)['id']==0,'password change keeps requester only')
             check(call({COOKIE:third[COOKIE]})['id']==0,'stale credentials rejected after password change')
+            check(call(late)['id']==0 and call({COOKIE:late[COOKIE]})['id']==0,'password change wins over late renewal')
             token=b[COOKIE]
             csrf=call(b)['csrf']
             (root/'offline').touch()

@@ -52,6 +52,11 @@ function vp3_initiative_receipt_matches_v1(PDO $pdo,array $user,array $claim,arr
  */
 function vp3_ob1_save_checked_v1(PDO $pdo,callable $write,bool $serializable,?callable $reconcile=null):array
 {
+    return vp3_job_wait_scope_v30($pdo,static fn()=>vp3_ob1_save_bounded_v30($pdo,$write,$serializable,$reconcile));
+}
+
+function vp3_ob1_save_bounded_v30(PDO $pdo,callable $write,bool $serializable,?callable $reconcile):array
+{
     if($pdo->inTransaction())throw new RuntimeException('Assessment transaction already active.',409);
     $trace=method_exists('Vp3CloudProcessV1','decision');
     $retryUntil=hrtime(true)+2000000000;
@@ -105,7 +110,7 @@ function vp3_ob1_save_checked_v1(PDO $pdo,callable $write,bool $serializable,?ca
                 throw $e;
             }
             // Never stack repeated long engine waits on the same lease.
-            if($retry>=2||hrtime(true)>=$retryUntil||!($victim||($statementConflict&&$rolledBack))){
+            if($retry>=2||hrtime(true)+1_070_000_000>=$retryUntil||!($victim||($statementConflict&&$rolledBack))){
                 if($trace&&$e instanceof PDOException)Vp3CloudProcessV1::decision('job','save_failed');
                 throw $e;
             }
@@ -137,4 +142,57 @@ function vp3_initiative_stale_ids_v1(PDO $pdo,int $uid,int $agent,array $binding
         if(count($ids)===4)break;
     }
     return $ids;
+}
+
+/** A fenced attempt never writes a failure against another dispatch of the same lease. */
+final class Vp3DispatchUncertainV30 extends RuntimeException {}
+
+/**
+ * Commit the intent independently of the final receipt. The original run is
+ * the serialization point. Claims that expire without reaching inference
+ * retain normal recovery. No prompt, owner data or lease token is journalled.
+ */
+function vp3_initiative_intent_v30(PDO $db,array $user,array $claim):void
+{
+    if($db->inTransaction())throw new Vp3DispatchUncertainV30('Cannot establish dispatch boundary.');
+    $uid=(int)$user['id'];
+    $job=(int)$claim['run_id'];
+    $action=(int)$claim['action']['id'];
+    $attempt=(int)$claim['action']['attempt_count'];
+    try{
+        vp3_job_wait_scope_v30($db,static function()use($db,$user,$claim,$uid,$job,$action,$attempt):void{
+            try{
+                agent_job_begin_owner_v1900($db,$uid,$job,false);
+                $row=agent_worker_cloud_active_row_v1910($db,$user,$claim,true);
+                if(!$row||$row['source_kind']!=='agent_initiative'||$attempt<1
+                    ||$attempt!==(int)$row['attempt_count']||vp3_job_pending_v30($db,$uid,$job,$action,$attempt))
+                    throw new Vp3DispatchUncertainV30('Lease changed or attempt already dispatched.');
+                agent_workflow_event_v1400($db,$uid,$job,'model_intent','executing','executing','executor',
+                    'Inference authorized. Result not confirmed until recorded.',
+                    ['operation'=>vp3_job_operation_v30($uid,$job,$action),'attempt'=>$attempt]);
+                if(!$db->commit())throw new Vp3DispatchUncertainV30('Unconfirmed dispatch intent.');
+            }catch(Throwable $e){
+                if($db->inTransaction())$db->rollBack();
+                throw $e;
+            }
+        });
+    }catch(Throwable $e){
+        throw new Vp3DispatchUncertainV30('Unable to verify dispatch intent.',409,$e);
+    }
+}
+
+/** Diagnostic errors never start, retry or cancel work. */
+function vp3_dispatch_observe_v30(int $uid,array $binding,string $stage,array $meta):void
+{
+    try{
+        if(!function_exists('vp3_ddd_dispatch_v30')&&defined('STONEFELLOW_ROOT')&&is_file(__DIR__.'/ddd-windows-v10.php'))
+            require_once __DIR__.'/ddd-windows-v10.php';
+        if(function_exists('vp3_ddd_dispatch_v30'))vp3_ddd_dispatch_v30($uid,$binding,$stage,$meta);
+    }catch(Throwable){/* An unmatched start is itself a gap. */}
+}
+
+function vp3_dispatch_origin_v30():string
+{
+    return PHP_SAPI!=='cli'?'foreground':(defined('VP3_TIMER_PASS_V1')&&VP3_TIMER_PASS_V1?'timer':
+        (defined('VP3_SCHEDULE_SECONDS_V1')?'cron':(defined('VP3_CLOUD_RUNNER_ACTIVE_V1')?'cloud':'wake')));
 }

@@ -7,6 +7,7 @@ const VP3_WEB_COOKIE = '__Host-vp3-browser-v1';
 const VP3_WEB_PENDING = '__Host-vp3-signout-v1';
 const VP3_WEB_LIFETIME = 365 * 86400;
 const VP3_WEB_RETENTION = 35 * 86400;
+const VP3_WEB_OVERLAP = 45;
 
 function vp3_web_diag_v1(string $reason): void
 {
@@ -150,13 +151,32 @@ function vp3_web_create_v1(PDO $db, int $uid, string $revision): void
     $secret = bin2hex(random_bytes(32));
     $now = time();
     [$device,$browser,$platform] = vp3_web_labels_v1((string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
-    $q = $db->prepare('INSERT INTO vp3_web_logins_v1
-        (id,user_id,credential_hash,password_revision,device,browser,platform,signed_in_at,last_seen_at,expires_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?)');
-    $q->execute([$id,$uid,hash('sha256',$secret),$revision,$device,$browser,$platform,$now,$now,$now+VP3_WEB_LIFETIME]);
+    // Only replace a profile for which this browser proved possession.
+    // Never infer a device match from the label, address or user agent.
+    $old = vp3_web_decode_v1($_COOKIE[VP3_WEB_COOKIE] ?? null);
+    $own = $old && !$db->inTransaction();
+    if ($own) $db->beginTransaction();
+    try {
+        $q = $db->prepare('INSERT INTO vp3_web_logins_v1
+            (id,user_id,credential_hash,password_revision,device,browser,platform,signed_in_at,last_seen_at,expires_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?)');
+        // A successful insert alone does not confirm receipt of the cookie.
+        $q->execute([$id,$uid,hash('sha256',$secret),$revision,$device,$browser,$platform,$now,0,$now+VP3_WEB_LIFETIME]);
+        if ($old) {
+            $replace = $db->prepare("UPDATE vp3_web_logins_v1 SET revoked_at=?, revoke_reason='replaced',
+                previous_hash=NULL, previous_until=NULL WHERE id=? AND user_id=? AND password_revision=?
+                AND revoked_at IS NULL AND expires_at>? AND (credential_hash=? OR (previous_hash=? AND previous_until>?))");
+            $replace->execute([$now,$old[0],$uid,$revision,$now,$old[1],$old[1],$now]);
+        }
+        if ($own) $db->commit();
+    } catch (Throwable $error) {
+        if ($own && $db->inTransaction()) $db->rollBack();
+        throw $error;
+    }
     vp3_web_cookie_v1($id.'.'.$secret);
     $_SESSION['vp3_web_login'] = $id;
     $_SESSION['vp3_web_checked'] = $now;
+    $_SESSION['vp3_web_confirm'] = true;
     vp3_web_diag_v1('signed_in');
 }
 
@@ -170,9 +190,19 @@ function vp3_web_session_valid_v1(PDO $db, array $session): bool
     return is_string($value) && hash_equals($value, (string)($session['auth_password_fingerprint'] ?? ''));
 }
 
-// Only navigations may renew a credential. The winner of an atomic rotation
-// sets the cookie. A simultaneous tab may establish a PHP session during the
-// overlap, but never replaces the winner's validator with an older value.
+// The same pending response must be safe to deliver twice, in either order.
+// The browser holds the raw random validator. Only its digest is in the DB.
+// Scope the successor to the profile, its server-side revision and the ORIGINAL
+// expiry. Neither a DB snapshot nor the old cookie alone yields the successor.
+function vp3_web_successor_v1(string $id, string $revision, int $expiry): string
+{
+    $validator = substr((string)$_COOKIE[VP3_WEB_COOKIE],33);
+    return hash_hmac('sha256','vp3-browser-renew-v1|'.$id.'|'.$expiry.'|'.$validator,$revision);
+}
+
+// Only a top-level navigation can renew or acknowledge a credential. Keep the
+// last confirmed validator until its own deadline or a successful round trip.
+// After acknowledgement the existing short parallel-tab overlap applies.
 function vp3_web_restore_v1(PDO $db, array $token, bool $returning): bool
 {
     [$id,$hash] = $token;
@@ -200,16 +230,41 @@ function vp3_web_restore_v1(PDO $db, array $token, bool $returning): bool
         }
         if (!$returning && ($_SESSION['vp3_web_login'] !== $id || (int)$_SESSION['user_id'] !== $uid
             || !hash_equals((string)$_SESSION['auth_password_fingerprint'],$revision))) return false;
-        if ($current && ($returning || (int)$row['expires_at'] < $now + VP3_WEB_LIFETIME - 86400)) {
-            $secret = bin2hex(random_bytes(32));
+        $previousUntil = (int)$row['previous_until'];
+        $pending = $previousUntil > $now + VP3_WEB_OVERLAP;
+        $confirm = false;
+        if ($current && $pending) {
+            $ack = $db->prepare('UPDATE vp3_web_logins_v1 SET previous_until=?, last_seen_at=?
+                WHERE id=? AND credential_hash=? AND previous_until=? AND password_revision=?
+                AND revoked_at IS NULL AND expires_at>?');
+            $ack->execute([$now+VP3_WEB_OVERLAP,$now,$id,$hash,$previousUntil,$revision,$now]);
+            if ($ack->rowCount() !== 1) continue;
+        } elseif (!$current && $pending) {
+            $confirm = true;
+            // A simultaneous tab never competes with the initial response.
+            // After a lost response, reissue exactly the committed candidate.
+            if ((int)$row['last_seen_at'] <= $now - VP3_WEB_OVERLAP) {
+                $secret = vp3_web_successor_v1($id,$revision,$previousUntil);
+                if (!hash_equals($row['credential_hash'],hash('sha256',$secret))) return false;
+                $resume = $db->prepare('UPDATE vp3_web_logins_v1 SET last_seen_at=?
+                    WHERE id=? AND credential_hash=? AND previous_hash=? AND previous_until=?
+                    AND last_seen_at=? AND password_revision=? AND revoked_at IS NULL AND expires_at>?');
+                $resume->execute([$now,$id,$row['credential_hash'],$hash,$previousUntil,$row['last_seen_at'],$revision,$now]);
+                if ($resume->rowCount() !== 1) continue;
+                vp3_web_cookie_v1($id.'.'.$secret);
+            }
+        } elseif ($current && ($returning || (int)$row['expires_at'] < $now + VP3_WEB_LIFETIME - 86400)) {
+            $expiry = (int)$row['expires_at'];
+            $secret = vp3_web_successor_v1($id,$revision,$expiry);
             $rotate = $db->prepare('UPDATE vp3_web_logins_v1 SET previous_hash=credential_hash,previous_until=?,
                 credential_hash=?,last_seen_at=?,expires_at=?'.($returning?',restored_at=?':'').'
                 WHERE id=? AND credential_hash=? AND password_revision=? AND revoked_at IS NULL AND expires_at>?');
-            $args = [$now+45,hash('sha256',$secret),$now,$now+VP3_WEB_LIFETIME];
+            $args = [$expiry,hash('sha256',$secret),$now,$now+VP3_WEB_LIFETIME];
             if ($returning) $args[]=$now;
             $rotate->execute([...$args,$id,$hash,$revision,$now]);
             if ($rotate->rowCount() !== 1) continue;
             vp3_web_cookie_v1($id.'.'.$secret);
+            $confirm = true;
         } elseif (!$returning && (int)$row['last_seen_at'] < $now-300) {
             $db->prepare('UPDATE vp3_web_logins_v1 SET last_seen_at=? WHERE id=? AND last_seen_at<? AND revoked_at IS NULL')
                 ->execute([$now,$id,$now-300]);
@@ -221,6 +276,8 @@ function vp3_web_restore_v1(PDO $db, array $token, bool $returning): bool
             reset_current_user_cache();
             vp3_web_diag_v1('restored');
         }
+        if ($confirm) $_SESSION['vp3_web_confirm'] = true;
+        else unset($_SESSION['vp3_web_confirm']);
         return true;
     }
     throw new RuntimeException('Concurrent sign-in change.');
@@ -315,20 +372,23 @@ function vp3_web_boot_v1(): void
             return;
         }
         // Leave established browser reads to the normal session-release path.
-        if (!$returning && isset($_SESSION['vp3_web_login']) && (int)($_SESSION['vp3_web_checked'] ?? 0) >= time()-300) return;
+        if (!$returning && isset($_SESSION['vp3_web_login']) && empty($_SESSION['vp3_web_confirm']) && (int)($_SESSION['vp3_web_checked'] ?? 0) >= time()-300) return;
         $db = db();
         if (!$db) throw new RuntimeException('Account unavailable.');
         if ($returning) {
             vp3_web_diag_v1('session_missing');
             $start = hrtime(true);
             $restore = static fn() => vp3_web_restore_v1($db,$token,true);
-            $restored = function_exists('request_performance_poll_transaction_v1')
-                ? request_performance_poll_transaction_v1($db,$restore) : $restore();
+            try {
+                $restored = function_exists('request_performance_poll_transaction_v1')
+                    ? request_performance_poll_transaction_v1($db,$restore) : $restore();
+            } finally {
+                if (method_exists('Vp3CloudProcessV1','duration')) Vp3CloudProcessV1::duration('session.restore',$start);
+            }
             if (!$restored) {
                 // Do not expire a newer cookie from another in-flight tab.
                 return;
             }
-            if (method_exists('Vp3CloudProcessV1','duration')) Vp3CloudProcessV1::duration('session.restore',$start);
         } elseif (empty($_SESSION['vp3_web_login'])) {
             // Adopt a pre-upgrade account only after the existing password
             // fingerprint and active account have been checked by current_user().
@@ -338,7 +398,7 @@ function vp3_web_boot_v1(): void
             }
             vp3_web_issue_v1($db,(int)$_SESSION['user_id'],$_SESSION['auth_password_fingerprint']);
         } elseif ($token && $token[0] === $_SESSION['vp3_web_login']
-            && (int)($_SESSION['vp3_web_checked'] ?? 0) < time()-300) {
+            && (!empty($_SESSION['vp3_web_confirm']) || (int)($_SESSION['vp3_web_checked'] ?? 0) < time()-300)) {
             $touch = static fn() => vp3_web_restore_v1($db,$token,false);
             try {
                 if (function_exists('request_performance_poll_transaction_v1')) request_performance_poll_transaction_v1($db,$touch);

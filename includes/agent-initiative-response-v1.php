@@ -91,7 +91,7 @@ function vp3_response_execute_v1(PDO $pdo,array $user,int $agent,int $cid,string
         $claimedAt=microtime(true);
         if($dueRole!==null)vp3_initiative_fair_claim_v1($owner,(string)($claim['action']['capability_key']??''),$dueRole);
         $beganAt=microtime(true);
-        $result=vp3_initiative_execute_v1($pdo,$live,$claim,allowDelivery:$deliver);
+        $result=vp3_initiative_execute_v1($pdo,$live,$claim,allowDelivery:$deliver,claimedAt:$claimedAt,dispatchOrigin:'continuation');
         if(is_file(__DIR__.'/ddd-windows-v10.php')){
             require_once __DIR__.'/ddd-windows-v10.php';
             vp3_ddd_observe_v10($owner,'jobs',$cid,$agent,$revision,(int)((microtime(true)-$beganAt)*1000),

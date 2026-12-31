@@ -252,7 +252,21 @@ function agent_worker_admission_v11(int $start,int $now):array
     return [$until,$limit];
 }
 
-/** Preserve the order of the normal pass. Rotate only the extra opportunities. */
+function agent_worker_primary_order_v30(array $owners):array
+{
+    if(count($owners)<2||!function_exists('agent_job_window_v2'))return $owners;
+    $offset=agent_job_window_v2('primary-owner-v30')%count($owners);
+    return array_merge(array_slice($owners,$offset),array_slice($owners,0,$offset));
+}
+
+function agent_worker_primary_yield_v30(int $size,int $processed):void
+{
+    if($size<2||!function_exists('agent_job_window_v2'))return;
+    $next=agent_job_window_v2('primary-owner-v30')+max(1,$processed%$size);
+    agent_job_window_v2('primary-owner-v30',$next%$size);
+}
+
+/** Rotate extra opportunities independently of the normal pass. */
 function agent_worker_independent_order_v11(array $owners):array
 {
     $size=count($owners);
@@ -493,7 +507,10 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
     if($minute)$ownerIds=array_slice($ownerIds,0,$ownerLimit);
     $supplemental=[];
     $dispatchStart=hrtime(true);
-    foreach($ownerIds as $uid){
+    // Selection still admits the oldest owner and the due mission lane.
+    // Rotate only the selected owners after a slow or interrupted pass.
+    $ownerIds=agent_worker_primary_order_v30($ownerIds);
+    foreach($ownerIds as $position=>$uid){
         try {
             $user=agent_cognitive_loop_v310_user($uid);
         } catch(Throwable $error) {
@@ -527,6 +544,7 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
                 elseif(empty($result['ok']))$counts['failed']++;
             }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.cloud.failed',['user_id'=>$uid,'error_class'=>get_class($e)]);}
             if($yielded){
+                agent_worker_primary_yield_v30(count($ownerIds),$position+1);
                 $counts['dispatch_yielded']=true;
                 if($minute){
                     // A completed review can have committed an event before
@@ -554,6 +572,7 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         [$dispatchUntil,$limit]=agent_worker_admission_v11($dispatchStart,$primaryEnd);
         $counts['primary_ms']=intdiv($primaryEnd-$dispatchStart,1_000_000);
         $counts['independent_limit']=$limit;
+        if($limit<2)agent_worker_primary_yield_v30(count($ownerIds),1);
         agent_worker_independent_rounds_v9($pdo,$runnerLock,$supplemental,$dispatchUntil,$counts,$limit);
         if(!empty($counts['dispatch_yielded'])){
             if($minute){

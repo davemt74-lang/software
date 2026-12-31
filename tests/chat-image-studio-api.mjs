@@ -40,7 +40,9 @@ if(!table_exists('agent_image_generations_v1')){
 }
 if(isset($_SERVER['HTTP_X_FIXTURE_PARTICIPANT']))$GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['participant'=>8];
 `);
-const server = spawn(process.env.VP3_PHP_BINARY || process.env.PHP_BINARY || 'php',['-S',`127.0.0.1:${port}`,'-t',root],
+// The concept and opportunity fixtures replace bootstrap.php on this same server.
+// PHP's cli-server can reuse the previous database binding until OPcache revalidates it.
+const server = spawn(process.env.VP3_PHP_BINARY || process.env.PHP_BINARY || 'php',['-d','opcache.enable=0','-S',`127.0.0.1:${port}`,'-t',root],
   {cwd:source,stdio:['ignore','pipe','pipe']});
 let logs = '';
 server.stdout.on('data',chunk => { logs += chunk; });

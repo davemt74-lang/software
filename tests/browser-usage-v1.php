@@ -38,6 +38,11 @@ function usageCases(PDO $db, ?PDO $other = null): void {
     checkUsage($base['authorized'] === 2 && $base['active'] === 0 && !$base['history'], 'profile count');
     checkUsage($base['usage']['today'] === 0,'zero passive work');
     checkUsage($base['profiles'][0]['duration'] === 86400,'signed in duration includes idle');
+    $old = $show($t+1,$desk);
+    checkUsage($old['confirmed']===1 && $old['unconfirmed']===1 && $old['authorized']===2,
+        'stale browser remains visible without inflating confirmed profiles');
+    checkUsage(array_count_values(array_column($old['profiles'],'state'))===['current'=>1,'unconfirmed'=>1],
+        'current and stale profiles labeled separately');
     $first = $sample('a',1,$t+30);
     usageDenial(fn()=>$write($visitor,$first),403);
     usageDenial(fn()=>$show($t,$visitor),403);
@@ -78,6 +83,8 @@ function usageCases(PDO $db, ?PDO $other = null): void {
     usageDenial(fn()=>$write($phone,$sample('c',49,$t+2690)),409);
     $pair = $show($t+2700,$phone);
     checkUsage($pair['authorized']===2 && $pair['active']===1 && !$pair['partial'],'two devices, one active');
+    checkUsage($pair['confirmed']===2 && $pair['unconfirmed']===0
+        && in_array('recent',array_column($pair['profiles'],'state'),true),'fresh activity confirms profiles');
     checkUsage($pair['usage']===['today'=>2700,'week'=>2700,'month'=>2700],'30 + 25 - 10 = 45 minutes');
     checkUsage(array_sum(array_column(array_column($pair['profiles'],'usage'),'today'))===3300,'same-device tabs merged');
     checkUsage(array_sum(array_column($pair['profiles'],'current'))===1,'current browser');

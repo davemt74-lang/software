@@ -740,11 +740,47 @@
         (row.status==='posted')!==(row.reason==='posted')||!Number.isSafeInteger(row.run_id)||row.run_id<1||
         !Number.isSafeInteger(row.at)||row.at<1||row.at>=1e11)continue;
       const when=time(new Date(row.at*1000).toISOString());
+      const timing=[];
+      if(['held','pending'].includes(row.status)){
+        const epoch=n=>Number.isSafeInteger(n)&&n>0&&n<1e11;
+        if(Number.isSafeInteger(row.review_age_seconds)&&row.review_age_seconds>=0)
+          timing.push('Last checked '+row.review_age_seconds+'s ago');
+        if(epoch(row.next_eligible_at)&&row.pause!=='composing')
+          timing.push('Eligible after '+time(new Date(row.next_eligible_at*1000).toISOString()));
+        if(epoch(row.next_check_at))timing.push('Worker recheck '+time(new Date(row.next_check_at*1000).toISOString()));
+      }
       rows.push([role?'Chat decision':names.get(row.role)+' · Run '+row.run_id,
-        [states[row.status],why[row.reason],role?'Run '+row.run_id:'',when].filter(Boolean).join(' · ')]);
+        [states[row.status],why[row.reason],role?'Run '+row.run_id:'',when,...timing].filter(Boolean).join(' · ')]);
       if(++reported>=(role?3:reviewed))break;
     }
     if(!role&&reported<reviewed)rows.push(['Decision history',reported+' recent decisions shown out of '+reviewed+' reviewed']);
+    return rows;
+  }
+
+  function providerProofRows(proof,time){
+    const status={verified:'Recent background response verified',unverified:'No matching background receipt',
+      blocked:'Cloud verification blocked',fallback:'Fallback responded · Primary still unverified',
+      failure:'Latest provider evidence shows a failure',stale:'No recent background receipt'};
+    const routes={vp3_cloud:'VP3 Cloud',homeserver:'HomeServer',unavailable:'Route unavailable'};
+    const delivery={assessment:'Assessment saved',posted:'Private Chat post verified',private:'Private work',pending:'Delivery pending',
+      withheld:'Delivery withheld',unverified:'No linked Chat post verified'};
+    if(!proof||!Object.hasOwn(status,proof.status)||!Object.hasOwn(routes,proof.selected_route)||proof.window_seconds!==2700)
+      return [['Background provider','Proof unavailable']];
+    const ref=v=>typeof v==='string'&&/^[a-f0-9]{24}$/.test(v);
+    const stamp=v=>Number.isSafeInteger(v)&&v>0&&v<1e11?time(new Date(v*1000).toISOString()):'';
+    const saved=proof.saved===true&&ref(proof.operation_ref)&&stamp(proof.last_success_epoch)&&
+      ['openai','anthropic'].includes(proof.provider)&&proof.selected_route==='vp3_cloud';
+    const state=['verified','fallback'].includes(proof.status)&&!saved?'unverified':proof.status;
+    const rows=[['Background provider',routes[proof.selected_route]+' · '+status[state]]];
+    if(saved&&Object.hasOwn(delivery,proof.delivery))rows.push(['Last confirmed response',
+      [proof.provider,stamp(proof.last_success_epoch),delivery[proof.delivery],proof.operation_ref].join(' · ')]);
+    if(ref(proof.failure_operation_ref)&&stamp(proof.last_failure_epoch))rows.push(['Last failed attempt',
+      stamp(proof.last_failure_epoch)+' · '+proof.failure_operation_ref]);
+    const categories=['credential','billing','access','model','quota','rate_limit','configuration','other'];
+    const n=value=>Number.isSafeInteger(value)&&value>=0&&value<=100;
+    if(n(proof.receipt_count)&&categories.every(code=>n(proof.failures?.[code])))
+      rows.push(['Provider failures · 45 min',proof.receipt_count+' receipts sampled · '+
+        categories.map(code=>code.replaceAll('_',' ')+' '+proof.failures[code]).join(' · ')]);
     return rows;
   }
 
@@ -756,6 +792,7 @@
       ['Chat presence',label('presence',engagement.presence) || 'Unavailable'],
       ['Chat delivery',label('gate',engagement.gate) || 'Unavailable']
     ];
+    if(Object.hasOwn(engagement,'provider_proof'))rows.push(...providerProofRows(engagement.provider_proof,time));
     if (label('busy_reason',engagement.busy_reason)) rows.push(['Reported busy reason',label('busy_reason',engagement.busy_reason)]);
     if (engagement.specialist_gate === 'ready') rows.push(['Specialist delivery','Chat can receive a verified specialist handoff']);
     if (Number.isSafeInteger(engagement.presence_age_seconds) && engagement.presence_age_seconds >= 0
@@ -806,8 +843,11 @@
         count(reviews.active_overdue)+' past due for full coverage · '+count(reviews.oldest_active_wait_seconds)+'s oldest wait']);
       for(const [family] of debugSpecialists){
         const decision=reviews.decisions?.[family];
+        const lines=reviewDecisionLines(reviews,family);
+        const triggers=lines.filter(line=>line.startsWith('Rule · '));
+        if(triggers.length)rows.push([label('specialist',family)+' trigger rules',triggers.map(line=>line.slice(7)).join(' · ')]);
         if(decision?.decision_status)rows.push([label('specialist',family)+' decision',
-          reviewDecisionLines(reviews,family).filter(line=>/^(Decision status|Subject |Assignments |Engagement )/.test(line)).join(' · ')]);
+          lines.filter(line=>/^(Decision status|Subject |Assignments |Engagement )/.test(line)).join(' · ')]);
         const check=reviews.roles[family];
         if(!check)continue;
         const details=reviewDetails(check);
@@ -1340,7 +1380,14 @@
       ' · '+nav.lastScript.ms+' ms · finished '+nav.lastScript.end+' ms after navigation');
     if(Number.isFinite(nav?.busy))lines.push('Long browser tasks during DOM wait: '+nav.busy+' ms · longest '+nav.longest+' ms');
     if(/^[0-9a-f]{16}$/.test(nav?.server?.trace||''))lines.push('Chat page trace · '+nav.server.trace);
-    for(const [key,name] of [['vp3_session','Server opening PHP session'],['vp3_held','Server holding PHP session'],['chat_shell','Server Chat shell'],['chat_assembly','Server page assembly']]){
+    for(const [key,label] of [['unattributed','Outside measured processing, including transit'],['afterFirstByte','First byte to usable Chat'],['firstChatApi','First Chat API response after navigation']]){
+      if(Number.isFinite(nav?.[key]))lines.push(label+' · '+nav[key]+' ms');
+    }
+    if(nav&&!Number.isFinite(nav.server?.vp3_queue))lines.push('Server acceptance to PHP request · unknown');
+    for(const [key,name] of [['vp3_queue','Server acceptance to PHP request'],['vp3_entry','PHP request to Chat entry'],
+      ['vp3_total','Measured server time'],['vp3_init','Initialization'],['vp3_open','Session open'],
+      ['vp3_restore','Persistent sign-in restoration'],['vp3_account','Account query'],['vp3_recheck','Account recheck'],
+      ['vp3_device','Device write'],['vp3_owner','Owner lock wait'],['vp3_session','Server opening PHP session'],['vp3_held','Server holding PHP session'],['chat_shell','Server Chat shell'],['chat_assembly','Server page assembly']]){
       if(Number.isFinite(nav?.server?.[key]))lines.push(name+': '+nav.server[key]+' ms');
     }
     const last=connection.history;
@@ -1845,6 +1892,14 @@
       inactive:'Background review unavailable'};
     if(Object.hasOwn(paths,route))lines.push('Engagement · '+paths[route]);
     if(access.review==='eligible'){
+      const actions={ask:'Ask if eligible',report:'Report if eligible',watch:'Watch privately',prepare:'Prepare privately',unavailable:'Rule unavailable'};
+      for(const [trigger,detail] of Object.entries(reviews.trigger_routes?.[id]||{})){
+        if(!/^[a-z_]{1,48}$/.test(trigger)||!Object.hasOwn(actions,detail?.action)||!Object.hasOwn(access.routes||{},trigger))continue;
+        const until=detail.next_eligible_at;
+        const cooldown=detail.pause==='offer_cooldown'&&Number.isSafeInteger(until)&&until>0&&until<1e11?
+          ' · Offer cooldown until '+initiativeDebugTime(new Date(until*1000).toISOString()):'';
+        lines.push('Rule · '+words(trigger)+' · '+actions[detail.action]+cooldown);
+      }
       const routes=Object.values(access.routes||{});
       const counts=['ask','report','prepare','watch'].map(action=>[action,routes.filter(value=>value===action).length]);
       lines.push('Shared rules · '+(routes.length?counts.filter(([,n])=>n).map(([key,n])=>key+' '+n).join(' · '):words(access.shared_rules)));
@@ -3078,7 +3133,10 @@
     const age=ms=>Math.max(0,Math.floor(ms/1000))+'s';
     const detail=current.snapshot;
     if(!detail)return 'No snapshot received';
-    const parts=[(current.readFailed||clock.age>=debugSnapshotMaxAge?'Stale overview':'Overview')+' · '+age(clock.age)+' old'];
+    const parts=[(current.refreshSlow||current.readFailed||clock.age>=debugSnapshotMaxAge?'Stale overview':'Overview')+' · '+age(clock.age)+' old'];
+    if(current.refreshSlow)parts.push('Read exceeded 5s');
+    if(current.completeAt)parts.push('Last complete '+initiativeDebugTime(current.completeAt));
+    if(current.refreshMetrics)parts.push(current.refreshMetrics);
     if(detail.remaining==='extras')parts.push('Optional reports incomplete');
     else if(Number.isFinite(debugActivityDate(detail.optional_observed_at)))
       parts.push('Optional reports · '+age(clock.now-debugActivityDate(detail.optional_observed_at))+' old');
@@ -3190,6 +3248,15 @@
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(),12000);
     current.request = controller;
+    let responseAt=null;
+    const inputDelay=automatic?null:current.inputDelay;
+    current.inputDelay=null;
+    const slowRead=window.setTimeout(()=>{
+      if(initiativeDebug!==current||current.request!==controller)return;
+      current.refreshSlow=true;
+      if(current.snapshot)current.meta.textContent=debugAgeNotice(current);
+      else current.meta.textContent='Reading diagnostics · over 5s';
+    },5000);
     if(current.checkpoint&&(initiativeSupersededRevisions.has(current.checkpoint.revision)
       ||performance.now()-current.checkpoint.started>=debugSnapshotMaxAge))current.checkpoint=null;
     current.refresh.disabled = true;
@@ -3209,6 +3276,7 @@
           headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
         return {status:response.status,data:response.ok ? await presentationResponse(response,controller.signal) : null};
       });
+      responseAt=performance.now();
       if (initiativeDebug!==current) return;
       if ([401,403,404].includes(status)) {
         current.snapshot = null;
@@ -3280,6 +3348,8 @@
         ? 'The diagnostic request timed out. Retrying automatically.' : 'The diagnostic request failed. Retrying automatically.';
     } finally {
       window.clearTimeout(timeout);
+      window.clearTimeout(slowRead);
+      current.refreshSlow=false;
       if(!received&&canRefreshInitiativeDebug(current)&&requireCurrentConfiguration()){
         current.readStatus+=' Last full snapshot · '+initiativeDebugTime(current.snapshot?.observed_at)+'.';
         current.readFailed=true;
@@ -3294,6 +3364,16 @@
         current.request = null;
         current.refresh.disabled = false;
         current.readFailed = !received;
+        if(received&&current.snapshot?.remaining!=='extras')current.completeAt=current.snapshot?.observed_at;
+        if(received&&responseAt!==null){
+          const stamp=current.requestedRefresh=requestedAt;
+          requestAnimationFrame(()=>{
+            if(initiativeDebug!==current||current.requestedRefresh!==stamp||!current.snapshot)return;
+            current.refreshMetrics=(inputDelay==null?'':'Input '+inputDelay+' ms · ')+
+              'Read '+Math.round(responseAt-requestedAt)+' ms · Response to view '+Math.round(performance.now()-responseAt)+' ms';
+            current.meta.textContent=debugAgeNotice(current);
+          });
+        }
         current.refreshFailures = received&&current.snapshot?.remaining!=='extras' ? 0 : Math.min(4,(current.refreshFailures || 0)+1);
         updateInitiativeDebug();
         if (canRefreshInitiativeDebug(current)) {
@@ -3590,6 +3670,9 @@
       await window.VP3MainPushRefreshV1?.();
       if(initiativeDebug===current&&current.panel.open)updateInitiativeDebug();
     };
+    refresh.addEventListener('click',event=>{
+      current.inputDelay=Math.max(0,Math.round(performance.now()-event.timeStamp));
+    },{capture:true});
     refresh.addEventListener('click',() => {void current.tests?.refresh();void readNotifications();void refreshInitiativeDebug(current);});
     initiativeDebug = current;
     if (!updateInitiativeDebug()) return;

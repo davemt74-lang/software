@@ -344,10 +344,15 @@
     const nav=performance.getEntriesByType?.('navigation')?.[0];
     if(!nav)return null;
     const elapsed=(start,end)=>Number.isFinite(start)&&Number.isFinite(end)&&end>0&&end>=start?Math.round(end-start):null;
-    const server=Object.fromEntries(Array.from(nav.serverTiming||[]).filter(t=>['bootstrap','vp3_session','vp3_held','chat_shell','chat_assembly'].includes(t.name)&&Number.isFinite(t.duration)).map(t=>[t.name,Math.round(t.duration)]));
+    const server=Object.fromEntries(Array.from(nav.serverTiming||[]).filter(t=>['bootstrap','vp3_session','vp3_held','vp3_init','vp3_open','vp3_entry','vp3_queue','vp3_total','vp3_restore','vp3_account','vp3_recheck','vp3_device','vp3_owner','chat_shell','chat_assembly'].includes(t.name)&&Number.isFinite(t.duration)).map(t=>[t.name,Math.round(t.duration)]));
     const trace=Array.from(nav.serverTiming||[]).find(t=>t.name==='vp3_trace')?.description;
     if(/^[0-9a-f]{16}$/.test(trace||''))server.trace=trace;
-    return {server,...startupDetails(nav),...loadWindow(nav),requestDelay:elapsed(nav.startTime,nav.requestStart),
+    const first=elapsed(nav.requestStart,nav.responseStart);
+    const feed=performance.getEntriesByType('resource').find(e=>e.initiatorType==='fetch'&&/\/chat-v236\.php(?:[?#]|$)/.test(e.name));
+    return {server,unattributed:first!==null&&Number.isFinite(server.vp3_total)?Math.max(0,first-server.vp3_total-(server.vp3_queue||0)):null,
+      firstChatApi:feed?Math.round(feed.responseEnd):null,
+      afterFirstByte:elapsed(nav.responseStart,firstChatReady),
+      ...startupDetails(nav),...loadWindow(nav),requestDelay:elapsed(nav.startTime,nav.requestStart),
       afterDownload:elapsed(nav.responseEnd,nav.domInteractive),downloadEnd:elapsed(nav.startTime,nav.responseEnd),
       dns:elapsed(nav.domainLookupStart,nav.domainLookupEnd),connect:elapsed(nav.connectStart,nav.connectEnd),
       worker:nav.workerStart>0?elapsed(nav.workerStart,nav.requestStart):null,beforeListeners:elapsed(nav.domInteractive,nav.domContentLoadedEventStart),

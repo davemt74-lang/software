@@ -1305,8 +1305,25 @@
       bindStoredMessagePa3(el,message,null,'assistant');return el;
     }
   });
+  // Cards use a separate optional read. Wait until the first paint and
+  // static assets finish so the request cannot queue ahead of Chat history.
+  let hostingDeferred=false;
+  function refreshHostingWhenReady(){
+    if(!hostingActivity||hostingDeferred)return;
+    if(document.readyState==='complete'){hostingActivity.refresh();return;}
+    hostingDeferred=true;
+    const release=()=>{
+      if(!hostingDeferred)return;
+      hostingDeferred=false;
+      window.removeEventListener('load',release);
+      clearTimeout(deadline);
+      if(!document.hidden&&!window.VP3PageLeavingV1?.())hostingActivity.refresh();
+    };
+    const deadline=setTimeout(release,6000);
+    window.addEventListener('load',release,{once:true});
+  }
   async function pollAgentActivity(force = false) {
-    hostingActivity?.refresh();
+    refreshHostingWhenReady();
     if (window.VP3PageLeavingV1?.() || initialRestorePending || navigator.onLine === false || (document.hidden && !force)) return;
     if (activityRequest) {
       if (force && activityRequest.signal.aborted) activityWakePending = true;

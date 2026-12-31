@@ -93,6 +93,12 @@ function run(mode,minutes=30){
     evidence:{due_at_start:28,observed:27,unknown:1,timeline:[{role:'brainstorm',origin:'cron',cause:'background',job:'ee4c5a06b5c90bcb',attempt:2,
       claimed_ms:(from+403)*1000,began_ms:(from+405)*1000,ended:from+420,matched:true,distinct:true,committed:true,
       facts:{'job.deadlock':1,'job.retry':1,'db.commit':16200}}],attempts:1,roles:{},commits:1,independent:1,passes:1},
+    reliability:{specialists:28,due:28,served:1,partial:0,unconfirmed:27,unresolved:1,evaluated:29,reviewed:0,
+      turns:{timer:{turns:3,interval:900,expected:3,missed:0,last:from+800}},
+      rows:Object.fromEntries(Object.keys(roles).map(id=>[id,{state:id==='planning'?'served':'unconfirmed',due:1,
+        offered:1,checked:id==='planning'?1:0,skipped:0,rule_at:from+600,review_at:null,inspected_at:null}])),
+      operations:[{role:'brainstorm',kind:'prepare',origin:'timer',operation:'ef0123456789',attempt:1,
+        stage:'unresolved',outcome:'unknown',provider:'returned',at:from+700}]},
     elapsed:minutes*60,sampled:end,metrics:metrics(mode,from,end)};
 }
 const empty=()=>({media_now:{consent:2,verified:2,playable:1,on_demand:1,unavailable:0,last_verified:start},now:start,active:null,runs:{},comparable:false,last_issue:null,grace:90});
@@ -308,6 +314,22 @@ async function exercise(browser,width,height){
     const clean=await report();
     assert.ok(clean&&JSON.stringify(clean).length>10,'Results are available to the main DDD report');
     redacted(clean);
+
+    assert.match(clean,/Complete service 1 \/ 28 specialists .*27 unconfirmed/);
+    assert.match(clean,/Local rules evaluated for 29 roles .*validated reviews for 0 specialists/);
+    assert.match(clean,/operation ef0123456789 .*unresolved .*unknown/);
+    if(width>500){
+      let release;
+      const before=mock.calls.length;
+      mock.pending=new Promise(resolve=>{release=resolve;});
+      await page.evaluate(()=>{void m.refresh();void m.refresh();});
+      try{
+        await page.waitForFunction(()=>document.querySelector('.ddt [role=status]')?.innerText.includes('Stale'),null,{timeout:9000});
+        assert.equal(mock.calls.length,before+1);
+        assert.equal(await report(),clean,'a delayed request cannot renew or erase old data');
+      }finally{release();mock.pending=null;}
+      await page.waitForFunction(()=>!document.querySelector('.ddt [data-refresh]').disabled);
+    }
 
     // A transient read error retains only the last completed comparison in this scope.
     mock.fault=503;await refresh();

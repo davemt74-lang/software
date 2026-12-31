@@ -101,7 +101,8 @@
       const el = node('article', null, 'usage-device');
       const top = node('div',null,'usage-heading');
       const label = node('h4',p.label);
-      const state = p.reason || (p.active ? 'Active now' : 'Last seen '+stamp(p.last));
+      const state = p.reason || (p.active ? 'Active now' : p.state==='unconfirmed'
+        ? 'Unconfirmed' : p.current ? 'Current' : 'Seen in the past day');
       top.append(label,node('span',state,p.active?'usage-live':'usage-state'));
       el.append(top);
       if (p.current) el.append(node('strong','This browser','usage-current'));
@@ -115,7 +116,8 @@
       return el;
     };
     const totals = node('dl',null,'usage-summary');
-    totals.append(field('Signed in',data.authorized),field('Active now',data.active),
+    totals.append(field('Confirmed profiles',data.confirmed),field('Unconfirmed',data.unconfirmed),
+      field('Active now',data.active),
       field('Today',duration(data.usage.today)),field('This week',duration(data.usage.week)),
       field('This month',duration(data.usage.month)));
     const fragment = document.createDocumentFragment();

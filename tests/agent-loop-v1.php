@@ -34,7 +34,8 @@ if($mixed){
     }
     $roles=array_values(array_diff($roles,$disabled,['advertising']));
 }
-$open=$stream||in_array('--open',$argv,true);
+$matched=match($argv[1]??''){'--matched=45'=>45,'--matched=8'=>8,default=>0};
+$open=$matched||$stream||in_array('--open',$argv,true);
 if($open)$pdo->prepare("INSERT INTO agent_activity_state VALUES(1,'chat','chat:170','paused',NOW(),NULL,?)")
     ->execute([json_encode(['visible'=>true,'conversation_id'=>170,'chat_focused'=>true,'chat_busy'=>false])]);
 require_once dirname(__DIR__).'/includes/ddd-productivity-v1.php';
@@ -53,6 +54,7 @@ $check=static function(array $d,bool $visible)use($roles){
     scope_check($d['roles']['ob1']['received']>0&&count($d['exchanges'])>0,'OB1 received changed findings');
     scope_check(!preg_match('/authority|entry_key|credential|metadata_json|[0-9a-f]{32}/i',json_encode($d)),'No private checkpoint material in DDD');
 };
+if($matched)require __DIR__.'/fixtures/ddd-clock-v30.php';
 if($stream){
     foreach([true,false] as $visible){
         if(!$visible){

@@ -4,31 +4,55 @@
   if (!script || window.top !== window.self) return;
   const { returnUrl, returnProof } = script.dataset;
   if (!returnUrl || !returnProof || new URL(returnUrl,location.href).origin !== location.origin) return;
-  let busy=false, done=false, waiting=false, dirty=false, last=0, lastVisible=Date.now();
-  // Do not replace unsaved input or retry a purchase, message or upload.
-  document.addEventListener('input', e => { if (e.isTrusted) dirty=true; },true);
+  let busy=false, done=false, last=0, lastVisible=Date.now(), bar=null, followUp;
+  // Compare live controls to their saved defaults. Never copy private form
+  // values to a recovery log, send them to the probe or resubmit a form.
+  const edited = new WeakSet();
+  document.addEventListener('input', e => { if (e.isTrusted) edited.add(e.target); },true);
+  function unfinished() {
+    const voice=window.STONEFELLOW_CHAT_CONTINUITY;
+    if (document.querySelector('#chatStopButton:not([hidden]),#chatVoiceStatus[data-state="listening"]')
+        || voice?.hasVoicePreview?.() || voice?.isBusy?.()
+        || window.VP3ChatSources?.hasSelection?.()) return true;
+    return [...document.querySelectorAll('textarea,[contenteditable=true],input,select')].some(el=>{
+      if (el.type==='file') return !!el.files?.length;
+      if (el.isContentEditable) return !!el.textContent.trim();
+      if (el.id==='chatInput') return !!el.value.trim();
+      if (el.tagName==='TEXTAREA') return el.value!==el.defaultValue;
+      if (!edited.has(el)) return false;
+      if (el.type==='radio'||el.type==='checkbox') return el.checked!==el.defaultChecked;
+      if (el.tagName==='SELECT') return [...el.options].some(o=>o.defaultSelected!==o.selected);
+      return el.value!==el.defaultValue;
+    });
+  }
   function resume() {
-    if (done || !waiting || document.hidden || !document.hasFocus()) return;
-    done=true;
-    const draft = [...document.querySelectorAll('textarea,[contenteditable=true],input[type=file]')]
-      .some(el=>el.files?.length || (el.value || el.textContent || '').trim());
-    if (!dirty && !draft && !document.querySelector('textarea:focus,input:focus')) {
+    if (done || document.hidden || !document.hasFocus()) return;
+    if (!unfinished()) {
+      done=true;
       location.replace(location.href);
       return;
     }
-    const bar=document.createElement('aside');
+    if (bar) return;
+    bar=document.createElement('aside');
     bar.setAttribute('role','status');
     bar.style.cssText='position:fixed;z-index:2147483647;bottom:1rem;left:5%;max-width:85%;padding:.8rem;background:#152736;color:white;border-radius:8px';
-    bar.append('Save any unfinished text before reconnecting. ');
+    bar.append('Finish or save your work before reconnecting. ');
     const btn=document.createElement('button');
     btn.type='button';
     btn.textContent='Reconnect';
-    btn.onclick=()=>location.replace(location.href);
+    // The account may have changed while this prompt was visible. Recheck
+    // the binding before navigating. Never restart a pending send.
+    btn.onclick=()=>check(!document.querySelector('#chatStopButton:not([hidden])'));
     bar.append(btn);
     document.body.append(bar);
   }
-  async function check() {
-    if (done || busy || document.hidden || !document.hasFocus() || !navigator.onLine || Date.now()-last<3000) return;
+  async function check(manual=false) {
+    if (done || busy || document.hidden || !document.hasFocus() || !navigator.onLine) return;
+    clearTimeout(followUp);
+    if (manual!==true && Date.now()-last<3000) {
+      followUp=setTimeout(check,3000-(Date.now()-last));
+      return;
+    }
     busy=true;
     last=Date.now();
     try {
@@ -36,7 +60,14 @@
         headers:{'X-VP3-Return':returnProof},signal:AbortSignal.timeout(8000)});
       if (!res.ok) return;
       const data=await res.json();
-      if (data.status==='refresh') { waiting=true; resume(); }
+      if (data.status==='current') { bar?.remove(); bar=null; }
+      if (data.status==='refresh') {
+        if (manual===true && !document.hidden && document.hasFocus()
+            && !document.querySelector('#chatStopButton:not([hidden])')) {
+          done=true;
+          location.replace(location.href);
+        } else resume();
+      }
       if (data.status==='changed') {
         done=true;
         window.dispatchEvent(new Event('stonefellow:session-expired'));

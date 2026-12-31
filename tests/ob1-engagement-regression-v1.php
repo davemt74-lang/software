@@ -140,7 +140,30 @@ $db->prepare("INSERT INTO agent_activity_state VALUES(1,'chat','chat:17','workin
     ->execute([json_encode($activity)]);
 $drain();
 check(($summary()['reasons']['composing']??0)===1,'Live composer holds new question');
-if($open){
+if(in_array('--reliability',$argv,true)){
+    $held=array_values(array_filter($summary()['rows'],fn($r)=>$r['reason']==='composing'))[0];
+    $due=(int)$db->query("SELECT next_epoch FROM vp3_specialist_events_v1 WHERE state='pending'")->fetchColumn();
+    check($due>time()&&$held['next_check_at']===$due&&$held['next_eligible_at']===$due
+        &&$held['review_age_seconds']>=0&&$held['decision_age_seconds']>=0,'DDD exposes scheduled check, age and hold');
+    $draft=['visible'=>false,'chat_focused'=>false,'chat_busy_reason'=>'restored_draft']+$activity;
+    $pending=$db->query("SELECT * FROM vp3_specialist_events_v1 WHERE state='pending'")->fetch(PDO::FETCH_ASSOC);
+    foreach([0,60,90,91] as $age){
+        $db->beginTransaction();
+        $db->prepare("UPDATE agent_activity_state SET details_json=?,activity_state='idle',last_heartbeat_at=datetime('now',?)")
+            ->execute([json_encode($draft),"-{$age} seconds"]);
+        [$reason,$postId]=vp3_engagement_delivery_v1($db,$pending,$user,time());
+        check($reason==='posted'&&$postId>0,"A hidden restored draft cannot renew the hold at $age s");
+        $db->rollBack();
+    }
+    foreach(['voice_preview','voice_turn','voice_playback','chat_request'] as $busy){
+        $db->prepare("UPDATE agent_activity_state SET details_json=?,last_heartbeat_at=CURRENT_TIMESTAMP")
+            ->execute([json_encode(['chat_busy_reason'=>$busy]+$draft)]);
+        check(vp3_attention_busy_v8($db,$user,17,true),"Protect an unfinished $busy even while hidden");
+    }
+    $db->prepare("UPDATE agent_activity_state SET details_json=?")->execute([json_encode($draft)]);
+    check(vp3_attention_busy_v8($db,$user,17,false),'Other delivery paths preserve existing timing');
+    if(!$open)$db->exec('DELETE FROM agent_activity_state');
+}elseif($open){
     $activity['chat_busy']=false;
     unset($activity['chat_busy_reason']);
     $db->prepare("UPDATE agent_activity_state SET details_json=?")->execute([json_encode($activity)]);

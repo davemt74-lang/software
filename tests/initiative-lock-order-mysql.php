@@ -111,6 +111,43 @@ try{
     lock_order_check(vp3_team_poll_touch_v1($pdo,2,'chat','Test')&&vp3_team_poll_touch_v1($pdo,1,'home','Return'),
         'Both profiles can refresh after release');
     require_once dirname(__DIR__).'/includes/agent-initiative-storage-recovery-v1.php';
+    // Hold an owner beyond the complete two-second retry budget. Reuse
+    // the exact same PDO connection to prove another account can progress.
+    $otherOwner=['id'=>2,'is_active'=>1];
+    $timed=static function(string $label,callable $work)use($pdo,$was,$otherOwner):void{
+        $metadata=(int)$pdo->query('SELECT @@SESSION.lock_wait_timeout')->fetchColumn();
+        $at=hrtime(true);
+        try{$blocked=$work()===false;}
+        catch(PDOException $e){$blocked=($e->errorInfo[1]??0)===1205;}
+        $ms=(int)((hrtime(true)-$at)/1_000_000);
+        lock_order_check($blocked&&$ms<2000&&!$pdo->inTransaction()
+            &&(int)$pdo->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn()===$was
+            &&(int)$pdo->query('SELECT @@SESSION.lock_wait_timeout')->fetchColumn()===$metadata,
+            "$label yields after $ms ms and restores session deadlines");
+        $other=lock_order_seed($pdo,2);
+        $otherClaim=agent_job_claim_run_v1900($pdo,$otherOwner,$other,'cloud',agent_worker_cloud_worker_id_v1910(2));
+        lock_order_check(!empty(agent_worker_cloud_result_v1910($pdo,$otherOwner,$otherClaim,true,'Other owner completed.')['receipt_id']),
+            "$label leaves the same worker available to the second owner");
+    };
+    $unclaimed=lock_order_seed($pdo,1);
+    $pending=lock_order_seed($pdo,1);
+    $live=agent_job_claim_run_v1900($pdo,$owner,$pending,'cloud',agent_worker_cloud_worker_id_v1910(1));
+    vp3_initiative_intent_v30($pdo,$owner,$live);
+    $admin->beginTransaction();
+    $admin->query('SELECT id FROM users WHERE id=1 FOR UPDATE')->fetchColumn();
+    $timed('Claim',static fn()=>agent_job_claim_run_v1900($pdo,$owner,$unclaimed,'cloud','fixture'));
+    $timed('Save',static fn()=>vp3_ob1_save_checked_v1($pdo,static function()use($pdo,$owner,$live){
+        $pdo->query('SELECT id FROM users WHERE id=1 FOR UPDATE')->fetchColumn();
+        return agent_worker_cloud_result_v1910($pdo,$owner,$live,true,'One result');
+    },false));
+    $timed('Failure receipt',static fn()=>agent_worker_cloud_result_v1910($pdo,$owner,$live,false,'Unknown result',[],'storage',false));
+    $pdo->exec("UPDATE agent_workflow_runs SET lease_expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE id=$pending");
+    $timed('Recovery',static fn()=>agent_job_recover_expired_v1900($pdo,$owner,1,$pending)['failed']!==0);
+    $admin->rollBack();
+    $held=agent_job_recover_expired_v1900($pdo,$owner,1,$pending);
+    lock_order_check($held['failed']===1&&$pdo->query("SELECT last_error_class FROM agent_workflow_runs WHERE id=$pending")->fetchColumn()==='outcome_uncertain'
+        &&!agent_job_claim_run_v1900($pdo,$owner,$pending,'cloud',agent_worker_cloud_worker_id_v1910(1)),
+        'An independently committed intent prevents redispatch after blocked save and failure writes');
     $run=lock_order_seed($pdo,1);
     $claim=agent_job_claim_run_v1900($pdo,$owner,$run,'cloud',agent_worker_cloud_worker_id_v1910(1));
     $saved=agent_worker_cloud_result_v1910($pdo,$owner,$claim,true,'Private preparation completed.');

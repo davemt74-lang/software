@@ -125,14 +125,16 @@
         body:JSON.stringify({action:'heartbeat',csrf_token:pageCsrf,surface:cfg.surface||'chat',state,reason,context:{...sentContext,...observation()}})});
       const d=await r.json().catch(()=>null);
       if(controller.signal.aborted){publishCoreError('timeout',sentContext,sentKey);return;}
-      if((r.status===401||r.status===403||r.status===419||(r.status===409&&d?.code==='activity_changed'))
+      const staleBinding=r.status===409&&d?.code==='activity_changed';
+      if(staleBinding){
+        // Stop reporting for the old owner before any optional recovery handler runs.
+        closed=true;clearTimeout(liveTimer);
+      }
+      if((r.status===401||r.status===403||r.status===419||staleBinding)
         &&reason!=='timer'&&reason!=='busy_retry'&&document.hasFocus()&&!document.hidden){
-        window.dispatchEvent(new Event('vp3:browser-check'));
+        window.dispatchEvent?.(new Event('vp3:browser-check'));
       }
-      if(r.status===409&&d?.code==='activity_changed'){
-        // A stale tab may never send a new observation under a different owner.
-        closed=true;clearTimeout(liveTimer);return;
-      }
+      if(staleBinding)return;
       if((r.status===409&&d?.code==='activity_busy')||r.status===503){
         busyCount=busyAvailability===sentAvailability?Math.min(busyCount+1,4):1;
         const retrySeconds=Number(r.headers?.get?.('Retry-After'));
