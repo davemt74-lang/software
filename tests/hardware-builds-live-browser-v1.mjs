@@ -81,8 +81,9 @@ try{
  const simulated=await paired(units[1],'simulated');await report(simulated,{simulated:true});await panel.locator('#vhs-live-refresh').click();
  await installation.locator('option[value="'+simulated.installation_id+'"]').waitFor({state:'attached'});await installation.selectOption(simulated.installation_id);await panel.locator('[data-live-component=speaker]').click();
  check((await panel.locator('#vhs-live-status').innerText()).startsWith('SIMULATION')&&(await panel.locator('#vhs-detail').innerText()).includes('Simulated ready'),'Simulated serial boards remain visibly labeled on the real diagram');
+ const diagnostics=panel.getByRole('region',{name:'Live kit diagnostics',exact:true});
  for(const [name,width]of[['desktop',1440],['tablet',768],['mobile',390]]){
-  await page.setViewportSize({width,height:1050});await panel.locator('.hw-live').scrollIntoViewIfNeeded();await page.screenshot({path:artifacts+'/'+name+'.png',fullPage:true});
+  await page.setViewportSize({width,height:1050});await diagnostics.scrollIntoViewIfNeeded();await page.screenshot({path:artifacts+'/'+name+'.png',fullPage:true});
   const layout=await panel.evaluate(e=>({horizontal:e.scrollWidth>e.clientWidth+1||document.documentElement.scrollWidth>innerWidth+1,nested:[...e.querySelectorAll('*')].filter(n=>!['TEXTAREA','SELECT'].includes(n.tagName)&&['auto','scroll'].includes(getComputedStyle(n).overflowY)&&n.scrollHeight>n.clientHeight+1).length}));
   check(!layout.horizontal&&layout.nested===0,name+' diagnostics fit without horizontal overflow or nested scrolling');
   check(await page.locator('#chatInput').isVisible(),name+' preserves the existing Agent composer');
