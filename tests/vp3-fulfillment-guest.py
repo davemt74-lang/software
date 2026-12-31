@@ -19,7 +19,8 @@ def resources(route):
     if request.url == base:
         route.fulfill(content_type='text/html', body='<!doctype html><title>Test listener</title>')
     elif request.url.startswith(base) and name in {
-        'vp3m-guest.mjs', 'vp3m/owner.mjs', 'vp3m/wire.mjs', 'vp3m/trust.mjs'
+        'vp3m-guest.mjs', 'vp3m/owner.mjs', 'vp3m/wire.mjs', 'vp3m/trust.mjs',
+        'vp3m/noble-edwards.mjs'
     }:
         route.fulfill(content_type='text/javascript', body=(root/'assets'/name).read_text())
     else:

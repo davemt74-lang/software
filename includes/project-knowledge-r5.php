@@ -22,6 +22,15 @@ function capture_r5_record_hash(array $row): string
     return hash('sha256',json_encode($row,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
 }
 
+/** A receipt attests to the exported fields only. Keep the full hashes for Cloud edit conflicts. */
+function capture_r5_receipt_matches(string $dataset,string $table,array $row,mixed $revision): bool
+{
+    if(!is_string($revision)||$revision==='')return false;
+    $selected=array_intersect_key($row,array_flip(explode(' ',VP3_SYNC_CLOUD_FIELDS[$dataset][$table])));
+    if(workspace_sync_private_row_v1($selected))return false;
+    return hash_equals(capture_r5_record_hash(workspace_sync_project_v1($dataset,$table,$selected)),$revision);
+}
+
 function capture_r5_receipts(PDO $pdo,int $owner): array
 {
     if(!table_exists('homeserver_workspace_snapshots_v1'))return [];
@@ -78,8 +87,10 @@ function capture_r5_item(PDO $pdo,array $user,array $row,array $receipts=[]): ar
     if($item['knowledge_conflict'])$item['can_edit']=false;
     $item['revision']=capture_r5_revision(array_replace($item,['project_id'=>$d['project_public_id']]));
     $receipt=$receipts[(string)$s['id']]??null;$received=false;
-    if($receipt){$r=$receipt['data'];$received=($r['capture_id']??'')===$s['public_id']&&($r['delivery_revision']??'')===capture_r5_record_hash($d)
-        &&($r['share_revision']??'')===capture_r5_record_hash($s)&&($r['knowledge_revision']??'')===($k?capture_r5_record_hash($k):'');}
+    if($receipt){$r=$receipt['data'];$received=($r['capture_id']??'')===$s['public_id']
+        &&capture_r5_receipt_matches('chats','browser_capture_deliveries_r4',$d,$r['delivery_revision']??null)
+        &&capture_r5_receipt_matches('chats','browser_shares_v2010',$s,$r['share_revision']??null)
+        &&($k?capture_r5_receipt_matches('knowledge','knowledge_items',$k,$r['knowledge_revision']??null):($r['knowledge_revision']??'')==='');}
     $item['sync']=['state'=>$received?'received':'pending','confirmed_at'=>$received?$receipt['synced_at']:null,'last_confirmed_at'=>$receipt['synced_at']??null];
     return $item;
 }

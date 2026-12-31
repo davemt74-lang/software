@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
 import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {readFile} from 'node:fs/promises'
+import {readFile,writeFile,mkdir} from 'node:fs/promises'
 import {decode,encode,equal,hex} from '../assets/vp3m/wire.mjs'
 import {digest} from '../assets/vp3m/trust.mjs'
 import {signCorrection,signIssue,sealUpdates} from '../tools/vp3m/updates.mjs'
@@ -202,6 +202,19 @@ for(const [product,folder] of Object.entries(brands)) {
     const {approveEdition}=await read(folder,'tools/vp3m/publish')
     const fixture=await makeUpdates({publish:approveEdition})
     const changes=await timeline(fixture)
+    if(process.argv[3]==='--export-owner-qa') {
+        // Optional input to the isolated HomeServer owner UI and recovery rehearsals.
+        // Never overwrite an existing set or mix keys from different test runs.
+        const target=resolve(process.argv[4],product)
+        await mkdir(target,{mode:0o700})
+        const {media,options:{root,snapshot,backup,secret}}=fixture.old
+        const bundle={root,'snapshot.vp3t':snapshot,'media.vp3':media,'backup.vp3b':backup,secret,
+            ...fixture.recoveryRecords(),'01.vp3u':changes.a,'02.vp3u':changes.b,
+            'fork.vp3u':changes.wrappedFork,'dispute.vp3u':changes.wrappedDispute,
+            'confirm.vp3u':changes.wrappedConfirm,'narrow.vp3u':fixture.wrapped}
+        for(const [name,bytes] of Object.entries(bundle))
+            await writeFile(resolve(target,name),bytes,{mode:0o600,flag:'wx'})
+    }
     const {readAlbum}=await read(folder,'assets/vp3m/reader')
     const {old}=await makeUpdates({publish:approveEdition,badCard:true})
     const faulty=await readAlbum(object(old.media),old.options)

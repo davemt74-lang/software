@@ -8,15 +8,22 @@ function workspace_sync_reserved_path_v1(string $path): bool
     // stream syntax, or an older installation's private directory.
     for($i=0;$i<2&&str_contains($path,'%');++$i)$path=rawurldecode($path);
     $path=str_replace('\\','/',$path);
-    return (bool)preg_match('~(?:^|/)(?:private-r7|gnm-owner-r7|gnm-packs-r7|worker-r7|vp3-vault|vp3-staging|vp3-owner|vp3-recovery|(?:unit|dispatch)\.private|(?:unlock-secret|owner-receipt|vp3-receipt)\.txt)[. ]*(?:/|$)|\.vp3[butmpl]?(?:[. :/?#]|$)~i',$path);
+    return (bool)preg_match('~(?:^|/)(?:'
+        .'private-r7|music-history-r7|gnm-owner-r7|gnm-packs-r7|worker-r7|vp3-vault|vp3-staging|vp3-owner|vp3-recovery|(?:unit|dispatch)\.private'
+        .'|(?:unlock-secret|recovery-secret|test-secret|owner-receipt|vp3-receipt|owner-[a-f0-9]{32}-v[0-9]+)'
+        .'(?: ?\([0-9]+\)| [0-9]+)?\.txt'
+        .')(?:[. :/?#]|$)|\.vp3[bcutmplr]?(?:[. :/?#]|$)~i',$path);
 }
 
 function workspace_sync_private_bytes_v1(string $prefix): bool
 {
-    // A signed trust snapshot starts with the canonical CBOR tuple
-    // ["trust", ...], not a VP3T header. Never parse or unlock a package.
-    return in_array(substr($prefix,0,4),['VP3M','VP3B','VP3P','VP3L','VP3U','VP3T'],true)
-        ||str_starts_with($prefix,"\x84\x65trust");
+    // Signed trust records may start directly with a canonical CBOR tuple.
+    // Match the encoded array and first item only. Never unlock a package.
+    return in_array(substr($prefix,0,4),['VP3M','VP3B','VP3P','VP3L','VP3U','VP3T','VP3R','VP3C'],true)
+        ||str_starts_with($prefix,"\x84\x65trust")
+        ||str_starts_with($prefix,"\x84\x6erecovery-proof")
+        ||str_starts_with($prefix,"\x84\x71recovery-incident")
+        ||(bool)preg_match('/^(?:\xEF\xBB\xBF)?[ \r\n\t]*VP3R\//',substr($prefix,0,64));
 }
 
 function workspace_sync_private_file_prefix_v1(string $prefix,int $size): bool
@@ -32,12 +39,12 @@ function workspace_sync_private_field_v1(string $field): bool
         'devicegrant','ownersecret','ownerbackup','ownergrant','unlocksecret','recoverysecret',
         'recoverykey','purchaseproof','ownerreceipt','purchasereceipt','privatereceipt','privategrant','licensekey',
         'licensematerial','wrappedkey','trustsnapshot','vp3receipt','vp3grant','vp3backup','vp3license',
-        'vp3listener','vp3unit','vp3secret','vp3owner','vp3recovery'],true);
+        'vp3retry','ownerretry','vp3listener','vp3unit','vp3secret','vp3owner','vp3recovery'],true);
 }
 
 function workspace_sync_private_table_v1(string $table): bool
 {
-    return (bool)preg_match('/(?:^|_)(?:vp3m|owned_music|vp3_(?:owned|player|album|grant|receipt|unit|dispatch|edition|vault|listener|license|recovery|backup|enrollment|ownership|trust)|music_(?:owner|owned|license|grant|listener|unit|recovery|private|purchase)|private_(?:receipt|license|grant)|listener_(?:backup|secret|grant|receipt)|album_v3)(?:s?_|s?$)/iD',$table);
+    return (bool)preg_match('/(?:^|_)(?:vp3m|owned_music|vp3_(?:owned|player|album|grant|receipt|unit|dispatch|edition|vault|listener|license|recovery|retry|backup|enrollment|ownership|trust)|music_(?:owner|owned|license|grant|listener|unit|recovery|private|purchase)|private_(?:receipt|license|grant)|listener_(?:backup|secret|grant|receipt)|album_v3)(?:s?_|s?$)/iD',$table);
 }
 
 /** Check structured metadata, before converting values into a JSON transport. */
@@ -52,8 +59,12 @@ function workspace_sync_private_value_v1(mixed $value,string $field='',int $leve
         foreach($value as $name=>$item)
             if(workspace_sync_private_value_v1($item,(string)$name,$level+1))return true;
     }elseif(is_string($value)){
-        if(in_array($field,['file_type','kind','content_type'],true)&&
-           in_array(strtolower(trim($value,' .')),['vp3','vp3b','vp3u','vp3t','vp3m','vp3p','vp3l','vp3_receipt','owned_music'],true))return true;
+        $key=strtolower(str_replace(['-','_'],'',$field));
+        if((in_array($key,['filetype','kind','contenttype','mime','mimetype','mediatype'],true)
+            ||($key==='type'&&str_contains($value,'/')))&&
+           in_array(strtolower(trim(explode(';',$value,2)[0],' .')),[
+               'vp3','vp3b','vp3c','vp3u','vp3t','vp3m','vp3p','vp3l','vp3r','vp3_receipt','vp3_retry','owned_music',
+               'application/vnd.vp3.receipt','application/vnd.vp3.retry'],true))return true;
         if(workspace_sync_private_bytes_v1($value))return true;
         if((str_ends_with($field,'_json')||$field==='metadata'||str_starts_with($value,'{')||str_starts_with($value,'['))&&$value!==''){
             $nested=json_decode($value,true,32);

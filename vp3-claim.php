@@ -86,7 +86,7 @@ try {
 <main class="wrap" id="guest"><h1>Save your edition.</h1>
 <p>You can listen offline after activation. No VP3 account or recurring check-in is required.</p>
 <p>Standard digital, QR and USB editions need an online first claim. If the issuer closes before activation, an unopened copy may be lost. Sealed collector kits use their included offline materials.</p>
-<p>This player accepts VP3M 1.0 personal .vp3 singles, EPs and albums with MP3 audio. Keep your personal file, reader, trusted root, snapshot and matching .vp3b backup. Store its secret separately. Losing a required item can prevent recovery after shutdown.</p>
+<p>This player accepts VP3M 1.0 and 1.1 personal .vp3 singles, EPs and albums with MP3 audio. Keep your personal file, reader, trusted root, snapshot and matching .vp3b backup. Store its secret separately. Losing a required item can prevent recovery after shutdown.</p>
 <p>Already have a personal file? <a class="download" href="/vp3-player.php" rel="noreferrer">Open in Music</a> Choose Use once for a temporary session and supply your own unlock.</p>
 <div id="claim-app"></div></main>
 </body></html>

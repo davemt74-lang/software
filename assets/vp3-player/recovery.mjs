@@ -26,14 +26,14 @@ function base64(raw) {
     for(let i=0;i<raw.length;i+=8192) s+=String.fromCharCode(...raw.subarray(i,i+8192))
     return btoa(s)
 }
-export async function records(original,update,incident,proof) {
+export async function records(original,update,incident,proof,commit) {
     if(anchor && original && !equal(anchor.root,original.root)) throw Error('trust_conflict')
     const {root,snapshot}=original || anchor || {}
     if(!root || !snapshot) throw Error('trust_required')
     const name='vp3:public-trust:'+hex(root)
     async function check() {
         let retained=anchor?.current || snapshot
-        for(const cached of [accepted.get(name),saved(name)]) {
+        for(const cached of [original?.archive?.current,accepted.get(name),saved(name)]) {
             if(!cached || equal(cached,retained)) continue
             const a=await installedTrust(root,retained),b=await installedTrust(root,cached)
             if(a.generation>b.generation) await installedTrust(root,retained,cached)
@@ -42,14 +42,34 @@ export async function records(original,update,incident,proof) {
         const current=update || retained
         const out={root,snapshot,current,retained,incident:incident||anchor?.incident,proof}
         await recoveryTrust(out)
+        const previous=accepted.get(name)
         accepted.set(name,current)
+        if(previous && !equal(previous,current))
+            dispatchEvent(new CustomEvent('vp3-trust-change',{detail:name}))
         if(update) {
             try {localStorage.setItem(name,base64(current))}
             catch { $('reader-mode').textContent='Public update held for this session only. Keep the signed update with your reader.' }
         }
+        if(commit) await commit(out)
         return out
     }
     return navigator.locks?.request?navigator.locks.request(name,check):check()
+}
+// The user must bring the newer signed snapshot to the rehearsal. The
+// browser's retained floor rejects rollback but cannot stand in for a file
+// missing from the independent archive.
+export async function backupRecords(copy,latest,incident,proof) {
+    const [update,policy,witness]=await Promise.all([
+        latest && bytes(latest,1048576),incident && bytes(incident,4096),proof && bytes(proof,4096)])
+    const trust=await records(copy,update,policy,witness)
+    if(!update && !equal(trust.current,copy.snapshot)) throw Error('latest_required')
+    return trust
+}
+export function confirmRecords(copy,expected,commit) {
+    return records(copy,null,null,null,({current})=>{
+        if(!equal(current,expected.current)) throw Error('history_changed')
+        return commit()
+    })
 }
 function saved(name) {
     let value

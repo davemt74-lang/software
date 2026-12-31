@@ -109,14 +109,26 @@ export async function listCopies(vault) {
     const copies=[]
     for(const row of rows) {
         try {
-            const [title,artist,unit,size,player,listener,version,grant,root,snapshot,checks]=
+            const [title,artist,unit,size,player,listener,version,grant,root,snapshot,checks,revision]=
                 await open(vault,row.id,row.sealed)
             let position=[0,0]
             // A damaged bookmark cannot strand a working album or its export.
             if(row.mark) try {position=await open(vault,row.id+'/position',row.mark)} catch {}
             const device=unit?{key:row.key,player,listener,version,grant}:null
-            copies.push({id:row.id,label:row.label,title,artist,unit,size,device,root,snapshot,checks,
-                position:[position[0],position[1]/1000],backed:!!row.backed,revision:row.revision||null})
+            const copy={id:row.id,label:row.label,title,artist,unit,size,device,root,snapshot,checks,
+                position:[position[0],position[1]/1000],backed:false,revision:row.revision||null}
+            // A legacy boolean verifies no particular trust history. An unreadable
+            // optional archive must not destroy access through the device grant.
+            if(device && row.archive) try {
+                const archive=await open(vault,row.id+'/archive',row.archive)
+                const [current,incident,proof]=archive
+                copy.archive={current,incident,proof}
+                if(row.verification && !row.checking && (revision||null)===copy.revision) {
+                    const stamp=await open(vault,row.id+'/verification',row.verification)
+                    copy.backed=equal(stamp,await coverage(copy,archive))
+                }
+            } catch {copy.backed=false}
+            copies.push(copy)
         } catch {copies.push({id:row.id,label:row.label,unreadable:true})}
     }
     return copies
@@ -228,6 +240,10 @@ export async function promote(vault,copy,proof,signal) {
     row.label=vault.scope+':'+hex(await digest(encode([vault.scope,identity])))
     row.sealed=await seal(vault,row.id,[title,artist,copy.unit,copy.size,device?.player||null,
         listener||null,result?.local?.version||0,result?.local?.grant||null,root||null,snapshot||null,copy.checks])
+    if(!factory && proof.trust) {
+        const archive=evidence(proof.trust,result)
+        row.archive=await seal(vault,row.id+'/archive',archive)
+    }
     const owner=listener?hex(await digest(encode([vault.scope,listener]))):null
     current(signal)
     return tx(['state','albums','staging'],'readwrite',(store,done,stop)=>{
@@ -308,16 +324,58 @@ export async function remember(vault,copy,writer,position,takeOver) {
         return true
     })
 }
-export async function verifiedBackup(copy) {
+// Save only signed records actually consumed by the independent reader.
+// Neither a portable credential, its secret nor an unchecked sidecar is stored.
+function evidence({current,incident,proof},result) {
+    const witnessed=result.info.recovery==='witness'
+    assert(current instanceof Uint8Array && ['witness','current'].includes(result.info.recovery),'invalid')
+    if(witnessed) assert(incident instanceof Uint8Array && proof instanceof Uint8Array,'history_required')
+    return [current,witnessed?incident:null,witnessed?proof:null]
+}
+async function coverage(copy,archive) {
+    const {id,unit,device,root,snapshot,checks,revision}=copy
+    return digest(encode([id,unit,device.listener,device.version,root,snapshot,checks,revision,archive]))
+}
+// Clear the old attestation before reading a new kit. A crash, failed check,
+// concurrent correction or a second attempt cannot restore a stale badge.
+function changeCheck(copy,signal,change) {
     return tx(['albums'],'readwrite',(store,done,stop)=>{
         const req=store('albums').get(copy.label)
         req.onsuccess=()=>{
             const row=req.result
-            if(row?.id!==copy.id || (row.revision||null)!==copy.revision) return stop('history_changed')
-            row.backed=true
+            if(signal.aborted) return stop('cancelled')
+            if(row?.id!==copy.id || (row.revision||null)!==copy.revision || !change(row))
+                return stop('history_changed')
             store('albums').put(row,copy.label)
         }
     })
+}
+export async function beginBackup(copy,signal) {
+    const attempt=token()
+    copy.backed=false
+    await changeCheck(copy,signal,row=>{
+        delete row.backed
+        delete row.verification
+        row.checking=attempt
+        return true
+    })
+    return attempt
+}
+export async function verifiedBackup(vault,copy,signal,attempt,trust,result) {
+    assert(result.info.status==='usable' && result.info.unit===copy.unit &&
+        equal(trust.root,copy.root) && equal(trust.snapshot,copy.snapshot),'invalid')
+    const archive=evidence(trust,result)
+    const saved=await seal(vault,copy.id+'/archive',archive)
+    const stamp=await seal(vault,copy.id+'/verification',await coverage(copy,archive))
+    await changeCheck(copy,signal,row=>{
+        if(!attempt || row.checking!==attempt) return false
+        delete row.checking
+        row.archive=saved
+        row.verification=stamp
+        return true
+    })
+    copy.archive={current:archive[0],incident:archive[1],proof:archive[2]}
+    copy.backed=true
 }
 export async function exportCopy(copy,signal,progress) {
     const parts=[]
@@ -379,7 +437,9 @@ export async function writeHistory(vault,copy,{records,files,revision},signal) {
             if((row.revision||null)!==revision) return stop('history_changed')
             row.sealed=updated
             row.revision=next
-            row.backed=false
+            delete row.backed
+            delete row.verification
+            delete row.checking
             store('pieces').put(sealed,[copy.id,-1])
             store('albums').put(row,copy.label)
         }

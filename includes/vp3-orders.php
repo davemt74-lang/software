@@ -248,6 +248,7 @@ final class Vp3Orders
             return $this->view($prior);
         }
         $d->requireCap('sell');
+        $d->requireFulfillment();
         $delayed = $this->checkDelay($basket['lines'],$b);
         vp3d_check($d->current(),'Review the current recording evidence before reserving this offer.',409);
         $offer = $d->offer;
@@ -308,6 +309,10 @@ final class Vp3Orders
         vp3d_check(in_array($result,['pending','partial','failed','review','cleared','free'],true) &&
             ($result==='free')===(bool)$order['free'],'Use the settlement method on the original reservation.');
         $id = vp3b_hex($b['event']??substr(vp3b_hash([$order['id'],$result]),0,32));
+        // Preserve idempotent retries and record late callbacks on cancelled orders.
+        if (!$order['settled'] && $order['status']!=='cancelled' && $result!=='failed') {
+            $this->d->requireFulfillment();
+        }
         // New simulator charges obey the pause. A prior pending payment
         // can still reconcile, including a late callback on a cancelled order.
         if (!$order['settled'] && in_array($order['status'],['reserved','failed'],true) &&
@@ -472,6 +477,12 @@ final class Vp3Orders
             vp3d_check(in_array($reason,['lost','return','dispute','damaged'],true),'Choose a support reason.');
             vp3d_check($p['state']!=='cancelled','Review late funds without changing stock.',409);
             if ($p['hold']!==$reason) {
+                if ($p['dispatched']!==null && $p['kind']!=='digital') {
+                    Vp3Production::stopRepair($this->d,$unit);
+                    if ($reason==='damaged' && $p['kind']==='collector') {
+                        $this->d->audit('repair.collector-exception',$unit,['order'=>$id]);
+                    }
+                }
                 $this->query('UPDATE test_positions SET hold=? WHERE order_id=? AND unit=?',[$reason,$id,$unit]);
                 $this->stopUnassigned($p,'held');
                 $this->d->audit('order.held',$unit,['order'=>$id,'reason'=>$reason]);
@@ -514,6 +525,7 @@ final class Vp3Orders
         vp3d_check(!(bool)$order['free'],'A free grant has no payment to refund.',409);
         $id = $order['id'];
         $this->query('UPDATE test_positions SET refund=? WHERE order_id=? AND unit=?',[time(),$id,$p['unit']]);
+        if ($p['dispatched']!==null && $p['kind']!=='digital') Vp3Production::stopRepair($this->d,$p['unit']);
         $this->stopUnassigned($p,'refunded');
         $amount = (int)$this->query('SELECT SUM(price) FROM test_positions WHERE order_id=? AND refund IS NOT NULL',
             [$id])->fetchColumn();
@@ -535,6 +547,7 @@ final class Vp3Orders
             return;
         }
         $this->current($order);
+        $this->d->requireFulfillment();
         $delayed = $this->checkDelay([$p],$b);
         vp3d_check($this->d->current() && $p['state']==='paid' && $p['hold']===null && $p['refund']===null &&
             Vp3Production::pinned($this->d,$p['unit']),

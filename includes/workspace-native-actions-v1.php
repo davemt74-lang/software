@@ -14,6 +14,7 @@ function workspace_native_fields_v1(string $table): array
 
 function workspace_native_revision_v1(array $row): string
 {
+    if(isset($row['memory_type'],$row['user_id']))$row=workspace_sync_project_v1('agents','agent_memory_items',$row);
     $row=workspace_sync_safe_v1($row);ksort($row);
     return hash('sha256',json_encode($row,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
 }
@@ -36,10 +37,10 @@ function workspace_native_owned_row_v1(PDO $pdo,int $uid,string $dataset,string 
     foreach(workspace_sync_registry_v1()[$dataset]??[] as $candidate)if($candidate[0]===$table)$descriptor=$candidate;
     if(!$descriptor||!workspace_sync_descriptor_ready_v1($descriptor)||!column_exists($table,'id'))throw new RuntimeException('Source record unavailable.',409);
     $lock=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
-    $s=$pdo->prepare("SELECT r.* FROM `$table` r WHERE r.id=? AND ".workspace_sync_predicate_v1($descriptor).$lock);
+    $s=$pdo->prepare("SELECT ".workspace_sync_select_v1($pdo,$dataset,$table)." FROM `$table` r WHERE r.id=? AND ".workspace_sync_predicate_v1($descriptor).$lock);
     $s->execute([$id,$uid]);$row=$s->fetch(PDO::FETCH_ASSOC);
-    if(!$row)throw new RuntimeException('Source record no longer available to this account.',409);
-    return [$table,$row];
+    if(!$row||workspace_sync_private_row_v1($row))throw new RuntimeException('Source record no longer available to this account.',409);
+    return [$table,workspace_sync_project_v1($dataset,$table,$row)];
 }
 
 function workspace_native_authorize_v1(PDO $pdo,int $uid,string $table,array $row): array
@@ -83,12 +84,16 @@ function workspace_native_edit_v1(PDO $pdo,int $uid,string $dataset,array $body)
         $row=workspace_native_knowledge_update_v1($pdo,$user,$row,$fields);
     }else{
         $input=array_merge(user_calendar_event_local_parts_v1300($row),(array)array_intersect_key($row,array_flip(['title','description','location'])),$fields);
-        $input['expected_revision']=section12_revision($row);
+        // The native calendar uses a distinct, full-row revision inside its locked transaction.
+        $native=user_calendar_event_v1300($pdo,$uid,(int)$row['id']);
+        if(!$native)throw new RuntimeException('Calendar event no longer available.',409);
+        $input['expected_revision']=section12_revision($native);
         // Use the existing calendar/meeting lifecycle. Linked meetings remain source managed.
         if(function_exists('video_meeting_for_calendar_event_v1800')&&video_meeting_schema_ready_v1800($pdo)&&video_meeting_for_calendar_event_v1800($pdo,(int)$row['id']))throw new RuntimeException('Edit this linked video meeting in its Cloud editor.',422);
         try{$row=user_calendar_update_event_v1300($pdo,$user,(int)$row['id'],$input);}
         catch(RuntimeException $e){if($e->getCode()===0)throw new InvalidArgumentException($e->getMessage(),0,$e);throw $e;}
     }
+    $row=workspace_sync_project_v1($dataset,$table,$row);
     $result=['mutation_id'=>$mutation,'record_key'=>$key,'applied'=>true,'authority_source'=>'cloud','record_revision'=>workspace_native_revision_v1($row),'applied_at'=>gmdate(DATE_ATOM)];
     $pdo->prepare('INSERT INTO homeserver_workspace_mutations_v1(user_id,mutation_id,request_hash,record_key,result_json,created_at) VALUES(?,?,?,?,?,?)')->execute([$uid,$mutation,$hash,$key,json_encode($result,JSON_THROW_ON_ERROR),gmdate(DATE_ATOM)]);
     return $result;

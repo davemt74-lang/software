@@ -941,7 +941,13 @@ async function testInitiativeLoop(){
     assert.ok(bounds&&bounds.x>=0&&bounds.x+bounds.width<=360&&bounds.y+bounds.height<=640);
     await expandDebugReport(panel);
     await panel.getByText(/Gmail pipeline/).waitFor();
+    // The first paint records the read timing after the initial report renders.
+    // Inspect OB1 to render the full sample before comparing it with the copy.
+    const timing=/Read \d+ ms · Response to view \d+ ms/;
+    await panel.locator('[data-initiative-debug-meta]').filter({hasText:timing}).waitFor({state:'attached'});
+    await panel.locator('[data-initiative-debug-specialist="ob1"]').click();
     const report=await panel.locator('[data-initiative-debug-report]').textContent();
+    assert.match(report,timing);
     assert.match(report,/Deployed build: abc123456def/);
     assert.match(report,/Current Initiative\nLatest assessment: Failed\nAssessment run: 321/);
     assert.match(report,/Learning reviews[\s\S]*Run 44: Delivered to Chat[\s\S]*Considered: Chat, Media, Tasks[\s\S]*Source checks: media ready[\s\S]*Selected: Chat \+ Media[\s\S]*Posted: Message 534 · lab · inline/);

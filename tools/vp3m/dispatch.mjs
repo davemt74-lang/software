@@ -166,13 +166,21 @@ async function revision(job,directory) {
 
 async function main() {
     const [op,directory]=process.argv.slice(2)
-    check(['factory','personal','challenge','replace','assign-current','revision'].includes(op) && isAbsolute(directory) &&
+    check(['factory','personal','challenge','replace','assign-current','revision','preflight'].includes(op) && isAbsolute(directory) &&
         (await lstat(directory)).isDirectory())
     const input=join(directory,'input.json')
     const info=await lstat(input)
     check(info.isFile() && info.size<=65536)
     const job=JSON.parse(await readFile(input,'utf8'))
     check(job.environment==='test','test_only')
+    if(op==='preflight') {
+        const ready=await (await import('./worker-check.mjs')).preflight(job,'dispatch',directory)
+        // Read the sealed edition and check its signer, purchase authority,
+        // retained bytes and asset layout. Never reserve or issue on a probe.
+        const {edition}=await openDispatch(job)
+        const profile=edition[2][8].some(asset=>asset[1]==='mp4')?'VP3M 1.1':'VP3M 1.0'
+        return {...ready,profile,edition:job.edition,digest:job.dispatchDigest}
+    }
     if(op==='challenge') return challenge(job)
     if(op==='revision') return revision(job,directory)
     const stage=await mkdtemp(join(directory,'.issuing-'))

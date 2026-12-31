@@ -20,13 +20,34 @@ $lf=static fn(string $data): string=>str_replace(["\r\n","\r"],"\n",$data);
 $template=$lf(file_get_contents($dir.'/shell.html'));
 $policy="default-src 'none'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'; ";
 if (!$offline) {
-    // Only an operator can stage a public reader bundle. Never follow a
-    // requested filename, serve a personal archive or auto-fetch a release.
+    // An operator pin is required. The private test kit and individual recovery
+    // records are never a public release, even if a private ZIP was renamed.
     $path=(string)getenv('VP3_PUBLIC_READER_ZIP');
     $sha=(string)getenv('VP3_PUBLIC_READER_SHA256');
-    $available=$path!=='' && preg_match('/^[a-f0-9]{64}$/D',$sha)
-        && stream_is_local($path) && !is_link($path) && is_file($path) && is_readable($path)
-        && basename($path)==='VP3-Reader-Windows-x64.zip';
+    $eligible=static function (string $path,string $sha): bool {
+        if (!class_exists('ZipArchive') || !preg_match('/^[a-f0-9]{64}$/D',$sha) ||
+            !str_starts_with($path,'/') || basename($path)!=='VP3-Reader-Windows-x64.zip' ||
+            is_link($path) || !is_file($path) || !is_readable($path) || filesize($path)>33554432) return false;
+        foreach ([__DIR__,$_SERVER['DOCUMENT_ROOT']??''] as $dir) {
+            if ($dir!=='' && ($doc=realpath($dir)) && str_starts_with(realpath($path),$doc.'/')) return false;
+        }
+        $archive=new ZipArchive();
+        if (@$archive->open($path,ZipArchive::RDONLY|ZipArchive::CHECKCONS)!==true) return false;
+        try {
+            // A user-facing release is installer-only. No demo folders, loose
+            // credentials, test certificates or arbitrary additional entries.
+            $entry='VP3-Reader-Setup-x64.exe';
+            if ($archive->numFiles!==2 || $archive->locateName($entry)===false ||
+                $archive->locateName('Release.json')===false ||
+                $archive->statName('Release.json')['size']>4096 ||
+                $archive->statName($entry)['size']>33554432) return false;
+            $manifest=json_decode((string)$archive->getFromName('Release.json'),true,6);
+            return ($manifest['audience']??'')==='public' && ($manifest['reader']??0)===10 &&
+                ($manifest['profiles']??[])===['VP3M 1.0','VP3M 1.1'] &&
+                $archive->getFromName($entry,2)==='MZ' && hash_equals($sha,(string)hash_file('sha256',$path));
+        } finally { $archive->close(); }
+    };
+    $available=$eligible($path,$sha);
     if (isset($_GET['windows'])) {
         $fh=$available?fopen($path,'rb'):false;
         if (!$fh) { http_response_code(404); exit; }

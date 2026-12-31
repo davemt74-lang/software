@@ -2,11 +2,11 @@ import {authorizePort} from './control.mjs'
 
 // Only the owner page can attach a controller. A sandboxed client receives
 // one port, no reference to the engine, its media or the owner database.
-export function devicePanel({owner,play,advance,seek,select,canSelect}) {
+export function devicePanel({owner,play,advance,seek,select,canSelect,onConfirm}) {
     const $=id=>document.getElementById(id)
     const slot=$('control-client'),start=$('allow-control'),stop=$('end-control')
     const note=$('control-note'),warning=$('output-warning')
-    let active,blocked=false
+    let active,blocked=false,revision=0
     function disconnect() {
         const old=active
         active=null
@@ -22,9 +22,12 @@ export function devicePanel({owner,play,advance,seek,select,canSelect}) {
         const s=owner()
         if(!s?.engine) return
         blocked=true
-        disconnect()
+        ++revision
+        // Silence both paths before doing any asynchronous work. Pausing the
+        // engine also invalidates any pending decode and buffered audio.
+        s.setFilmBlocked?.(true)
         s.engine.pause()
-        s.film?.pause()
+        disconnect()
         warning.hidden=false
         start.disabled=true
     }
@@ -80,30 +83,24 @@ export function devicePanel({owner,play,advance,seek,select,canSelect}) {
     stop.onclick=disconnect
     $('devices').ontoggle=()=>{if(!$('devices').open && active) disconnect()}
     document.addEventListener('visibilitychange',()=>{if(document.hidden && active) disconnect()})
-    $('output-confirm').onclick=()=>{
-        if(!document.hidden) {blocked=false;start.disabled=false;warning.hidden=true}
+    $('output-confirm').onclick=e=>{
+        const s=owner()
+        if(!e.isTrusted || !blocked || !s?.engine || s.controller.signal.aborted ||
+            warning.hidden || document.hidden || document.body.classList.contains('masked')) return
+        blocked=false
+        ++revision
+        start.disabled=false
+        warning.hidden=true
+        s.setFilmBlocked?.(false)
+        onConfirm(s)
     }
-    // Do not request microphone permission to enumerate devices. A browser may
-    // withhold output IDs. In that case require confirmation on any route change.
-    let outputs=null
-    async function outputChange(initial=false){
-        const media=navigator.mediaDevices
-        let ids=[]
-        try {
-            const rows=await media.enumerateDevices()
-            ids=rows.filter(d=>d.kind==='audiooutput'&&d.deviceId&&d.deviceId!=='default')
-                .map(d=>d.deviceId).sort()
-        } catch {}
-        const signature=ids.length?JSON.stringify(ids):null
-        if(!initial && (!signature || signature!==outputs)) interrupt()
-        outputs=signature
-    }
-    if(navigator.mediaDevices?.addEventListener) {
-        navigator.mediaDevices.addEventListener('devicechange',()=>outputChange())
-        outputChange(true)
-    }
+    // The default can change while every endpoint stays listed. Some browsers
+    // also hide groups or IDs. Treat every notification as ambiguous without
+    // enumerating hardware or waiting for a potentially stale device list.
+    navigator.mediaDevices?.addEventListener?.('devicechange',interrupt)
     return {
         disconnect,interrupt,
+        get revision(){return revision},
         get blocked(){return blocked},
         reset(){
             disconnect()

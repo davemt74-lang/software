@@ -43,6 +43,10 @@ const entries=[[publisher,'publisher',namespace],[purchase,'purchase',null],
 const snapshot=encode(signed(identity,'trust',[1,1,100,entries])),trust=await installedTrust(identity.pk,snapshot)
 const owner=await createGuest()
 const enhanced=process.argv.includes('--edition')
+// A longer synthetic H.264/AAC clip lets the private output tests interrupt
+// a playing film. Leave the original silent one-second edition unchanged.
+const outputClip=process.argv.includes('--output-qa')?await readFile(path(base,'output.mp4')):null
+const videoSpec=outputClip?(await import('../assets/vp3m/media.mjs')).inspectVideo(outputClip,true):null
 const tools=enhanced?await import('../tools/vp3m/updates.mjs'):null
 const recovery=process.argv.includes('--recovery')
 const next=recovery?await createGuest({listener:owner.listener,version:2}):null
@@ -55,6 +59,10 @@ for(const target of targets) {
     const unit=id(),editionId=id(),a=id(),b=id(),title=id(),notes=id(),cue1=id(),cue2=id(),cover=id()
     const sources=new Map(),assets=[]
     function add(k,type,data,detail=null) {
+        if(type==='mp4'&&outputClip) {
+            data=outputClip
+            detail=[...videoSpec,'Synthetic film with audio',[[0,800,'Test signal']]]
+        }
         assets.push([k,type,data.length,sha(data),detail])
         sources.set(hex(k),new Blob([data]))
     }
