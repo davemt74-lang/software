@@ -60,9 +60,12 @@ def install(work, page, setup):
     env = dict(os.environ, APPDATA=str(profile), LOCALAPPDATA=str(local))
     run(setup, '--install', env=env)
     entry, = profile.rglob('VP3 Reader*.exe')
+    version = 'VP3 Reader 10 - ' + hashlib.sha256(page.read_bytes()).hexdigest()[:20]
+    assert entry == profile / 'Microsoft/Windows/Start Menu/Programs/VP3 Music' / (version + '.exe')
     assert entry.read_bytes() == setup.read_bytes()
     run(entry, '--verify', env=env)
     installed, = local.rglob('Reader.html')
+    assert installed == local / 'VP3/Readers' / version / 'Reader.html'
     assert installed.read_bytes() == page.read_bytes()
     return installed
 

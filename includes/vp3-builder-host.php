@@ -71,7 +71,9 @@ function vp3b_music_context(bool $api): array
             'endpoint'=>url('/api/vp3-builder.php?workspace='.$wid.($release!==''?'&release='.$release:'')),
             'csrf'=>$token,
             'library'=>static fn():array=>vp3b_music_library($pdo,$wid,$owner,$release),
+            'releaseLibrary'=>static fn(string $key):array=>vp3b_music_library($pdo,$wid,$owner,$key),
             'resolve'=>static fn(string $id):array=>vp3b_music_resolve($pdo,$wid,$owner,$id),
+            'hostedPin'=>static fn(string $id,string $object):array=>vp3b_music_resolve($pdo,$wid,$owner,$id,$object),
         ];
     } catch (Throwable $error) {
         $public=$error instanceof Vp3BuilderProblem;
@@ -146,26 +148,59 @@ function vp3b_music_library(PDO $pdo, int $wid, int $owner, string $release): ar
 {
     $items=[];
     $selected=[];
-    if (str_starts_with($release,'release-') && column_exists('release_items','track_id')) {
-        $rows=vp3b_music_rows($pdo,'SELECT DISTINCT track_id FROM release_items WHERE workspace_id=? AND release_id=?',
-            [$wid,substr($release,8)]);
-        $selected=array_fill_keys(array_column($rows,'track_id'),true);
+    $album=str_starts_with($release,'album-');
+    if ($release!=='') {
+        vp3b_require(preg_match('/^(album|release)-([1-9][0-9]{0,9})$/D',$release,$match),
+            'Choose a release in this workspace.',409);
+        $releaseId=$match[2];
+        $table=$album?'artist_catalog_albums_v181':'release_plans';
+        vp3b_require(vp3b_music_rows($pdo,"SELECT id FROM $table WHERE workspace_id=? AND id=?",[$wid,$releaseId]),
+            'This album or release plan is unavailable.',409);
     }
+    if ($album) {
+        $selected=array_column(vp3b_music_rows($pdo,'SELECT id FROM artist_catalog_tracks_v181
+            WHERE workspace_id=? AND album_id=? ORDER BY track_number,id',[$wid,$releaseId]),'id');
+    } elseif ($release!=='' && column_exists('release_items','track_id')) {
+        // Preserve the visible order of track-linked items, including repeats.
+        // The earlier workspace schema has no sort or due columns.
+        $sort=column_exists('release_items','sort_order')?'sort_order,':'';
+        if (column_exists('release_items','due_at')) $sort.='due_at,';
+        $rows=vp3b_music_rows($pdo,'SELECT track_id FROM release_items WHERE workspace_id=? AND release_id=?
+            AND track_id IS NOT NULL AND track_id>0 ORDER BY '.$sort.'id',[$wid,$releaseId]);
+        $selected=array_column($rows,'track_id');
+    }
+    $positions=[];
     foreach (vp3b_music_inventory($pdo,$wid,$owner) as $row) {
         $current=$row['asset_id']===$row['current_asset_id'];
         $key=$row['album_id']?'album-'.$row['album_id']:'';
-        if (isset($selected[$row['source_track_id']])) $key=$release;
+        if ($selected && $current && !$row['archived_at']) {
+            $positions[$row[$album?'id':'source_track_id']][]=count($items);
+        }
         $eligible=vp3b_music_master($row,$wid)!==null;
         $items[]=[
             'id'=>$current?'track-'.$row['id']:'take-'.$row['asset_id'],
             'title'=>$row['title'].(!$current?' · Previous take '.$row['created_at']:($row['archived_at']?' · Archived':'')),
             'album'=>$row['album_title']??$row['album']??'',
             'release'=>$current && !$row['archived_at']?$key:'',
-            'eligible'=>$eligible,
+            'eligible'=>$eligible,'version'=>vp3b_hash($row),
             'reason'=>$eligible?'':($row['hosted']?'Hosted listening copy':'Local MP3 or WAV master required'),
         ];
     }
-    return $items;
+    if (!$selected) return $items;
+    $ordered=[];
+    foreach ($selected as $source) {
+        $matches=$positions[$source]??[];
+        if (count($matches)!==1) {
+            $ordered[]=['id'=>'','title'=>'Unavailable position '.(count($ordered)+1),'release'=>$release,
+                'eligible'=>false,'reason'=>'Check the linked recording in this workspace'];
+            continue;
+        }
+        $entry=$items[$matches[0]];
+        $entry['release']=$release;
+        $ordered[]=$entry;
+    }
+    foreach ($selected as $source) foreach ($positions[$source]??[] as $i) unset($items[$i]);
+    return array_merge($ordered,$items);
 }
 
 /** Studio inventory is supporting evidence only. Never infer a human performance
@@ -213,11 +248,26 @@ function vp3b_music_parts(PDO $pdo, int $wid, int $track, string $asset): array
     return [$projects,$parts];
 }
 
-function vp3b_music_resolve(PDO $pdo, int $wid, int $owner, string $id): array
+function vp3b_music_resolve(PDO $pdo, int $wid, int $owner, string $id, ?string $frozenObject=null): array
 {
     $rows=vp3b_music_inventory($pdo,$wid,$owner,$id);
     $row=$rows[0]??null;
-    $file=$row ? vp3b_music_master($row,$wid) : null;
+    $hosting=[];
+    if ($frozenObject!==null) {
+        // A publication is never a Builder input. Recheck only the previously
+        // cleared master in the private vault and keep every original pin.
+        vp3b_require($row && $row['hosted'] && !$row['archived_at'],'No frozen source to review.',409);
+        $hosting=vp3b_music_rows($pdo,'SELECT * FROM music_provider_publications_v1
+            WHERE workspace_id=? AND (asset_id=? OR audio_sha256=?)',[$wid,$row['asset_id'],$row['sha256']]);
+        // A duplicate audio hash alone does not establish a hosting switch.
+        vp3b_require(count($hosting)===1 && ($hosting[0]['recording_id']??null)===$row['recording_id']
+            && (int)($hosting[0]['catalog_track_id']??0)===(int)$row['id']
+            && $hosting[0]['asset_id']===$row['asset_id'] && $hosting[0]['audio_sha256']===$row['sha256']
+            && !empty($hosting[0]['site_id']) && !empty($hosting[0]['grant_id']),
+            'The hosting record changed.',409);
+        $row['hosted']=is_string($row['hosted'])?'0':0;
+        $file=$frozenObject;
+    } else $file=$row ? vp3b_music_master($row,$wid) : null;
     vp3b_require(count($rows)===1 && $file && hash_file('sha256',$file)===$row['sha256'],
         'This local master changed or is unavailable. Review the Music Library source.',409);
     $track=(int)$row['source_track_id'];
@@ -235,5 +285,5 @@ function vp3b_music_resolve(PDO $pdo, int $wid, int $owner, string $id): array
     [$projects,$knownParts]=vp3b_music_parts($pdo,$wid,$track,$row['asset_id']);
     $revision=vp3b_hash([$row,$backing,$recording,$work,$credits,$folders,$projects,$knownParts,
         artist_music_v185_track($pdo,$wid,$catalog)]);
-    return ['path'=>$file,'revision'=>$revision,'knownParts'=>$knownParts,'digest'=>$row['sha256']];
+    return ['path'=>$file,'revision'=>$revision,'knownParts'=>$knownParts,'digest'=>$row['sha256'],'hosting'=>vp3b_hash($hosting)];
 }

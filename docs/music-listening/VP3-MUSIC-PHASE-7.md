@@ -6,7 +6,7 @@ Development only. Both stores use the same versioned reader and ownership rules.
 
 The [installer and recovery guide](../../tools/vp3-reader/README.md) describes a standard-user Windows x64 build with a standalone page, signed public history, offline WebAssembly decoder and side-by-side installation. The installer has a developer signature. It needs a compatible local Edge runtime. Keep independent digests, source and dependency notices with each approved kit. Use the archived reader in a network-blocked profile before retiring a working version. Keep HomeServer archive review separate.
 
-Both websites still have a self-contained HTML download with user-supplied external trust. For a reviewed public Windows archive the host can also set VP3_PUBLIC_READER_ZIP to an operator-controlled local file called VP3-Reader-Windows-x64.zip outside uploads and VP3_PUBLIC_READER_SHA256 to its exact lowercase SHA-256. The link appears under **What to keep**. Neither setting is enabled by this change. The download checks the opened ZIP and digest and never accepts a request path. Keep synthetic demonstrations and all purchaser materials out of this public archive.
+Both sites retain the self-contained HTML reader. Follow the [Windows release procedure](VP3-INTEGRATION-STAGE-3.md#preserve-one-windows-reader) for the developer kit and public download requirements. The new public gate requires an approved digest and a release manifest. Keep downloads disabled during private testing.
 
 ## 7.2 · Offline ownership and assisted replacement
 

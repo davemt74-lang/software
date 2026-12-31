@@ -192,6 +192,7 @@ function deliverySummary() {
 
 function tracks() {
     return `<div class="buttons">${upload('Add audio','.mp3,.wav')}<button id="choose">From library</button>
+      ${draft.release?'<button id="refreshOrder">Check release order</button>':''}
       <small>${draft.tracks.length} / 40</small></div>
       <p>Add mono or stereo MP3 or 16/24-bit PCM WAV at 44.1 or 48 kHz. WAV becomes a 256 kb/s MP3. Keep your lossless master. Select the same files to resume an interrupted upload.</p>`+
     (draft.tracks.length ? draft.tracks.map((t,i)=>{
@@ -245,6 +246,19 @@ function offlineProfile(preview) {
     if(![44100,48000].includes(rate) || ![1,2].includes(channels)) return '';
     return 'MPEG-1 Layer III · '+rate/1000+' kHz · '+(channels===1?'mono':'stereo');
 }
+function orderComparison() {
+    if(!draft.imported && !draft.intended) return '';
+    const current=draft.tracks.map(t=>{
+        const pos=draft.imported?.find(o=>o.id===t.id)?.position;
+        return {title:t.title,position:pos,cues:!!t.lyricCues};
+    });
+    const lines=(label,entries=[])=>entries.length?'<h4>'+label+'</h4><ol>'+entries.map(item=>
+        '<li>'+escape(item.title)+(item.position?' · Release #'+item.position:' · Added')+
+        (item.eligible===false?' · Unavailable':'')+(item.cues?' · Timed lyrics':'')+'</li>').join('')+'</ol>':'';
+    return '<section class="box" id="orderComparison"><h3>Compare track positions</h3>'+
+        lines('Release order',draft.intended)+lines('Imported masters',draft.imported)+lines('This edition',current)+
+        '<p>Check missing positions, repeats and their individual cue sheets before approving this edition.</p></section>';
+}
 function review() {
     const missing=deliveryItems().filter(s=>!draft.files[s].preview);
     const issues=[];
@@ -261,7 +275,7 @@ function review() {
         issues.push('Check translation languages and lyrics in Tracks.');
     const c=draft.candidate;
     return `<h3>Check the delivery</h3><p>VP3M ${draft.videos.length?'1.1 · Requires a compatible MP4 decoder':'1.0'} · Offline playback</p>
-    <p>${deliverySummary()}</p>
+    <p>${deliverySummary()}</p>${orderComparison()}
     <p>Reader 10 supports VP3M 1.0 and 1.1. Test this edition on the buyer’s player before making copies. ${draft.videos.length?'HomeServer R7 plays the audio and can show caption text. Use a compatible browser for the film. Older audio-only readers may refuse this edition. ':''}A USB card stores the file. It does not qualify a powered player for offline use.</p>
     <p>Review every included item and any video captions. Keep separately promised originals, lossless files, stems and PDF booklets with their own delivery. Add a hold in Liner notes if anything is missing.</p>
     ${draft.live?'<p>Online only · Your private checklist stays outside the file.</p>':''}
@@ -334,10 +348,13 @@ async function dashboard() {
         <small>${trackCount(row.count)} · Rev ${row.rev} · ${row.frozen} frozen</small><span>›</span></button>`).join('')||
         '<div class="empty">Your private drafts will appear here.</div>';
 }
+let listing='';
 async function library(filter='') {
-    items=(await api('library')).items;
+    const result=await api('library',null,{id:draft.id});
+    items=result.items;
+    listing=result.listing;
     $('choices').innerHTML=items.map((r,i)=>`<label class="check"><input type="checkbox" value="${i}"
-        ${r.eligible?(filter && filter===r.release?'checked':''):'disabled'}><span>${escape(r.title)}
+        ${r.eligible?(filter && filter===r.release?'checked':''):'disabled'}><span>${r.position?'#'+r.position+' · ':''}${escape(r.title)}
         <br><small>${escape([r.artist,r.album,r.eligible?'Local master':r.reason||'Reference only'].filter(Boolean).join(' · '))}</small></span></label>`).join('')||
         '<p>No local masters are available. You can upload directly in the editor.</p>';
     $('library').showModal();
@@ -526,12 +543,33 @@ $('panel').onclick=e=>{
             $('editor').hidden=$('home').hidden=$('save').hidden=false;
             status();render();
         };
-        const request=(op,body={})=>api(op,{...body,...args});
-        const info=await request('dispatch');
+        // Approval belongs only to this signed-in editor and reviewed host
+        // state. It never enters the draft, a URL, or retained browser storage.
+        let renewal={};
+        const request=async(op,body={})=>{
+            const data={...body,...args};
+            if(renewal.masterRights && ((op==='orders' && body.action==='reserve') ||
+                (op==='production' && body.action==='create'))) {
+                if(!confirm('Confirm current rights to make these copies from the approved private masters.')) {
+                    throw Error('No new copies were authorized.');
+                }
+                const review=await api('dispatch',{...args,...renewal,reviewStock:data});
+                if(!review.stockApproval) throw Error('Reopen the edition and review distribution rights again.');
+                data.stockApproval=review.stockApproval;
+            }
+            return api(op,{...data,...renewal});
+        };
+        let info=await request('dispatch');
+        if(info.sourceReview && confirm('Hosting changed for '+info.offer.title+
+            '. Use only the previously approved private masters for this frozen edition? Confirm your current distribution rights. Cancel to review existing orders only.')) {
+            renewal={masterApproval:info.sourceReview,masterRights:true};
+            info=await request('dispatch');
+        }
         $('editor').hidden=$('home').hidden=$('save').hidden=true;
         desk.hidden=false;
         try {
             await window.Vp3Desk.open(desk,{info,request,close,status,escape,uuid,
+                factoryHeaders:()=>renewal.masterRights?{'X-VP3-Source-Review':renewal.masterApproval}:{},
                 factoryURL:unit=>url('factory',{...args,unit})});
         } catch(e) {close();throw e;}
     });
@@ -540,6 +578,18 @@ $('panel').onclick=e=>{
     if(a.move || a.repeat || a.remove || a.part || a.translate || ['newPage','addField','hold'].includes(button.id)) return changePosition(button);
     run(async()=>{
         if(button.id==='choose') return library();
+        if(button.id==='refreshOrder') {
+            await save();
+            const check=await api('library',null,{id:draft.id});
+            const positions=check.items.filter(item=>item.position).map(r=>r.position+'. '+r.title+(r.eligible?'':' (unavailable)'));
+            if(confirm('Use this current release order for comparison? Your tracks and cue sheets will stay as edited.\\n\\n'+positions.join('\\n'))) {
+                await update('refresh-order',{listing:check.listing});
+                section=4;
+                render();
+                status('Compare the positions before approval. Import changed masters again.');
+            }
+            return;
+        }
         if(button.id==='snapshotBrowser') {
             const {items}=await api('snapshots',{id:draft.id});
             const areas=['page','photo','video','live'].map(type=>{
@@ -569,7 +619,7 @@ $('panel').onclick=e=>{
             if(!$('rights').checked) throw Error('Confirm your rights and the prepared audio first.');
             await save();
             status('Building and verifying the private file…');
-            await update('build',{rights:true,approved:Object.fromEntries(deliveryItems().map(s=>[s,draft.files[s].preview.digest]))});
+            await update('build',{rights:true,orderReview:draft.orderReview,approved:Object.fromEntries(deliveryItems().map(s=>[s,draft.files[s].preview.digest]))});
             render();status('Review the exact edition before freezing.');
             $('reviewBuilt').scrollIntoView({block:'center'});
         } else if(button.id==='freeze') {
@@ -582,13 +632,14 @@ $('panel').onclick=e=>{
 };
 $('close').onclick=()=>$('library').close();
 $('attach').onclick=()=>{
-    const selection=[...$('choices').querySelectorAll(':checked')].map(n=>items[n.value]);
+    const selection=[...$('choices').querySelectorAll(':checked')].map(n=>Number(n.value));
     $('library').close();
     run(async()=>{
         await save();
         try {
-            for(const row of selection) await update('import',{ref:row.id,name:row.title});
-            status('Selected originals saved privately.');
+            if(!selection.length) throw Error('Select at least one private master to import.');
+            await update('import-list',{listing,selection});
+            status('Imported '+trackCount(selection.length)+'. Check the position list in Review.');
         } finally {render();}
     });
 };

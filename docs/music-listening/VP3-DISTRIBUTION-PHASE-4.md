@@ -1,6 +1,8 @@
 # Phase 4 · Private distribution on VP3 and Stoneward
 
-**Development only.** Both sites use the same VP3M 1.0 profile and private issuer. The distributor is off by default. Payments are simulated in an isolated SQLite register. There is no live processor route, live signing identity, automatic production grant, public checkout, store migration or change to streaming rights. Use disposable content and accounts.
+**Development only.** Both sites support VP3M 1.0 and 1.1 through the same private issuer. The distributor is off by default. Payments are simulated in an isolated SQLite register. There is no live processor route, live signing identity, automatic production grant, public checkout or change to streaming rights. Use disposable content and accounts.
+
+Follow the [Stage 3 setup and continuity checks](VP3-INTEGRATION-STAGE-3.md) before upgrading or relocating an existing private site.
 
 ## Set up a rehearsal
 
@@ -36,6 +38,19 @@ Use **Stock & counters** to isolate venue stock. Reconcile receipts and unused c
 
 Use `VP3_DISPATCH_CLAIMS_PAUSED=1` on the stores and issuer to rehearse a temporary interruption of new activations. New QR and digital orders wait. Standard USB requires explicit acceptance of the delay. Sealed kits and already assigned files remain usable. This drill requires a working local register. It does not simulate a disconnected payment processor.
 
+### Replace a returned USB or QR card
+
+Use only the private rehearsal register. Select the original order and position. Under **Support and refunds**, choose **Damaged** and record the issue. The desk shows the order ID, unit ID, run and position. A report from a payer alone never cancels a gift recipient’s invitation. Keep returned cards and exposed inserts out of stock. A sealed collector kit records an exception. Preserve the kit, help its owner use their own recovery set and do not generate a replacement credential or QR.
+
+1. The independent test operator verifies the original recipient’s identity, consent and custody of the damaged item through an established channel. An invoice, order number, USB service reference or item alone is insufficient. Never request the listener’s secret, files or ownership receipt. Decline if identity or custody is uncertain. This external check is manual.
+2. On the trusted issuer host with the original private register and test configuration, run `php tools/vp3-recovery.php --card-holder-verified UNIT ORDER`. Give the one-use approval privately to the verified recipient to present at the authorized station. It expires after 15 minutes. This retires an exposed, unused insert and its pending claim challenges immediately. Expiry applies only to this service approval. It has no effect on purchased offline access.
+3. With both seller and manufacturing permissions, open **USB & QR studio**, select the original run, review a test print and locate the exact position. Choose **Replace damaged card**, enter the approval and confirm custody. The station can print only for that position. A locked USB uses the retained original factory image. An already claimed card carries only the original unit ID for the existing listener to resume. The listener keeps their backup and separate secret.
+4. Print, seal and match the new insert. For USB, use a blank replacement and verify every copied byte before ejecting it. Confirm the original recipient and finish the replacement handoff. The new insert for an unused position becomes usable only on successful completion. No unit, entitlement, purchase, charge or stock allocation is added. Keep the original handoff record and the repair events.
+5. If interrupted, refresh the run and resume the existing job at the same station. Inspect any partially written drive before continuing. If you cannot establish custody, isolate all attempts and use **Hold**. A failed read-back or held attempt leaves the insert unusable. A fresh attempt requires independent approval again. Check the order and activity log after a lost response before attempting another replacement. A changed support decision or refund stops any outstanding service job. A service request cannot cancel or replace an existing personal file.
+
+The issuer cannot verify destruction or physical delivery. The operator must isolate and securely dispose of spoiled paper, saved PDFs and returned storage under the applicable policy. A missing factory file or damaged owner history requires recovery of the retained original. Do not create new stock to resolve it.
+
+
 ## Verification
 
 Run from the parent of both repositories. Use the browser and media dependencies from Phases 1–3 plus Playwright, Chromium, WebKit and PyMuPDF. Tests generate disposable fixtures.
@@ -43,6 +58,8 @@ Run from the parent of both repositories. Use the browser and media dependencies
 ```sh
 php software/tests/vp3-orders.php stoneward
 php software/tests/vp3-production.php
+php software/tests/vp3-card-service.php software
+php software/tests/vp3-card-service.php stoneward
 node software/tests/vp3-fulfillment-worker.mjs stoneward
 node software/tests/vp3-fulfillment-races.mjs stoneward
 python3 -B software/tests/vp3-fulfillment-guest.py

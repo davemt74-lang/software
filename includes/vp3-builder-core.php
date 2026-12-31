@@ -90,6 +90,78 @@ function vp3b_locked(string $path, callable $work) {
     try { return $work(); } finally { fclose($fp); }
 }
 
+// This readiness check exercises the same CLI and private job volume as a
+// real request. No browser-facing switch can grant merchant permissions.
+function vp3b_worker_seconds(): int {
+    $raw=getenv('VP3_WORKER_TIMEOUT_SECONDS');
+    $budget=$raw===false ? 180 : filter_var($raw,FILTER_VALIDATE_INT);
+    $host=(int)ini_get('max_execution_time');
+    vp3b_require(is_int($budget) && $budget>=5 && $budget<=180 && (!$host || $host>=10),
+        'Check the private worker time limit.',503);
+    return $host>0 ? min($budget,$host-3) : $budget;
+}
+
+function vp3b_worker_path(string $worker): bool {
+    if (!str_starts_with($worker,'/') || is_link($worker) || !is_file($worker) || !is_readable($worker)) return false;
+    $path=realpath($worker);
+    if (!$path) return false;
+    if (PHP_SAPI!=='cli') {
+        foreach ([dirname(__DIR__),$_SERVER['DOCUMENT_ROOT']??''] as $doc) {
+            if ($doc!=='' && ($doc=realpath($doc)) && str_starts_with($path,$doc.'/')) return false;
+        }
+    }
+    return true;
+}
+
+function vp3b_preflight(string $worker,string $role,string $storage,array $input=[]): ?array {
+    $job=null;
+    $child=null;
+    try {
+        if (!function_exists('proc_open') || !function_exists('proc_terminate') ||
+            !function_exists('proc_get_status') || !function_exists('proc_close') ||
+            !function_exists('finfo_open') || !function_exists('disk_free_space') ||
+            !in_array('sqlite',PDO::getAvailableDrivers(),true) ||
+            !vp3b_worker_path($worker) || !is_writable($storage) || disk_free_space($storage)<16777216) return null;
+        $worker=realpath($worker);
+        $base=realpath($storage);
+        if (!$base || !$worker || $base==='/') return null;
+        foreach ([dirname(__DIR__),$_SERVER['DOCUMENT_ROOT']??''] as $doc) {
+            if (!$doc || !($doc=realpath($doc))) continue;
+            if (str_starts_with($base.'/',$doc.'/')) return null;
+        }
+        $seconds=min(vp3b_worker_seconds(),10);
+        $jobs=vp3b_dir($base.'/jobs');
+        $job=vp3b_dir($jobs.'/'.vp3b_id());
+        $challenge=vp3b_id();
+        vp3b_atomic($job.'/input.json',['environment'=>'test','role'=>$role,'challenge'=>$challenge]+$input);
+        $child=@proc_open([getenv('VP3_BUILDER_NODE') ?: 'node','--max-old-space-size=256',$worker,'preflight',$job],
+            [['file','/dev/null','r'],['file',$job.'/result','w'],['file','/dev/null','w']],$pipes,$job,
+            ['PATH'=>getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin','HOME'=>$job,'TMPDIR'=>$job,'LANG'=>'C.UTF-8']);
+        if (!is_resource($child)) return null;
+        $deadline=hrtime(true)+$seconds*1000000000;
+        while (($state=proc_get_status($child))['running']) {
+            if (hrtime(true)>$deadline) return null;
+            usleep(15000);
+        }
+        if ($state['exitcode']!==0 || !is_file($job.'/checked') || !is_file($job.'/linked') ||
+            is_link($job.'/checked') || is_link($job.'/linked') ||
+            file_get_contents($job.'/checked',false,null,0,64)!==$challenge ||
+            file_get_contents($job.'/linked',false,null,0,64)!==$challenge) return null;
+        $r=json_decode(file_get_contents($job.'/result',false,null,0,2048),true,8,JSON_THROW_ON_ERROR);
+        return ($r['challenge']??null)===$challenge && ($r['role']??null)===$role &&
+            ($r['protocol']??null)===1 ? $r : null;
+    } catch (Throwable) {
+        return null;
+    } finally {
+        if (is_resource($child)) {
+            if (proc_get_status($child)['running']) proc_terminate($child,9);
+            proc_close($child);
+        }
+        if ($job) vp3b_remove($job);
+    }
+}
+
+
 final class Vp3PrivateBuilder {
     private const OUTPUT = ['media.vp3', 'backup.vp3b', 'secret', 'review.html', 'snapshot.vp3t', 'root'];
     private const PROFILE = 'vp3m/1.0/test/3';
@@ -125,7 +197,7 @@ final class Vp3PrivateBuilder {
     }
 
     private function workerAvailable(): bool {
-        return function_exists('proc_open') && is_file($this->worker) && is_readable($this->worker);
+        return vp3b_preflight($this->worker,'builder',$this->root)!==null;
     }
 
     private function draftPath($id): string {
@@ -147,6 +219,7 @@ final class Vp3PrivateBuilder {
                 $d = vp3b_read($this->draftPath($b['from']));
                 $d['release'] = '';
                 if (isset($b['edit'])) $this->edit($d,$b['edit']);
+                if (isset($d['orderReview'])) $d['orderReview']=$this->reviewOrder($d);
             }
             $d['id'] = $id;
             $d['rev'] = 1;
@@ -272,7 +345,7 @@ final class Vp3PrivateBuilder {
         return $file;
     }
 
-    private function add(array &$d, string $name, string $ref, array $file): void {
+    private function add(array &$d, string $name, string $ref, array $file, bool $occurrence=false): void {
         $path = $file['path'];
         $bytes = filesize($path);
         vp3b_require($bytes>0 && $bytes<=self::MAX_BYTES,'Check source size.');
@@ -288,7 +361,8 @@ final class Vp3PrivateBuilder {
         }
         $list = ['photo'=>'photos','video'=>'videos','audio'=>'tracks'][$type];
         $d[$list] ??= [];
-        if (in_array($sid,array_column($d[$list],'source'),true)) return;
+        if ($occurrence) vp3b_require($type==='audio','Select an approved audio master.',409);
+        if (!$occurrence && in_array($sid,array_column($d[$list],'source'),true)) return;
         vp3b_require(count($d[$list])<['photos'=>128,'tracks'=>40,'videos'=>4][$list] && count($d['files'])<256,'This draft has reached its intake limit.');
         $object = $this->root.'/objects/'.$digest;
         if (!is_file($object)) {
@@ -310,6 +384,53 @@ final class Vp3PrivateBuilder {
         } else {
             $d['photos'][] = ['source'=>$sid,'caption'=>'','alt'=>''];
         }
+    }
+
+    // The release is a sequence of positions. The same private master may
+    // appear more than once, without copying another position's lyrics or cues.
+    private function choices(string $release): array {
+        $items=$order=[];
+        $rows=$release!=='' && isset($this->ctx['releaseLibrary'])
+            ? ($this->ctx['releaseLibrary'])($release) : ($this->ctx['library'])();
+        foreach ($rows as $row) {
+            $item=array_intersect_key($row,array_flip(['id','title','artist','album','release','eligible','reason']));
+            if ($release!=='' && ($item['release']??'')===$release) {
+                $item['position']=count($order)+1;
+                $order[]=array_intersect_key($item,array_flip(['id','title','eligible','position']))+
+                    ['version'=>$row['version']??null];
+            }
+            $items[]=$item;
+        }
+        return ['items'=>$items,'order'=>$order,'listing'=>vp3b_hash([$release,$rows])];
+    }
+
+    private function importList(array &$d,array $b): void {
+        $list=$this->choices($d['release']);
+        vp3b_require(($b['listing']??null)===$list['listing'],
+            'The library changed. Reopen it and check the track order before importing.',409);
+        $selection=$b['selection']??null;
+        vp3b_require(is_array($selection) && array_is_list($selection) && $selection &&
+            count($selection)+count($d['tracks'])<=40,'Select up to 40 positions in total.');
+        $last=-1;
+        $resolved=[];
+        foreach ($selection as $i) {
+            vp3b_require(is_int($i) && $i>$last && !empty($list['items'][$i]['eligible']),
+                'Check the selected recording positions.',409);
+            $last=$i;
+            $item=$list['items'][$i];
+            $ref=vp3b_text($item['id']);
+            $file=$resolved[$ref]??=$this->resolve($ref);
+            $this->add($d,vp3b_text($item['title']),$ref,$file,true);
+            $d['imported'][]=['position'=>$item['position']??null,'title'=>$item['title'],
+                'id'=>$d['tracks'][array_key_last($d['tracks'])]['id']];
+        }
+        if ($d['release']!=='') $d['intended']=$list['order'];
+        vp3b_require($list['listing']===$this->choices($d['release'])['listing'],
+            'The recordings changed during import. Review the release again.',409);
+    }
+
+    private function reviewOrder(array $d): string {
+        return vp3b_hash([$d['release'],$d['intended']??[],$d['imported']??[],$d['tracks']]);
     }
 
     private function snapshot(array &$d,string $choice): void {
@@ -442,7 +563,7 @@ final class Vp3PrivateBuilder {
                     [['file','/dev/null','r'],['file',$dir.'/result','w'],['file','/dev/null','w']],$pipes,$dir,
                     ['PATH'=>getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin','HOME'=>$dir,'TMPDIR'=>$dir,'LANG'=>'C.UTF-8']);
                 vp3b_require(is_resource($child),'Private worker unavailable.',503);
-                $deadline = microtime(true)+180;
+                $deadline = microtime(true)+vp3b_worker_seconds();
                 do {
                     $state = proc_get_status($child);
                     if (!$state['running']) break;
@@ -491,6 +612,13 @@ final class Vp3PrivateBuilder {
     // accept a path, evidence receipt, approval binding or claim from the client.
     private function package(array $d,array $approved): array {
         $this->check(true);
+        if ($d['release']!=='' && isset($this->ctx['releaseLibrary'])) {
+            $order=$this->choices($d['release'])['order'];
+            // Older single-source drafts have no saved comparison. Never
+            // assume those drafts captured a multi-track release correctly.
+            vp3b_require(isset($d['intended']) ? $d['intended']===$order : count($order)<=1 || $d['kind']==='single',
+                'The release order or masters changed. Review the current release order in Tracks.',409);
+        }
         vp3b_require(trim($d['title'])!=='' && trim($d['artist'])!=='' && $d['tracks'] && !$d['deferred'] &&
             ($d['kind']!=='single' || count($d['tracks'])===1), 'Check title, artist, track count and held items.');
         $draft = array_intersect_key($d,array_flip(['title','artist','kind','notes','fields','tracks','photos',
@@ -514,12 +642,16 @@ final class Vp3PrivateBuilder {
         }
         vp3b_require(count($approved)===count($needed), 'The track list changed.',409);
         $input = ['environment'=>'test','draft'=>$draft,'files'=>$files];
-        $binding = vp3b_hash([self::PROFILE,$this->ctx['authority'] ?? '',$this->ctx['actor'] ?? '',$input]);
+        $bound=[self::PROFILE,$this->ctx['authority'] ?? '',$this->ctx['actor'] ?? '',$input];
+        if (isset($d['orderReview'])) $bound[]=$this->reviewOrder($d);
+        $binding=vp3b_hash($bound);
         return [$input,$binding];
     }
 
     private function build(array &$d, array $b): void {
         vp3b_require(($b['rights'] ?? false)===true && is_array($b['approved'] ?? null),'Confirm the test rights and prepared audio.');
+        if (isset($d['orderReview'])) vp3b_require(($b['orderReview']??null)===$this->reviewOrder($d),
+            'The reviewed positions changed. Confirm the release order again.',409);
         $approved = $b['approved'];
         [$input,$binding] = $this->package($d,$approved);
         $this->space((vp3d_enabled()?5:3)*array_sum(array_column($d['files'],'bytes')));
@@ -562,7 +694,11 @@ final class Vp3PrivateBuilder {
                     'fields'=>'Album details','theme'=>'Player theme','playerNote'=>'Player note'] as $field=>$label)
                     if (!empty($d[$field])) $features[$label]=true;
                 $includedExtras=array_keys($features);
-                $extra=compact('pins','price','trackSlots','quality','includedExtras')+['kind'=>$d['kind'],'artist'=>$d['artist'],'tracks'=>count($d['tracks'])];
+                // Scope the authorization to exactly the approved edition,
+                // private master revisions and ordered track occurrences.
+                $sourceReceipt=vp3b_hash(['private-master-v1',$this->ctx['brand'],$this->ctx['scope'],
+                    $edition,$r['digest'],$binding,$pins,$trackSlots]);
+                $extra=compact('sourceReceipt','pins','price','trackSlots','quality','includedExtras')+['kind'=>$d['kind'],'artist'=>$d['artist'],'tracks'=>count($d['tracks'])];
             }
             foreach ($sealed as $file) {
                 $path = $job.'/'.$file;
@@ -634,11 +770,10 @@ final class Vp3PrivateBuilder {
             return ['drafts'=>$drafts,'publish'=>(bool)$this->ctx['publish'],'worker'=>$this->workerAvailable(),'chunk'=>$this->chunk];
         }
         if ($op==='library') {
-            $items = [];
-            foreach (($this->ctx['library'])() as $row) {
-                $items[] = array_intersect_key($row,array_flip(['id','title','artist','album','release','eligible','reason']));
-            }
-            return compact('items');
+            $release=isset($b['id']) ? vp3b_read($this->draftPath($b['id']))['release'] : '';
+            $choices=$this->choices($release);
+            unset($choices['order']);
+            return $choices;
         }
         if ($op==='create') return ['draft'=>$this->create($b)];
         $path = $this->draftPath($b['id'] ?? null);
@@ -667,6 +802,13 @@ final class Vp3PrivateBuilder {
                 case 'save': $this->edit($d,$b['edit'] ?? $b); break;
                 case 'finish': $this->transfer($op,$b,$d); break;
                 case 'snapshot': $this->snapshot($d,vp3b_hex($b['choice'] ?? null,64)); break;
+                case 'import-list': $this->importList($d,$b); break;
+                case 'refresh-order':
+                    vp3b_require($d['release']!=='','Choose a linked release first.');
+                    $list=$this->choices($d['release']);
+                    vp3b_require(($b['listing']??null)===$list['listing'],'Check the release order again.',409);
+                    $d['intended']=$list['order'];
+                    break;
                 case 'import':
                     $ref = vp3b_text($b['ref'] ?? null);
                     vp3b_require($ref!=='','Select a source.');
@@ -677,6 +819,8 @@ final class Vp3PrivateBuilder {
                 case 'freeze': $this->freeze($d,$b); break;
                 default: throw new Vp3BuilderProblem('Unknown request.',400);
             }
+            if (isset($d['imported']) || isset($d['intended'])) $d['orderReview']=$this->reviewOrder($d);
+            vp3b_require(strlen(vp3b_encode($d))<=4194304,'Shorten the release text or use fewer parts.');
             if ($old===$d) return ['draft'=>$d];
             $this->check(in_array($op,['build','freeze'],true));
             if ($op!=='build') $d['candidate'] = null;

@@ -1,5 +1,5 @@
 'use strict';
-window.Vp3Desk={async open(root,{info,request,close,status,escape:esc,uuid,factoryURL}) {
+window.Vp3Desk={async open(root,{info,request,close,status,escape:esc,uuid,factoryURL,factoryHeaders}) {
     const offer=info.offer;
     const money=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(cents/100);
     const names={digital:'Digital download',usb:'USB card',qr:'Printed QR',collector:'Collector kit'};
@@ -9,8 +9,9 @@ window.Vp3Desk={async open(root,{info,request,close,status,escape:esc,uuid,facto
     const storage='vp3-test-reservation/'+offer.seller+'/'+offer.edition;
     let current='orders',pending=false,record,model,page=0;
     root.innerHTML=`<div class="row"><button data-act="back">‹ Back to Builder</button><span class="overline">Private test · No live sales</span></div>
-        <div class="dispatch-title"><div><h1>${esc(offer.title)}</h1><p>${esc(offer.artist)} · ${offer.tracks} ${offer.tracks===1?'track':'tracks'} · ${(offer.bytes/1048576).toFixed(2)} MiB · VP3M 1.0</p></div>
+        <div class="dispatch-title"><div><h1>${esc(offer.title)}</h1><p>${esc(offer.artist)} · ${offer.tracks} ${offer.tracks===1?'track':'tracks'} · ${(offer.bytes/1048576).toFixed(2)} MiB · ${esc(info.profile||'Profile unavailable')}</p></div>
         <div><span class="overline">Test price per copy</span><h2>${money(offer.amount)}</h2></div></div>
+        ${info.fulfillmentReady===false?'<p role="alert">The private issuer could not verify this edition. New orders are paused. Keep your order reference and reopen this desk after service is restored.</p>':''}
         <nav aria-label="Private distribution"><button data-tab="orders">Orders</button><button data-tab="packages">Offers</button><button data-tab="production">USB &amp; QR studio</button>
         <button data-tab="stock">Stock &amp; counters</button><button data-tab="events">Activity</button></nav>
         <div class="desk-content"></div>`;
@@ -172,6 +173,9 @@ window.Vp3Desk={async open(root,{info,request,close,status,escape:esc,uuid,facto
             <small>${money(u.price)} · ${esc(u.state)}${u.refund?' · Refunded':''}</small></div>
             <small>Line ${esc(u.line)} · Position ${u.ordinal} · ${esc(u.recipient)}${u.hold?' · '+esc(u.hold):''}
             ${shipped?' · '+esc(u.method)+' '+esc(u.parcel):''}</small>
+            ${shipped&&u.hold==='damaged'&&!u.refund?u.kind==='collector'?
+                '<p>Sealed collector exception recorded. Keep the original offline kit separate. No reprint, reissue or return to stock.</p>':
+                `<p>Verify recipient consent through the private operator. In USB &amp; QR studio select run ${esc(u.run.slice(0,7).toUpperCase())}, position ${u.slot} and choose Replace damaged card. Preserve the original listener and backup.</p><small>Order ${esc(o.id)} · Unit ${esc(u.id)}</small>`:''}
             ${goods(u,id)}
             <details><summary>Unit reference</summary><small>${esc(u.id)}</small></details>
             ${u.state==='claimed' && u.kind!=='collector' && info.publisher?
@@ -201,7 +205,7 @@ window.Vp3Desk={async open(root,{info,request,close,status,escape:esc,uuid,facto
             ${summaryOfEdition(o)}
             ${unpaid?`<div class="box"><h3>Merchant simulator</h3><p>Test events never charge a real payment method.</p>${delayNotice}
                 <div class="buttons">${(o.free?['free']:['cleared','pending','partial','failed','review']).map((r,i)=>
-                `<button class="${i?'':'primary'}" data-act="settle" data-result="${r}" ${o.units.some(u=>u.setup)&&["free","cleared","partial"].includes(r)?"disabled":""}>${r==='free'?'Confirm grant':r==='cleared'?'Clear test payment':r}</button>`).join('')}
+                `<button class="${i?'':'primary'}" data-act="settle" data-result="${r}" ${((info.fulfillmentReady===false&&r!=='failed')||(o.units.some(u=>u.setup)&&["free","cleared","partial"].includes(r)))?"disabled":""}>${r==='free'?'Confirm grant':r==='cleared'?'Clear test payment':r}</button>`).join('')}
                 ${['reserved','pending','failed'].includes(o.status)?'<button data-act="cancel">Cancel unpaid</button>':''}</div></div>`:''}
             ${o.status==='cancelled'&&!o.free?'<button data-act="settle" data-result="cleared">Simulate late payment</button>':''}
             ${o.status==='review'&&o.settled?'<p>Funds are held for review. Restore the original terms before retrying clearance or refund the affected copy.</p>':''}
@@ -222,7 +226,7 @@ window.Vp3Desk={async open(root,{info,request,close,status,escape:esc,uuid,facto
         root.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-current',String(b.dataset.tab===current)));
         if(current==='production') {
             panel.innerHTML='';
-            return window.Vp3Production.mount(panel,{api:production,offer,claimBase:info.claimBase,factoryURL,status:note,refresh:async()=>{model=await call('list',{page});},
+            return window.Vp3Production.mount(panel,{api:production,offer,claimBase:info.claimBase,factoryURL,factoryHeaders,status:note,refresh:async()=>{model=await call('list',{page});},
                 collector:async (unit,job)=>(await import('./claim.mjs')).prepareCollector(unit,(action,data)=>request('collector',{action,...job,...data}))});
         }
         if(current==='events') {

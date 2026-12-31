@@ -201,7 +201,11 @@ def browser_check(browser,brand,sites,temp):
         backup=download(page,'.get-backup','owner.vp3b')
         secret=download(page,'.get-secret','secret.txt').decode().strip()
         retry=download(page,'.get-retry','resume.vp3r')
-        assert len(retry)==93 and code.encode() not in retry and unit.encode() not in retry
+        retry_marker=b'VP3R/1:retry:'
+        assert retry.startswith(retry_marker) and len(retry)==len(retry_marker)+93
+        assert code.encode() not in retry and unit.encode() not in retry
+        # Legacy downloads had exactly the same encrypted payload and no type marker.
+        (dest/'legacy.vp3r').write_bytes(retry[len(retry_marker):])
         assert len(secret)==43 and backup.startswith(b'VP3B')
         page.check('.confirm-save')
         page.click('.commit')
@@ -215,7 +219,14 @@ def browser_check(browser,brand,sites,temp):
         expect(page.locator('.message')).to_contain_text('Choose the saved retry file')
         assert len(submitted)==1
         page.fill('.check-secret',secret)
-        page.set_input_files('.check-retry',dest/'resume.vp3r')
+        # A malformed label must fail before a confirmation request.
+        (dest/'bad-label.vp3r').write_bytes(b'X'+retry[1:])
+        page.set_input_files('.check-retry',dest/'bad-label.vp3r')
+        page.click('.test-recovery')
+        expect(page.locator('.message')).to_contain_text('Choose the saved retry file')
+        assert len(submitted)==1
+        page.fill('.check-secret',secret)
+        page.set_input_files('.check-retry',dest/'legacy.vp3r')
         page.click('.test-recovery')
         expect(page.locator('.check-status')).to_contain_text('checked locally')
         assert len(submitted)==1
@@ -412,8 +423,8 @@ def browser_check(browser,brand,sites,temp):
             return res.json()
         def new_id():
             return os.urandom(16).hex()
-        run=api_action('production','create',kind='usb',quantity=1,approved=True,numbered=True,request=new_id())['run']['id']
-        job=api_action('production','start',run=run,slot=1,station=new_id(),request=new_id())
+        run=api_action('production','create',kind='usb',quantity=37,approved=True,numbered=True,request=new_id())['run']['id']
+        job=api_action('production','start',run=run,slot=37,station=new_id(),request=new_id())
         card=job['cards'][0]
         job_auth={k:job[k] for k in ('station','job','signature')}
         stock_url=api+'factory&id='+did+'&edition='+edition+'&unit='+card['unit']
@@ -470,10 +481,131 @@ def browser_check(browser,brand,sites,temp):
               len(locked),'local bytes +',len(final)-len(locked),'downloaded bytes',flush=True)
         # The service slip and file cannot authorize replacement in a clean
         # browser. Proofs are separately held by the owner and test operator.
-        owner_receipt=download(page,'.get-receipt','receipt.txt').decode()
+        saved_receipt=download(page,'.get-receipt','receipt.txt')
+        assert saved_receipt.startswith(b'VP3R/1:receipt:')
+        owner_receipt=saved_receipt.removeprefix(b'VP3R/1:receipt:').decode()
         uid=card['unit']
-        assert len(owner_receipt)==64
+        assert len(owner_receipt)==64 and re.fullmatch('[0-9a-f]{64}',owner_receipt)
+        # The two files must stay out of Phone Files and the Cloud mirror even
+        # after a rename on a filesystem that does not preserve MIME metadata.
+        page.evaluate((ROOT/'phone-files-store-v1.js').read_text())
+        for payload in [retry,saved_receipt]:
+            assert page.evaluate('''async bytes=>{
+                const item=await VP3LocalFilesV1.inspect(new File([new Uint8Array(bytes)],'notes.txt'));
+                return item.music===true && !item.chosen && !item.path && !item.file;
+            }''',list(payload))
+            subprocess.run(['php','-r','''
+                require 'includes/workspace-private-media-v1.php';
+                $b=stream_get_contents(STDIN);
+                exit(workspace_sync_private_file_prefix_v1(substr($b,0,64),strlen($b))?0:1);
+            '''],cwd=ROOT,input=payload,check=True)
+        print('PASS',brand,'renamed claim downloads excluded from Files and Cloud',flush=True)
         media_url=vp3+'/vp3-claim.php?unit='+uid+'&name=media.vp3'
+        # The authorized station repairs a claimed numbered album without
+        # learning the owner's secret or obtaining a second personal delivery.
+        original_ids=db.execute('SELECT file_id FROM file_ids WHERE unit=? ORDER BY position',(uid,)).fetchall()
+        def identity():
+            return db.execute("SELECT listener,recipient,run,slot,order_id,state,claimed FROM units WHERE id=?",(uid,)).fetchone()
+        original_identity=identity()
+        assert original_identity[3]==37 and original_identity[5]=='claimed'
+        api_action('orders','hold',reason='damaged',**args)
+        def card_approval(unit=uid,order=paid["id"]):
+            result=subprocess.run(['php','tools/vp3-recovery.php','--card-holder-verified',unit,order],
+                                  cwd=ROOT if is_vp3 else STORE,text=True,capture_output=True,timeout=20,check=True)
+            token=result.stdout.strip()
+            assert re.fullmatch('[a-f0-9]{64}',token)
+            return token
+        service=dict(run=run,station=new_id(),proof=True,custody=True,**args)
+        # Neither the buyer's private recovery receipt nor the service slip
+        # grants card-repair access. Use unrelated synthetic values here.
+        assert post('production',dict(common,action='repair',request=new_id(),approval='1'*64,**service)).status==403
+        start=dict(request=new_id(),approval=card_approval(),**service)
+        stock=temp/'register'/'stock'/uid
+        for missing in (stock/'factory.vp3',stock/'personal'/'media.vp3'):
+            # A failed preflight may not regenerate a different file,
+            # burn the approval, or leave a partially active job behind.
+            saved=missing.rename(temp/'retained-original')
+            try:
+                assert post('production',dict(common,action='repair',**start)).status==409
+                assert not missing.exists() and identity()==original_identity
+                assert db.execute('SELECT active FROM production_cells WHERE unit=?',(uid,)).fetchone()==(None,)
+            finally:
+                saved.rename(missing)
+        first=api_action('production','repair',**start)
+        assert first['cards'][0]['code']==uid and first['cards'][0]['restore']
+        assert first['cards'][0]['digest']==card['digest']
+        first_auth={k:first[k] for k in ('station','job','signature')}
+        assert api_action('production','resume',**first_auth)['signature']==first['signature']
+        api_action('production','hold',slot=37,job=first['job'],run=run,reason='interrupted')
+        assert post('production',dict(common,action='resume',**first_auth)).status==409
+        expired_headers={'X-VP3-'+key:value for key,value in first_auth.items()}
+        assert admin.request.get(stock_url,headers=expired_headers).status==403
+        second=api_action('production','repair',request=new_id(),approval=card_approval(),**service)
+        second_auth={k:second[k] for k in ('station','job','signature')}
+        assert not api_action('production','verify',bytes=len(locked),digest='0'*64,**second_auth)['verified']
+        assert identity()==original_identity
+        # Reopen the actual production UI, print the replacement for position
+        # 37 and independently verify a fresh download of the original bytes.
+        click('[data-tab=production]')
+        expect(admin.locator('[data-prod=resume-run]')).to_have_value(run,timeout=30000)
+        def produce_file(action):
+            with admin.expect_download(timeout=30000) as outgoing:
+                click('[data-do="'+action+'"]')
+            return outgoing.value.path().read_bytes()
+        assert produce_file('proof').startswith(b'%PDF')
+        admin.check('[data-prod=checked]')
+        admin.locator('.prod-line summary').filter(has_text='Replace damaged card').click()
+        narrow(admin)
+        admin.fill('[data-prod=approval-37]',card_approval())
+        admin.check('[data-prod=custody-37]')
+        with admin.expect_response(lambda r:r.url.endswith('op=production') and r.request.post_data_json.get('action')=='repair') as work:
+            click('[data-do="repair:37"]')
+        assert work.value.ok
+        repair=work.value.json()
+        replacement=repair['cards'][0]
+        assert replacement['code']==uid and replacement['url'].endswith('#'+uid)
+        assert replacement['serial']==card['serial'] and replacement['insert']!=card['insert']
+        assert replacement['voucher']!=card['voucher']
+        expect(admin.locator('[data-prod=active]')).to_contain_text('Only the existing listener')
+        assert produce_file('pdf').startswith(b'%PDF')
+        admin.fill('[data-prod=capacity]',str(len(locked)+4096))
+        admin.fill('[data-prod=volume]','QA37')
+        admin.check('[data-prod=safe]')
+        assert produce_file('manual')==locked
+        admin.set_input_files('[data-prod=readback]',dest/'factory.vp3')
+        click('[data-do=verify]')
+        admin.fill('[data-prod=insert]',replacement['insert'])
+        admin.check('[data-prod=ejected]')
+        admin.check('[data-prod=recipient-checked]')
+        click('[data-do=finish]')
+        expect(admin.locator('[data-prod=result]')).to_contain_text('Replacement handed over',timeout=20000)
+        assert identity()==original_identity
+        assert db.execute('SELECT file_id FROM file_ids WHERE unit=? ORDER BY position',(uid,)).fetchall()==original_ids
+        assert db.execute('SELECT COUNT(*) FROM deliveries WHERE unit=?',(uid,)).fetchone()==(1,)
+        assert db.execute('SELECT COUNT(*) FROM units WHERE run=?',(run,)).fetchone()==(37,)
+        assert db.execute("SELECT COUNT(*) FROM units WHERE run=? AND state='ready'",(run,)).fetchone()==(0,)
+        assert db.execute('SELECT COUNT(*) FROM test_events WHERE order_id=?',(paid['id'],)).fetchone()==(1,)
+        assert not api_action('orders','get',order=paid['id'])['order']['units'][0]['hold']
+        assert post('orders',dict(common,action='service',voucher=card['voucher'],**args)).status==409
+        api_action('orders','service',voucher=replacement['voucher'],**args)
+        assert admin.request.get(media_url).status==403
+        tail=page.request.get(media_url,headers={'Range':'bytes='+str(len(locked))+'-'})
+        assert tail.status==206 and locked+tail.body()==final
+        # A separate disconnected reader must still accept the original backup.
+        with browser.new_context() as retained:
+            offline=retained.new_page()
+            contacts=[]
+            offline.route('http*://**',lambda r:(contacts.append(r.request.url),r.abort()))
+            reader_path=dest/'usb-review.html'
+            reader_path.write_bytes(page.request.get(vp3+'/vp3-claim.php?unit='+uid+'&name=review.html').body())
+            offline.goto(reader_path.resolve().as_uri())
+            offline.set_input_files('#album',dest/'import.vp3')
+            offline.set_input_files('#backup',dest/'owner.vp3b')
+            offline.fill('#secret',secret)
+            offline.click('#open')
+            expect(offline.locator('#status')).to_contain_text('Verified',timeout=30000)
+            assert not contacts
+        print('PASS',brand,'claimed USB 37, missing media refused, two failed attempts, original factory download, UI handoff, 206 retry and offline recovery',flush=True)
         def approval(order):
             proc=subprocess.run(['php','tools/vp3-recovery.php','--recipient-verified',uid,order],
                                 cwd=ROOT if is_vp3 else STORE,text=True,capture_output=True,timeout=20)
@@ -497,7 +629,8 @@ def browser_check(browser,brand,sites,temp):
         new.fill('.claim-code',uid)
         new.click('.own-device')
         new.click('.assistance > summary')
-        new.fill('.owner-receipt',owner_receipt)
+        # Check both the current file and pre-marker receipts across storefronts.
+        new.fill('.owner-receipt',saved_receipt.decode() if is_vp3 else owner_receipt)
         new.fill('.approval',token)
         new.click('.replace-owner')
         expect(new.locator('.listener')).to_contain_text('Credential 2')
@@ -540,13 +673,67 @@ def browser_check(browser,brand,sites,temp):
         assert not errors,errors
         buyer.close()
         print('PASS',brand,'two independent recovery proofs, replacement, prior ticket denial and identical retry',flush=True)
+        # A damaged, unclaimed gift uses a different path. The original
+        # invitation dies, and only the replacement activates the same unit.
+        qr_run,qr_uid=db.execute("SELECT run,id FROM units WHERE edition=? AND kind='qr' AND slot=37",(edition,)).fetchone()
+        printed=api_action('production','print',run=qr_run,slots=[37],proof=True,station=new_id(),request=new_id())
+        initial=printed['cards'][0]
+        api_action('production','confirm',matched=True,custody=True,**{k:printed[k] for k in ('job','station','signature')})
+        gift=api_action('orders','reserve',request=new_id(),lines=[dict(kind='qr',quantity=1,units=[qr_uid],recipient='gift')])['order']
+        qr_args=dict(order=gift['id'],unit=qr_uid)
+        api_action('orders','simulate',order=gift['id'],result='cleared')
+        api_action('orders','handoff',method='gift',**qr_args)
+        api_action('orders','hold',reason='damaged',**qr_args)
+        admin.select_option('[data-prod=resume-run]',qr_run)
+        admin.locator('.prod-line summary').filter(has_text='Replace damaged card').click()
+        assert produce_file('proof').startswith(b'%PDF')
+        admin.check('[data-prod=checked]')
+        admin.fill('[data-prod=approval-37]',card_approval(**qr_args))
+        admin.check('[data-prod=custody-37]')
+        with admin.expect_response(lambda r:r.url.endswith('op=production') and r.request.post_data_json.get('action')=='repair') as work:
+            click('[data-do="repair:37"]')
+        assert work.value.ok
+        invite=work.value.json()['cards'][0]
+        assert invite['unit']==qr_uid and invite['serial']==initial['serial'] and invite['code']!=initial['code']
+        assert produce_file('pdf').startswith(b'%PDF')
+        admin.check('[data-prod=recipient-checked]')
+        admin.check('[data-prod=matched]')
+        click('[data-do=confirm]')
+        expect(admin.locator('[data-prod=result]')).to_contain_text('Replacement handed over',timeout=20000)
+        assert db.execute('SELECT COUNT(*) FROM deliveries WHERE unit=?',(qr_uid,)).fetchone()==(0,)
+        with browser.new_context() as gift_browser:
+            claim=gift_browser.new_page()
+            claim.on('pageerror',lambda e:errors.append(str(e)))
+            claim.goto(initial['url'])
+            claim.click('.own-device')
+            with claim.expect_response(lambda r:r.request.method=='POST') as expired:
+                claim.click('.new-profile')
+            assert expired.value.status==403
+            claim.goto(invite['url'])
+            claim.reload()
+            claim.click('.own-device')
+            claim.click('.restore-profile')
+            claim.set_input_files('.backup',dest/'v2.vp3b')
+            claim.fill('.secret',new_secret)
+            claim.click('.recover')
+            download(claim,'.get-retry','gift.vp3r')
+            claim.set_input_files('.check-retry',dest/'gift.vp3r')
+            claim.click('.test-recovery')
+            expect(claim.locator('.check-status')).to_contain_text('checked locally')
+            claim.check('.confirm-save')
+            claim.click('.commit')
+            expect(claim.locator('.delivery')).to_be_visible(timeout=30000)
+            assert claim.request.get(vp3+'/vp3-claim.php?unit='+qr_uid+'&name=media.vp3',headers={'Range':'bytes=0-4095'}).status==206
+        assert not errors,errors
+        assert db.execute('SELECT COUNT(*) FROM deliveries WHERE unit=?',(qr_uid,)).fetchone()==(1,)
+        assert db.execute('SELECT COUNT(*) FROM units WHERE run=?',(qr_run,)).fetchone()==(100,)
+        assert db.execute('SELECT COUNT(*) FROM test_events WHERE order_id=?',(gift['id'],)).fetchone()==(1,)
+        print('PASS',brand,'gift QR 37, replacement PDF, obsolete invitation denied, one new activation and range access',flush=True)
         usb.close()
         db.close()
     except Exception:
-        print('Errors',errors,flush=True)
-        print('Admin',admin.locator('body').inner_text()[:620],flush=True)
-        if 'page' in locals() and not page.is_closed():
-            print('Guest',page.locator('body').inner_text()[:360])
+        # Keep the original failure and omit page text containing claim data.
+        print('Claim test failed',brand,'browser error count',len(errors),flush=True)
         raise
     finally:
         ctx.close()
@@ -561,5 +748,5 @@ with tempfile.TemporaryDirectory() as td, sync_playwright() as p:
                 browser_check(browser,brand,sites,temp)
     with sqlite3.connect(temp/'register/dispatch-test.sqlite') as db:
         assert db.execute('SELECT count(DISTINCT store) FROM units').fetchone()==(2,)
-        assert db.execute('SELECT count(*) FROM deliveries').fetchone()==(4,)
+        assert db.execute('SELECT count(*) FROM deliveries').fetchone()==(6,)
         print('PASS both storefronts, same private register, separate stores, same test issuer')
