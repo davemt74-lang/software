@@ -85,7 +85,7 @@ function curl_exec(object $handle): string|bool
     $usage=match($GLOBALS['usageShape']){'split'=>['input_tokens'=>100,'output_tokens'=>25,'total_tokens'=>125],'total'=>['total_tokens'=>125],default=>null};
     return json_encode($answer+['id'=>'fixture-legacy-'.count($GLOBALS['requests'])]+($usage===null?[]:['usage'=>$usage]));
 }
-foreach(['agent-specialist-catalog-v1.php','agent-specialist-management-schema-v1.php','agent-specialist-management-v1.php','agent-specialist-runtime-v1.php',
+foreach(['fitness-client-v1.php','agent-specialist-catalog-v1.php','agent-specialist-management-schema-v1.php','agent-specialist-management-v1.php','agent-specialist-runtime-v1.php',
     'chat-owner-history-v1.php','ai-settings.php','ai-runtime-v100.php','ai-service-policy-v1.php','ai-service-usage-v1.php','ai-usage-accounting-v032.php','user-llm-v1.php'] as $file){
     $source=file_get_contents(dirname(__DIR__).'/includes/'.$file);
     $source=preg_replace('/^require_once __DIR__[^\n]*\n/m','',$source);

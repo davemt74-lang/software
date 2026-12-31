@@ -64,7 +64,7 @@ try{
         'agent-initiative-v1','request-performance','agent-initiative-followups-v1','specialist-events-v1'] as $file)
         file_put_contents($dir.'/includes/'.$file.'.php',"<?php\n");
     copy(dirname(__DIR__).'/agent-worker-v1910.php',$dir.'/worker.php');
-    foreach(['agent-initiative-fairness-v1','agent-specialist-catalog-v1'] as $module)
+    foreach(['agent-initiative-fairness-v1','fitness-client-v1','agent-specialist-catalog-v1'] as $module)
         copy(dirname(__DIR__).'/includes/'.$module.'.php',$dir.'/includes/'.$module.'.php');
     require $dir.'/worker.php';
     $db=new PDO('sqlite::memory:');

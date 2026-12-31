@@ -8,8 +8,8 @@ const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODUL
 const read=path=>readFile(new URL('../'+path,import.meta.url),'utf8');
 const origin='https://vp3.test';
 const url='/api/ddd-tests-v10.php';
-const names=(await read('includes/agent-specialist-catalog-v1.php')).split('$rows = [')[1].split('];')[0];
-const roles={ob1:'OB1',...Object.fromEntries([...names.matchAll(/'([\w-]+)'=>\['([^']+)'/g)].map(m=>[m[1],m[2]]))};
+import {dddSpecialistLabels} from './fixtures/ddd-specialist-labels.mjs';
+const roles={ob1:'OB1',...dddSpecialistLabels()};
 assert.equal(Object.keys(roles).length,29);
 const counts=(await read('includes/agent-ddd-metrics-v10.php')).match(/const COUNTS='([^']+)'/)[1].split(' ');
 const output=process.env.DDD_QA;
