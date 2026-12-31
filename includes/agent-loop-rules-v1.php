@@ -1,12 +1,16 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-specialist-catalog-v1.php';
+
 /**
  * A link requests a fresh check against the recipient's own authorized inputs.
  * It carries no source material and grants no rights to inspect, publish or act.
  * The worker checks both endpoints and deduplicates by source revision.
  */
-const VP3_LOOP_LINKS_V1 = [
+define('VP3_LOOP_LINKS_V1', array_intersect_key([
+    // Workout observations stay between this owner, Fitness and OB1.
+    'fitness'=>[],
     'production'=>[
         'video'=>'Check approved takes for a replacement for a missing shot.',
         'planning'=>'Review capture windows for conflicts with the current schedule.',
@@ -119,7 +123,7 @@ const VP3_LOOP_LINKS_V1 = [
         'coding'=>'Check for a reproducible case on the current workflow revision.',
         'connected-sites'=>'Look for a related ticket on an authorized site.',
     ],
-];
+], vp3_specialist_catalog_v1()));
 
 function vp3_loop_purpose_v1(string $from, string $to): string
 {

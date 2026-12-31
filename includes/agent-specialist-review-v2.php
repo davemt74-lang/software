@@ -5,7 +5,7 @@ require_once __DIR__.'/agent-role-continuity-v3.php';
 require_once __DIR__.'/agent-specialist-diagnostics-v1.php';
 
 const VP3_REVIEW_PAGED_V5=['education','coding','production','video','profile','commerce','marketing','advertising','github','development','annotation','mission',
-    'connected-sites','hardware','location','eyes','tasks','transcripts'];
+    'connected-sites','hardware','location','eyes','fitness','tasks','transcripts'];
 
 /** Only the server worker owns inspection state. A planner, task, event or browser cannot attest coverage. */
 const VP3_REVIEW_LEASE_V2=90;
@@ -680,7 +680,7 @@ function vp3_review_read_slice_v12(PDO $pdo,array $user,array $policy,array $cla
             }elseif(in_array($id,['github','development','annotation','mission'],true)){
                 require_once __DIR__.'/agent-specialist-delivery-v5.php';
                 $results[$id]=vp3_delivery_discovery_v5($pdo,$user,$policy,$id,$claim,$observations[$id]??null);
-            }elseif(in_array($id,['connected-sites','hardware','location','eyes'],true)){
+            }elseif(in_array($id,['connected-sites','hardware','location','eyes','fitness'],true)){
                 require_once __DIR__.'/agent-specialist-connected-v5.php';
                 $results[$id]=vp3_connected_discovery_v5($pdo,$user,$policy,$id,$claim,$observations[$id]??null);
             }elseif(in_array($id,['tasks','transcripts'],true)

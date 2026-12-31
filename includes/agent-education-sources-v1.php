@@ -167,7 +167,7 @@ function vp3_education_activity_picks_v1(array $evidence,array $binding,array $a
         if($kind==='chat_history'&&$ref==='chat-history:'.$binding['conversation_id'])$family='education';
         elseif($kind==='chat_history')continue;
         else $family=vp3_initiative_source_specialist_v1($s);
-        if(!$family||!isset($allowed[$family])||in_array($family,['gmail','eyes','location','operator','transcripts','profile','curiosity'],true)
+        if(!$family||!isset($allowed[$family])||in_array($family,['gmail','eyes','location','operator','transcripts','profile','curiosity','fitness'],true)
             ||str_ends_with($kind,'readiness')||in_array($kind,['creative_starter','order','reward','screen_followup','email_capture_finding','email_canvas_opportunity'],true)
             ||($seen[$family]??0)>=2)continue;
         $seen[$family]=($seen[$family]??0)+1;

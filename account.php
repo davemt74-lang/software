@@ -174,8 +174,9 @@ if (agent_brain_schema_ready() && (int)$accountBrain['archive_count'] === 0) {
 }
 $accountBrainTools = agent_brain_tools($user);
 vp3_connected_sites_ensure_schema_v100($pdo);
-$accountConnectedSites = vp3_connected_sites_for_user_v100($pdo, (int)$user['id']);
-$accountActiveConnectedSites = count(array_filter($accountConnectedSites, static fn($row)=>(string)($row['status']??'')==='active'));
+require_once __DIR__.'/includes/connected-site-directory-v1.php';
+$accountConnectedSites = vp3_connected_site_directory_v1($pdo, $user);
+$accountActiveConnectedSites = array_sum(array_column($accountConnectedSites, 'count'));
 $accountPrivacy = null;
 if (($_GET['privacy'] ?? '') === '1') {
     require_once __DIR__.'/includes/annotated-privacy-v1.php';
@@ -629,19 +630,17 @@ if (($_GET['privacy'] ?? '') === '1') {
               <div class="account-panel-head">
                 <span>Connected Sites</span>
                 <h2><?= (int)$accountActiveConnectedSites ?> Active Connection<?= $accountActiveConnectedSites===1?'':'s' ?></h2>
-                <p>External sites you explicitly authorized to access selected VP3 account data.</p>
+                <p>Choose a site to review permissions, connect an account or manage a pairing.</p>
               </div>
-              <?php if ($accountConnectedSites): ?>
-                <div class="account-access-grid">
-                  <?php foreach (array_slice($accountConnectedSites,0,4) as $site): ?>
-                    <article class="account-access-card">
-                      <small><?= e(ucfirst((string)$site['status'])) ?></small>
-                      <strong><?= e((string)$site['app_label']) ?></strong>
-                      <p><?= e(count((array)$site['scopes'])) ?> permission<?= count((array)$site['scopes'])===1?'':'s' ?> · Connected <?= e((string)$site['connected_at']) ?><?= !empty($site['last_used_at'])?' · Last used '.e((string)$site['last_used_at']):'' ?></p>
-                    </article>
-                  <?php endforeach; ?>
-                </div>
-              <?php else: ?><p>No external sites are connected to this account.</p><?php endif; ?>
+              <div class="account-access-grid">
+                <?php foreach ($accountConnectedSites as $key=>$site): ?>
+                  <a class="account-access-card" href="<?= e(url('/connected-sites.php#'.$key)) ?>">
+                    <small><?= e($site['status']) ?></small>
+                    <strong><?= e($site['name']) ?></strong>
+                    <p><?= e($site['note'] ?: $site['description']) ?></p>
+                  </a>
+                <?php endforeach; ?>
+              </div>
               <p style="margin-top:16px"><a class="account-shell-button" href="<?= e(url('/connected-sites.php')) ?>">Manage Connected Sites</a></p>
             </section>
 

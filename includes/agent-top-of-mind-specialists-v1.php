@@ -194,7 +194,7 @@ function vp3_top_of_mind_prefer_work_v1(?array $current,array $candidate): array
 }
 
 const VP3_TOP_OF_MIND_ENGAGEMENT_SPECIALISTS_V1=['gmail','planning','tasks','media','canvas','curiosity','research',
-    'image-generator','coding','mission','connected-sites','ob1','brainstorm','development','transcripts','marketing','hardware','commerce','profile'];
+    'image-generator','coding','mission','connected-sites','ob1','brainstorm','development','transcripts','marketing','hardware','commerce','profile','fitness'];
 const VP3_TOP_OF_MIND_ENGAGEMENT_PAGE_SIZE_V1=8;
 
 /** These exact source names retain the originating specialist for casual or starter questions. */

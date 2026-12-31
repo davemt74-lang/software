@@ -349,7 +349,7 @@ function vp3_engagement_routes_v2(array $rights):array
             },
             in_array($role,['production','video','hardware','commerce','mission','development'],true)=>'verified_finding',
             in_array($role,['research','brainstorm','app-suggestions','image-generator','coding'],true)=>'specialist_workflow',
-            in_array($role,['advertising','education','eyes','location'],true)=>'native_controls',
+            in_array($role,['advertising','education','eyes','location','fitness'],true)=>'native_controls',
             default=>'rules_unavailable'
         };
     }

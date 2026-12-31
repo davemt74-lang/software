@@ -73,7 +73,8 @@ function vp3_discovery_trial_v1(mixed $raw): ?array
  */
 function vp3_discovery_sources_v1(array $snapshot): array
 {
-    if(isset($snapshot['learning']['sources']))return $snapshot['learning']['sources'];
+    if(isset($snapshot['learning']['sources']))return array_filter($snapshot['learning']['sources'],
+        static fn($item)=>($item['from']??null)!=='fitness');
     $sources=[];
     foreach($snapshot['evidence']??[] as $ref=>$source){
         if(!is_string($ref)||empty($source['revision'])||empty($source['kind']))continue;
@@ -81,7 +82,7 @@ function vp3_discovery_sources_v1(array $snapshot): array
         if(in_array($kind,['creative_starter','account_readiness','scheduling_readiness','calendar_readiness','business_readiness',
             'product_readiness','curiosity_finding','screen_followup','eyes_visit','email_capture_finding','email_canvas_opportunity'],true))continue;
         $family=$kind==='chat_history'?'chat':vp3_initiative_source_specialist_v1($source);
-        if(!$family||in_array($family,['brainstorm','curiosity','ob1','gmail','operator','eyes','location'],true))continue;
+        if(!$family||in_array($family,['brainstorm','curiosity','ob1','gmail','operator','eyes','location','fitness'],true))continue;
         $sources[$ref]=['from'=>$family,'revision'=>$source['revision']];
     }
     foreach($snapshot['reports']??[] as $report){
@@ -211,7 +212,7 @@ function vp3_education_direction_v1(PDO $pdo,array $user,array $binding,?array $
     foreach($items as $item){
         foreach($item['from'] as $source){
             if($source==='chat')continue;
-            if(!isset(vp3_specialist_catalog_v1()[$source]))continue 2;
+            if($source==='fitness'||!isset(vp3_specialist_catalog_v1()[$source]))continue 2;
             $allowed[$source]??=vp3_specialist_runtime_access_v1($pdo,$user,$source,$background)['allowed'];
             if(!$allowed[$source])continue 2;
         }

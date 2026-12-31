@@ -3,7 +3,11 @@ declare(strict_types=1);
 
 require_once __DIR__.'/agent-specialist-evidence-v5.php';
 
-const VP3_CONNECTED_ROLES_V5=['connected-sites','hardware','location','eyes'];
+require_once __DIR__.'/agent-specialist-catalog-v1.php';
+require_once __DIR__.'/fitness-reports-v1.php';
+
+define('VP3_CONNECTED_ROLES_V5',array_values(array_intersect(
+    ['connected-sites','hardware','location','eyes','fitness'],array_keys(vp3_specialist_catalog_v1()))));
 
 function vp3_connected_discovery_v5(PDO $db,array $user,array $binding,string $role,array $claim,?array $catalog=null):array
 {
@@ -20,6 +24,7 @@ function vp3_connected_page_v5(PDO $db,array $user,array $binding,string $role,i
     return vp3_evidence_private_page_v5($db,$user,$binding,$role,$offset,$stamp,
         static fn(array $scope)=>match($role){
             'connected-sites'=>vp3_connected_site_page_v5($db,$scope,$offset),
+            'fitness'=>vp3_fitness_page_v1($db,$scope,$offset),
             'hardware'=>vp3_connected_lab_page_v5($db,$scope,$offset),
             'location'=>vp3_connected_location_page_v5($db,$scope,$offset),
             'eyes'=>vp3_connected_eyes_page_v5($db,$scope,$offset),

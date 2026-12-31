@@ -214,8 +214,8 @@ function vp3_specialist_management_legacy_record_v1(PDO $pdo, array $user): arra
     $preferences = []; $access = []; $products = [];
     $policy = vp3_specialist_management_projection_policy_v1($pdo,$user);
     foreach (vp3_specialist_catalog_v1() as $id=>$definition) {
-        $enabled = !in_array($id,['annotation','video','production','advertising','education','hardware'],true) && vp3_specialist_management_native_reason_v1($user, $definition, $products, $policy) === '';
-        $preferences[$id] = ['enabled'=>$enabled, 'display_name'=>'', 'activity_mode'=>in_array($id,['annotation','video','production','advertising','education','hardware'],true)?'on_request':'proactive', 'generation'=>0];
+        $enabled = !in_array($id,['annotation','video','production','advertising','education','hardware','fitness'],true) && vp3_specialist_management_native_reason_v1($user, $definition, $products, $policy) === '';
+        $preferences[$id] = ['enabled'=>$enabled, 'display_name'=>'', 'activity_mode'=>in_array($id,['annotation','video','production','advertising','education','hardware','fitness'],true)?'on_request':'proactive', 'generation'=>0];
         if ($definition['kind'] === 'extra' && $enabled) $access[$id] = true;
     }
     // An explicit old Media invitation opt-out is not turned back on by migration.
@@ -278,7 +278,7 @@ function vp3_specialist_management_validate_record_v1(array $record): array
         || !is_string($record['revision'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $record['revision'])) {
         throw new RuntimeException('Saved specialist settings are unavailable.', 503);
     }
-    $catalog = vp3_specialist_catalog_v1();
+    $catalog = vp3_specialist_definitions_v1();
     if (array_diff(array_keys($record['preferences']), array_keys($catalog))
         || array_diff(array_keys($record['legacy_access']), array_keys($catalog))) {
         throw new RuntimeException('Saved specialist settings are unavailable.', 503);
@@ -368,7 +368,7 @@ function vp3_specialist_management_admin_record_v1(PDO $pdo, string $scope, bool
         throw new RuntimeException('Administrator specialist settings are unavailable.', 503);
     }
     foreach ($record['rules'] as $id=>$rule) {
-        if (!isset(vp3_specialist_catalog_v1()[$id]) || !is_array($rule)
+        if (!isset(vp3_specialist_definitions_v1()[$id]) || !is_array($rule)
             || !is_bool($rule['enabled'] ?? null) || !is_int($rule['generation'] ?? null) || $rule['generation'] < 0) {
             throw new RuntimeException('Administrator specialist settings are unavailable.', 503);
         }
@@ -439,7 +439,7 @@ function vp3_specialist_management_project_v1(PDO $pdo, array $user, ?array $rol
         'migration'=>$record['origin'] === 'legacy' ? ($record['persisted'] ? 'preserved' : 'pending') : 'new_account',
         'reason'=>$rollout === null ? 'upgrade_required' : ($legacy ? 'legacy_access_preserved' : ''),
         'specialists'=>$rows, 'slots'=>['limit'=>$legacy ? count(array_unique(array_map(
-            static fn(string $id): string=>vp3_specialist_catalog_v1()[$id]['slot_group'], array_keys($record['legacy_access'])))) : $package['limit'],
+            static fn(string $id): string=>vp3_specialist_definitions_v1()[$id]['slot_group'], array_keys($record['legacy_access'])))) : $package['limit'],
             'used'=>count($groups), 'selected'=>count($selectedGroups), 'legacy'=>$legacy],
         'package'=>['name'=>$package['name'], 'id'=>$package['id'], 'configured'=>$package['configured']]];
 }
@@ -534,6 +534,16 @@ function vp3_specialist_management_update_v1(PDO $pdo, array $user, string $spec
         }
         $old = $record['preferences'][$id];
         $next = array_replace($old, $changes);
+        if ($id==='fitness' && $old['enabled']!==$next['enabled']) {
+            require_once __DIR__.'/fitness-connection-v2.php';
+            if ($next['enabled'] && (!schema_metadata_table_exists($pdo,'user_connected_sites')
+                || empty(vp3_fitness_grant_v2($pdo,(int)$live['id'],true)['linked']))) {
+                throw new RuntimeException('Connect VP3 Fitness in Connections before activating this specialist.',409);
+            }
+            if (!$next['enabled'] && schema_metadata_table_exists($pdo,'vp3_fit_consent_v1')) {
+                $pdo->prepare('DELETE FROM vp3_fit_consent_v1 WHERE owner_id=?')->execute([(int)$live['id']]);
+            }
+        }
         $record['preferences'][$id] = $next;
         $projection = vp3_specialist_management_project_v1($pdo, $live, $rollout, $record);
         if (!$old['enabled'] && $next['enabled'] && vp3_specialist_catalog_v1()[$id]['kind'] === 'extra'

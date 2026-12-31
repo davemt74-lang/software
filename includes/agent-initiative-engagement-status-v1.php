@@ -405,6 +405,7 @@ function vp3_initiative_engagement_job_action_v1(string $family,array $work,stri
         'curiosity'=>'Investigate a question','transcripts'=>'Review a recording','video'=>'Review a video submission',
         'canvas'=>'Review a Canvas app','connected-sites'=>'Read connected site activity','mission'=>'Check mission progress',
         'github'=>'Check repository changes','annotation'=>'Review an annotation','hardware'=>'Check a device project',
+        'fitness'=>'Review shared workouts',
         'commerce'=>'Review orders','eyes'=>'Review shared context','operator'=>'Review phone activity',
         'marketing'=>'Review opportunities','location'=>'Check location alerts','development'=>'Review development work',
         default=>'Review the current assignment',
@@ -707,7 +708,7 @@ function vp3_initiative_engagement_preparation_v1(PDO $pdo,int $owner,array $run
     };
     return ['run_id'=>$id,'action_id'=>isset($action['id'])?(int)$action['id']:null,
         'step'=>is_string($step)&&preg_match('/\A[a-z_]+(?:\.[a-z_]+){1,3}\z/D',$step)?$step:'work.prepare_private',
-        'specialist'=>in_array($specialist,['gmail','planning','tasks','media','canvas','curiosity','casual','connected-sites','transcripts','marketing','hardware','commerce','profile'],true)?$specialist:null,
+        'specialist'=>in_array($specialist,['gmail','planning','tasks','media','canvas','curiosity','casual','connected-sites','transcripts','marketing','hardware','commerce','profile','fitness'],true)?$specialist:null,
         'status'=>in_array($status,['approved','queued','executing','interrupted','completed','failed','paused','cancelled'],true)?$status:'unknown',
         'attempt'=>isset($action['attempt_count'])?(int)$action['attempt_count']:null,
         'at'=>vp3_initiative_engagement_time_v1($marked),

@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-specialist-catalog-v1.php';
+
 /** A dispatch is diagnostic evidence only. Never treat an attempt as a
  * receipt, or use DDD as the job's durable idempotency record. */
 function vp3_ddd_dispatch_v30(int $uid,array $binding,string $stage,array $meta):void
@@ -106,7 +108,8 @@ function vp3_ddd_reliability_v30(array $r,int $now):array
     $specialists=count($rows)-(int)isset($rows['ob1']);
     return ['specialists'=>$specialists,'due'=>$due,'served'=>$served,'partial'=>$partial,
         'unconfirmed'=>$absent,'evaluated'=>$rules,'reviewed'=>$reviewed,'unresolved'=>$pending,
-        'complete'=>$specialists===28&&$served===28&&isset($rows['ob1'])&&!$pending&&empty($r['proof_gap'])
+        'complete'=>$served===$specialists&&isset($rows['ob1'])
+            &&!array_diff_key(vp3_specialist_catalog_v1(),$rows)&&!$pending&&empty($r['proof_gap'])
             &&isset($r['metrics']['totals'])&&empty($r['metrics']['partial']),
         'rows'=>$rows,'turns'=>$clocks,'operations'=>$operations];
 }
