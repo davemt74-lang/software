@@ -26,7 +26,14 @@
   const form = element('form');
   const platformLabel = element('label', 'Platform');
   const provider = element('select');
-  provider.append(new Option(platforms.foodmonster, 'foodmonster'), new Option('Stonefellow (Stoneward)', 'stoneward'));
+  provider.append(new Option(platforms.foodmonster, 'foodmonster'), new Option('Stonefellow (Stoneward)', 'stoneward'),
+    new Option('VP3 Fitness', 'fitness'), new Option('Annotated', 'annotated'));
+  const directory = new URL('../connected-sites.php', endpoint);
+  const manageSites = element('a', 'View all sites in My Account');
+  manageSites.href = directory.href;
+  const appLink = element('a');
+  appLink.target = '_blank';
+  appLink.rel = 'noopener noreferrer';
   platformLabel.append(provider);
   const pairingHelp = element('p');
   const pairingLink = element('a', 'Open pairing on the artist site');
@@ -34,7 +41,7 @@
   pairingLink.rel = 'noopener noreferrer';
   const pairingAvailability = element('p');
   pairingAvailability.hidden = true;
-  form.append(platformLabel, pairingHelp);
+  form.append(platformLabel, pairingHelp, appLink);
   function field(text, type, name) {
     const label = element('label');
     const caption = element('span', text);
@@ -63,7 +70,7 @@
   form.append(submit);
   const refresh = element('button', 'Refresh connections');
   refresh.type = 'button';
-  panel.append(element('summary', 'Connected Sites'), sites, form, refresh, status);
+  panel.append(element('summary', 'Connected Sites'), manageSites, sites, form, refresh, status);
   host.append(panel);
 
   const labels = new Map([
@@ -101,6 +108,25 @@
   }
 
   function updatePairingForm() {
+    // Account grants start on the external app. Only native pairings can submit codes here.
+    const fitness = provider.value === 'fitness';
+    const account = fitness || provider.value === 'annotated';
+    appLink.hidden = !account;
+    for (const control of [origin, code]) {
+      control.parentElement.style.display = account ? 'none' : '';
+      control.disabled = account || busy;
+    }
+    submit.hidden = account;
+    if (account) {
+      submit.disabled = check.disabled = true;
+      check.hidden = checkStatus.hidden = diagnostic.hidden = pairingAvailability.hidden = pairingLink.hidden = true;
+      pairingHelp.textContent = fitness
+        ? 'Link your Fitness account or manage the Extra Value specialist in Connections.'
+        : 'Review access in My Account and start authorization from Annotated.';
+      appLink.textContent = fitness ? 'Manage Fitness Specialist' : 'View Annotated in My Account';
+      appLink.href = fitness ? new URL('./connections.php?app=fitness#connections-app-fitness',directory.href).href : directory.href + '#annotated';
+      return;
+    }
     const stoneward = provider.value === 'stoneward';
     const platform = platforms[provider.value];
     originLabel.textContent = stoneward ? 'Artist site HTTPS address' : 'FoodMonster site HTTPS address';
@@ -585,11 +611,22 @@
   }
 
   updatePairingForm();
+  let requestedSite = new URL(location.href).searchParams.get('connected_provider');
+  function openRequestedSite() {
+    if (!['stoneward', 'foodmonster', 'fitness', 'annotated'].includes(requestedSite)
+        || !ownerAllowed() || panel.hidden || busy || !openManagement()) return;
+    provider.value = requestedSite;
+    requestedSite = '';
+    provider.dispatchEvent(new Event('change'));
+    provider.scrollIntoView({block:'nearest'});
+  }
+  if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', openRequestedSite, {once:true});
+  else queueMicrotask(openRequestedSite);
   panel.addEventListener('toggle', () => { if (panel.open) perform(load); });
   refresh.addEventListener('click', () => perform(load));
   form.addEventListener('submit', event => {
     event.preventDefault();
-    if (!availability?.[provider.value] || busy || checkController) return;
+    if (!['foodmonster', 'stoneward'].includes(provider.value) || !availability?.[provider.value] || busy || checkController) return;
     clearConnectionCheck();
     const version = checkVersion;
     const values = { action: 'connect', origin: origin.value.trim(), code: code.value.trim(),

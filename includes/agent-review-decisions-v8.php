@@ -187,7 +187,7 @@ function vp3_review_receipts_v8(array $inputs,array $checks,array $admitted,arra
 function vp3_review_safe_v8(array $rows):array
 {
     $out=[];
-    foreach(array_slice($rows,0,29,true) as $id=>$row){
+    foreach(array_slice($rows,0,count(vp3_specialist_catalog_v1())+1,true) as $id=>$row){
         if(!is_array($row)||($id!=='ob1'&&!isset(vp3_specialist_catalog_v1()[$id])))continue;
         $safe=[];
         foreach(['evidence_count','report_count','assigned_count','tools_ready'] as $key){

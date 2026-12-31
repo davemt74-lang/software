@@ -55,7 +55,7 @@
   const ruleActionLabels = {watch:'Keep in Top of Mind',prepare:'Prepare privately',ask:'Ask in Chat',report:'Report in Chat'};
   const ruleKey = /^[a-z][a-z0-9_-]{0,47}$/;
   const ruleSpecialists = new Set(['annotation','gmail','tasks','planning','media','curiosity','connected-sites','transcripts','marketing','profile']);
-  const connectionSpecialists = {gmail:'gmail',research:'research',youtube:'youtube',music:'music',media:'music',
+  const connectionSpecialists = {fitness:'fitness',gmail:'gmail',research:'research',youtube:'youtube',music:'music',media:'music',
     transcripts:'transcripts',transcription:'transcripts'};
   const specialistExamples = {
     gmail:{actions:[['Set up Gmail','Help me connect Gmail Inbox Review and choose which email updates reach Chat.'],
@@ -854,10 +854,10 @@
     }
     const app = Object.hasOwn(connectionSpecialists,key) ? connectionSpecialists[key] : '';
     if (app) {
-      const label = {gmail:'Gmail connection settings',youtube:'YouTube settings',music:'Music and YouTube preferences',
+      const label = {fitness:'Fitness connection settings',gmail:'Gmail connection settings',youtube:'YouTube settings',music:'Music and YouTube preferences',
         research:'Research preferences',transcripts:'Transcript preferences'}[app];
       const url = localUrl(settings.connections);
-      const fallback = {gmail:'?app=gmail',youtube:'?app=youtube',music:'#music-research',
+      const fallback = {fitness:'?app=fitness#connections-app-fitness',gmail:'?app=gmail',youtube:'?app=youtube',music:'#music-research',
         research:'#transcript-research',transcripts:'#transcript-research'}[app];
       if (url) mountSettingsFrame(view,current,url,{app},label,url+fallback);
       if (key === 'media' && url) view.body.append(settingsLink('Casual check-ins',url+'#casual-checkins'));

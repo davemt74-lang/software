@@ -167,6 +167,14 @@ function vp3_peer_reviews_v8(array $checks,array $packet,int $started,int $now):
         }
         $solo[$id]=vp3_review_depth_v8($id,$row,$source,$now);
     }
+    $private=['fitness'=>true];
+    foreach($solo as $id=>$entry){
+        $item=$items[$entry['source']]??[];
+        if(($item['specialist']??null)==='fitness'||($item['source_kind']??null)==='workout_summary')$private[$id]=true;
+    }
+    foreach($solo as $id=>$entry){
+        if(isset($private[$id])||isset($private[$entry['peer']]))$solo[$id]['peer']=null;
+    }
     $result=$solo;
     $budget=VP3_PEER_LIMIT_V8;
     // Each role supplies only one independently sourced solo observation in

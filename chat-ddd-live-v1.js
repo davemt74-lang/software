@@ -1061,7 +1061,7 @@ function loopFrame(raw,byId,dispatch){
       assignments:records(trace.assignments,64),actions:records(trace.actions,24)};
   }
   if(Array.isArray(dispatch?.rows)){
-    loop.dispatch=dispatch.rows.slice(0,29).flatMap(x=>{
+    loop.dispatch=dispatch.rows.slice(0,byId.size).flatMap(x=>{
       const role=x?.kind==='assessment'?'ob1':x?.specialist;
       if(!Object.hasOwn(roles,role)||!number(x?.run_id))return [];
       return [{role,run:x.run_id,age:number(x.age_seconds),due:number(x.due_seconds),reason:reportCode(x.reason),

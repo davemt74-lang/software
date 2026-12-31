@@ -447,7 +447,7 @@ export function mountTests({panel,url,owner,agent,chat,binding,csrf,live,changed
       block.append(el('h3','','What this test records'));
       for(const [title,detail] of [
         ['Worker activity','Chat signals, independent checks and gaps in processing.'],
-        ['28 specialists and OB1','Reviews, assignments, handoffs, completed work and retries by role.'],
+        ['Specialists and OB1','Reviews, assignments, handoffs, completed work and retries by role.'],
         ['Visible engagement','Main Feed posts, replies, feedback and available notification receipts.'],
         ['Processing cost','Model calls, reported tokens, estimated cost and pickup time.']
       ]){

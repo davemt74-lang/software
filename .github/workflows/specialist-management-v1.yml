@@ -8,6 +8,9 @@ on:
       - '**/try-on-looks*'
       - 'chat-try-on.*'
       - '**/specialist*'
+      - '**/fitness-*'
+      - 'connected-site-authorize.php'
+      - 'connections.php'
       - '**/agent-specialist*'
       - '**/agent-group-*'
       - 'tests/agent-handoff-v7.php'
@@ -107,6 +110,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify Fitness registration, access, consent and report storage
+        run: |
+          php tests/fitness-specialist-v1.php
+          php tests/fitness-specialist-v1.php --configured
+          php tests/fitness-reports-v1.php
+      - name: Check out the matching public Fitness R25 account and report code
+        if: matrix.php == '8.4'
+        uses: actions/checkout@v4
+        with:
+          repository: davemt74-lang/vfit
+          ref: 0197a31964a07ac40b958c64582c66c8f85f1138
+          path: .fitness-contract
+          persist-credentials: false
+          sparse-checkout: |
+            app
+            tests
+      - name: Verify the two-site login and encrypted workout handoff
+        if: matrix.php == '8.4'
+        run: |
+          php .fitness-contract/tests/reporting.php .fitness-contract/app .
+          python3 tests/fitness-connect-http.py .fitness-contract
       - name: Syntax and native policy, Soul and runtime behavior
         run: |
           for file in includes/agent-specialist-*.php api/specialist-management-v1.php api/specialist-usage-v1.php api/specialist-pricing-v1.php admin/specialists.php admin/packages.php admin/ai-data-usage-v236.php admin/_header.php admin/_footer.php includes/notifications.php includes/bootstrap.php includes/chat-engine.php; do php -l "$file"; done
@@ -214,6 +238,7 @@ jobs:
       - name: Final-slot race and revocation under existing database snapshots
         run: |
           php tests/agent-specialist-management-mysql-v1.php
+          php tests/agent-specialist-management-mysql-v1.php --fitness
           php tests/agent-specialist-work-cycle-mysql-v1.php
           php tests/agent-group-e-refund-mysql-v5.php
           php tests/agent-group-f-github-v5.php

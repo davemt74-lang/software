@@ -1,8 +1,22 @@
 <?php
 declare(strict_types=1);
 
-/** Stable specialist identities. Display names and Soul text never select tools. */
+require_once __DIR__.'/fitness-client-v1.php';
+
+/** Freeze the configured roster per request. Keep all known IDs for validating
+ * saved controls across a temporary loss of the optional site's credentials. */
 function vp3_specialist_catalog_v1(): array
+{
+    static $active = null;
+    if ($active === null) {
+        $active = vp3_specialist_definitions_v1();
+        if (vp3_fitness_client_secret_v1() === '') unset($active['fitness']);
+    }
+    return $active;
+}
+
+/** Stable specialist identities. Display names and Soul text never select tools. */
+function vp3_specialist_definitions_v1(): array
 {
     static $catalog = null;
     if ($catalog !== null) return $catalog;
@@ -35,12 +49,13 @@ function vp3_specialist_catalog_v1(): array
         'location'=>['Location', 'extra', false, 'Use approved location and check-in information.'],
         'operator'=>['Operator', 'extra', false, 'Help with phone conversations and approved call follow-through.'],
         'development'=>['Agent Development', 'extra', false, 'Help develop and maintain your Agent workflows.'],
+        'fitness'=>['Fitness Specialist', 'extra', false, 'Compare shared workouts and teach movement patterns using tracked time and estimated energy.'],
     ];
     $catalog = [];
     foreach ($rows as $id=>[$label, $kind, $default, $description]) {
         $group = $kind === 'extra' ? ($id === 'app-suggestions' ? 'coding' : $id) : null;
         $catalog[$id] = ['id'=>$id, 'label'=>$label, 'kind'=>$kind, 'category'=>$kind,
-            'default_enabled'=>$default, 'default_activity_mode'=>in_array($id,['video','production','advertising','education','hardware'],true)?'on_request':'proactive',
+            'default_enabled'=>$default, 'default_activity_mode'=>in_array($id,['video','production','advertising','education','hardware','fitness'],true)?'on_request':'proactive',
             'soul_role'=>$id === 'gmail' ? 'email' : $id,
             'slot_group'=>$group, 'uses_slot'=>$kind === 'extra', 'description'=>$description,
             'admin_only'=>$id === 'development',
@@ -74,7 +89,7 @@ function vp3_specialist_management_capability_catalog_v1(): array
     $out = ['specialists.extra_slots'=>['label'=>'Extra-value specialists included', 'type'=>'limit', 'category'=>'Specialists']];
     foreach (vp3_specialist_catalog_v1() as $id=>$row) {
         if ($row['kind'] !== 'extra' || $row['slot_group'] !== $id) continue;
-        $out[$row['capability_key']] = ['label'=>$row['label'].' specialist', 'type'=>'boolean', 'category'=>'Specialists'];
+        $out[$row['capability_key']] = ['label'=>($id==='fitness'?$row['label']:$row['label'].' specialist'), 'type'=>'boolean', 'category'=>'Specialists'];
     }
     return $out;
 }

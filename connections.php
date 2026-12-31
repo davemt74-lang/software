@@ -64,6 +64,34 @@ $youtubeArtistResearch = $youtubeEnabled && vp3_youtube_artist_research_enabled_
 $youtubeTopicResearch = $youtubeEnabled && vp3_youtube_research_enabled_v1($pdo, (int)$user['id'], 'topic');
 $youtubeWatchResearch = $youtubeEnabled && vp3_youtube_watch_research_enabled_v1($pdo, (int)$user['id']);
 $canChat = has_permission('chat.access', $user);
+$showFitness = $pdo && (!$embedded || $embeddedApp==='fitness') && vp3_connection_settings_private_v1($user);
+if ($showFitness) {
+    require_once __DIR__.'/includes/fitness-connection-v2.php';
+    $showFitness = vp3_fitness_private_v2($user);
+}
+if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['action']??'')==='fitness_connection') {
+    $success = false;
+    if ($showFitness && ($_POST['fitness_owner']??'')===(string)$user['id']
+        && ($embedded ? ($_POST['settings_app']??'')==='fitness' : !isset($_POST['settings_app']))
+        && vp3_connection_settings_post_allowed_v1($user) && is_string($_POST['csrf_token']??null) && verify_csrf()) {
+        try {
+            $state = vp3_fitness_link_v2($pdo,$user);
+            $choice = $_POST['choice']??'';
+            if (($_POST['fitness_id']??null)===(string)$state['id'] && ($_POST['fitness_revision']??null)===$state['revision']) {
+                if ($choice==='disconnect' && $state['id']) {
+                    vp3_connected_site_revoke_v100($pdo,(int)$user['id'],$state['id']);
+                    $success=true;
+                } elseif (in_array($choice,['enable','disable'],true)) {
+                    vp3_fitness_switch_v2($pdo,$user,$choice==='enable',$state['revision']);
+                    $success=true;
+                }
+            }
+        } catch (Throwable $e) { $success=false; }
+    }
+    $query = ['app'=>'fitness','fitness_result'=>$success?'saved':'failed'];
+    if ($embedded) $query+=['view'=>'specialist-settings','owner_user_id'=>(string)$user['id']];
+    redirect(url('/connections.php?'.http_build_query($query).'#connections-app-fitness'));
+}
 $showCasualCheckins = !$embedded && $pdo && vp3_connection_settings_private_v1($user);
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') === 'save_casual_checkins') {
     $preference = $_POST['casual_checkins'] ?? '';
@@ -255,7 +283,7 @@ $noticeProvider = is_string($result) && str_starts_with($result, 'youtube_') ? '
 $selectedApp = $_GET['app'] ?? '';
 $openApp = $notice && !in_array($result, ['disconnected', 'youtube_disabled'], true)
     ? $noticeProvider
-    : (in_array($selectedApp, ['gmail', 'youtube', 'github'], true) ? $selectedApp : '');
+    : (in_array($selectedApp, ['gmail', 'youtube', 'github', 'fitness'], true) ? $selectedApp : '');
 $endpoint = url('/connection-oauth.php');
 $githubConnection=['connected'=>false,'app'=>['ready'=>false],'repositories'=>[]];
 try{if($pdo&&(!$embedded||$embeddedApp==='github'))$githubConnection=vp3_github_state_v1($pdo,$user);}catch(Throwable){}
@@ -299,6 +327,23 @@ $apps = [
         'ready' => $youtubeReady && $youtubeEnabled && !$youtubeNeedsAttention,
     ],
 ];
+if ($showFitness) {
+    $health['fitness'] = null;
+    $fitnessConfigured = false;
+    try {
+        $fitnessConfigured = vp3_connected_site_app_v100('fitness')!==null;
+        $fitness = vp3_fitness_link_v2($pdo,$user);
+    } catch (Throwable $e) {
+        $fitness = ['linked'=>false,'pending'=>false,'active'=>false,'enabled'=>false,'can_enable'=>false,'id'=>0,
+            'revision'=>'','reason'=>'unavailable','consent'=>false];
+    }
+    $apps['fitness'] = ['name'=>'VP3 Fitness','description'=>'Fitness Specialist · Practice movements and compare shared workouts.',
+        'linked'=>$fitness['linked'],'ready'=>$fitness['active'],'status'=>match(true) {
+            $fitness['active']=>'Specialist active', $fitness['enabled']=>'Access paused',
+            $fitness['linked']=>'Linked · Specialist off', $fitness['pending']=>'Pending',
+            $fitnessConfigured=>'Ready to connect', default=>'Setup required',
+        }];
+}
 $healthLabels = [
     'healthy' => 'Verified',
     'setup_ready' => 'Setup ready',
@@ -315,7 +360,7 @@ if ($embedded) {
     $sections = isset($apps[$embeddedProvider]) ? ['settings'=>['', [$embeddedProvider=>$apps[$embeddedProvider]]]] : [];
 }
 $settingsTitle = match ($embeddedApp) {
-    'github'=>'GitHub settings', 'gmail'=>'Gmail settings', 'youtube'=>'YouTube settings', 'research'=>'Research settings',
+    'fitness'=>'Fitness settings', 'github'=>'GitHub settings', 'gmail'=>'Gmail settings', 'youtube'=>'YouTube settings', 'research'=>'Research settings',
     'transcripts'=>'Saved Transcripts settings', 'music'=>'Music settings', default=>'Connections',
 };
 $gmailConnectionChanged = !$embedded && ($result === 'connected' || $result === 'updated' || $result === 'disconnected');
@@ -371,6 +416,8 @@ header('Cache-Control: private, no-store');
                         <span class="connections-app-icon connections-icon-<?= e($provider) ?>" aria-hidden="true">
                           <?php if ($provider === 'gmail'): ?>
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg>
+                          <?php elseif($provider==='fitness'): ?>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" transform="rotate(-35)"><path d="M2 10v4m3-7v10m3-8v6m0-3h8m0-3v6m3-8v10m3-7v4"/></svg>
                           <?php elseif($provider==='github'): ?>
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="7" cy="5" r="3"/><circle cx="17" cy="5" r="3"/><circle cx="7" cy="19" r="3"/><path d="M7 8v8M17 8a9 9 0 0 1-10 8"/></svg>
                           <?php else: ?>
@@ -378,7 +425,7 @@ header('Cache-Control: private, no-store');
                           <?php endif; ?>
                         </span>
                         <span class="connections-app-label">
-                          <span class="connections-app-title"><strong><?= e($app['name']) ?></strong><span class="connections-skill-tag">Official VP3 skill</span></span>
+                          <span class="connections-app-title"><strong><?= e($app['name']) ?></strong><span class="connections-skill-tag"><?= $provider==='fitness'?'Extra Value':'Official VP3 skill' ?></span></span>
                           <span class="connections-muted"><?= e($app['description']) ?></span>
                         </span>
                         <span class="connections-badge<?= $app['ready'] ? ' is-connected' : '' ?>"><?= e($app['status']) ?></span>
@@ -404,7 +451,7 @@ header('Cache-Control: private, no-store');
                             <?php endif; ?>
                           </div>
                         <?php endif; ?>
-                        <?php if ($provider === 'gmail'): ?>
+                        <?php if ($provider==='fitness'): require __DIR__.'/includes/fitness-card-v2.php'; elseif ($provider === 'gmail'): ?>
                           <?php if (empty($summary['schema_ready'])): ?>
                             <p class="connections-notice">Gmail will be available after an administrator runs Database Upgrade.</p>
                           <?php else: ?>

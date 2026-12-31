@@ -78,6 +78,14 @@ try {
     await refreshButton.and(page.locator(':enabled')).waitFor();
   };
   await refresh();
+  const platform = page.locator('.vp3-connected-sites select').first();
+  await platform.selectOption('fitness');
+  const fitness = page.getByRole('link', { name: 'Manage Fitness Specialist' });
+  assert.equal(await fitness.getAttribute('href'), 'https://vp3.test/connections.php?app=fitness#connections-app-fitness');
+  assert.equal(await page.getByRole('button', {name:'Connect FoodMonster'}).count(), 0);
+  assert.equal(await page.getByLabel('One-time pairing code').isEnabled(), false);
+  assert.equal(calls.length, 0);
+  await platform.selectOption('foodmonster');
   const connect = async () => {
     await page.getByLabel('FoodMonster site HTTPS address').fill(origin);
     await page.getByLabel('One-time pairing code').fill('fixture-pairing-code');

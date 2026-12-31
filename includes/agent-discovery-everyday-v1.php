@@ -53,6 +53,7 @@ function vp3_everyday_route_v1(string $query,array $tool=[]): ?array
         'connected-sites'=>'connected (?:sites?|websites?)|site connection',
         'advertising'=>'ad (?:budget|campaigns?|spend)|advertising|advertisements?',
         'marketing'=>'marketing|target audience|brand positioning',
+        'fitness'=>'vp3 fitness|workouts?|exercise technique|exercise form|tracked workout time',
         'hardware'=>'hardware|device kit|bill of materials|circuit board',
         'commerce'=>'product listing|customer orders?|my orders|store inventory',
         'eyes'=>'agent eyes|my screen|screenshot|camera feed',
@@ -61,7 +62,7 @@ function vp3_everyday_route_v1(string $query,array $tool=[]): ?array
         'development'=>'agent development|improve my agent|develop my agent|\/develop',
     ];
     $one=null;
-    foreach($signals as $k=>$words){
+    foreach(array_intersect_key($signals,vp3_specialist_catalog_v1()) as $k=>$words){
         if(!preg_match('~(?<![\pL\pN])(?:'.$words.')(?![\pL\pN])~iu',$q))continue;
         if($one!==null)return null;
         $one=$k;

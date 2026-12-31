@@ -202,6 +202,14 @@ function vp3_dashboard_source_v1(PDO $pdo,array $user,int $aid,int $cid,string $
     case 'marketing':
         $read('Campaign opportunities',fn()=>vp3_agent_activity_marketing_v1($pdo,$s,$now));
         break;
+    case 'fitness':
+        require_once __DIR__.'/fitness-reports-v1.php';
+        $read('Shared workouts',static function()use($pdo,$user){
+            $brief=vp3_fit_brief_v1($pdo,$user);
+            if(!$brief)return ['coverage'=>'unconfigured','items'=>[]];
+            return ['items'=>array_map(static fn(string $line)=>['title'=>$line],$brief)];
+        });
+        break;
     case 'hardware':
         require_once __DIR__.'/hardware-specialist-v1.php';
         $groups=vp3_hardware_specialist_sources_v1($pdo,$user,$aid);

@@ -18,6 +18,7 @@ function has_permission(string $key, ?array $user=null): bool
         'users.manage'=>($user['role']??'')==='admin', default=>true,
     };
 }
+if (in_array('--fitness',$argv,true)) putenv('VP3_FITNESS_CLIENT_SECRET='.bin2hex(random_bytes(32)));
 require_once dirname(__DIR__).'/includes/subscription-schema.php';
 require_once dirname(__DIR__).'/includes/subscription-entitlements-v340.php';
 require_once dirname(__DIR__).'/includes/subscription-access.php';
@@ -106,6 +107,12 @@ $pdo->exec("INSERT INTO users VALUES(2,'member',1,1,1,1)");
 $pdo->exec("INSERT INTO user_subscriptions(user_id,package_id,status,starts_at) VALUES(2,1,'active',DATE_SUB(NOW(),INTERVAL 1 HOUR))");
 $state=vp3_specialist_management_state_v1($pdo,['id'=>2]);
 sm_mysql_check($state['slots']['limit']===1&&$state['slots']['used']===0,'native MySQL starts a new owner with one empty optional slot');
+
+if (in_array('--fitness',$argv,true)) {
+    require __DIR__.'/fixtures/fitness-mysql-v1.php';
+    echo "FITNESS_MYSQL_V1=PASS\n";
+    exit(0);
+}
 
 /** Two independent PHP processes race the same optimistic revision and owner row lock. */
 function sm_mysql_race(string $dsn,string $revision,array $operations,bool $witnessBarrier=false): array

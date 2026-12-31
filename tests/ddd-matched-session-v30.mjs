@@ -11,8 +11,8 @@ const minutes=Number(process.argv.find(a=>a.startsWith('--minutes='))?.split('='
 assert.ok([8,45].includes(minutes));
 const code=await readFile('tests/chat-ddd-live-browser-v1.mjs','utf8');
 const shell=code.slice(code.indexOf("const html = '")+13,code.indexOf('const useWebkit'));
-const source=await readFile('includes/agent-specialist-catalog-v1.php','utf8');
-const labels=Object.fromEntries(Array.from(source.split('$rows = [')[1].split('];')[0].matchAll(/'([\w-]+)'=>\['([^']+)'/g),m=>[m[1],m[2]]));
+import {dddSpecialistLabels} from './fixtures/ddd-specialist-labels.mjs';
+const labels=dddSpecialistLabels();
 assert.equal(Object.keys(labels).length,28);
 const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 let worker;

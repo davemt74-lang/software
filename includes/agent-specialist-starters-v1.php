@@ -1,7 +1,9 @@
 <?php
 declare(strict_types=1);
 
-const VP3_SPECIALIST_STARTERS_V1 = [
+require_once __DIR__.'/agent-specialist-catalog-v1.php';
+
+define('VP3_SPECIALIST_STARTERS_V1', array_filter([
     'starter-video'=>['specialist'=>'video','title'=>'Video Specialist introduction','label'=>'Review phone submissions',
         'question'=>'Would you like help enabling a companion phone’s Editor uploads and reviewing submitted photos or videos?'],
     'starter-image'=>['specialist'=>'image-generator','title'=>'Image example','label'=>'Try an image',
@@ -42,6 +44,8 @@ const VP3_SPECIALIST_STARTERS_V1 = [
         'question'=>'Would you like to save a useful passage or approved page as an annotation?'],
     'starter-marketing'=>['specialist'=>'marketing','title'=>'Marketing introduction','label'=>'Describe my audience',
         'question'=>'Who would you like to reach, and what would you like them to discover?'],
+    'starter-fitness'=>['specialist'=>'fitness','title'=>'Fitness introduction','label'=>'Practice a movement',
+        'question'=>'Which movement would you like to practice, or would you like to compare two workouts you shared?'],
     'starter-hardware'=>['specialist'=>'hardware','title'=>'Hardware introduction','label'=>'Design a device',
         'question'=>'What should your device do, where will you use it and which parts do you already have?'],
     'starter-commerce'=>['specialist'=>'commerce','title'=>'Commerce introduction','label'=>'Set business priorities',
@@ -58,7 +62,7 @@ const VP3_SPECIALIST_STARTERS_V1 = [
         'question'=>'Would you like to create a product campaign or test a keyword match with a product photo?'],
     'starter-production'=>['specialist'=>'production','title'=>'Production Specialist introduction','label'=>'Review production work',
         'question'=>'Would you like to review a story, assign a task or plan a capture in your Production Specialist sidebar?'],
-];
+], static fn(array $starter): bool=>isset(vp3_specialist_catalog_v1()[$starter['specialist']])));
 
 function vp3_casual_starter_specialist_v1(string $ref): ?string
 {
@@ -93,7 +97,7 @@ function vp3_casual_starter_available_v1(PDO $pdo,array $scope,string $kind): bo
     $owner=(int)$user['id'];
     // These are introductions, not permission to read records, start capture, generate or call.
     if(in_array($kind,['starter-planning','starter-curiosity','starter-profile','starter-github','starter-app-suggestions',
-        'starter-transcripts','starter-annotation','starter-marketing','starter-hardware','starter-commerce','starter-eyes','starter-location','starter-education','starter-operator','starter-video','starter-production','starter-advertising'],true))
+        'starter-transcripts','starter-annotation','starter-marketing','starter-fitness','starter-hardware','starter-commerce','starter-eyes','starter-location','starter-education','starter-operator','starter-video','starter-production','starter-advertising'],true))
         return agent_brain_schema_ready()&&personal_capability_has_v242('agent_brain.access',$user);
     switch($kind){
         case 'starter-image':

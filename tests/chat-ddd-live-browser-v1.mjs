@@ -15,8 +15,8 @@ const assets = ['chat.css','chat-cognitive-presentation-v510.js','chat-cognitive
   'modules/ddd-room-v1.js','modules/ddd-room-view-v1.js','modules/ddd-room-mesh-v1.js',
   'modules/ddd-room-motion-v1.js','assets/ddd-room-v1/studio.glb'];
 const body = new Map(await Promise.all(assets.map(async path => ['/'+path,await source(path)])));
-const catalog = (await source('includes/agent-specialist-catalog-v1.php')).toString().split('$rows = [')[1].split('];')[0];
-const labels = Object.fromEntries(Array.from(catalog.matchAll(/'([\w-]+)'=>\['([^']+)'/g),m=>[m[1],m[2]]));
+import {dddSpecialistLabels} from './fixtures/ddd-specialist-labels.mjs';
+const labels=dddSpecialistLabels();
 assert.ok(Object.keys(labels).length>=24);
 const html = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
   '<link rel="stylesheet" href="/chat.css"><link rel="stylesheet" href="/chat-cognitive-presentation-v510.css"><body><button id="chatAgentBriefButton">Brief</button>'+

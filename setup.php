@@ -86,6 +86,8 @@ try {
     vp3_plugin_ensure_schema_v320($pdo);
     tracky_cloud_v270_ensure_schema($pdo);
     vp3_connected_sites_ensure_schema_v100($pdo);
+    require_once __DIR__.'/includes/fitness-reports-v1.php';
+    vp3_fit_install_v1($pdo);
     crm_v180_ensure_schema($pdo);
     campaigns_rewards_platform_ensure_schema_v100($pdo);
     vp3_profile_visitor_replies_crm_install_v1($pdo);

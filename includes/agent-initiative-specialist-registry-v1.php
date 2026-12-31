@@ -115,9 +115,10 @@ function vp3_initiative_specialist_catalog_v1(array $tools): array
         'research' => 'Research', 'image-generator' => 'Image Generator', 'coding' => 'Coding', 'mission' => 'Missions',
         'location' => 'Location Specialist', 'operator' => 'Operator Specialist', 'transcripts' => 'Transcripts', 'hardware' => 'Hardware Specialist', 'commerce' => 'Commerce', 'ob1' => 'OB1', 'brainstorm' => 'Brainstorming', 'development' => 'Agent Development',
     ];
+    if (isset(vp3_specialist_catalog_v1()['fitness'])) $labels['fitness']='Fitness Specialist';
     foreach ($labels as $id => $label) {
         $catalog[$id] ??= ['label' => $label, 'state' => match ($id) {
-            'ob1' => 'coordinator', 'eyes', 'development', 'location', 'operator' => 'owner_requested', default => 'no_ready_tool',
+            'ob1' => 'coordinator', 'eyes', 'development', 'location', 'operator', 'fitness' => 'owner_requested', default => 'no_ready_tool',
         }, 'report_sources' => [], 'ready_tools' => []];
     }
     require_once __DIR__.'/agent-specialist-catalog-v1.php';

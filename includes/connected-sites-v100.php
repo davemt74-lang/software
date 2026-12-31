@@ -60,7 +60,7 @@ function vp3_connected_site_registered_apps_v100(): array
     $base=rtrim(trim((string)(getenv('VP3_ANNOTATED_BASE_URL')?:site_config('annotated_connector_base_url',''))),'/');
     $redirect=trim((string)(getenv('VP3_ANNOTATED_REDIRECT_URI')?:site_config('annotated_connector_redirect_uri',$base!==''?$base.'/vp3/callback.php':'')));
     $secret=trim((string)(getenv('VP3_ANNOTATED_CLIENT_SECRET')?:site_config('annotated_connector_client_secret','')));
-    return ['annotated'=>[
+    $apps=['annotated'=>[
         'app_key'=>'annotated','label'=>'Annotated','client_id'=>'annotated','client_secret'=>$secret,'base_url'=>$base,'redirect_uri'=>$redirect,
         'scopes'=>[
             'account.identity.read'=>'Read your VP3 account identity',
@@ -68,6 +68,19 @@ function vp3_connected_site_registered_apps_v100(): array
             'transcriptions.intelligence.read'=>'Read VP3 Transcription / Meeting Intelligence and AI summaries you can access',
         ],
     ]];
+    // The optional Fitness site requests only account identity. Never reuse
+    // the credentials or scopes of another connected site.
+    require_once __DIR__.'/fitness-client-v1.php';
+    $fitnessSecret=vp3_fitness_client_secret_v1();
+    if (strlen($fitnessSecret)>=32) {
+        $apps['fitness']=[
+            'app_key'=>'fitness','label'=>'VP3 Fitness','client_id'=>'fitness',
+            'client_secret'=>$fitnessSecret,'base_url'=>'https://fitness.vp3.me',
+            'redirect_uri'=>'https://fitness.vp3.me/fitness-vp3.php',
+            'scopes'=>['account.identity.read'=>'Read your VP3 account identity'],
+        ];
+    }
+    return $apps;
 }
 function vp3_connected_site_app_v100(string $clientId): ?array
 {
@@ -87,14 +100,45 @@ function vp3_connected_site_connection_v100(PDO $pdo,int $userId,string $appKey,
 {
     $q=$pdo->prepare('SELECT * FROM user_connected_sites WHERE user_id=? AND app_key=? AND client_id=? LIMIT 1');$q->execute([$userId,$appKey,$clientId]);return $q->fetch()?:null;
 }
-function vp3_connected_site_authorize_v100(PDO $pdo,array $user,array $app,array $scopes,string $redirect): array
+function vp3_connected_site_authorize_v100(PDO $pdo,array $user,array $app,array $scopes,string $redirect,?string $fitnessRevision=null): array
 {
     vp3_connected_sites_ensure_schema_v100($pdo);$uid=(int)$user['id'];if($uid<1)throw new RuntimeException('Sign in to connect this site.');
+    // New Fitness grants always require an acknowledgement from the linked member.
+    // Old URLs may omit the UI version. They must never skip confirmation.
+    $confirm=$app['app_key']==='fitness';
+    if ($confirm) {
+        if ($scopes!==['account.identity.read']) throw new RuntimeException('Choose identity access.');
+        require_once __DIR__.'/fitness-connection-v2.php';
+        if (!vp3_fitness_private_v2($user)) throw new RuntimeException('Open your personal VP3 account.',403);
+        vp3_connected_site_validate_redirect_v100($app,$redirect);
+        $pdo->beginTransaction();
+    }
+    try {
+    if ($confirm) {
+        // Serialize pending authorizations with owner revocation before reading the old grant.
+        $lock=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1'.vp3_specialist_management_lock_v1($pdo));
+        $lock->execute([$uid]);
+        if (!$lock->fetchColumn()) throw new RuntimeException('Open your personal VP3 account.',403);
+    }
     $json=json_encode(array_values($scopes),JSON_UNESCAPED_SLASHES);$existing=vp3_connected_site_connection_v100($pdo,$uid,(string)$app['app_key'],(string)$app['client_id']);
     if($existing){$pdo->prepare("UPDATE user_connected_sites SET app_label=?,scopes_json=?,status='active',revoked_at=NULL,updated_at=NOW() WHERE id=?")->execute([(string)$app['label'],$json,(int)$existing['id']]);$connectionId=(int)$existing['id'];}
     else{$pdo->prepare("INSERT INTO user_connected_sites(user_id,app_key,app_label,client_id,scopes_json,status) VALUES(?,?,?,?,?,'active')")->execute([$uid,(string)$app['app_key'],(string)$app['label'],(string)$app['client_id'],$json]);$connectionId=(int)$pdo->lastInsertId();}
     $code=bin2hex(random_bytes(32));$pdo->prepare('INSERT INTO user_connected_site_codes(connection_id,code_hash,redirect_uri,expires_at) VALUES(?,?,?,DATE_ADD(NOW(),INTERVAL 5 MINUTE))')->execute([$connectionId,hash('sha256',$code),$redirect]);
+    if ($confirm) {
+        $meta=json_decode((string)($existing['metadata_json']??''),true)?:[];
+        $linked=($existing['status']??'')==='active' && ($existing['metadata_json']===null || ($meta['fitness_status']??'')==='confirmed');
+        $meta['fitness_status']=$linked?'confirmed':'pending';
+        $meta['fitness_proof']=hash('sha256',$code);
+        $meta['fitness_enable']=$fitnessRevision??'';
+        $pdo->prepare('UPDATE user_connected_sites SET metadata_json=? WHERE id=?')
+            ->execute([json_encode($meta,JSON_THROW_ON_ERROR),$connectionId]);
+        $pdo->commit();
+    }
     return ['code'=>$code,'connection_id'=>$connectionId];
+    } catch (Throwable $e) {
+        if ($confirm && $pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
 }
 function vp3_connected_site_token_pair_v100(PDO $pdo,int $connectionId): array
 {
@@ -119,12 +163,28 @@ function vp3_connected_site_auth_v100(PDO $pdo,string $requiredScope=''): array
 }
 function vp3_connected_site_revoke_v100(PDO $pdo,int $userId,int $connectionId): void
 {
-    $q=$pdo->prepare('SELECT id FROM user_connected_sites WHERE id=? AND user_id=? LIMIT 1');$q->execute([$connectionId,$userId]);if(!$q->fetchColumn())throw new RuntimeException('Connected site was not found.');
-    $pdo->beginTransaction();try{$pdo->prepare("UPDATE user_connected_sites SET status='revoked',revoked_at=NOW(),updated_at=NOW() WHERE id=?")->execute([$connectionId]);$pdo->prepare('UPDATE user_connected_site_tokens SET revoked_at=COALESCE(revoked_at,NOW()),updated_at=NOW() WHERE connection_id=?')->execute([$connectionId]);$pdo->commit();}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+    $q=$pdo->prepare('SELECT app_key FROM user_connected_sites WHERE id=? AND user_id=? LIMIT 1');$q->execute([$connectionId,$userId]);if(!($appKey=$q->fetchColumn()))throw new RuntimeException('Connected site was not found.');
+    require_once __DIR__.'/schema-metadata.php';
+    $fitApproval=$appKey==='fitness' && schema_metadata_table_exists($pdo,'vp3_fit_consent_v1');
+    $pdo->beginTransaction();try{
+        if ($appKey==='fitness') {
+            require_once __DIR__.'/fitness-connection-v2.php';
+            vp3_fitness_release_v2($pdo,$userId);
+            $pdo->prepare('DELETE FROM user_connected_site_codes WHERE connection_id=?')->execute([$connectionId]);
+            $pdo->prepare('UPDATE user_connected_sites SET metadata_json=NULL WHERE id=?')->execute([$connectionId]);
+        }
+        if ($fitApproval) $pdo->prepare('DELETE FROM vp3_fit_consent_v1 WHERE owner_id=?')->execute([$userId]);
+        $pdo->prepare("UPDATE user_connected_sites SET status='revoked',revoked_at=NOW(),updated_at=NOW() WHERE id=?")->execute([$connectionId]);$pdo->prepare('UPDATE user_connected_site_tokens SET revoked_at=COALESCE(revoked_at,NOW()),updated_at=NOW() WHERE connection_id=?')->execute([$connectionId]);$pdo->commit();}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
 function vp3_connected_sites_for_user_v100(PDO $pdo,int $userId): array
 {
-    if(!vp3_connected_sites_schema_ready_v100($pdo))return [];$q=$pdo->prepare("SELECT id,app_key,app_label,client_id,scopes_json,status,connected_at,last_used_at,revoked_at,updated_at FROM user_connected_sites WHERE user_id=? ORDER BY status='active' DESC,updated_at DESC,id DESC");$q->execute([$userId]);$rows=$q->fetchAll()?:[];foreach($rows as &$row)$row['scopes']=json_decode((string)$row['scopes_json'],true)?:[];unset($row);return $rows;
+    if(!vp3_connected_sites_schema_ready_v100($pdo))return [];$q=$pdo->prepare("SELECT id,app_key,app_label,client_id,scopes_json,status,metadata_json,connected_at,last_used_at,revoked_at,updated_at FROM user_connected_sites WHERE user_id=? ORDER BY status='active' DESC,updated_at DESC,id DESC");$q->execute([$userId]);$rows=$q->fetchAll()?:[];foreach($rows as &$row){
+        $row['scopes']=json_decode((string)$row['scopes_json'],true)?:[];
+        if ($row['app_key']==='fitness'&&$row['status']==='active'&& $row['metadata_json']!==null &&
+            (json_decode((string)$row['metadata_json'],true)['fitness_status']??null)!=='confirmed') $row['status']='pending';
+        unset($row['metadata_json']);
+    }
+    unset($row);return $rows;
 }
 function vp3_connected_site_meeting_rows_v100(PDO $pdo,int $userId,int $limit=80): array
 {
