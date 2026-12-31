@@ -8,13 +8,19 @@ function vp3b_require($ok, string $message, int $status = 422): void {
     if (!$ok) throw new Vp3BuilderProblem($message, $status);
 }
 
-function vp3b_private_headers(): void {
+function vp3b_private_headers(array $shellScripts = [], array $shellStyles = [], bool $memberLogout = false): void {
+    $hashes = static fn(array $values): string => implode('', array_map(
+        static fn(string $value): string => " 'sha256-".base64_encode(hash('sha256',$value,true))."'", $values
+    ));
+    $scripts = $hashes($shellScripts);
+    $styles = $shellStyles ? " style-src-attr 'unsafe-hashes'".$hashes($shellStyles).";" : '';
+    $forms = $memberLogout ? "'self'" : "'none'";
     header('Cache-Control: private, no-store, max-age=0');
     header('Pragma: no-cache');
     header('X-Content-Type-Options: nosniff');
     header('Cross-Origin-Resource-Policy: same-origin');
     header('Referrer-Policy: no-referrer');
-    header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+    header("Content-Security-Policy: default-src 'none'; script-src 'self'$scripts; style-src 'self';$styles img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action $forms");
 }
 
 function vp3d_enabled(): bool {

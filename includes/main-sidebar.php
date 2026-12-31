@@ -391,4 +391,4 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
 <?php if ($mainSidebarIsChat): ?><script data-chat-rail-controls-v132 src="<?= e(url('/chat-rail-controls-v132.js?v='.substr(hash_file('sha256', __DIR__.'/../chat-rail-controls-v132.js'), 0, 12))) ?>" defer></script><?php endif; ?>
 <?php if ($mainSidebarRenderAgentVoiceAssets): ?><script data-member-agent-voice-menu src="<?= e(url('/member-agent-voice-menu.js?v=' . $mainSidebarAgentVoiceMenuBuild)) ?>" defer></script><?php endif; ?>
 
-<?php require __DIR__.'/agent-orb.php'; ?>
+<?php if ($mainSidebarShowAgentOrb ?? true) require __DIR__.'/agent-orb.php'; ?>

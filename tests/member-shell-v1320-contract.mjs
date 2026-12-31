@@ -14,6 +14,7 @@ const userAgentApi = read('api/user-agent-system-v236.php');
 const products = read('profile-commerce-products.php');
 const homeserverPage = read('settings-homeserver.php');
 const homeserverCss = read('homeserver-settings-v1200.css');
+const builderShell = read('includes/vp3-builder-shell.php');
 const chatPage = read('chat.php');
 
 assert.match(navigation, /\$add\(\$links,'calendar','My Calendar',url\('\/calendar\.php'\),'agent'\)/, 'My Calendar must be an account-level navigation destination');
@@ -27,9 +28,16 @@ assert.match(navigation, /\$add\(\$links,'profile_agent','Profile Agent',url\('\
 assert.match(navigation, /\$add\(\$links,'memory','My Memory',url\('\/memory\.php'\),'identity'\)/, 'My Memory must remain available from the secondary account menu');
 assert.match(navigation, /\$add\(\$links,'transcriptions','My Transcriptions',url\('\/artist-listening\.php'\),'identity'\)/, 'My Transcriptions must remain a canonical destination');
 
+assert.match(builderShell, /require __DIR__\.'\/main-sidebar\.php'/);
+assert.match(builderShell, /require __DIR__\.'\/member-header\.php'/);
+assert.match(builderShell, /\$mainSidebarActive = \$memberHeaderActiveKey = 'vp3_builder'/);
+assert.match(sidebar, /'vp3_builder'=>\['VP3 Builder','\/vp3-builder\.php'/);
+assert.match(sidebar, /if\(\$key==='vp3_builder'\)\{\s+if\(!isset\(\$mainSidebarLinkIndex\[\$key\]\)\)continue;/,
+  'Music must respect the Builder permission gate');
+
 // Phase 2 consolidated the authenticated shell: primary destinations are keyed and
 // rendered from canonical navigation instead of duplicated hard-coded anchors.
-assert.match(sidebar, /\$mainSidebarPrimaryOrder = \['home','chat','profile_agent','messages','contacts','knowledge','transcriptions','calendar','scheduling','profile_commerce','team'\]/, 'Primary VP3 destinations must remain consolidated');
+assert.match(sidebar, /\$mainSidebarPrimaryOrder = \['home','chat','profile_agent','messages','contacts','connections','knowledge','media_library','canvases','transcriptions','calendar','scheduling','profile_commerce','campaigns','advertising','rewards','team'\]/, 'Primary VP3 destinations must remain consolidated');
 for (const [key, label] of [
   ['home', 'Home'],
   ['profile_agent', 'Profile Agent'],
@@ -66,7 +74,8 @@ assert.doesNotMatch(agentVoiceMenu, /ELEVENLABS_API_KEY|xi-api-key|ai_elevenlabs
 assert.match(voiceProfileApi, /studio_voice_profile_elevenlabs_key/, 'ElevenLabs credential ownership must remain server-side in the canonical Voice Profile API');
 assert.match(voiceProfileApi, /https:\/\/api\.elevenlabs\.io\/v1\/voices\/add/, 'Voice clone creation must remain owned by the existing ElevenLabs server integration');
 assert.match(userAgentApi, /if \(\$action === 'update_agent'\)/, 'Canonical agent API must retain the update action reused by the compact menu');
-assert.match(agentVoiceCss, /\.chat-profile-dropdown\.vp3-agent-voice-menu/, 'Compact Agent Voice dropdown must own its responsive menu sizing');
+assert.match(memberUserMenu, /class="chat-top-dropdown chat-profile-dropdown vp3-agent-voice-menu"\s+id="chatProfileDropdown"/);
+assert.match(agentVoiceCss, /#chatProfileDropdown\.vp3-agent-voice-menu/, 'Compact Agent Voice dropdown must own its responsive menu sizing');
 
 assert.match(products, /includes\/member-header\.php/, 'Profile Commerce products must render the shared member header');
 assert.match(memberHeader, /data-member-shell-runtime[^>]*member-shell-v77\.js/, 'Shared member header must load the runtime that owns its avatar dropdown');

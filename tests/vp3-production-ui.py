@@ -37,12 +37,12 @@ try {
   echo vp3b_encode(['error'=>$e->getMessage()]);
 }
 """
-HTML = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+HTML = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="/assets/vp3-builder/builder.css">
 <link rel="stylesheet" href="/assets/vp3-builder/production.css">
 <script src="/assets/vendor/qrcode-generator-2.0.4.js"></script>
 <script src="/assets/vp3-builder/production.js"></script>
-<script src="/decoder.js"></script></head><body><main class="wrap"></main></body></html>"""
+<script src="/decoder.js"></script></head><body><div id="vp3-builder"><main class="wrap"></main></div></body></html>"""
 APP = """async () => {
   window.attempts=0;
   window.written=null;

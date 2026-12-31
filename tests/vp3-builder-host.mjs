@@ -14,6 +14,7 @@ const api=async (op,body,status=200,opts={})=>{
   const result=await f.json(response);
   assert.equal(response.status,status,op+' '+response.status+' '+JSON.stringify(result).slice(0,180));
   assert.match(response.headers.get('cache-control'),/no-store/);
+  assert.match(response.headers.get('content-security-policy'),/form-action 'none'/);
   assert(!JSON.stringify(result).includes(f.root));
   return result;
 };
@@ -39,7 +40,17 @@ try {
   assert.equal(view.draft.title,shared.title);
   const page=await fetch(f.base+f.page+'&release=album-1',{headers:f.headers});
   assert.equal(page.status,200);
-  assert.match(await page.text(),/VP3 Builder/);
+  const html=await page.text();
+  assert.match(html,/VP3 Builder/);
+  assert.match(html,/data-member-header/);
+  assert.match(html,/id="chatSidebar"/);
+  assert.match(html,/chat\.css\?v=/);
+  assert.match(html,/id="vp3-builder"/);
+  const csp=page.headers.get('content-security-policy');
+  assert.match(csp,/script-src 'self'/);
+  assert(!csp.includes('unsafe-inline'));
+  assert.match(csp,/form-action 'self'/);
+  assert.match(page.headers.get('cache-control'),/no-store/);
   const library=await api('library',null);
   assert.equal(library.items.length,1);
   assert.equal(library.items[0].release,'album-1');

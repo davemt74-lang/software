@@ -1,6 +1,7 @@
 'use strict';
 (() => {
-const $ = id => document.getElementById(id);
+const root = document.getElementById('vp3-builder');
+const $ = id => root.querySelector('#'+CSS.escape(id));
 const config = JSON.parse(document.body.dataset.config);
 const params = new URLSearchParams(location.search);
 const release = params.get('release') || '';
@@ -11,6 +12,11 @@ const digest = async data => hex(await crypto.subtle.digest('SHA-256',data));
 const trackCount = n => n+(n===1?" track":" tracks");
 const size = n => n<1048576 ? Math.ceil(n/1024)+' KiB' : (n/1048576).toFixed(2)+' MiB';
 let state, draft, dirty=false, working=false, section=0, items=[], requestId;
+window.addEventListener('beforeunload', event => {
+    if (!dirty) return;
+    event.preventDefault();
+    event.returnValue = true;
+});
 const sections = [...$('sections').children];
 function status(text='',error=false) {
     $('notice').textContent=text;
@@ -626,7 +632,7 @@ $('panel').onclick=e=>{
             if(!$('confirm').checked) throw Error('Confirm this specific edition to freeze it.');
             await update('freeze',{confirm:true,digest:draft.candidate.digest});
             render();status('Frozen privately. No changes to the public catalog.');
-            document.querySelector('.download')?.scrollIntoView({block:'center'});
+            root.querySelector('.download')?.scrollIntoView({block:'center'});
         }
     });
 };

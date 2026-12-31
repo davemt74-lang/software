@@ -82,15 +82,25 @@ def editor(browser, details, output, engine):
     if not cookie:
         sf['login'](page, base)
     loc = page.locator
+    def check_shell():
+        header, sidebar = (('[data-member-header]', '#chatSidebar') if cookie
+                           else ('.admin-topbar', '#sidebar'))
+        expect(loc(header)).to_have_count(1)
+        expect(loc(header)).to_contain_text('VP3 Builder')
+        expect(loc(sidebar)).to_have_count(1)
+        expect(loc('#vp3-builder')).to_have_css('background-color','rgb(255, 255, 255)')
+        assert loc('#vp3-builder').evaluate('root => root.scrollWidth <= root.clientWidth + 1')
     def tab(n):
         loc(f'[data-section="{n}"]').click()
         small(page)
+        check_shell()
     def complete():
         expect(loc('#notice')).not_to_have_class(re.compile('busy'), timeout=30000)
         assert not loc('#notice.error').count(), loc('#notice').inner_text()
     try:
         page.goto(base+url)
         expect(loc('#library')).to_be_visible()
+        check_shell()
         expect(loc('#choices :checked')).to_have_count(1)
         loc('#attach').click()
         complete()
@@ -108,7 +118,7 @@ def editor(browser, details, output, engine):
         loc('[data-repeat="0"]').click()
         expect(loc('[data-repeat]')).to_have_count(3)
         for i, line in enumerate(['First appearance', 'Interlude', 'Return appearance']):
-            loc('summary').nth(i).click()
+            loc('#panel summary').nth(i).click()
             loc(f'[data-key="tracks.{i}.lyrics"]').fill(line)
         if args.extras:
             def fill(key, value):
@@ -212,6 +222,7 @@ def editor(browser, details, output, engine):
                 profile='VP3M 1.1' if args.extras else 'VP3M 1.0'
                 expect(loc('.dispatch-title')).to_contain_text(profile)
                 expect(loc('[data-act="reserve"]')).to_be_enabled()
+                check_shell()
                 print('PASS order desk',engine,brand,kind,profile,flush=True)
                 loc('[data-act="back"]').click()
                 complete()
@@ -244,6 +255,7 @@ def editor(browser, details, output, engine):
         complete()
         expect(loc('.recent')).to_have_count(1)
         small(page)
+        check_shell()
         loc('[data-new="ep"]').click()
         complete()
         loc('#title').fill('Overlapping edit')

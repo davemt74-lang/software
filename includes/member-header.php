@@ -102,7 +102,7 @@ if (!$memberHeaderRuntimeRendered):
 ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;window.STONEFELLOW_NOTIFICATION_DRAWER=window.VP3_NOTIFICATION_DRAWER;</script>
 <script data-chat-notification-drawer src="<?= e(url('/chat-notifications-drawer-v240.js?v=' . $memberHeaderNotificationBuild)) ?>"></script>
 <?php endif; ?>
-<?php if(has_permission('artist_listening.access',$memberHeaderUser)){require_once __DIR__.'/member-transcriptions-v1.php';echo vp3_member_transcriptions_runtime_v1($memberHeaderUser);} ?>
+<?php if(($memberHeaderShowTranscriptions ?? true) && has_permission('artist_listening.access',$memberHeaderUser)){require_once __DIR__.'/member-transcriptions-v1.php';echo vp3_member_transcriptions_runtime_v1($memberHeaderUser);} ?>
 <?php endif;
 
 if ($memberHeaderShowAgentOrb ?? true) require __DIR__.'/agent-orb.php';
