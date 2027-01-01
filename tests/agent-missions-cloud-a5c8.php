@@ -14,7 +14,12 @@ file_put_contents($root.'/includes/homeserver-https-relay-v1300.php', <<<'PHP'
 <?php
 function db(){
     static $pdo=null;
-    if(!$pdo){$pdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);$pdo->exec('CREATE TABLE homeserver_https_requests(public_id TEXT,status TEXT,response_status INTEGER,response_json TEXT)');}
+    if(!$pdo){
+        $pdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+        $pdo->exec('CREATE TABLE homeserver_https_requests(
+            public_id TEXT PRIMARY KEY,user_id INTEGER NOT NULL,operation TEXT NOT NULL,payload_json TEXT NOT NULL,
+            status TEXT,response_status INTEGER,response_json TEXT)');
+    }
     return $pdo;
 }
 function homeserver_https_v1300_status($user){return ['connected'=>(($_SERVER['HTTP_X_TEST_CONNECTED']??'no')==='yes')];}
@@ -22,7 +27,9 @@ function homeserver_https_v1300_queue($user,$operation,$payload){
     file_put_contents(__DIR__.'/../queue.json',json_encode([$user,$operation,$payload]));
     $status=(int)($_SERVER['HTTP_X_TEST_UPSTREAM_STATUS']??200);
     $body=$status===200?['ok'=>true,'contract'=>'vp3.agent-missions.cloud.v1','route'=>'chat','reason'=>'Direct answer']:['detail'=>'Upstream authorization or review rejected.'];
-    db()->prepare('INSERT INTO homeserver_https_requests VALUES(?,?,?,?)')->execute(['queued',($_SERVER['HTTP_X_TEST_TIMEOUT']??'no')==='yes'?'expired':($status===200?'completed':'failed'),$status,json_encode($body)]);
+    $state=($_SERVER['HTTP_X_TEST_TIMEOUT']??'no')==='yes'?'expired':($status===200?'completed':'failed');
+    db()->prepare('INSERT INTO homeserver_https_requests(public_id,user_id,operation,payload_json,status,response_status,response_json)
+        VALUES(?,?,?,?,?,?,?)')->execute(['queued',$user,$operation,json_encode($payload,JSON_THROW_ON_ERROR),$state,$status,json_encode($body)]);
     return 'queued';
 }
 PHP);
