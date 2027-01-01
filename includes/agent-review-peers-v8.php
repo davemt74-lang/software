@@ -170,7 +170,7 @@ function vp3_peer_reviews_v8(array $checks,array $packet,int $started,int $now):
     $private=['fitness'=>true];
     foreach($solo as $id=>$entry){
         $item=$items[$entry['source']]??[];
-        if(($item['specialist']??null)==='fitness'||($item['source_kind']??null)==='workout_summary')$private[$id]=true;
+        if(($item['specialist']??null)==='fitness'||in_array($item['source_kind']??null,['workout_summary','nutrition_summary'],true))$private[$id]=true;
     }
     foreach($solo as $id=>$entry){
         if(isset($private[$id])||isset($private[$entry['peer']]))$solo[$id]['peer']=null;

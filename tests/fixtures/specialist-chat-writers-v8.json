@@ -108,6 +108,12 @@
       "channels": "private history marker only",
       "exception": "No general alert, preview or independent action."
     },
+    "fitness_review": {
+      "owner": "Linked Fitness member with an active Specialist and separate report and delivery permissions",
+      "audience": "Owner’s private Main Feed",
+      "channels": "Generic Chat receipt with live, permission-checked workout or nutrition review",
+      "exception": "Do not store report details in Chat or trigger an extra alert. Respect quiet hours and recheck the applicable grant at display."
+    },
     "connected_music": {
       "owner": "Authorized music site or reporting grant owner",
       "audience": "Owner’s private Main Feed",
@@ -337,8 +343,8 @@
       "policy": "response"
     },
     "includes/fitness-followups-v28.php#vp3_fit_post_once_v28@1": {
-      "event": "Opted-in Fitness review placeholder with live Main Feed permission checks",
-      "policy": "review"
+      "event": "Opted-in workout reviews and independently scheduled daily nutrition reviews",
+      "policy": "fitness_review"
     },
     "includes/chat-sources-chat-v1.php#vp3_chat_sources_send_v1@1": {
       "event": "Source request and answer",
@@ -582,6 +588,7 @@
     "vp3_callback_reminder_tick_v1 <- api/chat-v236.php#@entry *1",
     "vp3_callback_reminder_tick_v1 <- cron/agent-reminders-v1.php#@entry *1",
     "vp3_fit_post_once_v28 <- includes/fitness-followups-v28.php#vp3_fit_follow_user_v28 *2",
+    "vp3_fit_post_once_v28 <- includes/fitness-followups-v28.php#vp3_nutrition_tick_v29 *1",
     "vp3_campaign_test_action <- includes/agent-try-on-v1.php#vp3_try_on_action *1",
     "vp3_casual_checkin_reply_chat_v1 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_v2160 *1",
     "vp3_chat_github_watch_create_v1 <- api/chat-github-watches-v1.php#@entry *1",

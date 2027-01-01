@@ -540,6 +540,10 @@ function vp3_specialist_management_update_v1(PDO $pdo, array $user, string $spec
                 || empty(vp3_fitness_grant_v2($pdo,(int)$live['id'],true)['linked']))) {
                 throw new RuntimeException('Connect VP3 Fitness in Connections before activating this specialist.',409);
             }
+            if (!$next['enabled']) {
+                require_once __DIR__.'/fitness-report-nutrition-v29.php';
+                vp3_nutrition_clear_v29($pdo,(int)$live['id']);
+            }
             if (!$next['enabled'] && schema_metadata_table_exists($pdo,'vp3_fit_consent_v1')) {
                 $pdo->prepare('DELETE FROM vp3_fit_consent_v1 WHERE owner_id=?')->execute([(int)$live['id']]);
             }

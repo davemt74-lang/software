@@ -159,6 +159,7 @@ try{
     await first.getByRole('link',{name:'Open lesson · My first list',exact:true}).click();
     await first.getByLabel('List name').fill('Supplies for the event');
     await first.getByRole('button',{name:'Create a list',exact:true}).click();
+    await first.getByRole('heading',{name:'Add an item',exact:true}).waitFor();
     assert.match(await first.locator('main').innerText(),/1 of 4 checkpoints/);
     await first.getByRole('button',{name:'Open VP3 navigation'}).click();
     await first.locator('#chatSidebar [data-vp3-nav-key="specialist_training"]').click();
