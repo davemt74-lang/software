@@ -246,10 +246,10 @@ function vp3_fit_brief_v1(PDO $db,array $user):array {
     $unknown=$timing['Unclassified']??0;
     unset($timing['Unclassified']);
     arsort($timing);
-    $lines=["Your latest workout includes $seconds tracked seconds."];
+    $lines=['The latest shared workout on '.gmdate('M j, Y H:i',$now['started'])." UTC includes $seconds tracked seconds."];
     if (!empty($sessions[1])){
         $change=$seconds-$sessions[1]['seconds'];
-        $lines[]=$change===0?'Your last two workouts had the same tracked time.':abs($change).' seconds '.($change>0?'more':'less').' than your previous workout. Different exercises can change the total.';
+        $lines[]=$change===0?'Your last two workouts had the same tracked time.':abs($change).' seconds '.($change>0?'more':'less').' than the shared workout on '.gmdate('M j, Y H:i',$sessions[1]['started']).' UTC. Different exercises can change the total.';
     }
     if ($unknown>0)$lines[]="$unknown seconds could not be labeled. Check the camera angle and review the clip with your coach.";
     $move=array_key_first($timing);
@@ -270,23 +270,31 @@ function vp3_fit_brief_v1(PDO $db,array $user):array {
 
 // Anchor both periods to the latest shared report. Late uploads and a
 // week with no shares must not look like falling activity or a missed goal.
-function vp3_fit_progress_v1(PDO $db,array $user):array {
+// A scheduled review can instead supply an exclusive local-day boundary.
+// Calendar subtraction respects both 23-hour and 25-hour local days.
+function vp3_fit_progress_v1(PDO $db,array $user,?DateTimeImmutable $until=null):array {
     $id=(int)($user['id']??0);
     if (vp3_fit_access_v1($db,$user)!=='available'||vp3_fit_approval_v1($db,$id)==='')return [];
-    $q=$db->prepare('SELECT MAX(started) FROM vp3_fit_reports_v1 WHERE owner_id=?');
-    $q->execute([$id]);
-    $last=(int)$q->fetchColumn();
-    if (!$last)return [];
-    $end=(intdiv($last,86400)+1)*86400;
+    if($until===null){
+        $q=$db->prepare('SELECT MAX(started) FROM vp3_fit_reports_v1 WHERE owner_id=?');
+        $q->execute([$id]);
+        $last=(int)$q->fetchColumn();
+        if (!$last)return [];
+        $until=(new DateTimeImmutable('@'.$last))->setTimezone(new DateTimeZone('UTC'))->modify('+1 day');
+    }
+    $until=$until->setTime(0,0);
+    $end=$until->getTimestamp();
+    $start=$until->modify('-7 days');
+    $before=$until->modify('-14 days');
     $q=$db->prepare('SELECT summary FROM vp3_fit_reports_v1 WHERE owner_id=? AND started>=? AND started<? ORDER BY started DESC,session_ref');
-    $q->execute([$id,$end-14*86400,$end]);
+    $q->execute([$id,$before->getTimestamp(),$end]);
     $totals=[0,0];$counts=[0,0];$moves=[];$unlabeled=0;
     $grant=vp3_fit_approval_v1($db,$id);
     $strength=array_fill(0,2,['reports'=>0,'sets'=>0,'reps'=>0,'effort'=>0,'volume_lb'=>0]);
     while(($raw=$q->fetchColumn())!==false){
         $s=vp3_fit_visible23($raw,$grant);
         if(!$s)continue;
-        $i=(int)($s['started']<$end-7*86400);
+        $i=(int)($s['started']<$start->getTimestamp());
         if(isset($s['details'])){
             $d=$s['details'];$strength[$i]['reports']++;
             $strength[$i]['sets']+=$d['totalSets'];$strength[$i]['reps']+=$d['totalReps'];
@@ -312,7 +320,10 @@ function vp3_fit_progress_v1(PDO $db,array $user):array {
         $moves[$lead][2]>=2=>'compare_repeat',
         default=>'repeat_for_comparison'
     };
-    return ['ending_utc'=>gmdate('Y-m-d',$last),'last_7_days_seconds'=>$totals[0],
+    return ['ending_utc'=>gmdate('Y-m-d',$end-1),'zone'=>$until->getTimezone()->getName(),
+        'start_day'=>$start->format('Y-m-d'),'end_day'=>$until->modify('-1 day')->format('Y-m-d'),
+        'prior_start_day'=>$before->format('Y-m-d'),'prior_end_day'=>$start->modify('-1 day')->format('Y-m-d'),
+        'last_7_days_seconds'=>$totals[0],
         'prior_7_days_seconds'=>$counts[1]?$totals[1]:null,'last_7_days_reports'=>$counts[0],
         'prior_7_days_reports'=>$counts[1],'top_move'=>$lead,'move_timing'=>$moves,
         'unknown_seconds'=>$unlabeled,'suggested_review'=>$tip]+
@@ -322,10 +333,11 @@ function vp3_fit_progress_v1(PDO $db,array $user):array {
 function vp3_fit_answers_v1(array $p):array {
     if(!$p)return [];
     $current=$p['last_7_days_seconds'];$previous=$p['prior_7_days_seconds'];
-    $count=$p['last_7_days_reports'];$end=$p['ending_utc'];
-    $summary="In the 7 days ending $end UTC you shared $current seconds across $count ".($count===1?'workout.':'workouts.');
+    $count=$p['last_7_days_reports'];$then=$p['prior_7_days_reports'];
+    $summary="From {$p['start_day']} to {$p['end_day']} {$p['zone']} you shared $current seconds across $count ".($count===1?'workout.':'workouts.');
     if($previous===null)$summary.=' There are no shared workouts for the preceding week to compare.';
-    else $summary.=' The preceding week had '.$previous.' seconds. '.($current===$previous?'Both totals match.':'The difference is '.abs($current-$previous).' seconds '.($current>$previous?'more.':'less.'));
+    else $summary.=" From {$p['prior_start_day']} to {$p['prior_end_day']} you shared $previous seconds across $then ".($then===1?'workout. ':'workouts. ').($current===$previous?'Both totals match.':'The difference is '.abs($current-$previous).' seconds '.($current>$previous?'more.':'less.'));
+    $summary.=' This covers shared reports only. Unshared days are unknown.';
     $lead=$p['top_move'];$timing='I don’t have a named exercise for this week. Custom exercises are grouped under Other.';
     if($lead!==null){
         [$now,$before,$n]=$p['move_timing'][$lead];
@@ -376,7 +388,7 @@ function vp3_fit_compare23(PDO $db,array $user,array $now):array {
     // Compare the latest repeatable sets. Unknown loads, mixtures of patterns
     // and single reps do not support a like-for-like comparison.
     $key=static function(array $s):?string {
-        if($s[1]>4||$s[4]<3||$s[5]<=0||$s[6]<=0)return null;
+        if($s[1]>4||$s[4]<3||$s[5]<=0||$s[6]<12||$s[6]>180)return null;
         if(($s[1]!==2&&$s[2]===null)||($s[1]!==1&&$s[3]===null))return null;
         return json_encode(array_slice($s,0,4));
     };
@@ -392,10 +404,10 @@ function vp3_fit_compare23(PDO $db,array $user,array $now):array {
             $k=$key($p);if($k===null||!isset($sets[$k]))continue;
             $n=$sets[$k];$date=gmdate('M j, Y',$prior['started']);
             $sec=round($n[5]/$n[4],2);$before=round($p[5]/$p[4],2);
-            $lines[]=$n[0].' · '.vp3_fit_pattern23($n[1])." · Same assigned load as $date UTC. Moving time per rep averaged $sec s versus $before s. Mean range was {$n[6]}° versus {$p[6]}°. Compare replays from the same camera angle.";
+            $lines[]=$n[0].' · '.vp3_fit_pattern23($n[1])." · Same assigned load as $date UTC. Moving time per rep averaged $sec s versus $before s. Mean range was {$n[6]}° versus {$p[6]}°. Only the exercise label, sides and assigned load are matched. Check station and camera coverage in Fitness before comparing performance.";
             return $lines;
         }
     }
-    $lines[]='No matching set in the last 30 shared workouts. A comparison needs at least three detected reps in each set with the same move, sides and assigned weights.';
+    $lines[]='No matching set in the last 30 shared workouts. Each set needs at least three detected reps, 12–180° mean range, the same exercise label, sides and known assigned weights.';
     return $lines;
 }

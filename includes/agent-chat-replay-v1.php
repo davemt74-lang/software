@@ -51,6 +51,11 @@ function vp3_agent_chat_history_content_v2160(PDO $pdo,array $user,int $agentId,
         $timings?->start('card_dispatch');
         if(($row['role']??null)!=='assistant')continue;
         $context=json_decode((string)($row['context_json']??''),true);
+        if (($context['source']??null)==='fitness_followup_v28') {
+            require_once __DIR__.'/fitness-followups-v28.php';
+            $row['message']=vp3_fit_replay_v28($pdo,$user,$agentId,$conversationId,(int)$row['id']);
+            continue;
+        }
         if(($context['source']??null)==='agent_coding_canvas'){
             $timings?->start('coding_canvas');
             require_once __DIR__.'/coding-canvas-chat-v1.php';

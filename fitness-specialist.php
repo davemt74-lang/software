@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';
 require_permission('account.access');
-require_once __DIR__.'/includes/fitness-connection-v2.php';
+require_once __DIR__.'/includes/fitness-followups-v28.php';
 header('Cache-Control: no-store, private');
 header('Referrer-Policy: same-origin');
 header('X-Frame-Options: SAMEORIGIN');
@@ -17,9 +17,26 @@ if ($isPost && (!verify_csrf() || ($_POST['fitness_owner']??null)!==(string)$own
     exit;
 }
 vp3_fit_install_v1($db);
+vp3_fit_follow_install_v28($db);
 if ($isPost) {
     $choice=$_POST['choice']??null;
     $revision=$_POST['fitness_revision']??null;
+    if ($choice==='followups'||$choice==='reminder') {
+        try {
+            if ($choice==='reminder') {
+                flash('fitness-notice',vp3_fit_reminder_v28($db,$user,$_POST));
+            } elseif (vp3_fit_follow_save_v28($db,$user,$_POST,time())) {
+                flash('fitness-notice','Main Feed preferences saved.');
+            } else {
+                flash('fitness-error','Check your current permissions, time and time zone before saving.');
+            }
+        } catch(InvalidArgumentException $e) {
+            flash('fitness-error',$e->getMessage());
+        } catch(Throwable $e) {
+            flash('fitness-error','Access or availability changed. Review your settings and try again.');
+        }
+        redirect(url('/fitness-specialist.php'));
+    }
     if (!is_string($choice) || !is_string($revision) || !vp3_fit_choice_v1($db,$user,$choice,$revision)) {
         flash('fitness-error','Your connection or permissions changed. Review the current settings and try again.');
     } else {
@@ -92,6 +109,9 @@ $memberHeaderActions='<a class="account-shell-button" href="'.e(url('/connection
 .fit-page ul{list-style:none;margin:6px 0;padding:0}
 .fit-page li{border-bottom:1px solid #e5e9ef;padding:12px 0}
 .fit-page li p{font-size:14px;margin:4px 0}
+.fit-page label{display:block;font-size:14px;font-weight:600}
+.fit-page :is(select,input[type=time],input[type=datetime-local]){display:block;max-width:100%;border:1px solid #c8d0da;border-radius:9px;background:white;color:inherit;font:inherit;padding:9px;margin-top:4px}
+.fit-page fieldset{min-width:0;display:flex;flex-wrap:wrap;gap:12px;align-items:center;border:0;width:100%;padding:0;margin:0}
 .fit-page .actions{margin-top:14px}
 .fit-page .review{border-left:3px solid #16805e;margin-top:14px;padding-left:14px}
 @media(max-width:520px){
@@ -129,6 +149,7 @@ $memberHeaderActions='<a class="account-shell-button" href="'.e(url('/connection
 <?php if($grant!==''):?><button name="choice" value="pause">Pause sharing</button><?php endif?>
 <button name="choice" value="clear" onclick="return confirm('Delete all workout reports here and pause sharing?')">Clear reports</button>
 </form></details></section>
+<?php if ($active) require __DIR__.'/includes/fitness-follow-panel-v28.php'; ?>
 <?php if($active&&$p):
  $answers=vp3_fit_answers_v1($p);$stat=$p['detailed_weeks'][0]??null;$previous=$p['detailed_weeks'][1]??null;?>
 <section class="account-panel"><small>7 days ending <?=e($p['ending_utc'])?> UTC</small>
@@ -146,7 +167,7 @@ $memberHeaderActions='<a class="account-shell-button" href="'.e(url('/connection
 <details><summary><?=e($question)?></summary><p><?=e($answers[$i])?></p></details>
 <?php endforeach?>
 <p class="muted">Comparisons use shared reports only. For background reviews, select Proactive in your VP3 specialist settings.</p>
-<div class="actions"><a href="https://fitness.vp3.me/#workout">Plan your next workout →</a></div></section>
+<div class="actions"><a href="https://fitness.vp3.me/#plan-review">Preview an editable routine →</a></div></section>
 <?php endif?>
 <?php if($active):?><h2>Latest workouts</h2><?php if(!$reports):?><p>No reports yet. <a href="https://fitness.vp3.me/#account">Choose a workout to share →</a></p><?php endif?>
 <?php foreach($reports as $s):
