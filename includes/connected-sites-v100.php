@@ -170,6 +170,8 @@ function vp3_connected_site_revoke_v100(PDO $pdo,int $userId,int $connectionId):
         if ($appKey==='fitness') {
             require_once __DIR__.'/fitness-connection-v2.php';
             vp3_fitness_release_v2($pdo,$userId);
+            require_once __DIR__.'/fitness-report-nutrition-v29.php';
+            vp3_nutrition_clear_v29($pdo,$userId);
             $pdo->prepare('DELETE FROM user_connected_site_codes WHERE connection_id=?')->execute([$connectionId]);
             $pdo->prepare('UPDATE user_connected_sites SET metadata_json=NULL WHERE id=?')->execute([$connectionId]);
         }

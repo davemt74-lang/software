@@ -10,6 +10,7 @@ require_once __DIR__.'/agent-specialist-runtime-v1.php';
 function vp3_fit_follow_install_v28(PDO $db):void
 {
     if ($db->inTransaction()) throw new LogicException('Install follow-ups outside transactions.');
+    vp3_nutrition_install_v29($db);
     if (schema_metadata_table_exists($db,'vp3_fit_follow_v28') && schema_metadata_table_exists($db,'vp3_fit_post_v28')) return;
     $mysql=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
     $suffix=$mysql?' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4':'';
@@ -35,11 +36,11 @@ function vp3_fit_follow_settings_v28(PDO $db,int $owner,bool $lock=false):array
 
 // A posting requires all four choices: reports, proactive specialist review,
 // Initiative on this owner's private Main Feed and the explicit subscription.
-function vp3_fit_follow_scope_v28(PDO $db,array $user,int $now):?array
+function vp3_fit_follow_scope_v28(PDO $db,array $user,int $now,bool $nutrition=false):?array
 {
     if (!vp3_fitness_private_v2($user)||vp3_fit_access_v1($db,$user)!=='available') return null;
     $owner=(int)$user['id'];
-    $grant=vp3_fit_approval_v1($db,$owner,$db->inTransaction());
+    $grant=$nutrition?vp3_nutrition_grant_v29($db,$owner,$db->inTransaction()):vp3_fit_approval_v1($db,$owner,$db->inTransaction());
     if (!$grant) return null;
     $state=vp3_specialist_runtime_access_v1($db,$user,'fitness',true);
     if (empty($state['allowed'])||empty($state['ready'])) return null;
@@ -109,6 +110,11 @@ function vp3_fit_week_v28(array $s,int $now):?DateTimeImmutable
 function vp3_fit_post_text_v28(PDO $db,array $user,array $scope,array $post):string
 {
     if (!hash_equals($scope['stamp'],$post['policy_stamp'])) return '';
+    if (str_starts_with($post['post_key'],'diet-')) {
+        if (empty($scope['nutrition'])) return '';
+        $days=vp3_nutrition_days_v29($db,$user,$scope['grant'],$post['week_end'],1);
+        return $days?"Fitness Specialist · Daily nutrition\n\n".implode("\n\n",vp3_nutrition_lines_v29($days,1)):'';
+    }
     if ($post['week_end']!=='') {
         $until=new DateTimeImmutable($post['week_end'],new DateTimeZone($post['zone_name']));
         $p=vp3_fit_progress_v1($db,$user,$until);
@@ -206,6 +212,18 @@ function vp3_fit_follow_tick_v28(PDO $db,int $limit,int $now):array
         // newer schedule. Errors and subsequent workers can safely retry.
         $db->prepare('UPDATE vp3_fit_follow_v28 SET next_check=? WHERE owner_id=? AND next_check<=?')->execute([$now+60,$id,$now]);
     }
+    if (vp3_nutrition_ready_v29($db)) {
+        $q=$db->prepare('SELECT owner_id FROM vp3_fit_nutrition_v29 WHERE next_check>0 AND next_check<=? ORDER BY next_check,owner_id LIMIT '.min(50,max(1,$limit)));
+        $q->execute([$now]);
+        foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            try {
+                $out['processed']+=vp3_nutrition_tick_v29($db,(int)$id,$now);
+            } catch(Throwable $e) {
+                $out['failed']++;
+            }
+            $db->prepare('UPDATE vp3_fit_nutrition_v29 SET next_check=? WHERE owner_id=? AND next_check>0 AND next_check<=?')->execute([$now+60,$id,$now]);
+        }
+    }
     return $out;
 }
 
@@ -213,12 +231,13 @@ function vp3_fit_replay_v28(PDO $db,array $user,int $agent,int $cid,int $message
 {
     $hidden='This private review is no longer available.';
     try {
-        $scope=vp3_fit_follow_scope_v28($db,$user,time());
-        if (!$scope||$scope['agent_id']!==$agent||$scope['conversation_id']!==$cid) return $hidden;
         $q=$db->prepare('SELECT * FROM vp3_fit_post_v28 WHERE owner_id=? AND message_id=?');
         $q->execute([(int)$user['id'],$message]);
         $post=$q->fetch(PDO::FETCH_ASSOC);
         if (!$post) return $hidden;
+        $scope=str_starts_with($post['post_key'],'diet-')
+            ?vp3_nutrition_digest_scope_v29($db,$user,time()):vp3_fit_follow_scope_v28($db,$user,time());
+        if (!$scope||$scope['agent_id']!==$agent||$scope['conversation_id']!==$cid) return $hidden;
         return vp3_fit_post_text_v28($db,$user,$scope,$post)?:$hidden;
     } catch(Throwable $e) {return $hidden;}
 }
@@ -256,6 +275,76 @@ function vp3_fit_reminder_v28(PDO $db,array $user,array $input):string
             $request,['operation'=>'create','schedule'=>$schedule],[],$scope['conversation_id'],$now,$checked['timezone']);
         $db->commit();
         return $result['answer'];
+    } catch(Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $e;
+    }
+}
+
+// Nutrition has its own opt-in and schedule even for members who never share
+// workouts. Reuse the owner, private Main Feed, Initiative and quiet-hour gates.
+function vp3_nutrition_schedule_v29(PDO $db,array $user,array $input,int $now):bool
+{
+    if (!vp3_fitness_private_v2($user)) return false;
+    $owner=(int)$user['id'];
+    $on=($input['digest']??null)==='1';
+    $zone=$input['zone']??'UTC';
+    $clock=$input['clock']??'09:00';
+    if (!is_string($zone)||!in_array($zone,DateTimeZone::listIdentifiers(),true)
+        ||!is_string($clock)||!preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D',$clock)) return false;
+    $db->beginTransaction();
+    try {
+        $scope=$on?vp3_fit_follow_scope_v28($db,$user,$now,true):null;
+        $s=vp3_nutrition_settings_v29($db,$owner,true);
+        if (empty($s['approval']) || $s['revision']!==($input['nutrition_revision']??null)
+            || ($on && (!$scope || $scope['stamp']!==($input['policy_stamp']??null)))) {
+            $db->rollBack();
+            return false;
+        }
+        $db->prepare('UPDATE vp3_fit_nutrition_v29 SET policy_stamp=?,revision=?,digest_start=?,next_check=?,zone_name=?,clock_time=? WHERE owner_id=?')
+            ->execute([$scope['stamp']??'',bin2hex(random_bytes(16)),$on?$now:0,$on?$now:0,$zone,$clock,$owner]);
+        $db->commit();
+        return true;
+    } catch(Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $e;
+    }
+}
+
+function vp3_nutrition_digest_scope_v29(PDO $db,array $user,int $now):?array
+{
+    $scope=vp3_fit_follow_scope_v28($db,$user,$now,true);
+    if (!$scope) return null;
+    $s=vp3_nutrition_settings_v29($db,(int)$user['id'],$db->inTransaction());
+    if (empty($s['digest_start']) || !hash_equals($scope['stamp'],$s['policy_stamp'])) return null;
+    $scope['stamp']=hash('sha256','nutrition|'.$scope['stamp'].'|'.$s['revision']);
+    return $scope+['nutrition'=>$s];
+}
+
+function vp3_nutrition_tick_v29(PDO $db,int $owner,int $now):int
+{
+    $db->beginTransaction();
+    try {
+        $q=$db->prepare('SELECT * FROM users WHERE id=? AND is_active=1'.vp3_specialist_management_lock_v1($db));
+        $q->execute([$owner]);
+        $user=$q->fetch(PDO::FETCH_ASSOC);
+        if ($user && function_exists('user_account_types_for_user_id')) $user['roles']=user_account_types_for_user_id($owner,(string)($user['role']??''));
+        $scope=$user?vp3_nutrition_digest_scope_v29($db,$user,$now):null;
+        $count=0;
+        if (!$scope) {
+            $db->prepare("UPDATE vp3_fit_nutrition_v29 SET digest_start=0,next_check=0,policy_stamp='' WHERE owner_id=?")->execute([$owner]);
+        } elseif (!$scope['quiet']) {
+            $s=$scope['nutrition'];
+            $local=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($s['zone_name']));
+            $due=$local->setTime((int)substr($s['clock_time'],0,2),(int)substr($s['clock_time'],3));
+            if ($due>$local) $due=$due->modify('-1 day');
+            if ($due->getTimestamp()>=(int)$s['digest_start'] && (int)$s['next_check']<=$now) {
+                $day=$due->modify('-1 day')->format('Y-m-d');
+                $count=vp3_fit_post_once_v28($db,$user,$scope,'diet-'.$day,$day,$s['zone_name'],$now);
+            }
+        }
+        $db->commit();
+        return $count;
     } catch(Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();
         throw $e;

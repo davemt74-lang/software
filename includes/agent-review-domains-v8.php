@@ -30,7 +30,7 @@ const VP3_REVIEW_DOMAINS_V8=[
     'annotation'=>['anchor','Current authorized document, version and exact range','Hold a shifted anchor or unverified claim','Retain the annotation as a lead'],
     'mission'=>['dependency','Current milestone and proof its dependency closed','Hold an open dependency despite completed analysis','Advance a separate milestone'],
     'connected-sites'=>['ticket','Current authorized site, ticket state and urgency','Stop when superseded or resolved','Review the specific ticket separately from totals'],
-    'fitness'=>['workout','Owner-approved activity summary for the matching dates','Stop when consent or access ends','Report only tracked time and flag estimated calories'],
+    'fitness'=>['workout','Owner-approved workout or nutrition summary for the matching dates','Stop when consent or access ends','Flag estimated activity, partial nutrients and missing dates'],
     'hardware'=>['device','Physical device, revision and measured result','Keep simulated and physical tests separate','Retain the simulation only'],
     'location'=>['arrival','Permitted arrival, accuracy and observation after consent','Stop on revocation, delayed or imprecise fixes','Keep travel time uncertain'],
     'eyes'=>['capture','Requested observation and still active camera grant','Stop on expiry or absent consent','Await a fresh request'],
@@ -90,7 +90,7 @@ function vp3_review_depth_v8(string $id,array $review,?array $source,int $now):a
     if($source!==null&&in_array($gap,['withdrawn','stop'],true))$review['next']='hold';
     elseif($source!==null&&$review['next']!=='hold'&&in_array($gap,['incomplete','conflict','missing','unconfirmed'],true))$review['next']='verify';
     if($review['alternative']==='none'&&$careful)$review['alternative']='wait';
-    $review['inspection']=['fact'=>VP3_REVIEW_DOMAINS_V8[$id][0],'gap'=>$gap,'observations'=>(int)($source!==null),
+    $review['inspection']=['fact'=>$id==='fitness'&&($source['source_kind']??'')==='nutrition_summary'?'nutrition':VP3_REVIEW_DOMAINS_V8[$id][0],'gap'=>$gap,'observations'=>(int)($source!==null),
         'reviewed'=>$now,'recheck'=>min($due>$now?$due:PHP_INT_MAX,
             is_int($source['expires_epoch']??null)&&$source['expires_epoch']>$now?$source['expires_epoch']:PHP_INT_MAX,
             $now+($careful?60:300))];
@@ -130,7 +130,12 @@ function vp3_review_domain_stop_v8(string $role,array $s):bool
         'annotation'=>$no('range_verified')||$different('document_revision','current_revision'),
         'mission'=>$yes('dependency_open'),
         'connected-sites'=>$yes('resolved')||$different('ticket_revision','current_revision'),
-        'fitness'=>($s['source_kind']??'')!=='workout_summary'||!$yes('energy_is_estimate')||$yes('revoked')||$yes('paused'),
+        'fitness'=>$yes('revoked')||$yes('paused')||match($s['source_kind']??''){
+            'workout_summary'=>!$yes('energy_is_estimate'),
+            'nutrition_summary'=>!$yes('nutrition_authorized')||!$yes('coverage_checked')
+                ||!is_int($s['revision']??null)||$s['revision']<1||$s['revision']!==($s['current_revision']??null),
+            default=>true,
+        },
         'hardware'=>$yes('simulated')&&$yes('physical_claim'),
         'location'=>$no('consent_active')||$yes('delayed_fix'),
         'eyes'=>$no('camera_authorized')||$no('capture_requested'),

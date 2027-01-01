@@ -9,6 +9,12 @@ on:
       - 'chat-try-on.*'
       - '**/specialist*'
       - '**/fitness-*'
+      - 'tests/fitness_*.py'
+      - '**/phone-meal-*'
+      - 'phone-share.js'
+      - 'phone-camera-holder-v1.js'
+      - 'phone-location-v1.js'
+      - 'tests/phone-groceries-r29.mjs'
       - 'connected-site-authorize.php'
       - 'connections.php'
       - '**/agent-specialist*'
@@ -116,6 +122,7 @@ jobs:
           php tests/fitness-specialist-v1.php --configured
           php tests/fitness-reports-v1.php
           php tests/fitness-r28.php
+          php tests/fitness-r29.php
           php tests/phone-meal-v1.php
       - name: Check out the matching public Fitness R25 account and report code
         if: matrix.php == '8.4'
@@ -304,6 +311,8 @@ jobs:
           VP3_SM2_SCREENSHOT_DIR: artifacts/specialist-usage
           VP3_SM2B_SCREENSHOT_DIR: artifacts/specialist-pricing
         run: |
+          node tests/phone-meal-browser-v1.mjs
+          node tests/phone-groceries-r29.mjs
           node tests/annotation-workspace-browser.mjs
           node tests/specialist-management-browser-v1.mjs
           node tests/specialist-management-http-browser-v1.mjs

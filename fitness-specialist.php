@@ -21,6 +21,22 @@ vp3_fit_follow_install_v28($db);
 if ($isPost) {
     $choice=$_POST['choice']??null;
     $revision=$_POST['fitness_revision']??null;
+    if (is_string($choice) && str_starts_with($choice,'nutrition-')) {
+        try {
+            $ok=$choice==='nutrition-schedule'?vp3_nutrition_schedule_v29($db,$user,$_POST,time()):
+                (is_string($_POST['nutrition_revision']??null) && vp3_nutrition_choice_v29($db,$user,$choice,$_POST['nutrition_revision']));
+            if ($ok) flash('fitness-notice',match($choice) {
+                'nutrition-allow'=>'Nutrition enabled. Preview each date you want to share in Food & Diet.',
+                'nutrition-pause'=>'Nutrition and daily reviews paused. Previously shared totals are hidden.',
+                'nutrition-clear'=>'Nutrition sharing stopped and shared nutrition totals deleted.',
+                default=>'Nutrition delivery preferences saved.',
+            });
+            else flash('fitness-error','Review your current nutrition permissions and schedule before saving.');
+        } catch(Throwable $e) {
+            flash('fitness-error','Check your Fitness connection and try again.');
+        }
+        redirect(url('/fitness-specialist.php#nutrition'));
+    }
     if ($choice==='followups'||$choice==='reminder') {
         try {
             if ($choice==='reminder') {
@@ -67,7 +83,7 @@ $clock=static fn(int $s)=>sprintf('%d:%02d',intdiv($s,60),$s%60);
 $show=static fn($n,$unit)=>$n===null?'—':$n.$unit;
 $memberHeaderUser=$user;
 $memberHeaderTitle='Fitness Specialist';
-$memberHeaderSubtitle='Review shared workouts and manage access.';
+$memberHeaderSubtitle='Review shared workouts, nutrition and permissions.';
 $memberHeaderActions='<a class="account-shell-button" href="'.e(url('/connections.php?app=fitness#connections-app-fitness')).'">Connections</a>';
 ?><!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -131,7 +147,7 @@ $memberHeaderActions='<a class="account-shell-button" href="'.e(url('/connection
 <section class="account-canvas">
 <div class="account-canvas-inner fit-page">
 <div class="split"><h1>Fitness Specialist</h1><a href="https://fitness.vp3.me/#account">Open VP3 Fitness ↗</a></div>
-<small>Extra Value &nbsp; / &nbsp; <?=$active?($detail?'Detailed reports allowed':'Summaries only'):'Sharing off'?></small>
+<small>Workouts &nbsp; / &nbsp; <?=$active?($detail?'Detailed reports allowed':'Summaries only'):'Sharing off'?></small>
 <?php if ($notice=flash('fitness-notice')): ?><div class="account-alert success" role="status"><?=e($notice)?></div><?php endif ?>
 <?php if ($error=flash('fitness-error')): ?><div class="account-alert error" role="alert"><?=e($error)?></div><?php endif ?>
 <section class="account-panel">
@@ -149,6 +165,7 @@ $memberHeaderActions='<a class="account-shell-button" href="'.e(url('/connection
 <?php if($grant!==''):?><button name="choice" value="pause">Pause sharing</button><?php endif?>
 <button name="choice" value="clear" onclick="return confirm('Delete all workout reports here and pause sharing?')">Clear reports</button>
 </form></details></section>
+<?php require __DIR__.'/includes/fitness-nutrition-panel-v29.php'; ?>
 <?php if ($active) require __DIR__.'/includes/fitness-follow-panel-v28.php'; ?>
 <?php if($active&&$p):
  $answers=vp3_fit_answers_v1($p);$stat=$p['detailed_weeks'][0]??null;$previous=$p['detailed_weeks'][1]??null;?>

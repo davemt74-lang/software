@@ -1018,6 +1018,7 @@
     delete detail.dataset.deviceId;
     if (!d) return;
     detail.dataset.deviceId = d.id;
+    if(d.role!=='owner')summary.append(element('p','Upload Meal is available only on an unassigned personal Owner phone linked to Fitness.','phone-detail-meta'));
     summary.append(element('h3',d.name),element('p',(roleLabels[d.role] || 'Device')+' · '+connection(d)+' · '+stateLabels[effectiveState(d)],'phone-detail-meta'));
     const fields = element('dl',undefined,'phone-info');
     function field(label,value) { fields.append(element('dt',label),element('dd',value)); }
@@ -1195,7 +1196,7 @@
       fields.append(roleLabel, locationLabel);
       const actions = element('div',undefined,'phone-command-row');
       actions.append(actionButton('approve','Approve','phone-primary'),actionButton('deny','Deny'));
-      card.append(fields,actions);
+      card.append(fields,element('p','Upload Meal requires a personal, unassigned Owner phone and linked VP3 Fitness account. Leave shared phones as Guest or Device.'),actions);
       pendingHost.append(card);
     }
   }

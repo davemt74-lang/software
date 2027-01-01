@@ -72,6 +72,9 @@ window.VP3PhoneMealV1 = function (request, pairedPhone) {
       if (!current(item) || opening !== attempt) return;
       if (result.eligible !== true || typeof result.proof !== 'string' ||
           !/^[0-9]{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(result.proof)) throw Error();
+      // R7 can hold a local preview while the ordinary camera is idle.
+      // Stop its tracks before the Fitness shutter opens. No scene is sent.
+      window.dispatchEvent(new Event('vp3:camera-stop-all'));
       location.assign('https://fitness.vp3.me/#upload-meal/' + result.proof);
     } catch {
       if (!current(item) || opening !== attempt) return;
