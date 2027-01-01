@@ -8,6 +8,9 @@ on:
       - '**/homeserver-*r7*'
       - '**/phone-*r7*'
       - 'includes/ddd-connections-v1.php'
+      - 'includes/homeserver-https-relay-v1300.php'
+      - 'api/homeserver-connection-v1200.php'
+      - 'api/homeserver-status.php'
       - 'api/ddd-connections-v1.php'
       - 'api/phone-location-v1.php'
       - 'phone-location*'
@@ -25,7 +28,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   diagnostics:
-    runs-on: ubuntu-latest
+    # The R7 checkout pins Playwright 1.58, which supports Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       mysql:
@@ -95,3 +99,11 @@ jobs:
           python -B tests/phone_diagnostics_r7.py
           python -B tests/system_health_r7.py
           python -B tests/phone_joint_r7.py
+
+      # The general recovery workflow covers these on PRs, but not this branch.
+      - name: Confirm existing camera sharing and Chat receipts
+        if: github.event_name == 'push'
+        working-directory: cloud
+        run: |
+          node tests/phone-camera-e2e.mjs --receipts
+          node tests/phone-camera-e2e.mjs
