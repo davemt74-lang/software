@@ -283,7 +283,7 @@ $noticeProvider = is_string($result) && str_starts_with($result, 'youtube_') ? '
 $selectedApp = $_GET['app'] ?? '';
 $openApp = $notice && !in_array($result, ['disconnected', 'youtube_disabled'], true)
     ? $noticeProvider
-    : (in_array($selectedApp, ['gmail', 'youtube', 'github', 'fitness'], true) ? $selectedApp : '');
+    : (in_array($selectedApp, ['gmail', 'youtube', 'github', 'fitness', 'fourbag'], true) ? $selectedApp : '');
 $endpoint = url('/connection-oauth.php');
 $githubConnection=['connected'=>false,'app'=>['ready'=>false],'repositories'=>[]];
 try{if($pdo&&(!$embedded||$embeddedApp==='github'))$githubConnection=vp3_github_state_v1($pdo,$user);}catch(Throwable){}
@@ -343,6 +343,42 @@ if ($showFitness) {
             $fitness['linked']=>'Linked · Specialist off', $fitness['pending']=>'Pending',
             $fitnessConfigured=>'Ready to connect', default=>'Setup required',
         }];
+}
+if (!$embedded && $pdo && vp3_connection_settings_private_v1($user)) {
+    require_once __DIR__.'/includes/fourbag-v33.php';
+    if (vp3_fb33_private($user)) {
+        $fb33Message='';$fb33Row=null;$fb33Ready=true;
+        try {
+            vp3_fb33_origin();
+            $fb33Row=vp3_fb33_row($pdo,(int)$user['id']);
+            if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['action']??'')==='fourbag_connection') {
+                $openApp='fourbag';
+                if (isset($_POST['settings_app']) || ($_POST['fourbag_owner']??null)!==(string)$user['id']
+                    || !is_string($_POST['csrf_token']??null) || !verify_csrf()) {
+                    throw new VP3FourbagException33('Refresh this private connection and try again.');
+                }
+                if(($_POST['choice']??'')==='chat'){
+                    if(($fb33Row['link_state']??'')!=='linked'||$fb33Row['link_ref']!==($_POST['fourbag_ref']??null))
+                        throw new VP3FourbagException33('Refresh this connection before opening Chat.');
+                    $route=vp3_fb33_chat_route($pdo,$user);
+                    redirect(url('/chat.php?'.http_build_query($route)));
+                }
+                $fb33Message=vp3_fb33_manage($pdo,$user,(string)($_POST['fourbag_ref']??''),(string)($_POST['choice']??''));
+                $fb33Row=vp3_fb33_row($pdo,(int)$user['id']);
+            }
+        } catch (VP3FourbagException33 $e) {
+            $fb33Message=$e->getMessage();
+            try {vp3_fb33_origin();} catch(Throwable){$fb33Ready=false;}
+        } catch(Throwable) {
+            $fb33Ready=false;
+            $fb33Message='Unable to open this link. Check the VP3 credential key and database permissions.';
+        }
+        $health['fourbag']=null;
+        $apps['fourbag']=['name'=>'Fourbag','description'=>'Manage your player and approved game requests with Connected Sites.',
+            'linked'=>$fb33Row!==null,'ready'=>($fb33Row['link_state']??'')==='linked','status'=>!$fb33Ready?'Unavailable':match($fb33Row['link_state']??''){
+                'linked'=>'Linked','pending'=>'Awaiting confirmation','paused'=>'Paused','removing'=>'Disconnect pending',default=>'Ready to connect',
+            }];
+    }
 }
 $healthLabels = [
     'healthy' => 'Verified',
@@ -416,6 +452,8 @@ header('Cache-Control: private, no-store');
                         <span class="connections-app-icon connections-icon-<?= e($provider) ?>" aria-hidden="true">
                           <?php if ($provider === 'gmail'): ?>
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg>
+                          <?php elseif($provider==='fourbag'): ?>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 8h10M7 12h7M7 16h4"/></svg>
                           <?php elseif($provider==='fitness'): ?>
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" transform="rotate(-35)"><path d="M2 10v4m3-7v10m3-8v6m0-3h8m0-3v6m3-8v10m3-7v4"/></svg>
                           <?php elseif($provider==='github'): ?>
@@ -451,7 +489,11 @@ header('Cache-Control: private, no-store');
                             <?php endif; ?>
                           </div>
                         <?php endif; ?>
-                        <?php if ($provider==='fitness'): require __DIR__.'/includes/fitness-card-v2.php'; elseif ($provider === 'gmail'): ?>
+                        <?php if ($provider==='fourbag'): ?>
+                           <?php if ($fb33Ready): require __DIR__.'/includes/fourbag-card-v33.php'; else: ?>
+                              <p class="connections-notice"><?=e($fb33Message)?></p>
+                           <?php endif; ?>
+                        <?php elseif ($provider==='fitness'): require __DIR__.'/includes/fitness-card-v2.php'; elseif ($provider === 'gmail'): ?>
                           <?php if (empty($summary['schema_ready'])): ?>
                             <p class="connections-notice">Gmail will be available after an administrator runs Database Upgrade.</p>
                           <?php else: ?>

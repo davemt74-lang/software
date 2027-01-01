@@ -47,6 +47,12 @@ on:
       - 'phone-diagnostics-*'
       - 'phone-camera-*'
       - 'phone-video-scene-capture-v1.js'
+      - 'connections.php'
+      - 'fourbag-connect.php'
+      - 'api/fourbag-token-v33.php'
+      - 'includes/fourbag-*.php'
+      - 'includes/connected-sites-chat-v1.php'
+      - 'tests/fourbag-connect-v33.php'
       - 'phone-meal-v1.js'
       - 'includes/phone-meal-v1.php'
       - 'includes/phone-camera-app-view.php'
@@ -212,6 +218,13 @@ jobs:
           php tests/private-alerts-r7.php
           VP3_R7_LEGACY_WORKERS=../legacy-workers node tests/private-alerts-r7.mjs
           node tests/alert-workers-v4.cjs --with-mysql
+      - name: Check Fourbag consent and independent Connected Sites and Fitness routing
+        working-directory: cloud
+        run: |
+          php tests/fourbag-connect-v33.php
+          php tests/connected-sites-chat-v1.php
+          php tests/fitness-r29.php
+          node tests/phone-groceries-r29.mjs
       - name: Check Upload Meal, existing camera sessions and the released Fitness handoff
         working-directory: cloud
         run: |

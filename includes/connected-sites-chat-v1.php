@@ -90,6 +90,10 @@ function vp3_connected_sites_chat_connections_v1(PDO $pdo,int $owner,bool $requi
 /** Resolve an explicit command or an exact private ticket continuation before general Chat tools. */
 function vp3_connected_sites_chat_request_v1(PDO $pdo, array $user, array $principal, string $query, int $conversationId=0): ?array
 {
+    if (stripos($query,'fourbag')!==false) {
+        require_once __DIR__.'/fourbag-v33.php';
+        if (vp3_fb33_question($query)!==null) return ['fourbag_v33'=>true];
+    }
     if (preg_match('/\b(?:workouts?|fitness|meals?|food|diet|nutrition|protein|hydration|carbs?|nutrients?)\b/i',$query)) {
         require_once __DIR__.'/fitness-chat-v28.php';
         if (vp3_fit_question_v28($query)) return ['fitness_review_v28'=>true];
@@ -429,6 +433,11 @@ function vp3_connected_sites_chat_error_v1(string $label, string $name, Throwabl
 function vp3_connected_sites_chat_v1(PDO $pdo, array $user, array $principal, string $query, int $conversationId, int $messageId, ?array $explicitPlan=null): ?array
 {
     if($conversationId<1||$messageId<1)return null;
+    if (!empty($explicitPlan['fourbag_v33']) || stripos($query,'fourbag')!==false) {
+        require_once __DIR__.'/fourbag-v33.php';
+        $question=vp3_fb33_question($query);
+        if ($question!==null) return vp3_fb33_chat($pdo,$user,$principal,$conversationId,$messageId,$question);
+    }
     if (!empty($explicitPlan['fitness_review_v28']) || preg_match('/\b(?:workouts?|fitness|meals?|food|diet|nutrition|protein|hydration|carbs?|nutrients?)\b/i',$query)) {
         require_once __DIR__.'/fitness-chat-v28.php';
         if (vp3_fit_question_v28($query)) return vp3_fit_chat_v28($pdo,$user,$principal,$conversationId,$query);
