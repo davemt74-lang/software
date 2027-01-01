@@ -3,8 +3,13 @@
     <h2 id="phone-camera-title">Camera</h2>
     <video id="phone-camera-preview" aria-label="This phone’s camera" muted autoplay playsinline hidden></video>
     <button type="button" id="phone-camera-close" aria-label="Close camera" hidden>×</button>
+    <button type="button" id="phone-camera-apps-toggle" aria-label="Camera actions" aria-expanded="false" aria-controls="phone-camera-apps" hidden>+</button>
+    <div id="phone-camera-apps" role="group" aria-label="Camera actions" hidden>
+      <button type="button" id="phone-camera-meal" hidden>Upload Meal</button>
+    </div>
     <span id="phone-camera-mode" hidden></span>
     <div class="camera-feedback">
+      <p id="phone-camera-meal-status" role="status"></p>
       <p id="phone-camera-status" role="status" aria-live="polite"></p>
       <p id="phone-camera-audio-status" role="status"></p>
       <p id="clip-camera-status" role="status"></p>

@@ -61,6 +61,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-chat-video-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-chat-video-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-recording-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-recording-holder-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-camera-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-camera-holder-v1.js'), 0, 12) ?>" defer></script>
+  <script src="phone-meal-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-meal-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-media-submission-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-submission-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-media-review-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-review-v1.css'), 0, 12) ?>">
   <script src="phone-production-tasks-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-production-tasks-v1.js'), 0, 12) ?>" defer></script>
@@ -420,6 +421,8 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
       <div id="phone-apps" class="phone-apps" role="group" aria-label="Phone apps" hidden>
         <h2>Phone apps</h2>
         <button type="button" id="phone-app-camera"><span aria-hidden="true" class="phone-app-icon camera-icon"></span>Camera</button>
+        <button type="button" id="phone-app-meal" hidden><span aria-hidden="true" class="phone-app-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v5a4 4 0 0 0 8 0V3M7 3v18M20 21V3c-4 1-5 6-5 11h5"/></svg></span>Upload Meal</button>
+        <p id="phone-app-meal-status" role="status"></p>
         <button type="button" id="phone-share-open" hidden><span aria-hidden="true" class="phone-app-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4Z"/></svg></span>Send this to my agent</button>
         <button type="button" id="phone-app-save-place" hidden><span aria-hidden="true" class="phone-app-icon place-icon"></span>Save location</button>
       </div>
