@@ -2,6 +2,8 @@
 
 Append --meals to also exercise a paired phone with the Food & Diet build,
 Playwright and Chromium (set CHROMIUM_PATH to use a system executable).
+Append --nutrition to exercise the opt-in summary and corrections across both sites.
+Optional VP3_TEST_FITNESS_SITE points to a locally assembled full site for this run.
 Requires PHP 8.2+ with curl, mbstring, openssl and pdo_sqlite.
 Two disposable PHP servers use only 127.0.0.1. Cloud bootstrap provides a signed-in
 fixture and a SQLite dialect adapter. Fitness keeps its real session, journal, client,
@@ -66,9 +68,9 @@ def stage(root):
     # The report itself is real. Global navigation and notifications are outside this fixture.
     for name in ("workspace-sidebar-v82.php", "member-header.php"):
         (cloud / "includes" / name).write_text("")
-    if "--meals" in sys.argv[2:]:
+    if "--meals" in sys.argv[2:] or "--nutrition" in sys.argv[2:]:
         shutil.copyfile(CLOUD / "api/phone-location-v1.php", cloud / "api/phone-location-v1.php")
-        shutil.copytree(VFIT / "app", fit)
+        shutil.copytree(Path(os.getenv("VP3_TEST_FITNESS_SITE") or VFIT / "app"), fit)
         return cloud, fit
     fit.mkdir()
     for file in (VFIT / "app").glob("*.php"):
@@ -210,6 +212,19 @@ def exercise(port, db, private, client, fit_db):
     status = client.api("reports-status", account)
     assert status["state"] == "ready" and not status["automatic"] and not status["detailed"]
     print("PASS opt-in specialist, separate sharing consent, automatic sharing off")
+    if "--nutrition" in sys.argv[2:]:
+        from fitness_nutrition import exercise_nutrition
+        exercise_nutrition(client, account, request, choose, db)
+        password = secrets.token_hex(20)
+        client.api("password", {"password": password})
+        detached = client.api("vp3-detach", {"password": password})
+        assert not detached["user"]["vp3"] and not detached.get("nutritionWarning")
+        assert not db.execute("SELECT 1 FROM vp3_fit_nutrition_v29").fetchone()
+        assert not db.execute("SELECT 1 FROM vp3_fit_days_v29").fetchone()
+        assert complete(decision(*start("attach")), "linked")["id"] == member["id"]
+        assert client.api("reports-status", account)["state"] == "ready"
+        choose("nutrition-allow")
+        print("PASS local unlink clears nutrition before re-link, independent workout permission preserved")
 
     selection = dict(account, id="workout-1", start=(int(time.time()) - 90) * 1000)
     workout = dict(id=selection["id"], start=selection["start"], workspace="workout", kind=1, total=60,
@@ -253,6 +268,9 @@ def exercise(port, db, private, client, fit_db):
     assert grant()[0] == "revoked" and not specialist()["enabled"]
     assert "Revoked" in directory() and "Reports &amp; consent" not in directory()
     assert not db.execute("SELECT 1 FROM vp3_fit_consent_v1").fetchone()
+    if "--nutrition" in sys.argv[2:]:
+        assert not db.execute("SELECT 1 FROM vp3_fit_nutrition_v29").fetchone()
+        assert not db.execute("SELECT 1 FROM vp3_fit_days_v29").fetchone()
     assert client.api("reports-status", account)["state"] == "disconnected"
     assert "Bicycle" not in request("/fitness-specialist.php")
     client.api("logout")

@@ -6,12 +6,12 @@ by a ninth run of the original combination after rollback.
 
 | Component | Released baseline (0) | Candidate (1) |
 | --- | --- | --- |
-| Cloud | 6fae1c4aff70, including #1364 | The exact Cloud checkout at HEAD |
+| Cloud | 0a95cb0c63d1, including #1364 and Fitness R29 (#1365) | The exact Cloud checkout at HEAD |
 | HomeServer | e8f6d3d2bb95, the first parent of #399 | 22beb998882b, the complete R7 merge |
 | Phone | Scripts and assets from released Cloud | Scripts and assets from candidate Cloud |
 
-The branch carries the released changes without merging main. Keep the
-released commit available as a separate Git object. The phone version is
+The comparison pins the release separately so later changes to main cannot
+move the baseline during the run. The phone version is
 chosen independently of the serving Cloud and identified by a digest of
 the phone bundle. The R7 native snapshot includes the work from #398.
 
@@ -56,7 +56,7 @@ HomeServer checkout needs at least two generations of history.
    Repeat on the other port with `--engine mariadb` and `mariadb.json`.
    Each run checks the identity reported by the server.
 3. For the quiet test run
-   `node tests/homeserver-performance-r7.mjs 6fae1c4aff702b2b620ed6eae8f49fc246fb9f3d baseline > ../evidence/baseline.jsonl`.
+   `node tests/homeserver-performance-r7.mjs 0a95cb0c63d105748078a2909fda17eea7e49fb7 baseline > ../evidence/baseline.jsonl`.
    Repeat with `combined` and `combined.jsonl` during the database tests.
    The label describes the scenario. Verify concurrent activity separately.
    Each workload covers both builds, two viewport sizes, cold and warm cache

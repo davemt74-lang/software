@@ -323,10 +323,10 @@ jobs:
         with:
           persist-credentials: false
           path: cloud
-      # The release was carried without changing the development branch's parents.
+      # Pin the released Cloud independently of the candidate checkout depth.
       - uses: actions/checkout@v4
         with:
-          ref: 6fae1c4aff702b2b620ed6eae8f49fc246fb9f3d
+          ref: 0a95cb0c63d105748078a2909fda17eea7e49fb7
           persist-credentials: false
           path: released
       - uses: actions/checkout@v4

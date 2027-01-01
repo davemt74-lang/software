@@ -13,7 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-PREVIOUS = ("6fae1c4aff702b2b620ed6eae8f49fc246fb9f3d", "e8f6d3d2bb9512bd6566ff8a5d866ba884d681c9")
+PREVIOUS = ("0a95cb0c63d105748078a2909fda17eea7e49fb7", "e8f6d3d2bb9512bd6566ff8a5d866ba884d681c9")
 NATIVE_R7 = "22beb998882bab110912e6913cf81c79b108ba29"
 CLOUD = Path(__file__).resolve().parents[1]
 CLOUD_FILES = (
@@ -70,8 +70,7 @@ def pin(repo, old, paths):
     check(not git(repo, "status", "--porcelain"), "working tree must be clean")
     sha = git(repo, "rev-parse", "HEAD")
     check(old != sha, "missing candidate")
-    # #1364 was carried into the Cloud branch without a merge commit. The two
-    # independent Git trees, not main ancestry, identify the tested snapshots.
+    # Both snapshots are fetched independently in shallow CI checkouts.
     check(git(repo,"rev-parse","--verify",old+"^{commit}")==old,"missing released source")
     if paths == NATIVE_FILES:
         check(sha==NATIVE_R7 and git(repo,"rev-parse","HEAD^1")==old,"unexpected HomeServer pair")

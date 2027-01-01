@@ -5,8 +5,8 @@ $fitnessHelp = match (true) {
     $fitness['pending'] => 'Finish signing in to Fitness with the same VP3 account.',
     !$fitness['linked'] && !$fitnessConfigured => 'An administrator needs to set up VP3 sign-in in Fitness.',
     !$fitness['linked'] => 'Link your Fitness account. Choose whether to activate the specialist when you approve the connection.',
-    $fitness['active'] => $fitness['consent'] ? 'Report sharing is on. Choose individual workouts in Fitness.' : 'Report sharing is off. You can still ask for movement cues.',
-    $fitness['can_enable'] => 'Activation uses one specialist slot. Workout reports require separate permission.',
+    $fitness['active'] => $fitness['consent'] ? 'Workout sharing is on. Choose individual workouts in Fitness. Nutrition has its own permission.' : 'Workout sharing is off. Manage nutrition separately in Reports & consent.',
+    $fitness['can_enable'] => 'Activation uses one specialist slot. Workout and nutrition reports require separate permissions.',
     default => match ($fitness['reason']) {
         'slots_exceeded' => 'All your specialist slots are in use. Free a slot to use Fitness.',
         'package_unavailable','no_extra_slots','slot_limit_required' => 'Your plan needs Fitness access and an Extra Value slot.',
@@ -39,6 +39,6 @@ $fitnessHelp = match (true) {
     <button class="connections-button connections-secondary" name="choice" value="disable">Deactivate specialist</button>
   <?php endif ?>
   <?php if ($fitness['id']): ?>
-    <button class="connections-button connections-secondary" name="choice" value="disconnect" onclick="return confirm('Disconnect Fitness, deactivate the specialist and stop future reports?')">Disconnect</button>
+    <button class="connections-button connections-secondary" name="choice" value="disconnect" onclick="return confirm('Disconnect Fitness, disable the specialist and delete shared nutrition summaries?')">Disconnect</button>
   <?php endif ?>
 </form>

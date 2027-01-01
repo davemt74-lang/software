@@ -49,7 +49,7 @@ function vp3_specialist_definitions_v1(): array
         'location'=>['Location', 'extra', false, 'Use approved location and check-in information.'],
         'operator'=>['Operator', 'extra', false, 'Help with phone conversations and approved call follow-through.'],
         'development'=>['Agent Development', 'extra', false, 'Help develop and maintain your Agent workflows.'],
-        'fitness'=>['Fitness Specialist', 'extra', false, 'Compare shared workouts and teach movement patterns using tracked time and estimated energy.'],
+        'fitness'=>['Fitness Specialist', 'extra', false, 'Compare shared workouts, teach movement patterns and review separately approved nutrition totals and gaps.'],
     ];
     $catalog = [];
     foreach ($rows as $id=>[$label, $kind, $default, $description]) {

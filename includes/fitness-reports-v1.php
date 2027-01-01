@@ -168,7 +168,7 @@ function vp3_fit_receive_v1(PDO $db,string $secret,string $body,string $sig):arr
         throw new InvalidArgumentException('Invalid request');
     $m=json_decode($body,true,8);
     if (!is_array($m)||!is_int($m['ts']??null)||abs(time()-$m['ts'])>90||!is_int($m['uid']??null)||$m['uid']<1||
-        !in_array($m['op']??null,['check','send','confirm','meal'],true)) throw new InvalidArgumentException('Invalid request');
+        !in_array($m['op']??null,['check','send','confirm','meal','nutrition-check','nutrition-send','nutrition-remove','nutrition-detach'],true)) throw new InvalidArgumentException('Invalid request');
     $owner=$m['uid'];
     $q=$db->prepare('SELECT * FROM users WHERE id=? AND is_active=1');
     $q->execute([$owner]);$u=$q->fetch(PDO::FETCH_ASSOC);
@@ -184,6 +184,10 @@ function vp3_fit_receive_v1(PDO $db,string $secret,string $body,string $sig):arr
     }
     $state=vp3_fit_access_v1($db,$u);
     if ($state!=='available')return ['state'=>$state];
+    if (str_starts_with($m['op'],'nutrition-')) {
+        require_once __DIR__.'/fitness-report-nutrition-v29.php';
+        return vp3_nutrition_receive_v29($db,$u,$m);
+    }
     if (!vp3_fit_schema_ready_v1($db)) return ['state'=>'consent'];
     $grant=vp3_fit_approval_v1($db,$owner);
     $key=vp3_fit_wire_key23($grant);
