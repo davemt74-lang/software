@@ -9,6 +9,10 @@ on:
       - 'chat-try-on.*'
       - '**/specialist*'
       - '**/fitness-*'
+      - '**/ddd-*'
+      - 'vp3-scene30.js'
+      - 'agent-eyes.js'
+      - 'assets/mediapipe/**'
       - 'tests/fitness_*.py'
       - '**/phone-meal-*'
       - 'phone-share.js'
@@ -109,8 +113,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: davemt74-lang/vfit
-          ref: 4183eea84832a72559ae828e4fdeffb9089b2dd8
-          path: .fitness-r29
+          ref: f4307b255d1b9b978154030409d92ecaac08538c
+          path: .fitness-r30
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -124,9 +128,12 @@ jobs:
         run: |
           python -m pip install playwright==1.57.0
           python -m playwright install --with-deps chromium
-          python3 .fitness-r29/scripts/build.py --verify-r29
-          php .fitness-r29/tests/nutrition29.php .fitness-r29/dist/site .
-          VP3_TEST_FITNESS_SITE="$PWD/.fitness-r29/dist/site" python3 tests/fitness-connect-http.py .fitness-r29 --meals --nutrition
+          python3 .fitness-r30/scripts/build.py --verify-r30
+          node .fitness-r30/tests/scene30.cjs .fitness-r30/dist/site .
+          node tests/ddd-pair-r30.mjs
+          php .fitness-r30/tests/reporting.php .fitness-r30/dist/site .
+          php .fitness-r30/tests/nutrition29.php .fitness-r30/dist/site .
+          VP3_TEST_FITNESS_SITE="$PWD/.fitness-r30/dist/site" python3 tests/fitness-connect-http.py .fitness-r30 --meals --nutrition
   policy-and-runtime:
     concurrency:
       group: vp3-cloud-test-${{ matrix.php == '8.1' && '15' || '16' }}
