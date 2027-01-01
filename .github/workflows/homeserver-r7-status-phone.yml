@@ -261,7 +261,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -285,8 +284,6 @@ jobs:
           python3 -m pip install --target "$RUNNER_TEMP/tools" imageio-ffmpeg==0.6.0
           ffmpeg=$(PYTHONPATH="$RUNNER_TEMP/tools" python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
           "$ffmpeg" -loglevel error -loop 1 -i portrait.jpg -vf scale=400:500 -frames:v 30 -r 30 -pix_fmt yuv420p -f yuv4mpegpipe test-stream-r7.y4m
-      - name: Compare cold and warm Chat startup against the previous revision
-        run: node tests/homeserver-performance-r7.mjs "$(git rev-parse HEAD^)" baseline
       - name: Verify the private camera, pose editor, voice clocks and real landmarks
         run: |
           node tests/ddd-pose-drafts-r7.mjs
@@ -298,3 +295,106 @@ jobs:
       - name: Qualify sustained memory and recovery on a dedicated runner
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-media]')
         run: node tests/motion-sustained-r7.mjs 1030
+
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: matrix-fixture
+          MYSQL_DATABASE: connection
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -pmatrix-fixture"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: matrix-fixture
+          MARIADB_DATABASE: connection
+        ports: ['3307:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: cloud
+      # The release was carried without changing the development branch's parents.
+      - uses: actions/checkout@v4
+        with:
+          ref: 6fae1c4aff702b2b620ed6eae8f49fc246fb9f3d
+          persist-credentials: false
+          path: released
+      - uses: actions/checkout@v4
+        with:
+          repository: davemt74-lang/otro
+          ref: 22beb998882bab110912e6913cf81c79b108ba29
+          fetch-depth: 2
+          persist-credentials: false
+          path: native
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, curl
+          coverage: none
+      - name: Prepare pinned snapshots and the browser
+        run: |
+          git -C cloud fetch --depth=1 --no-tags ../released HEAD
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          npx playwright install chromium
+          grep -E '^(fastapi|uvicorn\[standard\]|pydantic|numpy|httpx|playwright|cryptography|Pillow|pypdf|python-docx|python-multipart|tzdata)==' native/requirements.txt > "$RUNNER_TEMP/matrix.txt"
+          python -m pip install -r "$RUNNER_TEMP/matrix.txt"
+          mkdir evidence
+      - name: Check the evidence validator and compare quiet Chat startup with released Cloud
+        working-directory: cloud
+        run: |
+          python -B tests/homeserver-qualification-r7.py
+          node tests/homeserver-performance-r7.mjs "$(git -C ../released rev-parse HEAD)" baseline > ../evidence/baseline.jsonl
+      - name: Exercise eight version combinations on both databases and measure concurrent Chat startup
+        working-directory: cloud
+        env:
+          VP3_CONNECTION_MYSQL_USER: root
+          VP3_CONNECTION_MYSQL_PASSWORD: matrix-fixture
+          VP3_TRANSIENT_MYSQL_PASSWORD: matrix-fixture
+        run: |
+          set -euo pipefail
+          db_check() {
+            export VP3_CONNECTION_MYSQL_DSN="mysql:host=127.0.0.1;port=$2;dbname=connection;charset=utf8mb4"
+            if [ "$1" = mariadb ]; then
+              # The diagnostics job exercises these shared contracts on MySQL.
+              php tests/homeserver-model-rollback-r7.php
+              php tests/homeserver-readiness-r7.php
+              php tests/homeserver-connector-grants-r7.php
+              VP3_TRANSIENT_MYSQL_DSN="$VP3_CONNECTION_MYSQL_DSN" php tests/homeserver-https-transient-inference-mysql.php
+            fi
+            python -B tests/homeserver-matrix-r7.py ../native --engine "$1" > "../evidence/$1.json"
+          }
+          db_check mysql 3306 & mysql_pid=$!
+          db_check mariadb 3307 & maria_pid=$!
+          node tests/homeserver-performance-r7.mjs "$(git -C ../released rev-parse HEAD)" combined > ../evidence/combined.jsonl
+          wait "$mysql_pid"
+          wait "$maria_pid"
+      - name: Verify both database identities, rollback and benchmark evidence
+        working-directory: cloud
+        run: |
+          set -euo pipefail
+          python -B tools/homeserver-qualification-r7.py ../native \
+            --mysql ../evidence/mysql.json --mariadb ../evidence/mariadb.json \
+            --baseline ../evidence/baseline.jsonl --combined ../evidence/combined.jsonl \
+            | tee ../evidence/qualification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-r7-source-evidence
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: error
