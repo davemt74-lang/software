@@ -2180,12 +2180,34 @@ export function mount(panel,options) {
   });
   const unavailable=state=>({home:{state},hardware:{state}});
   let links=unavailable(options.connections?'Checking…':'Unavailable'),linkRequest,connectionPanel='';
+  const statusModel=globalThis.VP3HomeServerStatusR7;
+  function paintHomeContact(view){
+    if(signal.aborted||!options.live())return;
+    links.home={...links.home,...view,connected:view.online};
+    if(connectionPanel==='home')describeConnection();
+    if(current)showProfile(root,current,options.conversationId,links);
+    options.connectionChanged?.();
+  }
+  const homeObservation=statusModel?.watch(paintHomeContact);
+  const contactButton=document.getElementById('vp3HomeServerStatus');
+  // DDD pauses its equipment poll while a detail dialog is open. Reuse the
+  // sidebar's checked display fields and expiry events so a fresh heartbeat
+  // can replace an older observation without another request or a focus reset.
+  if(homeObservation&&contactButton&&options.connections)on(contactButton,'vp3:home-contact-r7',event=>{
+    const owner=options.connections.owner;
+    if(linkRequest||links.owner!==owner||!links.home.settings||
+        contactButton.dataset.healthOwner!==String(owner)||String(window.STONEFELLOW_CHAT?.userId)!==String(owner))return;
+    const {state,saved,online,identity,contact,verified,installed,update,capabilities,blocker}=event.detail;
+    homeObservation.stop();
+    paintHomeContact({state,saved,online,identity,contact,verified,installed,update,capabilities,blocker});
+  });
   const displayTime=iso=>iso&&Number.isFinite(Date.parse(iso))?new Date(iso).toLocaleString():'Not reported';
   function connectionReport(){
     const home=links.home;
     return ['Current connections · '+displayTime(links.checked),
-      ['HomeServer',home.state,home.transport,home.installed&&'Installed '+home.installed,
-        home.latest&&'Latest '+home.latest,home.update,home.seen&&'Last seen '+displayTime(home.seen)].filter(Boolean).join(' · '),
+      ['HomeServer',home.state,home.identity,home.transport,home.installed&&'Installed '+home.installed,
+        home.latest&&'Latest '+home.latest,home.update,home.contact&&'Last seen '+home.contact,
+        home.capabilities,home.blocker,home.verified&&'Last verified round trip '+home.verified].filter(Boolean).join(' · '),
       'Hardware · '+links.hardware.state,
       ...(links.hardware.devices||[]).map((unit,i)=>['Unit '+(i+1),unit.state,unit.firmware&&'Firmware '+unit.firmware,
         unit.sdk&&'SDK '+unit.sdk,unit.contact&&'Last contact '+displayTime(unit.contact)].filter(Boolean).join(' · '))
@@ -2205,18 +2227,40 @@ export function mount(panel,options) {
     for(const [name,value] of rows)list.append(el('dt','',name),el('dd','',value||'Not reported'));
     return list;
   }
+  function protectionSummary(body){
+    if(connectionPanel!=='home')return;
+    // The ordinary Cloud connection only reports contact. Protected status
+    // belongs to the separately approved client, never the diagnostics export.
+    body.append(el('h4','ddd-group-title','Data Protection & Recovery'),
+      facts([['Protection status','Unknown'],['Backup coverage','Private'],['Restore controls','Local owner only']]),
+      el('p','ddd-caption','On your HomeServer, open Setup & Diagnostics → System Health to check protection and recovery.'));
+    const check=el('a','ddd-settings','Open the phone check on this PC ↗');
+    check.href='http://127.0.0.1:4377/assets/phone-check-r7.html';
+    check.target='_blank'; check.rel='noopener noreferrer';
+    check.addEventListener('click',event=>event.stopPropagation());
+    body.append(el('h4','ddd-group-title','Connected phone diagnostics'),
+      facts([['Camera delivery','Local check required'],['Microphone delivery','Local check required']]),
+      el('p','ddd-caption','Use this link on the HomeServer PC. Choose a connected phone, then approve the camera or microphone on the phone. Results stay on the two devices.'),check);
+  }
   function describeConnection(){
     const body=detail.querySelector('.ddd-connection-body');
     if(!body||!connectionPanel)return;
     const data=links[connectionPanel];
-    body.replaceChildren();
+    const fields=connectionPanel==='home'&&body.querySelector('[data-home-contact]');
+    if(!fields||data.state==='Unavailable')body.replaceChildren();
     if(data.state==='Unavailable'){
-      body.append(el('p','ddd-next','Connection records are unavailable. Refresh to try again.'));return;
+      body.append(el('p','ddd-next','Connection records are unavailable. Refresh to try again.'));
+      protectionSummary(body);
+      return;
     }
     if(connectionPanel==='home'){
-      body.append(facts([['Connection',data.state],['Transport',data.transport],['Last seen',displayTime(data.seen)],
-        ['Installed version',data.installed],['Latest stable',data.latest],['Update status',data.update],
-        ['Agent Brain',data.brain?'Ready':'Unavailable']]),connectionLink(data.settings,'Open HomeServer settings'));
+      const contact=facts([['Connection record',data.identity],['Availability',data.state],['Transport',data.transport],
+        ['Last seen',data.contact||displayTime(data.seen)],['Last verified round trip',data.verified],
+        ['Capability readiness',data.capabilities],['Blocker',data.blocker],
+        ['Installed version',data.installed],['Latest stable',data.latest],['Update status',data.update]]);
+      contact.dataset.homeContact='';
+      if(fields){fields.replaceWith(contact);return;}
+      body.append(contact,connectionLink(data.settings,'Open HomeServer settings'));
     }else{
       if(data.state==='Registering')body.append(el('p','ddd-next','Your purchase is being registered. Open My hardware to finish setup.'));
       else if(data.count===0){
@@ -2243,6 +2287,7 @@ export function mount(panel,options) {
       }
       body.append(connectionLink(data.manage,'Open My hardware'));
     }
+    protectionSummary(body);
   }
   async function refreshConnections(){
     if(!options.connections||!options.live())return;
@@ -2253,25 +2298,35 @@ export function mount(panel,options) {
     const action=connectionPanel==='hardware'?'hardware':'status';
     const refresh=detail.querySelector('[data-refresh-connections]');
     if(refresh){refresh.disabled=true;refresh.textContent='Checking…';}
-    let next;
+    let next,clearOwner=false;
     try{
       const endpoint=new URL(url,location.href);
       if(endpoint.origin!==location.origin)throw new Error();
       const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal:request.signal,
         body:new URLSearchParams({action,owner,csrf_token:options.csrf})});
+      clearOwner=[401,403,419].includes(response.status);
       const item=await response.json();
+      if(response.ok&&item.owner!==owner)clearOwner=true;
       if(!response.ok||!item.ok||item.owner!==owner||!item.home?.state||!item.hardware?.state)throw new Error();
       next=item;
     }catch{next=unavailable('Unavailable');}
     finally{clearTimeout(timeout);}
     if(request!==linkRequest||signal.aborted||!options.live())return;
+    const failed=next.home.state==='Unavailable';
+    // A transient outage can leave a saved connection uncertain. Never
+    // retain the previous owner's identity after access changes.
+    if(clearOwner)homeObservation?.stop();
+    else if(failed&&homeObservation&&links.home.saved)next.home=links.home;
     links=next;linkRequest=null;
     if(refresh){refresh.disabled=false;refresh.textContent='Refresh status';}
     const time=detail.querySelector('.ddd-connection-time');
     if(time)time.textContent=links.checked?'Checked '+displayTime(links.checked):'Check failed';
-    describeConnection();
-    if(current)showProfile(root,current,options.conversationId,links);
-    options.connectionChanged?.();
+    if(homeObservation)homeObservation.observe(failed?null:next.home,failed);
+    else{
+      if(current)showProfile(root,current,options.conversationId,links);
+      options.connectionChanged?.();
+    }
+    if(!homeObservation||connectionPanel!=='home')describeConnection();
   }
   function openConnection(key){
     connectionPanel=key;
@@ -2300,8 +2355,13 @@ export function mount(panel,options) {
     else{refresh.disabled=true;describeConnection();}
   }
   on(header.querySelector('[data-initiative-debug-refresh]'),'click',refreshConnections);
-  const linkTimer=options.connections?setInterval(()=>{if(!connectionPanel&&!linkRequest)void refreshConnections();},20000):0;
-  if(options.connections)void refreshConnections();
+  const canPoll=()=>!statusModel||!window.STONEFELLOW_CHAT||statusModel.chatReady();
+  const refreshWhenReady=()=>{if(canPoll()&&!connectionPanel&&!linkRequest)void refreshConnections();};
+  const linkTimer=options.connections?setInterval(refreshWhenReady,20000):0;
+  if(options.connections){
+    if(canPoll())refreshWhenReady();
+    else on(window,'vp3:chat-context-ready',refreshWhenReady);
+  }
 
   const clockTimer=setInterval(()=>{
     if (!current || paused || root.hidden || !options.live()) return;
@@ -2316,7 +2376,7 @@ export function mount(panel,options) {
   },1000);
   function destroy() {
     stopPlayback();
-    clearInterval(linkTimer);linkRequest?.abort();
+    clearInterval(linkTimer);linkRequest?.abort();homeObservation?.stop();
     clearInterval(clockTimer);scope.abort();observer.disconnect();cancelAnimationFrame(raf);
     if (detail.open) detail.close();
     closeTimeline();closeNotifications();

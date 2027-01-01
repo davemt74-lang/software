@@ -70,6 +70,8 @@ try {
 
     $force = (string)($_GET['refresh'] ?? '') === '1';
     $statusSnapshot=homeserver_status_with_connectors_v1000($userId,homeserver_cloud_v1200_status($userId,$force));
+    require_once dirname(__DIR__).'/includes/homeserver-readiness-r7.php';
+    $statusSnapshot['readiness']=homeserver_readiness_public_r7(db());
     $response=['ok'=>true,'status'=>$statusSnapshot];
     if((string)($_GET['registry'] ?? '')==='1'){
         try{$response['registry']=homeserver_capability_v033_registry($userId,$force);}

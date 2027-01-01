@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
 require dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/ddd-connections-v1.php';
 

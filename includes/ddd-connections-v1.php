@@ -1,39 +1,31 @@
 <?php
 declare(strict_types=1);
 
-/** Read recorded status only. Opening DDD never wakes a relay or provisions a device. */
-function vp3_ddd_home_v1(PDO $pdo,int $owner):array
+require_once __DIR__.'/homeserver-health-r7.php';
+
+/** Adapt the same passive contact projection used by Settings and the sidebar. */
+function vp3_ddd_home_v1(PDO $pdo,int $owner,?int $now=null):array
 {
-    $session=homeserver_https_v1300_session($owner);
-    $row=$session??homeserver_vp3_connection($owner,true,$pdo);
-    $status=$row['status']??'unpaired';
-    $seen=strtotime(($row['last_seen_at']??'').' UTC')?:0;
-    if(empty($row['last_seen_at']))$seen=0;
-    $paired=$session ? $status==='active' : $status==='paired'&&!empty($row['relay_token_enc']);
-    $online=$paired&&$seen>0&&$seen<=time()+5&&time()-$seen<=VP3_HOMESERVER_HTTPS_ONLINE_SECONDS;
+    $status=homeserver_health_snapshot_r7($pdo,$owner,$now??time());
     $state=match(true){
-        $online=>'Connected',$paired=>'Offline',$status==='revoked'=>'Revoked',
-        $status==='pending'=>'Pairing',default=>'Not paired'
+        $status['connected']=>'Connected',$status['paired']=>'Offline',
+        $status['state']==='revoked'=>'Revoked',$status['state']==='Pairing'=>'Pairing',default=>'Not paired'
     };
-    $installed=trim((string)($row['installed_version']??''));
-    $latest='';
-    try{
-        $latest=trim((string)$pdo->query("SELECT version FROM homeserver_releases WHERE channel='stable' AND is_published=1 ORDER BY is_latest DESC,published_at DESC,id DESC LIMIT 1")->fetchColumn());
-    }catch(PDOException){ /* Connection health is independent of the releases table. */ }
+    $transport=match($status['transport']){
+        'vp3_https'=>'VP3 HTTPS','custom'=>'Custom relay',default=>''
+    };
+    $installed=$status['installed_version'];
+    $latest=$status['latest_release']['version']??'';
     $update=match(true){
-        !$paired=>'Pair to check for updates',
-        !homeserver_vp3_version_valid($installed)||!homeserver_vp3_version_valid($latest)=>'Not verified',
-        version_compare($installed,$latest,'<')=>'Update available',
+        !isset($status['update_available'])=>'Not verified',
+        $status['update_available']=>'Update available',
         version_compare($installed,$latest,'>')=>'Newer than stable',default=>'Up to date'
     };
-    $caps=json_decode((string)($row['capabilities_json']??''),true);
-    $features=is_array($caps['features']??null)?$caps['features']:[];
-    $brain=$online&&in_array('agent.chat',$features,true)&&!empty($caps['inference']['available']);
-    return ['state'=>$state,'connected'=>$online,'transport'=>$session?'VP3 HTTPS':($paired?'Custom relay':''),
-        'seen'=>$seen?gmdate('c',$seen):null,'installed'=>homeserver_vp3_version_valid($installed)?$installed:'',
-        'latest'=>homeserver_vp3_version_valid($latest)?$latest:'','update'=>$update,
-        'brain'=>$brain,'inventory'=>$brain&&$session!==null&&in_array('agent.delegation.v1',$features,true),
-        'settings'=>url('/settings-homeserver.php')];
+    return ['state'=>$state,'saved'=>$status['paired'],'connected'=>$status['connected'],'transport'=>$transport,
+        'seen'=>$status['last_seen_at'],'installed'=>$installed,'latest'=>$latest,'update'=>$update,
+        'brain'=>$status['agent_brain_ready'],'inventory'=>$status['inventory'],
+        'settings'=>url('/settings-homeserver.php')]
+        +array_intersect_key($status,array_flip(['readiness','diagnostics','reconciliation']));
 }
 
 function vp3_ddd_products_v1(PDO $pdo,array $user):array

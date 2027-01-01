@@ -1,0 +1,51 @@
+#phone-diagnostics {
+  width:min(28rem,100%);
+  max-width:100%;
+  max-height:94vh;
+  max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 1rem);
+  padding:0;
+  background:#fff;
+  border:0;
+  border-radius:1rem;
+  overscroll-behavior:contain;
+  overflow:auto;
+  overflow-wrap:anywhere;
+  font:inherit;
+  color:#173934;
+}
+#phone-diagnostics::backdrop { background:#051917aa; }
+#phone-diagnostics header, #phone-diagnostics section { padding:.85rem 1rem; }
+#phone-diagnostics header {
+  position:sticky;
+  top:0;
+  z-index:1;
+  background:#edf7f4;
+}
+#phone-diagnostics section { border-top:1px solid #cbdcd6; }
+#phone-diagnostics .diag-line { display:flex; align-items:center; justify-content:space-between; gap:.6rem; }
+#phone-diagnostics .diag-line + .diag-line { margin-top:.2rem; }
+#phone-diagnostics h2, #phone-diagnostics h3 { margin:0; line-height:1.15; letter-spacing:-.02em; }
+#phone-diagnostics h2 { font-size:1.25rem; }
+#phone-diagnostics h3 { font-size:1.06rem; }
+#phone-diagnostics p { font-size:.9rem; margin:.4rem 0 .75rem; }
+#phone-diagnostics p:last-child { margin-bottom:0; }
+#phone-diagnostics-lights { font-size:.88rem; font-weight:680; }
+#phone-diagnostics button { padding:.5rem .75rem; min-height:44px; margin:0; }
+#phone-diagnostics button:disabled { opacity:.65; cursor:default; }
+#phone-diagnostics .diag-line button { width:auto; flex-shrink:0; }
+#phone-diagnostics .diag-line button:not(#phone-diagnostics-close) { min-width:6.2rem; }
+#phone-diagnostics .diag-line button[data-live], #phone-diagnostics-stop:enabled { background:#9c3336; }
+#phone-diagnostics-stop:disabled { color:#47645c; background:#dce9e5; }
+#phone-diagnostics select, #phone-diagnostics meter { flex:1; min-width:0; font:inherit; height:44px; }
+#phone-diagnostics select { color:inherit; background:white; border:1px solid #879c94; border-radius:.6rem; padding:.3rem; }
+#phone-diagnostics video { background:#0b1d1b; display:block; width:100%; height:21vh; object-fit:contain; border-radius:.55rem; margin-top:.55rem; }
+#phone-diagnostics video[data-front] { transform:scaleX(-1); }
+#phone-diagnostics label { font-size:.9rem; }
+#phone-diagnostics-key { font-size:16px; padding:.55rem; margin:.35rem 0 .55rem; }
+#phone-diagnostics-audio-choice { display:flex; align-items:center; gap:.55rem; min-height:44px; }
+#phone-diagnostics-sound { margin:0; width:1.25rem; height:1.25rem; min-height:0; accent-color:#0a665b; }
+@media (max-height:430px) {
+  #phone-diagnostics header { padding:.35rem 1rem; }
+  #phone-diagnostics header .diag-line:first-child { float:right; margin-left:.3rem; }
+  #phone-diagnostics header h2 { position:absolute; clip-path:inset(50%); }
+}

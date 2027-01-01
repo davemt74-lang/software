@@ -1,0 +1,97 @@
+name: R7 Cloud contact and phone diagnostics
+on:
+  push:
+    branches: [codex/r7-cloud-status-phone]
+  pull_request:
+    paths:
+      - '.github/workflows/homeserver-r7-status-phone.yml'
+      - '**/homeserver-*r7*'
+      - '**/phone-*r7*'
+      - 'includes/ddd-connections-v1.php'
+      - 'api/ddd-connections-v1.php'
+      - 'api/phone-location-v1.php'
+      - 'phone-location*'
+      - 'phone-diagnostics-*'
+      - 'chat-ddd-live-v1.js'
+      - 'chat-startup-requests-v1.js'
+      - 'includes/main-sidebar.php'
+      - 'settings-homeserver.php'
+      - 'homeserver-*.js'
+      - 'homeserver-vp3.css'
+permissions:
+  contents: read
+concurrency:
+  group: r7-phone-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: connection-fixture
+          MYSQL_DATABASE: connection
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -pconnection-fixture"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: cloud
+      - uses: actions/checkout@v4
+        with:
+          repository: davemt74-lang/otro
+          ref: 22beb998882bab110912e6913cf81c79b108ba29
+          persist-credentials: false
+          path: native
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, pdo_mysql, mbstring
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare transport and check status, permissions and signaling
+        working-directory: cloud
+        run: |
+          cmp phone-diagnostics-transport-r7.js ../native/ui/phone-peer-r7.js
+          php tests/homeserver-status-r7.php
+          php tests/phone-diagnostics-r7.php
+          php tests/phone-signal-r7.php
+          python -B tests/homeserver-health-http-r7.py
+      - name: Verify the current schema, older installs and access failures
+        working-directory: cloud
+        env:
+          VP3_CONNECTION_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=connection;charset=utf8mb4
+          VP3_CONNECTION_MYSQL_PASSWORD: connection-fixture
+        run: php tests/homeserver-readiness-r7.php
+      - name: Install the browser and native test dependencies
+        run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.58.0
+          grep -E '^(fastapi|uvicorn\[standard\]|pydantic|httpx|playwright|cryptography|Pillow|python-multipart|tzdata)==' native/requirements.txt > "$RUNNER_TEMP/r7-phone.txt"
+          python -m pip install -r "$RUNNER_TEMP/r7-phone.txt"
+          python -m playwright install --with-deps chromium
+      - name: Check the Chat sidebar, DDD, Settings and phone controls
+        working-directory: cloud
+        run: |
+          node tests/homeserver-status-r7.mjs
+          node tests/homeserver-chat-r7.mjs
+          node tests/phone-diagnostics-r7.mjs
+          node tests/phone-peer-r7.mjs
+      - name: Check actual Cloud and R7 services on loopback with synthetic inputs
+        working-directory: native
+        env:
+          VP3_CLOUD_SOURCE: ${{ github.workspace }}/cloud
+        run: |
+          export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+          python -B tests/phone_diagnostics_r7.py
+          python -B tests/system_health_r7.py
+          python -B tests/phone_joint_r7.py

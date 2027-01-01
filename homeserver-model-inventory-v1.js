@@ -25,7 +25,8 @@ function sync(){
     if(next!==signature||claimHidden!==!!claimForm?.hidden){
         signature=next;
         claimHidden=!!claimForm?.hidden;
-        clear(connected()?'Refresh to discover models.':'Connect HomeServer to discover models.');
+        clear(connected()?'Refresh to discover models.':pill.dataset.state==='uncertain'?
+            'Waiting for recent HomeServer contact.':'Connect HomeServer to discover models.');
     }
     updateButton();
 }

@@ -48,6 +48,7 @@ $pdo->exec("CREATE TABLE settings(setting_key TEXT PRIMARY KEY, setting_value TE
 $caps=['features'=>['agent.chat','agent.delegation.v1'],'inference'=>['available'=>true]];
 $pdo->prepare("INSERT INTO homeserver_https_sessions VALUES(1,'device-a',?,'active','1.0.0',?,?)")
     ->execute([hash('sha256','fixture'),json_encode($caps),gmdate('Y-m-d H:i:s')]);
+$pdo->exec("INSERT INTO homeserver_connections (user_id,status,device_id,homeserver_token_enc) VALUES(1,'paired','device-a','fixture-credential')");
 $home=vp3_ddd_home_v1($pdo,1);
 expect_model($home['connected']&&$home['inventory']&&$home['update']==='Update available'&&$home['latest']==='1.0.1','Only published stable releases count');
 expect_model(!str_contains(json_encode($home),'device-a')&&!str_contains(json_encode($home),'token'),'Exclude private pairing details');

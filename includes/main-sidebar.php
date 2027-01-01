@@ -188,7 +188,7 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
 ?>
 <link rel="stylesheet" data-workspace-header-ui href="<?= e(url('/chat-header-ui.css?v=white-tech-20260904')) ?>">
 <link rel="stylesheet" href="<?= e(url('/site-branding.css?v=1')) ?>">
-<link rel="stylesheet" href="<?= e(url('/homeserver-vp3.css?v=20260910-1')) ?>">
+<link rel="stylesheet" href="<?= e(url('/homeserver-vp3.css?v=r7-health-2')) ?>">
 <link rel="stylesheet" href="<?= e(url('/agent-policy-v035.css?v=agent-policy-v035-20260909')) ?>">
 <link rel="stylesheet" href="<?= e(url('/agent-ui-v034.css?v=compact-sidebar-20261110')) ?>">
 <link rel="stylesheet" href="<?= e(url('/coding-canvas-sidebar-v1.css?v='.substr(hash_file('sha256', __DIR__.'/../coding-canvas-sidebar-v1.css'), 0, 12))) ?>">
@@ -226,7 +226,7 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
       </div>
     <?php endif; ?>
     <div class="vp3-homeserver-head-actions">
-      <button class="vp3-homeserver-status" id="vp3HomeServerStatus" type="button" data-state="unpaired" data-status-url="<?= e(url('/api/homeserver-status.php')) ?>" data-csrf="<?= e(csrf_token()) ?>" aria-haspopup="dialog" aria-controls="vp3HomeServerModal" title="HomeServer status">
+      <button class="vp3-homeserver-status" id="vp3HomeServerStatus" type="button" data-state="checking" data-wait-for-chat="<?= $mainSidebarIsChat ? '1' : '0' ?>" data-status-url="<?= e(url('/api/homeserver-status.php')) ?>" data-health-url="<?= e(url('/api/homeserver-health-r7.php')) ?>" data-health-owner="<?= (int)($mainSidebarUser['id'] ?? 0) ?>" data-csrf="<?= e(csrf_token()) ?>" aria-haspopup="dialog" aria-controls="vp3HomeServerModal" title="HomeServer status">
         <span class="vp3-homeserver-dot" aria-hidden="true"></span><span class="vp3-homeserver-status-label">HomeServer</span>
       </button>
       <button class="chat-icon-button mobile-only" id="closeChatSidebar" type="button" aria-label="Close menu">×</button>
@@ -337,33 +337,55 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
     <div class="vp3-homeserver-body">
       <div class="vp3-homeserver-summary" id="vp3HomeServerSummary" data-state="unpaired"><span class="vp3-homeserver-dot" aria-hidden="true"></span><div><strong id="vp3HomeServerSummaryTitle">Checking HomeServer…</strong><span id="vp3HomeServerSummaryDetail">Loading connection status.</span></div></div>
       <div class="vp3-homeserver-error" id="vp3HomeServerError" hidden></div>
+      <section class="vp3-homeserver-panel vp3-health-r7" aria-labelledby="vp3HealthTitle">
+        <div class="vp3-health-heading">
+          <h3 id="vp3HealthTitle">System Health <span>Cloud view</span></h3>
+          <button class="vp3-homeserver-button" id="vp3HealthRefresh" type="button">Check contact</button>
+        </div>
+        <p id="vp3HealthContact" role="status">Checking the last contact recorded by VP3 Cloud…</p>
+        <dl>
+          <div><dt>Last Cloud check</dt><dd id="vp3HealthChecked">Unknown</dd></div>
+          <div><dt>Browser round trip</dt><dd id="vp3HealthResponse">Unknown</dd></div>
+          <div><dt>Data protection</dt><dd>Unknown</dd></div>
+          <div><dt>Backup coverage</dt><dd>Private</dd></div>
+          <div><dt>Restore controls</dt><dd>Local owner only</dd></div>
+        </dl>
+        <p><strong>Connected phone</strong> · On the HomeServer PC, <a href="http://127.0.0.1:4377/assets/phone-check-r7.html" target="_blank" rel="noopener noreferrer">open the phone check</a> to test camera and microphone delivery. Approve each input on the phone.</p>
+        <p>On your HomeServer, open <strong>Setup &amp; Diagnostics → System Health</strong> to check the hardware, saved changes, independent copies, backup age and last verified restore.</p>
+      </section>
       <div class="vp3-homeserver-grid">
+        <div class="vp3-homeserver-field"><small>Connection record</small><strong id="vp3HomeServerSaved">—</strong></div>
+        <div class="vp3-homeserver-field"><small>Availability</small><strong id="vp3HomeServerAvailability">—</strong></div>
+        <div class="vp3-homeserver-field"><small>Capability readiness</small><strong id="vp3HomeServerReadiness">—</strong></div>
+        <div class="vp3-homeserver-field"><small>Last verified round trip</small><strong id="vp3HomeServerVerified">—</strong></div>
+        <div class="vp3-homeserver-field"><small>Blocker</small><strong id="vp3HomeServerBlocker">—</strong></div>
         <div class="vp3-homeserver-field"><small>Cloud Connection</small><strong id="vp3HomeServerRelay">—</strong></div>
         <div class="vp3-homeserver-field"><small>Last Seen</small><strong id="vp3HomeServerLastSeen">—</strong></div>
         <div class="vp3-homeserver-field"><small>Installed</small><strong id="vp3HomeServerInstalled">—</strong></div>
         <div class="vp3-homeserver-field"><small>Latest VP3 Release</small><strong id="vp3HomeServerLatest">—</strong></div>
         <div class="vp3-homeserver-field"><small>Update Status</small><strong id="vp3HomeServerUpdate">—</strong></div>
         <div class="vp3-homeserver-field"><small>Agent Brain</small><strong id="vp3HomeServerBrain">—</strong></div>
-        <div class="vp3-homeserver-field"><small>Compute Source</small><strong id="vp3HomeServerCompute">—</strong></div>
-        <div class="vp3-homeserver-field"><small>Provider</small><strong id="vp3HomeServerProvider">—</strong></div>
-        <div class="vp3-homeserver-field"><small>Model</small><strong id="vp3HomeServerModel">—</strong></div>
+        <div class="vp3-homeserver-field" data-home-detail hidden><small>Compute Source</small><strong id="vp3HomeServerCompute">—</strong></div>
+        <div class="vp3-homeserver-field" data-home-detail hidden><small>Provider</small><strong id="vp3HomeServerProvider">—</strong></div>
+        <div class="vp3-homeserver-field" data-home-detail hidden><small>Model</small><strong id="vp3HomeServerModel">—</strong></div>
       </div>
-      <div class="vp3-homeserver-panel" id="vp3HomeServerConnectPanel">
+      <div class="vp3-homeserver-panel" id="vp3HomeServerConnectPanel" hidden>
         <h3>Connect HomeServer</h3>
         <p>Use the single pairing flow in Settings → HomeServer. Generate the one-time VP3 pairing token there, then paste it into the local HomeServer.</p>
         <div><a class="vp3-homeserver-download primary" href="<?= e(url('/settings-homeserver.php')) ?>">Open HomeServer Settings</a></div>
       </div>
-      <div class="vp3-homeserver-panel"><h3>Capabilities</h3><p>Only capabilities reported by the connected HomeServer are shown. VP3 does not receive other apps’ raw private history.</p><div class="vp3-homeserver-capabilities" id="vp3HomeServerCapabilities"><span class="vp3-homeserver-capability">Checking…</span></div></div>
-      <section class="vp3-homeserver-panel agent-policy-panel" id="vp3HomeServerPolicy" aria-labelledby="vp3HomeServerPolicyTitle">
+      <div class="vp3-homeserver-panel" data-home-detail hidden><h3>Capabilities</h3><p>Only capabilities reported by the connected HomeServer are shown. VP3 does not receive other apps’ raw private history.</p><div class="vp3-homeserver-capabilities" id="vp3HomeServerCapabilities"><span class="vp3-homeserver-capability">Checking…</span></div></div>
+      <section class="vp3-homeserver-panel agent-policy-panel" id="vp3HomeServerPolicy" data-home-detail hidden aria-labelledby="vp3HomeServerPolicyTitle">
         <div class="agent-policy-heading"><div><h3 id="vp3HomeServerPolicyTitle">Agent permissions</h3><p>HomeServer decides what this VP3 Agent may run automatically, what requires approval, and what stays local-only.</p></div><span class="agent-policy-owner-badge">Managed on HomeServer</span></div>
         <div class="agent-policy-summary" id="vp3HomeServerPolicySummary" aria-live="polite"><span>Checking effective policy…</span></div>
         <div class="agent-policy-list" id="vp3HomeServerPolicies"><div class="agent-policy-empty">Open this panel while HomeServer is connected to view effective tool permissions.</div></div>
       </section>
-      <div class="vp3-homeserver-actions"><button class="vp3-homeserver-button" id="vp3HomeServerRefresh" type="button">Refresh Status</button><a class="vp3-homeserver-download primary" id="vp3HomeServerDownload" href="#" hidden>Download HomeServer</a><button class="vp3-homeserver-button danger" id="vp3HomeServerDisconnect" type="button" hidden>Disconnect</button></div>
+      <div class="vp3-homeserver-actions"><button class="vp3-homeserver-button" id="vp3HomeServerRefresh" type="button">Load details and permissions</button><a class="vp3-homeserver-download primary" id="vp3HomeServerDownload" href="#" hidden>Download HomeServer</a><button class="vp3-homeserver-button danger" id="vp3HomeServerDisconnect" type="button" hidden>Disconnect</button></div>
     </div>
   </section>
 </div>
-<script src="<?= e(url('/homeserver-vp3.js?v=homeserver-v1305-final-20260924')) ?>" defer></script>
+<script src="<?= e(url('/homeserver-status-r7.js?v=2')) ?>" defer></script>
+<script src="<?= e(url('/homeserver-vp3.js?v=homeserver-v1305-final-20260924-r7-health-2')) ?>" defer></script>
 <script src="<?= e(url('/agent-ui-v034.js?v=compact-sidebar-20261110')) ?>" defer></script>
 <?php if ($mainSidebarCanChat): ?><script src="<?= e(url('/coding-canvas-sidebar-v1.js?v='.substr(hash_file('sha256', __DIR__.'/../coding-canvas-sidebar-v1.js'), 0, 12))) ?>" defer></script><?php endif; ?>
 <?php if ($mainSidebarCodingCanvas): ?>

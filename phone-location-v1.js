@@ -243,6 +243,9 @@
   const scenes = window.VP3PhoneSceneCapture?.(request);
   const chatVideo = window.VP3PhoneChatVideo?.(scenes);
   const camera = window.VP3PhoneCameraHolder?.(request,undefined,chatVideo);
+  const diagnostics = window.VP3PhoneDiagnosticsR7?.({
+    busy: () => !!chatVideo?.isActive?.() || !['idle','requested','error','unsupported'].includes(camera?.health?.())
+  });
   const mediaSubmission = window.VP3PhoneMediaSubmissionV1?.({scenes,beforeCapture:()=>camera?.prepareCapture?.()});
   const productionTasks=window.VP3PhoneProductionTasksV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
   const transcriptions=window.VP3PhoneTranscriptList?.(el('transcriptions'),request);
@@ -605,6 +608,7 @@
     if(recoveryScope!==recoveryKey){recoveryScope=recoveryKey;clearActivity();recover=true;retryRecovery=0;}
     scenes?.bind(paired);
     camera?.bind(paired?.id || null, owner);
+    diagnostics?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     camera?.draftDevice?.(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     chatVideo?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     mediaSubmission?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
