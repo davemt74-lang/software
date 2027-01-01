@@ -18,6 +18,7 @@ function check_surfaces_r7(PDO $pdo,int $owner,int $now,bool $saved,bool $online
         && $health['connected']===$online && $ddd['connected']===$online,"Unexpected contact for $owner ($state)");
     check_status_r7($health['last_seen_at']===$ddd['seen'] && $health['installed_version']===$ddd['installed']
         && $health['agent_brain_ready']===$ddd['brain'] && $health['inventory']===$ddd['inventory']
+        && $health['gnm']===$ddd['gnm'] && (($online && $ddd['transport']==='VP3 HTTPS') || $ddd['gnm']==='')
         && ($online || (!$ddd['brain'] && !$ddd['inventory'])),'Inconsistent versions, contact or capabilities');
     foreach (['readiness','diagnostics','reconciliation'] as $key) {
         check_status_r7(($health[$key]??null)===($ddd[$key]??null),"Inconsistent $key");
@@ -85,9 +86,32 @@ CREATE TABLE homeserver_releases(id INTEGER,version TEXT,channel TEXT,is_publish
 INSERT INTO homeserver_releases VALUES(1,'2.5.0','stable',1,1,'2026-12-29');
 PRAGMA query_only=ON;
 SQL);
+$gnm=['version'=>'3.0.0 / v4.0','pack'=>'expression','state'=>'running','percent'=>41,
+    'verified'=>['avatar'=>$at-100,'expression'=>$at+300,'PRIVATE_UNKNOWN'=>$at-10],
+    'subject'=>'PRIVATE_OWNER','fit'=>'PRIVATE_RECORD','reason'=>'PRIVATE_ERROR'];
+$expected='3.0.0 / v4.0 · Avatar tools tested 2026-12-29 10:28 UTC · Expressions installing 41%';
+check_status_r7(homeserver_health_gnm_r7($gnm,$at)===$expected,'Unexpected package or private data in GNM status');
+check_status_r7(homeserver_health_gnm_r7(['version'=>'PRIVATE_UNKNOWN']+$gnm,$at)==='','Unknown package release');
+foreach([-1,100,'50',[],null] as $percent){
+    check_status_r7(!str_contains(homeserver_health_gnm_r7(['percent'=>$percent]+$gnm,$at),'%'),'Invalid percentage');
+}
+check_status_r7(str_ends_with(homeserver_health_gnm_r7(['state'=>'unresolved']+$gnm,$at),
+    'Expressions install unresolved · Check Local Apps'),'Uncertain install lost');
+$pdo->exec('PRAGMA query_only=OFF');
+$q=$pdo->prepare('UPDATE homeserver_https_sessions SET capabilities_json=? WHERE user_id=?');
+foreach([1,2,3,5,6,8,9] as $uid){
+    $q->execute([json_encode(['inference'=>['available'=>true],'features'=>['agent.chat','agent.delegation.v1'],
+        'gnm_install_r7'=>$gnm],JSON_THROW_ON_ERROR),$uid]);
+}
+$pdo->exec('PRAGMA query_only=ON');
+check_surfaces_r7($pdo,2,$at,false,false,'Revoked');
+check_surfaces_r7($pdo,3,$at,true,false,'Offline');
+check_surfaces_r7($pdo,8,$at,true,true,'Connected');
+echo "PASS GNM package evidence only on fresh matching contact, without fit or payload data\n";
 $before=$pdo->query('SELECT total_changes()')->fetchColumn();
 foreach ([-1,0,1,18] as $offset) {
     [$live,$ddd]=check_surfaces_r7($pdo,1,$at+$offset,true,true,'Connected');
+    check_status_r7($ddd['gnm']===$expected,'Missing live GNM package evidence');
     check_status_r7($live['update_available'] && $ddd['update']==='Update available' && $ddd['inventory']
         && $ddd['brain'] && $live['diagnostics']['round_trip_verified'] && !$live['reconciliation']['needs_reconciliation'],
         'Missing update, model, round-trip or reconciliation information');

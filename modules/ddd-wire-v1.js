@@ -12,6 +12,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
  if(new DataView(raw).getUint32(0,true)!==0x46546c67||!style.includes('.pose-stage'))throw Error('Invalid wireframe assets');
  const bar=document.createElement('div');bar.className='ddd-motion';
  bar.innerHTML='<span class="ddd-camera-controls"><button type="button" data-camera>Start Agent Eyes camera</button>'+
+  '<button type="button" data-selfie hidden title="Preview on this device without recognition">Mirror</button>'+
   '<button type="button" data-pipe role="switch" aria-checked="false" title="Follow one body with local pose tracking">MediaPipe Off</button>'+
   '<button type="button" data-room hidden title="Estimate a local wireframe from one camera frame">Map room</button>'+
   '<button type="button" data-viewfinder hidden aria-pressed="false" title="Show or hide a mirrored preview on this device">Preview</button></span>'+
@@ -23,7 +24,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
  const scope=new AbortController();
  signal.addEventListener('abort',()=>scope.abort(),{once:true});
  const enabled=()=>root.dataset.still!=='true'&&!root.hidden&&!root.hasAttribute('data-history');
- const room=$('[data-room]');
+ const room=$('[data-room]'),selfie=$('[data-selfie]');
  let roomNotice='',roomRetry=0;
  const preview=$('[data-viewfinder]'),mirror=document.createElement('canvas');
  mirror.hidden=true;mirror.className='ddd-mirror';mirror.setAttribute('aria-label','Local camera preview');
@@ -52,13 +53,14 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
    changeClip(name,count){clip.options[3].disabled=!count;clip.value=name},
    status(s,text){
     showMeters(s);
-    room.hidden=!s.active||s.starting||s.busy;
+    room.hidden=!s.active||s.starting||s.busy||s.poseOnly;
+    selfie.hidden=s.active||s.starting||s.busy||!window.VP3AgentEyes?.openMirror;
     preview.hidden=!s.enabled||s.waiting;
     if(preview.hidden||s.poseStage==='multiple'||s.reason==='stalled'||s.reason==='queued')closePreview();
     bar.dataset.poseStage=s.poseStage;bar.dataset.poseSource=s.poseSource;bar.dataset.poseFailure=s.poseFailure;
     bar.dataset.pinchHeaders=s.pinchHealth||'';bar.dataset.cloudHeaders=s.health||'';
     bar.dataset.pinchTypeMissing=String(s.pinchIssues.some(issue=>issue.endsWith('model present, content type missing')));
-    camera.textContent=text;camera.title=text+' · shared with Agent Eyes and Pinch';
+    camera.textContent=text;camera.title=text+(s.poseOnly?' · pose only, recognition off':' · shared with Agent Eyes and Pinch');
     camera.setAttribute('aria-pressed',String(s.active));
     pipe.textContent=s.waiting?'Cancel load':'MediaPipe '+(s.enabled?'On':'Off');pipe.setAttribute('aria-checked',String(s.enabled));
     pipe.title=[s.poseSource,s.poseStage,s.poseFailure&&'Load issue · '+s.poseFailure,s.pinchHealth&&'Pinch · '+s.pinchHealth,
@@ -104,6 +106,11 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
   }catch{done();if(!signal.aborted)$('small').textContent=roomNotice='Unable to open the room viewer. Try Map room again.'}
  });
  on(editor,'click',closePreview);
+ on(selfie,'click',async event=>{
+  if(selfie.hidden||root.hidden||root.hasAttribute('data-history'))return;
+  const started=await studioView.selfie(event);
+  if(!started&&!signal.aborted&&options.live())$('small').textContent='Camera unavailable. Check permissions and the active Chat.';
+ });
  on(camera,'click',studioView.camera);
  on(pipe,'click',()=>{if(root.hasAttribute('data-history')){$('small').textContent='Return to live activity to track.';return}studioView.pipe()});
  on(clip,'change',()=>studioView.choose(clip.value));

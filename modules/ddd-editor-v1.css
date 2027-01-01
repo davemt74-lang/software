@@ -73,6 +73,7 @@ footer{border-top:1px solid var(--line);padding:10px 17px 14px}
  aside{padding:7px 9px;display:grid;grid-template-columns:1fr 1fr;gap:5px;border:0;border-top:1px solid var(--line)}
  aside h3,#hint,.modes{display:none}
  .bar{gap:3px;width:100%}
+ .bar.low:has(#selfie:not([hidden])) #camera span{white-space:normal;text-wrap:balance;line-height:1.1}
  .bar button,.bar select{padding:0 6px;height:30px;font-size:11px}
  .bar.top{top:5px}.bar.low{bottom:5px}
  #feedback{bottom:36px}
@@ -97,3 +98,7 @@ footer{border-top:1px solid var(--line);padding:10px 17px 14px}
  #keys{grid-column:1/-1;min-height:35px}#keys button{height:35px;padding:2px 8px}
  header{padding:4px 9px}.seq{margin:0}
 }
+.pose-storage{display:flex;flex-wrap:wrap;align-items:center;gap:5px;grid-column:1/-1}
+#storage{font-size:12px;flex:1 1 120px;color:var(--dim);overflow-wrap:anywhere}
+#storage:is([data-state=error],[data-state=conflict],[data-state=edit],[data-state=locked],[data-state=pending]){color:#ffcf8e}
+.pose-storage button{font-size:12px;padding-inline:8px;height:30px}

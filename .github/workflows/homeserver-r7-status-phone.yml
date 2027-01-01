@@ -1,4 +1,4 @@
-name: R7 Cloud integration, private drafts and local workers
+name: R7 Cloud, local workers, camera and notification delivery
 on:
   push:
     branches: [codex/r7-cloud-status-phone]
@@ -45,6 +45,27 @@ on:
       - 'api/phone-location-v1.php'
       - 'phone-location*'
       - 'phone-diagnostics-*'
+      - 'phone-camera-*'
+      - 'phone-video-scene-capture-v1.js'
+      - 'phone-meal-v1.js'
+      - 'includes/phone-meal-v1.php'
+      - 'includes/phone-camera-app-view.php'
+      - 'includes/fitness-reports-v1.php'
+      - 'agent-eyes.js'
+      - 'agent-orb*'
+      - 'chat-ddd-live-v1.css'
+      - 'chat-cognitive-presentation-v510.js'
+      - 'chat-media-v86.js'
+      - 'chat-voice.js'
+      - 'chat.js'
+      - 'modules/ddd-*'
+      - 'premium-voice-v117.js'
+      - 'private-speech-r7.js'
+      - 'assets/mediapipe/**'
+      - 'tests/motion-*r7*'
+      - 'tests/ddd-pose-drafts-r7.mjs'
+      - 'tests/private-capture-r7.mjs'
+      - 'tests/phone-meal-*'
       - 'chat-ddd-live-v1.js'
       - 'chat-startup-requests-v1.js'
       - 'includes/main-sidebar.php'
@@ -60,7 +81,7 @@ jobs:
   diagnostics:
     # The R7 checkout pins Playwright 1.58, which supports Ubuntu 24.04.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     services:
       mysql:
         image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
@@ -82,10 +103,25 @@ jobs:
           ref: 22beb998882bab110912e6913cf81c79b108ba29
           persist-credentials: false
           path: native
+      - uses: actions/checkout@v4
+        with:
+          repository: davemt74-lang/vfit
+          ref: 3b8b861a0cd9393aa41af9ed6c7729d539fea6e8
+          persist-credentials: false
+          path: fitness
+      - uses: actions/checkout@v4
+        with:
+          ref: 9714e97cfbdb95066a214bd159d151da80f1c562
+          path: legacy-workers
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /main-feed-worker-v1.js
+            /phone-service-worker-v1.js
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_sqlite, pdo_mysql, mbstring
+          extensions: pdo_sqlite, pdo_mysql, mbstring, curl
           coverage: none
       - uses: actions/setup-node@v4
         with:
@@ -134,7 +170,7 @@ jobs:
       - name: Install the browser and native test dependencies
         run: |
           npm install --no-save --ignore-scripts --package-lock=false playwright@1.58.0
-          grep -E '^(fastapi|uvicorn\[standard\]|pydantic|httpx|playwright|cryptography|Pillow|pypdf|python-docx|python-multipart|tzdata)==' native/requirements.txt > "$RUNNER_TEMP/r7-phone.txt"
+          grep -E '^(fastapi|uvicorn\[standard\]|pydantic|numpy|httpx|playwright|cryptography|Pillow|pypdf|python-docx|python-multipart|tzdata)==' native/requirements.txt > "$RUNNER_TEMP/r7-phone.txt"
           python -m pip install -r "$RUNNER_TEMP/r7-phone.txt"
           python -m playwright install --with-deps chromium
       - name: Exercise lost replies, duplicate actions and deadlines across Cloud and HomeServer
@@ -174,8 +210,14 @@ jobs:
           node tests/chat-send-recovery.mjs
           node tests/main-feed-canonical-ui-contract.mjs
           php tests/private-alerts-r7.php
-          node tests/private-alerts-r7.mjs
+          VP3_R7_LEGACY_WORKERS=../legacy-workers node tests/private-alerts-r7.mjs
           node tests/alert-workers-v4.cjs --with-mysql
+      - name: Check Upload Meal, existing camera sessions and the released Fitness handoff
+        working-directory: cloud
+        run: |
+          php tests/phone-meal-v1.php
+          node tests/phone-meal-browser-v1.mjs
+          PHP_BINARY=php python -B tests/fitness-connect-http.py ../fitness --meals
       - name: Check the Chat sidebar, DDD, Settings and phone controls
         working-directory: cloud
         run: |
@@ -197,6 +239,7 @@ jobs:
           python -B tests/system_health_r7.py
           python -B tests/phone_joint_r7.py
           python -B tests/local_executor_r7.py
+          python -B tests/gnm_r7.py
           python -B tests/private_store_r7.py
           python -B tests/private_relay_r7.py
           python -B tests/private_channel_r7.py
@@ -210,3 +253,48 @@ jobs:
         run: |
           node tests/phone-camera-e2e.mjs --receipts
           node tests/phone-camera-e2e.mjs
+
+  motion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring
+          coverage: none
+      - name: Prepare verified images and a virtual camera
+        run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          npx playwright install chromium
+          echo "VP3_MP_TEST_DIR=$RUNNER_TEMP/vision-samples" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/vision-samples"
+          cd "$RUNNER_TEMP/vision-samples"
+          for sample in portrait.jpg right_hands.jpg; do
+            curl --fail --silent --show-error --retry 3 --max-time 60 "https://storage.googleapis.com/mediapipe-assets/$sample" -o "$sample"
+          done
+          echo "a6f11efaa834706db23f275b6115058fa87fc7f14362681e6abe14e82749de3e  portrait.jpg" | sha256sum --check
+          echo "4b5134daa4cb60465535239535f9f74c2842aba3aa5fd30bf04ef5678f93d87f  right_hands.jpg" | sha256sum --check
+          python3 -m pip install --target "$RUNNER_TEMP/tools" imageio-ffmpeg==0.6.0
+          ffmpeg=$(PYTHONPATH="$RUNNER_TEMP/tools" python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
+          "$ffmpeg" -loglevel error -loop 1 -i portrait.jpg -vf scale=400:500 -frames:v 30 -r 30 -pix_fmt yuv420p -f yuv4mpegpipe test-stream-r7.y4m
+      - name: Compare cold and warm Chat startup against the previous revision
+        run: node tests/homeserver-performance-r7.mjs "$(git rev-parse HEAD^)" baseline
+      - name: Verify the private camera, pose editor, voice clocks and real landmarks
+        run: |
+          node tests/ddd-pose-drafts-r7.mjs
+          node tests/chat-fast-voice-v144.mjs
+          node tests/private-capture-r7.mjs
+          node tests/motion-r7.mjs
+      - name: Confirm single frame ownership and camera release
+        run: node tests/motion-sustained-r7.mjs 32
+      - name: Qualify sustained memory and recovery on a dedicated runner
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-media]')
+        run: node tests/motion-sustained-r7.mjs 1030

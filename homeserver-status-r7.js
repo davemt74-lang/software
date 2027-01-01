@@ -44,6 +44,7 @@
       syncPending && features?.sync !== false ? 'Sync pending' : brain ? 'Agent Chat ready' : 'Agent Chat unavailable';
     return {
       state, saved, online, update, capabilities, blocker,
+      gnm: online && typeof s.gnm==='string' && s.gnm.length<=256 ? s.gnm : '',
       identity: saved === true ? 'Saved' : saved === false ? 'Not active' : 'Unknown',
       contact: age >= 0 ? date(seen) : 'Unverified', verified: saved && time(proof)<=now ? date(proof) : 'Unverified',
       installed: installed || 'Unverified',

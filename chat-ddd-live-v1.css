@@ -453,6 +453,9 @@
   .ddd .ddd-motion .ddd-camera-controls {
     display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);width:100%
   }
+  .ddd .ddd-motion .ddd-camera-controls:has([data-selfie]:not([hidden])) {
+    grid-template-columns:minmax(0,1.35fr) minmax(50px,.65fr) minmax(0,1fr)
+  }
   .ddd .ddd-camera-controls button {padding-inline:3px;white-space:normal;text-wrap:balance}
 }
 @media(max-width:960px){

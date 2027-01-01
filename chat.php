@@ -53,6 +53,7 @@ $voiceCacheBuild .= '-eyes-v1344-speech-recovery-20261031-mic-startup-20261101';
 $voiceCacheBuild .= '-learn-my-voice-v1-quiet-abort-20261102-eyes-cross-tab-v1';
 $voiceCacheBuild .= '-eyes-named-setups-v1';
 $voiceCacheBuild .= '-quiet-chat-startup';
+$premiumVoiceBuild .= '-' . substr(hash_file('sha256', __DIR__ . '/premium-voice-v117.js'),0,12);
 $voiceCacheBuild .= '-' . substr(hash_file('sha256', __DIR__ . '/chat-voice.js'), 0, 12);
 $recordingUiBuild = 'chat-recording-results-v206-20260901-'.substr(hash_file('sha256',__DIR__.'/artist-listening-recordings.js'),0,12);
 $recordingPersistenceBuild = 'chat-recordings-v242-20260902';
@@ -162,6 +163,7 @@ $html = str_replace('</head>', '<link rel="manifest" href="'.e(url('/main-feed.w
     . '<link rel="apple-touch-icon" href="'.e(url('/assets/phone-pwa/icon-180.png')).'"></head>', $html);
 // Keep the source fallback short and version it independently of unrelated controls.
 $html = str_replace('chat.js?v=101', 'chat.js?v=' . $chatScriptVersion, $html);
+$html = str_replace('chat-media-v86.js?v=95', 'chat-media-v86.js?v=' . substr(hash_file('sha256', __DIR__.'/chat-media-v86.js'),0,12), $html);
 $html = str_replace('chat.css?v=206-source-light-20260905', 'chat.css?v=' . $chatStyleVersion, $html);
 $html = str_replace('agent-activity-v94.js?v=101', 'agent-activity-v94.js?v=' . $activityBuild, $html);
 

@@ -2197,9 +2197,9 @@ export function mount(panel,options) {
     const owner=options.connections.owner;
     if(linkRequest||links.owner!==owner||!links.home.settings||
         contactButton.dataset.healthOwner!==String(owner)||String(window.STONEFELLOW_CHAT?.userId)!==String(owner))return;
-    const {state,saved,online,identity,contact,verified,installed,update,capabilities,blocker}=event.detail;
+    const {state,saved,online,identity,contact,verified,installed,update,capabilities,blocker,gnm}=event.detail;
     homeObservation.stop();
-    paintHomeContact({state,saved,online,identity,contact,verified,installed,update,capabilities,blocker});
+    paintHomeContact({state,saved,online,identity,contact,verified,installed,update,capabilities,blocker,gnm});
   });
   const displayTime=iso=>iso&&Number.isFinite(Date.parse(iso))?new Date(iso).toLocaleString():'Not reported';
   function connectionReport(){
@@ -2257,6 +2257,7 @@ export function mount(panel,options) {
       const contact=facts([['Connection record',data.identity],['Availability',data.state],['Transport',data.transport],
         ['Last seen',data.contact||displayTime(data.seen)],['Last verified round trip',data.verified],
         ['Capability readiness',data.capabilities],['Blocker',data.blocker],
+        ['GNM packages',data.connected&&data.gnm||'Check Local Apps on HomeServer'],
         ['Installed version',data.installed],['Latest stable',data.latest],['Update status',data.update]]);
       contact.dataset.homeContact='';
       if(fields){fields.replaceWith(contact);return;}

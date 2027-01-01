@@ -61,6 +61,12 @@ const nativeFetch=async(inputArg,init={})=>{
   let payload={};try{payload=JSON.parse(String(init.body||'{}'));}catch(error){}
   fetchCalls.push({url,payload});
   if(url.includes('chat-stream-v121.php')){
+    if(payload.message==='recover a saved reply'){
+      const rows=[{type:'start',conversation_id:42,agent_id:0,user_message_id:71,assistant_message_id:72,replayed:true},
+        {type:'delta',delta:'Already presented.'},
+        {type:'done',data:{ok:true,conversation_id:42,user_message_id:71,assistant_message_id:72,input_mode:'voice',answer:'Already presented.'}}];
+      return new Response(rows.map(row=>JSON.stringify(row)).join('\n')+'\n',{status:200,headers:{'Content-Type':'application/x-ndjson'}});
+    }
     if(payload.message==='show one music fixture song'){
       const rows=[{type:'start',conversation_id:42,user_message_id:75,assistant_message_id:76},
         {type:'done',data:{ok:true,conversation_id:42,user_message_id:75,assistant_message_id:76,
@@ -207,6 +213,13 @@ assert(musicFetch?.url.includes('chat-stream-v121.php')&&musicFetch.payload.musi
   'spoken music request preserves its idempotency key on the real voice transport');
 assert(musicResult.music_chat_v1?.requested_count===1&&musicResult.music_chat_v1.items[0].source_id==='41',
   'full Music Chat card result survives the canonical voice stream for the shared Chat renderer');
+const beforeReplayAudio=premiumPushes.length;
+await sleep(400);
+recognizers.at(-1).onresult({resultIndex:0,results:[{0:{transcript:'recover a saved reply'},isFinal:true}]});
+await sleep(1950);
+const priorReply=await (await lastResponse).json();
+assert(priorReply.replayed===true&&priorReply.answer==='Already presented.'&&premiumPushes.length===beforeReplayAudio&&systemSpeakCalls===0,
+  'a replay flag on the opening record suppresses unmarked voice deltas and fallback playback');
 musicActive=true;
 window.VP3VoiceGuard={check:async()=>({allowed:musicGuardAllowed}),isEnabled:()=>true,isKnownOnly:()=>knownOnly,reset(){},attach(){},detach(){},takeContext(){return null;},wasVoiceTurn(){return false;}};
 const beforeMusicFetches=fetchCalls.length;

@@ -1597,7 +1597,11 @@ async function runStandard(){
     await page.emulateMedia({reducedMotion:'no-preference'});
     const bar=locator('.ddd-motion'),studio=locator('.ddd-studio');
     const button=id=>studio.locator('#'+id);
-    const keys=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('vp3.poses.v1:7')).keys);
+    const keys=async()=>{
+      // The editor takes an exclusive lock, writes and reads back before confirming a local draft.
+      await studio.locator('#storage[data-state="draft"]').waitFor({timeout:5000});
+      return page.evaluate(()=>JSON.parse(localStorage.getItem('vp3.poses.v1:7')).keys);
+    };
     check(await bar.isVisible()&&await locator('.ddd-body .pose-dots').isVisible(),'model on DDD');
     await bar.locator('[data-animation]').selectOption('Walk');
     await bar.locator('[data-angle]').selectOption('Overhead');

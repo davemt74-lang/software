@@ -14,6 +14,31 @@ function homeserver_health_time_r7(mixed $value, int $now): ?int
     return $at>0 && $at<=$now ? $at : null;
 }
 
+/** Emit tested package names and dates only. A package does not prove a personal fit. */
+function homeserver_health_gnm_r7(mixed $summary,int $now):string
+{
+    if(!is_array($summary)||($summary['version']??null)!=='3.0.0 / v4.0')return '';
+    $labels=['avatar'=>'Avatar tools','expression'=>'Expressions','likeness'=>'Likeness tools'];
+    $lines=[];
+    foreach($labels as $key=>$label){
+        $tested=$summary['verified'][$key]??null;
+        if(is_int($tested)&&$tested>0&&$tested<=$now){
+            $lines[]=$label.' tested '.gmdate('Y-m-d H:i',$tested).' UTC';
+        }
+    }
+    $name=is_string($summary['pack']??null)?($labels[$summary['pack']]??null):null;
+    if($name!==null){
+        $state=$summary['state']??null;
+        $percent=$summary['percent']??null;
+        if(in_array($state,['failed','deferred','unresolved','expired','canceled'],true)){
+            $lines[]=$name.' install '.$state.' · Check Local Apps';
+        }elseif(in_array($state,['accepted','running'],true)&&is_int($percent)&&$percent>=0&&$percent<=99){
+            $lines[]=$name.' installing '.$percent.'%';
+        }
+    }
+    return $lines?'3.0.0 / v4.0 · '.implode(' · ',$lines):'No verified installation';
+}
+
 /**
  * Cloud contact only. The normal status action can reconcile, update a cached
  * relay response or provision schema. Never call it from this projection.
@@ -61,6 +86,8 @@ function homeserver_health_snapshot_r7(PDO $pdo, int $owner, int $now): array
         // A native two-part product version can be shown, but cannot qualify an update.
         'installed_version'=>$saved && is_string($version)
             && (homeserver_vp3_version_valid($version) || preg_match('/^\d+\.\d+$/D',$version)) ? trim($version) : '',
+        // Only the live, matching HTTPS session contributes package evidence.
+        'gnm'=>homeserver_health_gnm_r7($caps['gnm_install_r7']??null,$now),
         'agent_brain_ready'=>$brain,
         'inventory'=>$brain && in_array('agent.delegation.v1',$features,true),
         'readiness'=>homeserver_readiness_public_r7($pdo)

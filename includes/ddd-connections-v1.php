@@ -23,7 +23,7 @@ function vp3_ddd_home_v1(PDO $pdo,int $owner,?int $now=null):array
     };
     return ['state'=>$state,'saved'=>$status['paired'],'connected'=>$status['connected'],'transport'=>$transport,
         'seen'=>$status['last_seen_at'],'installed'=>$installed,'latest'=>$latest,'update'=>$update,
-        'brain'=>$status['agent_brain_ready'],'inventory'=>$status['inventory'],
+        'brain'=>$status['agent_brain_ready'],'inventory'=>$status['inventory'],'gnm'=>$status['gnm'],
         'settings'=>url('/settings-homeserver.php')]
         +array_intersect_key($status,array_flip(['readiness','diagnostics','reconciliation']));
 }

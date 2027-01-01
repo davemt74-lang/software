@@ -45,7 +45,7 @@ try{
   const page=await browser.newPage(),errors=[],operations=[];
   page.on('pageerror',e=>errors.push(String(e)));
   page.setDefaultTimeout(7000);
-  let mode='stale';
+  let mode='stale',progress=41;
   const requests=[];
   const assets=['chat-ddd-live-v1.js','chat-ddd-icons-v1.js','chat-ddd-live-v1.css'];
   await page.route('**/*',async route=>{
@@ -61,7 +61,7 @@ try{
     if(mode==='expired')return route.fulfill({status:403,json:{ok:false}});
     const stamp=ms=>new Date(Date.now()-ms).toISOString();
     const seen=stamp(mode==='stale'?50000:mode==='expire'?19000:500);
-    const shared={connected:true,readiness:{ready:mode!=='schema'},
+    const shared={connected:true,gnm:'3.0.0 / v4.0 · Expressions installing '+progress+'%',readiness:{ready:mode!=='schema'},
       diagnostics:{round_trip_verified:true,last_roundtrip_at:"2026-01-14T02:03:04Z"}};
     if(name==='api/ddd-connections-v1.php'){
       return route.fulfill({json:{ok:true,owner:mode==='other'?8:7,hardware:{state:'Unavailable'},checked:stamp(0),
@@ -176,6 +176,8 @@ try{
   await page.locator('[data-do="home"]').first().click({force:true});
   await page.locator('.ddd-connection-body').getByText('Data Protection & Recovery').waitFor();
   const details=await page.locator('.ddd-connection-body').innerText();
+  assert.match(details,/GNM packages/);
+  assert.match(details,/Expressions installing 41%/);
   assert.match(details,/Connected phone diagnostics/);
   assert.match(details,/Camera delivery/);
   assert.match(details,/Microphone delivery/);
@@ -189,17 +191,22 @@ try{
   const reads=requests.filter(r=>r.name==='api/ddd-connections-v1.php').length;
   const guide=page.locator('.ddd-connection-body a[href$="/phone-check-r7.html"]');
   await guide.focus();
+  progress=62;
   for(const [key,expected] of [['stale','Uncertain'],['live','Connected']]){
     mode=key;
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await page.locator('[data-home-contact]').getByText(expected,{exact:true}).waitFor();
+    const contact=await page.locator('[data-home-contact]').innerText();
+    assert.doesNotMatch(contact,/Expressions installing 41%/);
+    if(key==='stale')assert.doesNotMatch(contact,/installing/);
+    else assert.match(contact,/Expressions installing 62%/);
     assert.ok(await guide.evaluate(link=>link===document.activeElement));
   }
   assert.equal(requests.filter(r=>r.name==='api/ddd-connections-v1.php').length,reads);
   assert.ok(!requests.some(req=>req.name.includes('phone-test')||req.name.includes('phone-location')));
   assert.match(details,/Protection status/);assert.match(details,/Unknown/);
   assert.doesNotMatch(details,/HIDDEN-R7-MARKER|Protected/);
-  assert.doesNotMatch(await page.evaluate(()=>canvas.connectionReport()),/HIDDEN-R7-MARKER/);
+  assert.doesNotMatch(await page.evaluate(()=>canvas.connectionReport()),/HIDDEN-R7-MARKER|GNM packages|Expressions installing/);
   await page.locator('.ddd-connection-body').evaluate(body=>new Promise(resolve=>{
     const dialog=body.closest('dialog');
     dialog.addEventListener('close',()=>resolve(),{once:true});

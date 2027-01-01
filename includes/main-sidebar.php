@@ -388,7 +388,7 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
     </div>
   </section>
 </div>
-<script src="<?= e(url('/homeserver-status-r7.js?v=2')) ?>" defer></script>
+<script src="<?= e(url('/homeserver-status-r7.js?v=3')) ?>" defer></script>
 <script src="<?= e(url('/homeserver-vp3.js?v=homeserver-v1305-final-20260924-r7-health-2')) ?>" defer></script>
 <script src="<?= e(url('/agent-ui-v034.js?v=compact-sidebar-20261110')) ?>" defer></script>
 <?php if ($mainSidebarCanChat): ?><script src="<?= e(url('/coding-canvas-sidebar-v1.js?v='.substr(hash_file('sha256', __DIR__.'/../coding-canvas-sidebar-v1.js'), 0, 12))) ?>" defer></script><?php endif; ?>
