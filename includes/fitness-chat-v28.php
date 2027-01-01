@@ -36,6 +36,12 @@ function vp3_fit_review_lines_v28(array $p):array
         $out[]="Detailed reports cover {$d['reports']} of {$p['last_7_days_reports']} shared workouts, with {$d['reps']} detected reps across {$d['sets']} sets.";
     }
     $out[]=$tip;
+    $name=$p['top_move'];
+    if ($name && $p['suggested_review']!=='review_unknown') {
+        [$time,,$sessions]=$p['move_timing'][$name];
+        $target=min(45,(int)floor($time/max(1,$sessions)));
+        if ($target>=10) $out[]="Optional routine for review — start with up to $target seconds of $name, pause to check the recording, then choose whether to repeat. Keep the same equipment and load for comparison.";
+    }
     return $out;
 }
 
@@ -59,7 +65,7 @@ function vp3_fit_chat_v28(PDO $db,array $user,array $principal,int $cid):array
             $result['answer']='No shared Fitness reports are available yet. Select a completed camera workout in Fitness to share it.';
             return $result;
         }
-        if ($p['end_day']!==gmdate('Y-m-d')) array_unshift($lines,'This comparison ends on the latest shared workout date, not today.');
+        if ($p['end_day']!==gmdate('Y-m-d')) array_unshift($lines,'The comparison is anchored to your most recent shared workout. Newer activity may be missing.');
         $lines=array_merge($lines,vp3_fit_brief_v1($db,$user));
         if (vp3_fit_access_v1($db,$user)!=='available'||!hash_equals($grant,vp3_fit_approval_v1($db,$owner))) return $result;
         $lines[]='Preview an editable routine in Fitness. Nothing is scheduled or saved until you choose it. '.VP3_FIT_PLAN_REVIEW_V28;
