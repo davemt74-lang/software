@@ -69,6 +69,21 @@ reject_report(fn()=>vp3_fit_receive_v1($db,$secret,'{}',str_repeat('0',64)));
 $participant=[];
 expect_report(!vp3_fit_choice_v1($db,$owner,'allow-detail'),'Participant cannot consent');
 $participant=null;
+foreach([[false,false],[true,false],[false,true],[true,true]] as [$a,$b]){
+    foreach([[1,$owner,$a],[2,$other,$b]] as [$uid,$member,$allow]){
+        if($allow)expect_report(vp3_fit_choice_v1($db,$member,'allow'),'Individual summary opt-in');
+        $approval=$wire('check',[],$uid)['approval']??'';
+        $personal=['summary'=>['ref'=>hash('sha256','owner'.$uid),'started'=>time()-600,
+            'seconds'=>60+$uid,'moves'=>[['Bicycle',60+$uid,null]]],
+            'revision'=>1,'automatic'=>false,'legacyRef'=>hash('sha256','old'.$uid),'approval'=>$approval];
+        expect_report($wire('workout-send',$personal,$uid)['state']===($allow?'sent':'consent'),'Each grant governs its own workout');
+    }
+    expect_report((bool)vp3_fit_progress_v1($db,$owner)===$a&&(bool)vp3_fit_progress_v1($db,$other)===$b,'Independent visibility');
+    vp3_fit_choice_v1($db,$owner,'pause');
+    expect_report(!vp3_fit_progress_v1($db,$owner)&&(bool)vp3_fit_progress_v1($db,$other)===$b,'Pausing one account preserves the other');
+    foreach([$owner,$other] as $member)vp3_fit_choice_v1($db,$member,'clear');
+}
+echo "PASS R30 four two-member grant combinations and independent pause\n";
 expect_report(vp3_fit_choice_v1($db,$owner,'allow-detail'),'Owner can consent');
 $grant=vp3_fit_approval_v1($db,1);
 $revision=vp3_fit_revision_v1(1,$grant);
@@ -86,10 +101,34 @@ $page=static fn(int $viewer)=>vp3_fitness_page_v1($db,['user'=>$owner,'principal
 expect_report($page(2)[0]==='unavailable','Viewer isolation');
 $item=array_values($page(1)[1])[0];
 expect_report($item['strength']['detected_reps']===3&&!str_contains(json_encode($item),$summary['ref']),'Private detailed evidence excludes session id');
+// R30 updates the same personal projection and permanently retires the
+// legacy time alias. A different owner can choose independently.
+$stable=hash('sha256','personal-workout');
+$event=['legacyRef'=>$summary['ref'],'revision'=>1,'automatic'=>false,'approval'=>$upload['approval'],
+    'summary'=>['ref'=>$stable]+$summary];
+$head=['approval'=>$upload['approval'],'ref'=>$stable];
+expect_report($wire('check')['workoutRevisions']&&$wire('workout-head',$head)['revision']===0,'R30 capability negotiated');
+foreach([['partner'=>'person'],['revision'=>0],['automatic'=>'yes'],['summary'=>['room'=>'shared']+$event['summary']]] as $bad)
+    reject_report(fn()=>$wire('workout-send',$bad+$event));
+expect_report($wire('workout-send',$event)['state']==='sent'&&$wire('workout-send',$event)['state']==='sent','Idempotent versioned adoption');
+expect_report($wire('send',$upload)['state']==='stale'&&$wire('send',['summary'=>$event['summary']]+$upload)['state']==='stale','No legacy overwrite');
+$edited=['revision'=>2,'summary'=>['started'=>time()-3600]+$event['summary']]+$event;
+expect_report($wire('workout-send',['revision'=>3]+$edited)['state']==='stale','Cannot skip versions');
+expect_report($wire('workout-send',$edited)['state']==='sent'&&$wire('workout-send',$event)['state']==='stale','Date correction wins');
+expect_report($wire('workout-send',['revision'=>2]+$event)['state']==='stale','Divergent retry denied');
+$dates=$db->query("SELECT started FROM vp3_fit_reports_v1 WHERE owner_id=1")->fetchAll(PDO::FETCH_COLUMN);
+expect_report($dates===[$edited['summary']['started']],'Only corrected date visible');
+$erase=$head+['revision'=>3,'legacyRef'=>$summary['ref']];
+expect_report($wire('workout-remove',$erase,2)['state']==='consent','Owner cannot remove another member report');
+expect_report($wire('workout-remove',$erase)['state']==='removed'&&$wire('workout-remove',$erase)['state']==='removed','Delete marker idempotent');
+expect_report($wire('workout-send',$edited)['state']==='stale'&&$page(1)[0]==='unconfigured','No restored evidence');
+expect_report($wire('workout-send',['revision'=>4,'automatic'=>true]+$edited)['state']==='stale','Auto cannot revive deleted entry');
+expect_report($wire('workout-send',['revision'=>4]+$edited)['state']==='sent','Explicit new revision can republish');
+echo "PASS R30 migration, revision ordering, strict schema, cross-owner denial and withdrawal\n";
 expect_report(vp3_fit_choice_v1($db,$owner,'allow',$revision),'Downgrade accepted');
 expect_report(!vp3_fit_choice_v1($db,$owner,'allow-detail',$revision),'Stale form must not reauthorize details');
 expect_report(!str_contains(json_encode($page(1)),'Dumbbell curl')&&!isset(vp3_fit_progress_v1($db,$owner)['detailed_weeks']),'Downgrade hides old details');
-expect_report($wire('send',$upload)['state']==='consent','Old approval no longer works');
+expect_report($wire('send',$upload)['state']==='consent'&&$wire('workout-remove',$erase)['state']==='consent','Old approval no longer works');
 $db->exec("UPDATE package_entitlements SET is_enabled=0 WHERE capability_key='specialist.fitness.access'");
 expect_report($wire('check')['state']==='locked'&&!vp3_fit_brief_v1($db,$owner),'Subscription loss hides reports');
 $db->exec("UPDATE package_entitlements SET is_enabled=1 WHERE capability_key='specialist.fitness.access'");

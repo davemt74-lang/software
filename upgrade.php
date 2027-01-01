@@ -612,7 +612,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null,bool $previousBuild=
         && vp3_gelato_knowledge_ready_v1($schemaConnection)
         && vp3_connected_sites_report_ready_v1($schemaConnection)
         && vp3_motion_training_ready_v1($schemaConnection)
-        && ($previousBuild || vp3_fit_schema_ready_v1($schemaConnection))
+        && ($previousBuild || (vp3_fit_schema_ready_v1($schemaConnection) && vp3_fit_revisions_ready_v30($schemaConnection)))
         && ($previousBuild || sw_ops_ready($schemaConnection))
         && ($previousBuild || vp3_web_upgrade_ready_v1($schemaConnection ?? db()));
 }
@@ -923,7 +923,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if($musicMetadataReport['open_issues']>0)flash('notice','Music metadata installed. '.$musicMetadataReport['open_issues'].' legacy catalog mappings need review; their existing tracks and listening history were preserved.');
             ai_haiku55_upgrade_defaults();
             }
-            if (!vp3_fit_schema_ready_v1($pdo)) vp3_fit_install_v1($pdo);
+            vp3_fit_install_v1($pdo);
             if (!vp3_web_upgrade_ready_v1($pdo)) vp3_web_install_v1($pdo);
             $complete = vp3_upgrade_complete($pdo);
 

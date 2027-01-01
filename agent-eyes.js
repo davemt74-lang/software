@@ -875,7 +875,7 @@
     }
     // The mirror owns a single camera track. Keep it completely outside the
     // participant pipeline, including startup, history, Pinch and scene capture.
-    let mirror=null;
+    let mirror=null,pairSession=null;
     function closeMirror(reason='Camera is off.'){
       const lease=mirror;
       if(!lease)return;
@@ -1046,6 +1046,7 @@
     document.addEventListener('freeze',()=>closeMirror());
     async function stop(reason='Camera is off.'){
       if(mirror){closeMirror(reason);return}
+      pairSession=null;
       sessionWork?.controller.abort();photoEnrollment?.abort();
       if(recognitionTest?.improvement?.kind==='face'){finishImprovement(recognitionTest);setTestStatus('face',reason);}
       if(recognitionTest?.facePending)completeFaceTest(recognitionTest,reason);
@@ -1071,6 +1072,7 @@
       return bounded(work,'inference',signal=>queued(work,signal,async()=>{
         // The first WebGL frame includes shader compilation. Keep normal
         // frames bounded separately. A detector can stay pending after stop.
+        if(pairSession)throw startupError('inference','cancelled');
         const current=engine;
         const abandon=()=>{
           if(!first||current!==engine)return;
@@ -1109,24 +1111,24 @@
     }
     function roomFaces(result){const tv=window.VP3TVWatching,boxes=tv?.screenBoxes(result.object,video.videoWidth,video.videoHeight)||[];return (result.face||[]).filter(face=>!tv?.faceOnScreen(face,boxes,video.videoWidth,video.videoHeight));}
     async function scan(token,firstResult=null){
-      if(token!==generation||!stream)return;
+      if(token!==generation||!stream||pairSession)return;
       let failureMessage='Camera privacy settings could not be checked.';
       try{
         if(!cameraSourceActive()){clearPresence();draw(currentRows);timer=setTimeout(()=>void scan(token),900);return;}
-        settleInitialCapture();if(token!==generation||!stream)return;
+        settleInitialCapture();if(token!==generation||!stream||pairSession)return;
         const liveContext=adapter.liveSensoryContext?.(),expectedChat=presenceCaptureBinding||pendingCaptureBinding;
         if(expectedChat&&(!sameIdentity(chatIdentity(),expectedChat)||(liveContext&&expectedChat.conversation_id&&!sameChat(liveContext,expectedChat))))return void stop('Camera stopped because the Chat context changed.');
         if(!await cameraAllowed())return void stop('Camera stopped by privacy or session settings.');
-        if(token!==generation||!stream)return;
+        if(token!==generation||!stream||pairSession)return;
         pollProfiles();
         bindRestoredChat(liveContext&&sameChat(liveContext,adapter.liveSensoryContext?.())?liveContext:null);
         failureMessage='The local face detector could not process the camera frame.';
-        const observationStarted=performance.now(),observedAt=new Date().toISOString(),result=firstResult||await detectFrame();if(token!==generation||!stream)return;
+        const observationStarted=performance.now(),observedAt=new Date().toISOString(),result=firstResult||await detectFrame();if(token!==generation||!stream||pairSession)return;
         // Roster I/O runs independently of the local tracking loop.
         pollProfiles();
         failureMessage='Camera privacy settings could not be checked.';
         if(!await cameraAllowed())return void stop('Camera stopped by privacy settings.');
-        if(token!==generation||!stream)return;
+        if(token!==generation||!stream||pairSession)return;
         if(!cameraSourceActive()){clearPresence();timer=setTimeout(()=>void scan(token),900);return;}
         failureMessage='Participant observations could not be processed.';
         observations=roomFaces(result).slice(0,8).map(f=>({box:[f.box[0]/video.videoWidth,f.box[1]/video.videoHeight,f.box[2]/video.videoWidth,f.box[3]/video.videoHeight],embedding:f.embedding?Array.from(f.embedding):null}));
@@ -1174,8 +1176,8 @@
         say(`Camera active · ${update.rows.length} participant${update.rows.length===1?'':'s'} in view.`
           +chatStatus);
         void flush();
-      }catch(error){if(token===generation){if(error.eyesStage==='inference')engineNeedsReset=true;return void stop(error.eyesCode?startupMessage(error):`Agent Eyes stopped. ${failureMessage}`);}}
-      if(token===generation&&stream)timer=setTimeout(()=>void scan(token),900);
+      }catch(error){if(token===generation&&!pairSession){if(error.eyesStage==='inference')engineNeedsReset=true;return void stop(error.eyesCode?startupMessage(error):`Agent Eyes stopped. ${failureMessage}`);}}
+      if(token===generation&&stream&&!pairSession)timer=setTimeout(()=>void scan(token),900);
     }
     async function refreshPhoto(token,result){
       const row=currentRows.length===1?currentRows[0]:null,p=profiles.find(p=>String(p.id)===row?.participant_id),face=roomFaces(result)[0];
@@ -1318,7 +1320,61 @@
     function rejectCurrent(){cancelVisitEnrollment();if(!stream||currentRows.length!==1)return;const track=currentRows[0].track_id;const event=core.reject(track);currentRows=currentRows.map(row=>({...row,participant_id:'',display_name:'',identity_source:'unidentified'}));log(event);draw(currentRows);introduction={track,expires:Date.now()+90000};window.VP3AgentOrb?.setIntroductionMode?.('name');window.VP3AgentOrb?.bubble('Thanks for correcting me. Say “My name is” followed by your name.');}
     async function refreshProfiles(){await loadProfiles({force:true});if(!enrolling&&!refreshing)savedPortraits();}
     function acceptsPhotoReply(text){return !!recognitionOffer&&recognitionOffer.prompted&&!!stream&&!enrolling&&!savingIntroduction&&Date.now()<recognitionOffer.expires&&currentRows.length===1&&currentRows[0].track_id===recognitionOffer.track&&!!window.VP3EyesCore.visualReply(text);}
-    function motionSource(){const context=adapter.liveSensoryContext?.();return !starting&&!enrolling&&!refreshing&&cameraSourceActive()&&!document.hidden&&document.hasFocus()&&context&&sameChat(context,presenceCaptureBinding)?{capture_id:captureId,context:{...context},image_aspect:video.videoWidth/video.videoHeight,frame_rate:stream.getVideoTracks()[0]?.getSettings?.().frameRate||30}:null;}
+    function authorizedCamera(){const context=adapter.liveSensoryContext?.();return !starting&&!enrolling&&!refreshing&&cameraSourceActive()&&!document.hidden&&document.hasFocus()&&context&&sameChat(context,presenceCaptureBinding)?{capture_id:captureId,context:{...context},image_aspect:video.videoWidth/video.videoHeight,frame_rate:stream.getVideoTracks()[0]?.getSettings?.().frameRate||30}:null;}
+    function motionSource(){return pairSession?null:authorizedCamera();}
+    // The DDD pair uses the existing, authorized physical camera exclusively.
+    // Stop on exit instead of silently resuming recognition in front of a guest.
+    function claimPairCamera(id,event,signal){
+      const source=motionSource(),work=sessionWork,motion=window.VP3AgentMotion?.diagnostics?.();
+      if(motion?.state&&motion.state!=='idle')return null;
+      if(!(event instanceof MouseEvent)||!event.isTrusted||event.type!=='click'||!event.currentTarget?.matches?.('[data-pair]')||
+          !source||source.capture_id!==id||!id||!work||signal.aborted||mirror||recognitionTest||
+          pendingEnrollment||savingIntroduction||photoEnrollment||work.controller.signal.aborted||window.VP3TVWatching?.enabled?.())return null;
+      const track=stream.getVideoTracks()[0];
+      const optics=()=>{
+        const opt=track.getSettings?.()||{};
+        return JSON.stringify([opt.deviceId,opt.facingMode,opt.zoom,opt.pan,opt.tilt,opt.resizeMode,video.videoWidth,video.videoHeight]);
+      };
+      const lens=optics(),lease=pairSession={};
+      clearTimeout(timer);introduction=null;recognitionOffer=null;stablePhoto=null;
+      window.VP3AgentOrb?.setIntroductionMode?.('');
+      // End prior visits. No pair actor is added to the recognition roster.
+      const endedAt=new Date().toISOString();core.clear().forEach(event=>log(event,endedAt,true));
+      observations=[];currentRows=[];presenceObjectLabels=[];presenceObjectDetection=false;
+      arrivedTracks.clear();savedVisits.clear();clearPresence();presenceObservedAt='';draw([]);
+      if(motion?.enabled)window.VP3AgentMotion.disable('Pinch paused for Two people. Enable it again after restarting the camera.','context_changed');
+      say('Local pair view · recognition and gesture controls paused.');
+      const active=()=>{
+        const live=authorizedCamera();
+        return pairSession===lease&&!signal.aborted&&!work.controller.signal.aborted&&!window.VP3TVWatching?.enabled?.()&&
+          live?.capture_id===id&&sameChat(source.context,live.context)&&
+          stream.getVideoTracks()[0]===track&&optics()===lens;
+      };
+      function end(){if(pairSession===lease)void stop('Pair view ended. Camera is off.');}
+      signal.addEventListener('abort',end,{once:true});
+      // Recheck the privacy switch independently of the pose processing loop,
+      // including while the consent and calibration screens are open.
+      let checking=false,checked=performance.now(),approved=false;
+      const guard=setInterval(async()=>{
+        if(!active()||performance.now()-checked>4000){end();return;}
+        if(checking)return;
+        checking=true;
+        try{if(!await cameraAllowed())end();else checked=performance.now();}
+        catch{end();}finally{checking=false;}
+      },450);
+      work.controller.signal.addEventListener('abort',()=>clearInterval(guard),{once:true});
+      return Object.freeze({active,
+        async approve(click){
+          if(!active()||!(click instanceof MouseEvent)||!click.isTrusted||click.type!=='click'||!click.currentTarget?.matches?.('[data-approve]:enabled'))return false;
+          approved=await cameraAllowed()&&active();
+          return approved;
+        },
+        frame(process){
+          if(!approved||!active())return null;
+          return queued(work,work.controller.signal,()=>active()&&performance.now()-checked<=4000?process(video):null);
+        }
+      });
+    }
     // Body tracking shares the authorized camera and serialized inference queue.
     // Never issue another media request or expose coordinates in diagnostics.
     function detectBodyFrame(id,signal,process){
@@ -1396,7 +1452,7 @@
         return {chunk:(...args)=>run?.chunk(...args),boundary:()=>run?.boundary(),stop:ok=>run?.stop(ok)};
       }
     });
-    window.VP3AgentEyes={presentation,openMirror,isLocalPreview:()=>!!mirror,isPoseCamera:scope=>!!mirror?.pose&&mirror.scope.signal===scope,poseSource,motionSource,detectMotionFrame,detectBodyFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,open,openGallery,toggle:()=>panel.hidden?open('participants',true):close(),stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
+    window.VP3AgentEyes={presentation,openMirror,isLocalPreview:()=>!!mirror,isPoseCamera:scope=>!!mirror?.pose&&mirror.scope.signal===scope,poseSource,motionSource,detectMotionFrame,detectBodyFrame,claimPairCamera,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,open,openGallery,toggle:()=>panel.hidden?open('participants',true):close(),stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>void boot(),{once:true});else void boot();
 })();

@@ -113,6 +113,9 @@ $cognitivePresentationAssetBuild .= '-' . substr(hash('sha256',
     . (is_file(__DIR__ . '/modules/ddd-wire-v1.js') ? hash_file('sha256', __DIR__ . '/modules/ddd-wire-v1.js') : '')
     . (is_file(__DIR__ . '/modules/ddd-editor-v1.js') ? hash_file('sha256', __DIR__ . '/modules/ddd-editor-v1.js') : '')
     . (is_file(__DIR__ . '/modules/ddd-body-v1.js') ? hash_file('sha256', __DIR__ . '/modules/ddd-body-v1.js') : '')
+    . (is_file(__DIR__ . '/modules/ddd-pair-r30.js') ? hash_file('sha256', __DIR__ . '/modules/ddd-pair-r30.js') : '')
+    . (is_file(__DIR__ . '/modules/ddd-hands-r7.js') ? hash_file('sha256', __DIR__ . '/modules/ddd-hands-r7.js') : '')
+    . (is_file(__DIR__ . '/vp3-scene30.js') ? hash_file('sha256', __DIR__ . '/vp3-scene30.js') : '')
 ), 0, 12);
 $notificationDrawerAssetBuild = $notificationDrawerBuild . '-' . $cognitiveContextBuild . '-' . $cognitiveTurnBuild . '-' . $cognitiveContinuityBuild . '-' . $cognitiveFollowthroughBuild . '-' . $cognitiveSupervisionBuild . '-' . $cognitiveAutonomyBuild . '-' . $cognitivePortfolioBuild . '-' . $cognitiveForecastBuild . '-' . $cognitiveOptimizationBuild . '-' . $cognitiveResourceBudgetBuild . '-' . $cognitiveReplanningBuild . '-' . $cognitiveCommitmentProtectionBuild . '-' . $cognitiveEconomicsBuild . '-' . $cognitiveBudgetGovernanceBuild . '-' . $cognitiveValueRoiBuild . '-' . $cognitiveDecisionCalibrationBuild . '-' . $cognitiveCurrentStateBuild . '-mission-notices-a5c8-20261011-profile-priority-v1341-20261027-eyes-v1342-activity-v1348r2-longfellow-r3';
 $browserContextBuild = 'browser-context-v2130-20260919';

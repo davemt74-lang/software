@@ -14,6 +14,7 @@ for(const line of sums){
  files.set('/'+path+name,bytes);
 }
 assert.equal(files.size,6);
+files.set('/'+path+'hand_landmarker.task',await read(path+'hand_landmarker.task'));
 const rules=(await read(path+'.htaccess')).toString();
 for(const rule of ['text/javascript .mjs .js','application/wasm .wasm','application/octet-stream .task'])assert.ok(rules.includes('AddType '+rule));
 const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,args:['--enable-unsafe-swiftshader']});
@@ -26,7 +27,7 @@ try{
   if(url.origin!==origin){external++;return route.abort()}
   if(p==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'});
   if(p==='/pose.jpg'&&fixture)return route.fulfill({path:fixture,contentType:'image/jpeg'});
-  if(p==='/assets/ddd-human-v1.glb'||['/modules/ddd-body-v1.js','/modules/ddd-rig-v1.js'].includes(p))
+  if(p==='/assets/ddd-human-v1.glb'||['/modules/ddd-body-v1.js','/modules/ddd-rig-v1.js','/modules/ddd-hands-r7.js'].includes(p))
    return route.fulfill({body:await read(p.slice(1)),contentType:p.endsWith('js')?'text/javascript':'model/gltf-binary'});
   if(!files.has(p))return route.abort();
   const head=req.method()==='HEAD';
@@ -107,6 +108,19 @@ try{
  assert.equal(external,0);
  assert.equal(await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));return ctrl.status().enabled}),false);
  console.log('PASS six assets, header faults, repair, permission denial, local inference, blur');
+ const pair=await page.evaluate(async()=>{
+  const {openPairPose}=await import('/modules/ddd-body-v1.js');
+  const {openHands}=await import('/modules/ddd-hands-r7.js');
+  const source=document.createElement('canvas'),scope=new AbortController();
+  source.width=640;source.height=360;source.getContext('2d').fillRect(0,0,640,360);
+  const pose=await openPairPose(scope.signal),hands=await openHands(scope.signal,true);
+  try{
+   const result=pose.detectForVideo(source,10),fingers=hands.detectForVideo(source,10);
+   return [result.landmarks.length,result.segmentationMasks?.length||0,fingers.landmarks.length];
+  }finally{pose.close();hands.close();scope.abort()}
+ });
+ assert.deepEqual(pair,[0,0,0]);assert.equal(external,0);
+ console.log('PASS bundled three-candidate and four-hand tasks on the same local frame with no remote fallback');
 }finally{await browser.close()}
 
 // Keep these checks in Cloud's existing DDD installation job. Check the model

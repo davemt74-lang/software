@@ -21,6 +21,13 @@ vp3_fit_follow_install_v28($db);
 if ($isPost) {
     $choice=$_POST['choice']??null;
     $revision=$_POST['fitness_revision']??null;
+    if ($choice==='withdraw') {
+        $stamp=$_POST['workout_stamp']??null;
+        if (is_string($stamp)&&vp3_fit_withdraw_v30($db,$user,$stamp))
+            flash('fitness-notice','Workout withdrawn. Your Fitness journal is unchanged.');
+        else flash('fitness-error','Your sharing settings or workout changed. Review the latest reports.');
+        redirect(url('/fitness-specialist.php'));
+    }
     if (is_string($choice) && str_starts_with($choice,'nutrition-')) {
         try {
             $ok=$choice==='nutrition-schedule'?vp3_nutrition_schedule_v29($db,$user,$_POST,time()):
@@ -71,12 +78,7 @@ $active=$access==='available'&&$grant!=='';
 $detail=$active&&vp3_fit_detailed23($grant);
 $reports=[];$p=[];
 if($active){
-    $q=$db->prepare('SELECT summary FROM vp3_fit_reports_v1 WHERE owner_id=? ORDER BY started DESC,session_ref LIMIT 30');
-    $q->execute([$owner]);
-    foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){
-        $s=vp3_fit_visible23($raw,$grant);
-        if($s)$reports[]=$s;
-    }
+    $reports=vp3_fit_latest_v30($db,$owner,$grant);
     $p=vp3_fit_progress_v1($db,$user);
 }
 $clock=static fn(int $s)=>sprintf('%d:%02d',intdiv($s,60),$s%60);
@@ -154,7 +156,7 @@ $memberHeaderActions='<a class="account-shell-button" href="'.e(url('/connection
 <details <?=!$active?'open':''?>><summary>Workout sharing</summary>
 <?php if($access==='locked'):?><p>Activate Fitness Specialist in <a href="<?=e(url('/connections.php?app=fitness#connections-app-fitness'))?>">Connections</a> with an eligible plan and an available specialist slot.</p>
 <?php elseif($access==='disconnected'):?><p>To receive workout reports, <a href="https://fitness.vp3.me/#connect-vp3">link your VP3 account in Fitness</a>.</p>
-<?php else:?><p>Summaries include workout times, activities and estimated calories. Detailed reports add sets, reps, assigned weights, movement range, effort and estimated muscle timing. Both exclude body weight, recordings and raw camera data.</p>
+<?php else:?><p>Summaries include workout times, activities and estimated calories. Detailed reports add sets, reps, assigned weights, movement range, effort and estimated muscle timing. Both exclude body weight, recordings and raw camera data. Partner workouts require a separate preview in Fitness and share only your personal summary.</p>
 <p>Choose what to send in <a href="https://fitness.vp3.me/#account">Fitness → My account</a>. Changing permissions resets automatic sharing. Allowing details also makes past detailed reports available again.</p><?php endif?>
 <p class="muted">Pausing hides saved reports. Clearing removes them from VP3 and stops sharing. Your Fitness history and existing chat replies stay in place.</p>
 <form method="post"><?=csrf_field()?>
@@ -187,7 +189,7 @@ $memberHeaderActions='<a class="account-shell-button" href="'.e(url('/connection
 <div class="actions"><a href="https://fitness.vp3.me/#plan-review">Preview an editable routine →</a></div></section>
 <?php endif?>
 <?php if($active):?><h2>Latest workouts</h2><?php if(!$reports):?><p>No reports yet. <a href="https://fitness.vp3.me/#account">Choose a workout to share →</a></p><?php endif?>
-<?php foreach($reports as $s):
+<?php foreach($reports as [$s,$rev,$stamp]):
  $values=array_filter(array_column($s['moves'],2),'is_int');$d=$s['details']??null;?>
 <details class="session"><summary><?=e(gmdate('M j, Y · H:i',$s['started']))?> UTC &nbsp; · &nbsp; <?=$clock($s['seconds'])?><?= $values?' · ≈ '.array_sum($values).' kcal':''?><?=$d?' · Detailed':''?></summary>
 <table aria-label="Activities"><tr><th>Activity</th><th>Seconds</th><th>Est. kcal</th></tr>
@@ -206,6 +208,14 @@ $memberHeaderActions='<a class="account-shell-button" href="'.e(url('/connection
 <?php foreach([0,1] as $j):$v=$d['muscles'][2*$i+$j];?><td data-gauge style="--pct:<?=min(100,round(100*$v/$s['seconds']))?>%"><?=$v?> s</td><?php endforeach?></tr><?php endforeach?></table>
 <p class="muted">Effort and engagement are estimates from tracked movement. Volume uses assigned weights. A dash indicates unavailable data.</p>
 <?php endif?>
-<p class="muted">Calorie totals cover activities with estimates only.</p></details>
+<p class="muted">Calorie totals cover activities with estimates only.</p>
+<?php if($stamp!==''):?>
+<form method="post"><?=csrf_field()?>
+<input type="hidden" name="fitness_owner" value="<?=$owner?>">
+<input type="hidden" name="workout_stamp" value="<?=e($stamp)?>">
+<button name="choice" value="withdraw" onclick="return confirm('Withdraw this report from VP3 and keep your Fitness journal?')">Withdraw this report</button>
+</form>
+<?php else:?><p class="muted">Manage this earlier report in <a href="https://fitness.vp3.me/#account">Fitness → My account</a>.</p><?php endif?>
+</details>
 <?php endforeach;endif?>
 </div></section></main></div></body></html>
