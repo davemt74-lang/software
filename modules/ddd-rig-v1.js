@@ -334,6 +334,10 @@ function groundMesh(pose,out,baseY){
 
 function renderer(stage){
 let xray=false,panX=0,panY=0;
+// Confidence is transient renderer input. The editor, single-person camera
+// and exported animation never inherit an older pair's visibility mask.
+const solid=new Float32Array(count).fill(1);
+let alpha=solid;
 function shaders(gl){
  const program=gl.createProgram();
  for(const [type,src] of [[gl.VERTEX_SHADER,`#version 300 es
@@ -344,6 +348,8 @@ layout(location=2) in vec2 uv;
 layout(location=3) in vec4 weights;
 layout(location=4) in vec4 bones;
 uniform mat4 skin[${count}];
+uniform float visibility[${count}];
+out float confidence;
 uniform vec4 cam;
 uniform vec4 screen;
 out vec2 coord;
@@ -355,6 +361,7 @@ vec3 orbit(vec3 p){
 }
 void main(){
  mat4 T=weights.x*skin[int(bones.x)]+weights.y*skin[int(bones.y)]+weights.z*skin[int(bones.z)]+weights.w*skin[int(bones.w)];
+ confidence=dot(weights,vec4(visibility[int(bones.x)],visibility[int(bones.y)],visibility[int(bones.z)],visibility[int(bones.w)]));
  vec3 q=orbit((T*vec4(pos,1.)).xyz-vec3(0.,.885,.017));
  gl_Position=vec4(q.xy*screen.xy+screen.zw,-q.z*.5,1.);
  norm=orbit(mat3(T)*normal);coord=uv;deep=q.z;
@@ -363,10 +370,12 @@ precision highp float;
 in vec2 coord;
 in vec3 norm;
 in float deep;
+in float confidence;
 uniform float px;
 uniform int ghost;
 out vec4 color;
 void main(){
+ if(confidence<.08)discard;
  vec2 dx=dFdx(coord),dy=dFdy(coord);
  vec2 dist=coord*inversesqrt(max(dx*dx+dy*dy,vec2(0.000000001)));
  float d=min(dist.x,dist.y);
@@ -382,6 +391,7 @@ void main(){
  color=vec4(mix(base,wire*depth,min(1.,line+bloom)),1.);
  if(ghost==1)color=vec4(.21,.67,.90,line*.235);
  if(ghost==2)color=vec4(wire*depth,line*.93);
+ color*=confidence;
 }`]]){
   let s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));gl.attachShader(program,s);
  }
@@ -394,14 +404,14 @@ void main(){
  }
  attr(0,positions,3);attr(1,normals,3);attr(2,uv,2);attr(3,weights,4);attr(4,bones,4,true);
  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
- const u=name=>gl.getUniformLocation(program,name),uc=u('cam'),us=u('screen'),ub=u('skin[0]'),up=u('px'),ug=u('ghost');
+ const u=name=>gl.getUniformLocation(program,name),uc=u('cam'),us=u('screen'),ub=u('skin[0]'),uviz=u('visibility[0]'),up=u('px'),ug=u('ghost');
  gl.clearColor(0,0,0,0);gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);gl.depthFunc(gl.LEQUAL);
  return (c,s,cp,sp,scale,px)=>{
   gl.viewport(0,0,stage.width,stage.height);
   gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.uniform4f(uc,c,s,cp,sp);gl.uniform1f(up,px);
   gl.uniform4f(us,2*scale/stage.width,2*scale/stage.height,2*panX,-2*panY);
-  gl.uniformMatrix4fv(ub,false,skin);
+  gl.uniformMatrix4fv(ub,false,skin);gl.uniform1fv(uviz,alpha);
   const pass=i=>{gl.uniform1i(ug,i);gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_SHORT,0)};
   gl.enable(gl.CULL_FACE);gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
   if(!xray)pass(0);
@@ -414,20 +424,22 @@ void main(){
  };
 }
 function software(canvas){
- const ctx=canvas.getContext('2d'),v=new Float32Array(positions.length);
+ const ctx=canvas.getContext('2d'),v=new Float32Array(positions.length),opacity=new Float32Array(positions.length/3);
  let image,z;
  return (c,s,cp,sp,scale,px)=>{
   const W=canvas.width,H=canvas.height;
   if(!image||image.width!==W||image.height!==H){image=ctx.createImageData(W,H);z=new Float32Array(W*H)}
   const rgba=image.data;rgba.fill(0);z.fill(-2);
   for(let i=0,a=0;i<positions.length;i+=3,a+=4){
-   let X=0,Y=-.885,Z=-.017,x=positions[i],y=positions[i+1],zz=positions[i+2];
+   let X=0,Y=-.885,Z=-.017,confidence=0,x=positions[i],y=positions[i+1],zz=positions[i+2];
    for(let k=a;k<a+4;k++){
     let b=bones[k]*16,t=weights[k];if(t<.000001)break;
+    confidence+=alpha[bones[k]]*t;
     X+=(x*skin[b]+y*skin[b+4]+zz*skin[b+8]+skin[b+12])*t;
     Y+=(x*skin[b+1]+y*skin[b+5]+zz*skin[b+9]+skin[b+13])*t;
     Z+=(x*skin[b+2]+y*skin[b+6]+zz*skin[b+10]+skin[b+14])*t;
    }
+   opacity[i/3]=confidence;
    const q=c*Z-s*X;v[i]=(X*c+Z*s)*scale+W*(.5+panX);
    v[i+1]=H*(.5+panY)-(Y*cp-q*sp)*scale;v[i+2]=Y*sp+q*cp;
   }
@@ -446,12 +458,13 @@ function software(canvas){
     let b=((x-ax)*vy-(y-ay)*vx)/det,f=((y-ay)*ux-(x-ax)*uy)/det;
     if(b<0||f<0||b+f>1.0000001)continue;
     let at=y*W+x,d=az+b*uz+f*vz,edge=Math.min(1,Math.max(0,.50*px+.5-(n%6?b:f)*dd)),j=4*at;
-    if(d<z[at])continue;
+    const alphaHere=opacity[ia/3]*(1-b-f)+opacity[ib/3]*b+opacity[ic/3]*f;
+    if(d<z[at]||alphaHere<.08)continue;
     z[at]=d;
     rgba[j]=13+21*sun+edge*(75+52*sun);
     rgba[j+1]=28+44*sun+edge*(147+25*sun);
     rgba[j+2]=47+62*sun+edge*(172-26*sun);
-    rgba[j+3]=xray?Math.round(245*edge):255;
+    rgba[j+3]=Math.round(alphaHere*(xray?245*edge:255));
    }
   }
   ctx.putImageData(image,0,0);
@@ -476,6 +489,7 @@ function software(canvas){
  if(cpu)draw=software(canvas);
  return {canvas,cpu,paint(pose,view,scale,width){
   solve(pose);
+  alpha=view.visibility31?.length===count?view.visibility31:solid;
   xray=view.xray;panX=view.panX;panY=view.panY;
   draw(Math.cos(view.yaw),Math.sin(view.yaw),Math.cos(view.elev),Math.sin(view.elev),scale,width);
  },free(){if(!cpu)canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()}};
