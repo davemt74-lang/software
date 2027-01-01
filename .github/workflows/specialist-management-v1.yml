@@ -97,6 +97,9 @@ concurrency:
 
 jobs:
   paired-fitness-r29:
+    concurrency:
+      group: vp3-cloud-test-9
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
