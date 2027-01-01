@@ -41,6 +41,19 @@ try {
             exit;
         }
         $action = trim((string)($_POST['action'] ?? ''));
+        // Owners can reconcile an uncertain connector revocation without
+        // disconnecting the HomeServer or reissuing its identity.
+        if ($action === 'revoke_scheduling' || $action === 'revoke_commerce_agent') {
+            if ($action === 'revoke_scheduling') {
+                homeserver_scheduling_v620_revoke($userId);
+                $connector=homeserver_scheduling_v620_connector_status($userId);
+            } else {
+                homeserver_commerce_agent_v1000_revoke($userId);
+                $connector=homeserver_commerce_agent_v1000_status($userId);
+            }
+            echo json_encode(['ok'=>true,'connector'=>$connector],JSON_UNESCAPED_SLASHES);
+            exit;
+        }
         if ($action === 'provision_scheduling' || $action === 'rotate_scheduling') {
             $connector=homeserver_scheduling_v620_provision($userId,$action==='rotate_scheduling');
             $status=homeserver_status_with_connectors_v1000($userId,homeserver_vp3_status($userId,false));$status['scheduling_connector']=$connector;

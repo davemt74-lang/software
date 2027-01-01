@@ -1,4 +1,4 @@
-name: R7 Cloud contact and phone diagnostics
+name: R7 Cloud contact, phone, connectors and approvals
 on:
   push:
     branches: [codex/r7-cloud-status-phone]
@@ -11,6 +11,16 @@ on:
       - 'includes/homeserver-https-relay-v1300.php'
       - 'api/homeserver-connection-v1200.php'
       - 'api/homeserver-status.php'
+      - 'api/homeserver-approvals-v028.php'
+      - 'api/homeserver-commerce-agent-v1000.php'
+      - 'api/homeserver-scheduling-v620.php'
+      - 'approvals-v028.js'
+      - 'approvals.php'
+      - 'includes/homeserver-commerce-agent-v1000.php'
+      - 'includes/homeserver-scheduling-connector-v620.php'
+      - 'includes/homeserver-governed-actions-v233.php'
+      - 'tools/test_homeserver_approval_federation_v028.py'
+      - 'tests/homeserver-scheduling-v620-contract.mjs'
       - 'api/ddd-connections-v1.php'
       - 'api/phone-location-v1.php'
       - 'phone-location*'
@@ -76,13 +86,47 @@ jobs:
         env:
           VP3_CONNECTION_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=connection;charset=utf8mb4
           VP3_CONNECTION_MYSQL_PASSWORD: connection-fixture
-        run: php tests/homeserver-readiness-r7.php
+        run: |
+          php tests/homeserver-readiness-r7.php
+          php tests/homeserver-connector-grants-r7.php
+      - name: Protect ordinary relay traffic and transient requests during approval handling
+        working-directory: cloud
+        env:
+          VP3_TRANSIENT_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=connection;charset=utf8mb4
+          VP3_TRANSIENT_MYSQL_PASSWORD: connection-fixture
+        run: |
+          php tests/homeserver-https-transient-inference-v1.php
+          php tests/homeserver-https-transient-inference-mysql.php
+          node tests/homeserver-https-relay-v1300-contract.mjs
+      - name: Verify connector contracts, permissions and decision receipts
+        working-directory: cloud
+        run: |
+          php tests/homeserver-scheduling-v620-static.php
+          php tests/agent-permissions-v035-contract.php
+          php tests/homeserver-v233-governed-actions-unit.php
+          php tests/homeserver-decision-r7.php
+          node tests/homeserver-v233-governed-actions-contract.mjs
+          node tests/homeserver-settings-recovery-v1220-contract.mjs
+          node tests/homeserver-scheduling-v620-contract.mjs
+          node tests/commerce-agent-v1-contract.mjs
+          node tests/agent-tool-authorization-v400.mjs
+          python -B tools/test_homeserver_approval_federation_v028.py
       - name: Install the browser and native test dependencies
         run: |
           npm install --no-save --ignore-scripts --package-lock=false playwright@1.58.0
-          grep -E '^(fastapi|uvicorn\[standard\]|pydantic|httpx|playwright|cryptography|Pillow|python-multipart|tzdata)==' native/requirements.txt > "$RUNNER_TEMP/r7-phone.txt"
+          grep -E '^(fastapi|uvicorn\[standard\]|pydantic|httpx|playwright|cryptography|Pillow|pypdf|python-docx|python-multipart|tzdata)==' native/requirements.txt > "$RUNNER_TEMP/r7-phone.txt"
           python -m pip install -r "$RUNNER_TEMP/r7-phone.txt"
           python -m playwright install --with-deps chromium
+      - name: Exercise lost replies, duplicate actions and deadlines across Cloud and HomeServer
+        working-directory: cloud
+        env:
+          VP3_CONNECTION_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=connection;charset=utf8mb4
+          VP3_CONNECTION_MYSQL_PASSWORD: connection-fixture
+        run: |
+          python -B tests/homeserver-connectors-joint-r7.py ../native
+          python -B tests/homeserver-approval-joint-r7.py ../native
+          node tests/homeserver-decision-r7.mjs
+          node tests/homeserver-connector-settings-r7.mjs
       - name: Check the Chat sidebar, DDD, Settings and phone controls
         working-directory: cloud
         run: |
@@ -96,6 +140,10 @@ jobs:
           VP3_CLOUD_SOURCE: ${{ github.workspace }}/cloud
         run: |
           export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+          python -B tests/remote_bridge_sqlite_recovery.py
+          python -B tests/approval_federation_v031.py
+          python -B tests/action_approvals.py
+          python -B tests/governed_actions_v230.py
           python -B tests/phone_diagnostics_r7.py
           python -B tests/system_health_r7.py
           python -B tests/phone_joint_r7.py

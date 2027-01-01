@@ -131,10 +131,29 @@ function homeserver_governed_v233_review(int $userId,string $requestId,string $d
 {
     $decision=strtolower(trim($decision));
     if(!in_array($decision,['approve','deny'],true))throw new RuntimeException('Invalid approval decision.');
+    $operation='action.'.$decision;
+    $payload=['request_id'=>$requestId];
+    if(function_exists('homeserver_decision_r7_receipt')){
+        $original=homeserver_decision_r7_receipt($userId,$requestId,null,$decision);
+        if($original['state']==='conflict')throw new RuntimeException('A different decision is already recorded.',409);
+        if(in_array($original['state'],['executed','denied'],true)){
+            return ['ok'=>true,'local_owner_required'=>false,
+                'request'=>['id'=>$requestId,'status'=>$original['state']],'execution'=>null];
+        }
+        if($original['state']!=='unverified')throw new RuntimeException('Check the existing decision before continuing.',409);
+        // The pending check and the later reservation must concern the same session.
+        $session=homeserver_https_v1300_session($userId);
+        if(!$session)throw new RuntimeException('HomeServer authorization changed.');
+        $proof=homeserver_decision_r7_proof($session,$operation,$requestId);
+        $payload['_approval_revision']=$proof['intent']['expected_revision'];
+    }
     $status=homeserver_governed_v233_status($userId,$requestId);
     $request=is_array($status['request']??null)?$status['request']:[];
     $action=strtolower(trim((string)($request['action_key']??$request['action']??'')));
     $catalog=homeserver_governed_v233_catalog();
+    if(($request['id']??null)!==$requestId||($request['status']??null)!=='pending'){
+        throw new RuntimeException('This approval request is no longer pending. Check its current result.');
+    }
 
     // File mutations and physical commands are deliberately not remotely
     // approvable. They may be denied remotely, but approval must happen from
@@ -147,8 +166,7 @@ function homeserver_governed_v233_review(int $userId,string $requestId,string $d
         ];
     }
 
-    $operation=$decision==='approve'?'action.approve':'action.deny';
-    $run=homeserver_execution_v230_execute($userId,$operation,['request_id'=>$requestId]);
+    $run=homeserver_execution_v230_execute($userId,$operation,$payload);
     $result=homeserver_governed_v233_unwrap($run);
     return [
       'ok'=>true,'local_owner_required'=>false,

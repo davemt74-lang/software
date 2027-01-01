@@ -12,6 +12,7 @@ def read(path: str) -> str:
 helper = read("includes/homeserver-approvals-v028.php")
 api = read("api/homeserver-approvals-v028.php")
 status_api = read("api/homeserver-status.php")
+connection = read("includes/homeserver-cloud-pairing-v1200.php")
 page = read("approvals.php")
 js = read("approvals-v028.js")
 sidebar = read("includes/main-sidebar.php")
@@ -34,8 +35,12 @@ assert "upgrade_permission" in api and "check_permission" in api
 
 # Fresh pairings request the federation permission immediately; older pairings
 # use the explicit permission-upgrade flow instead of receiving silent privilege.
-assert "homeserver-approvals-v028.php" in status_api
-assert "homeserver_approvals_v028_claim_and_pair" in status_api
+# Current Cloud gets scopes from the connection service. The status endpoint
+# must never claim an account or silently repair permissions.
+assert "homeserver-approvals-v028.php" in connection
+assert "return homeserver_approvals_v028_permissions();" in connection
+assert "'permissions'=>homeserver_cloud_v1200_permissions()" in connection
+assert "homeserver_approvals_v028_claim_and_pair" not in status_api
 assert "homeserver_vp3_claim_and_pair" not in status_api
 
 # Approval federation remains fully available even though the dedicated
@@ -53,6 +58,8 @@ assert "window.confirm" in js
 assert "tool arguments stay on HomeServer" in js
 assert "action_key" in js
 assert "request_id" in js
+assert "HTTP_X_VP3_APPROVAL_OWNER" in api and "X-VP3-Approval-Owner" in js
+assert "homeserver_decision_r7_receipt" in api
 assert "Re-pair required" in js
 
 print("VP3 v0.28 HomeServer approval federation contract passed")

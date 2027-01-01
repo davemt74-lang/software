@@ -46,6 +46,15 @@ $pdo->beginTransaction();
 $report=homeserver_readiness_r7($pdo);
 ready_check($report['ready'] && $pdo->inTransaction(),'Clean schema, no implicit DDL commit');
 $pdo->rollBack();
+$pdo->exec('DROP TABLE homeserver_connector_grants');
+ready_check(homeserver_readiness_public_r7($pdo)['blockers']===['scheduling','commerce'],
+            'Legacy installation without grants isolates both reverse connectors');
+r7_schema($pdo);
+$pdo->exec('ALTER TABLE homeserver_connector_grants ADD INDEX grant_owner(user_id), DROP PRIMARY KEY');
+ready_check(homeserver_readiness_public_r7($pdo)['blockers']===['scheduling','commerce'],
+            'Duplicate grants cannot authorize either connector');
+$pdo->exec('ALTER TABLE homeserver_connector_grants ADD PRIMARY KEY (user_id,connector)');
+ready_check(homeserver_readiness_r7($pdo)['ready'],'Restored grant uniqueness');
 $pdo->exec('ALTER TABLE homeserver_https_requests DROP INDEX idx_homeserver_https_transient_expiry, DROP COLUMN transient_context');
 $report=homeserver_readiness_public_r7($pdo);
 ready_check($report['blockers']===['private_inference'] && $report['features']['https']

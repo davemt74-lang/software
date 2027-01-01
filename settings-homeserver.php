@@ -123,6 +123,21 @@ if (!$user) redirect(url('/login.php'));
           <div class="hs-card-head"><div><small>Authorized capabilities</small><h2>Available to VP3</h2><p>HomeServer remains the source of truth. VP3 receives only the scopes and capability projection authorized for this pairing.</p></div></div>
           <div class="hs-chips" id="hsCapabilities"><span>None reported</span></div>
         </section>
+        <section class="hs-card" id="hsConnectorAccess" data-api="<?= e(url('/api/homeserver-status.php')) ?>" hidden>
+          <div class="hs-card-head"><div><small>Optional access</small><h2>Scheduling and Commerce</h2>
+            <p id="hsConnectorSummary"></p>
+          </div></div>
+          <div data-connector="scheduling" hidden>
+            <div class="hs-actions"><strong>Scheduling</strong><span role="status"></span></div>
+            <div class="hs-actions" data-controls></div>
+          </div>
+          <div data-connector="commerce_agent" hidden>
+            <div class="hs-actions"><strong>Commerce</strong><span role="status"></span></div>
+            <div class="hs-actions" data-controls></div>
+          </div>
+          <p class="hs-action-note" role="status" id="hsConnectorNotice" hidden></p>
+        </section>
+
         <section class="hs-card" data-hs-model-inventory data-api="<?= e(url('/api/homeserver-model-inventory-v1.php')) ?>" data-csrf="<?= e(csrf_token()) ?>">
           <div class="hs-card-head">
             <div><small>Model management</small><h2>Model Inventory</h2><p>Discover models reported by your paired HomeServer. Discovery does not verify local execution or authorize specialist assignments.</p></div>
@@ -158,7 +173,7 @@ if (!$user) redirect(url('/login.php'));
   </main>
 </div>
 <script src="<?= e(url('/member-shell-v77.js')) ?>"></script>
-<script src="<?= e(url('/homeserver-settings-v1210.js?v=continuity-permissions-20261007-r7-2')) ?>" defer></script>
+<script src="<?= e(url('/homeserver-settings-v1210.js?v=continuity-permissions-20261007-r7-3')) ?>" defer></script>
 <script src="<?= e(url('/homeserver-device-code-v1.js?v=2')) ?>" defer></script>
 <script src="<?= e(url('/homeserver-model-inventory-v1.js?v=1-r7-2')) ?>" defer></script>
 </body>

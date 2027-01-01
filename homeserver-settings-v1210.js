@@ -62,8 +62,80 @@ function paintContact(view){
  }
 }
 const observation=globalThis.VP3HomeServerStatusR7?.watch(paintContact);
+// Use only the full account response for connector permissions. A heartbeat
+// cannot enable setup, and a lost POST response must never resend the action.
+const connectors=byId('hsConnectorAccess'),notice=byId('hsConnectorNotice');
+function renderConnectors(status){
+ if(!connectors)return;
+ const saved=status.paired===true&&['connected','connection_error'].includes(status.connection_state);
+ const custom=status.transport==='custom_websocket';
+ const canSetup=custom&&status.connected===true;
+ const messages={
+   connector_upgrade_required:'Run the Cloud database upgrade first.',
+   revocation_unconfirmed:'Revocation needs confirmation. Access is blocked.',
+   setup_pending:'Setup is incomplete. Revoke access before trying again.',
+   account_inactive:'Account access is disabled.',
+   revoked:'Access revoked.',
+   connector_setup_required:'Access is off.',
+   unsupported_transport:'Unavailable with this connection.'
+ };
+ let shown=false;
+ for(const row of connectors.querySelectorAll('[data-connector]')){
+   const name=row.dataset.connector,grant=status[name+'_connector'],controls=row.querySelector('[data-controls]');
+   controls.replaceChildren();
+   const blocked=grant?.blocker==='revocation_unconfirmed';
+   const active=grant?.configured===true&&grant?.provisioned===true;
+   const pending=grant?.blocker==='setup_pending';
+   row.hidden=!grant||(!saved&&!blocked)||(!custom&&!blocked&&!active&&!pending);
+   if(row.hidden)continue;
+   shown=true;
+   row.querySelector('[role=status]').textContent=active?'Access enabled.':(messages[grant.blocker]||'Access could not be verified.');
+   const add=(verb,label)=>{
+     const button=document.createElement('button');
+     button.type='button';
+     button.className='hs-button '+(verb==='revoke'?'danger-outline':'quiet');
+     button.textContent=label;
+     button.addEventListener('click',()=>changeConnector(verb,name,row));
+     controls.append(button);
+   };
+   if(canSetup&&grant.supported===true&&['connector_setup_required','revoked'].includes(grant.blocker)){
+     add('provision','Enable '+row.querySelector('strong').textContent);
+   }
+   if(active||pending||blocked)add('revoke',blocked?'Confirm revocation':'Revoke access');
+   controls.hidden=!controls.childElementCount;
+ }
+ connectors.hidden=!shown&&!(saved&&!custom);
+ byId('hsConnectorSummary').textContent=!custom?
+   'These connectors require a custom WebSocket relay. Your standard HTTPS connection and other HomeServer features stay available.':
+   'Manage each permission separately. Revoking access leaves your HomeServer connected.'+
+   (canSetup?'':' Bring your HomeServer online to enable access.');
+}
+async function changeConnector(verb,name,row){
+ if(busy||row.hidden||connectors.hidden||pollTimer)return;
+ const scope=name==='scheduling'?'view availability and manage personal and team bookings':'read products and orders, share checkout links and request approved fulfillment updates';
+ const label=row.querySelector('strong').textContent;
+ if(!confirm(verb==='revoke'?'Revoke '+label+' access for this HomeServer?':'Allow HomeServer to '+scope+'?'))return;
+ setBusy(true);
+ notice.hidden=false;
+ notice.textContent='Checking '+label+' access…';
+ try{
+   const body=new URLSearchParams({action:verb+'_'+name,csrf_token:csrf});
+   const result=await request(connectors.dataset.api,{method:'POST',body});
+   const grant=result.connector;
+   if(verb==='revoke'?grant?.blocker!=='revoked':grant?.provisioned!==true)throw new Error();
+   notice.textContent=label+(verb==='revoke'?' access revoked.':' access enabled.');
+ }catch{
+   notice.textContent='Could not confirm the '+label+' change. Check the current access status before trying again.';
+ }finally{
+   // Refresh once without forcing a connection test or a second mutation.
+   setBusy(false);
+   connectors.querySelectorAll('[data-controls]').forEach(node=>node.replaceChildren());
+   await loadSettings();
+ }
+}
 function render(status,{preserveAlert=false}={}){status=status||{};const state=status.connection_state||'not_connected',reconciling=state==='connected'&&Boolean(status.reconciliation?.needs_reconciliation),displayState=reconciling?'reconciling':state;
  settingsState=state;
+ renderConnectors(status);
  const account=status.account_pairing||{},pending=tokenPending(status);
  if(els.pill)els.pill.dataset.state=state;if(els.label)els.label.textContent=labels[displayState]||'HomeServer';setSteps({...status,connection_state:state});
  els.tokenPanel.hidden=state!=='not_connected';els.tokenResult.hidden=!rawToken;
@@ -91,7 +163,7 @@ function render(status,{preserveAlert=false}={}){status=status||{};const state=s
  const view=observation?.observe(status);
  if(!preserveAlert){if(view?.saved&&!view.online)showAlert('');else if(status.error)showAlert(status.error);else if(reconciling&&syncError)showAlert('HomeServer is connected. Continuity sync failed: '+syncError);else if(filesUnavailable)showAlert('Authorized continuity is current. Native HomeServer files are excluded because VP3 does not have files.read permission. Review VP3 permissions in HomeServer Connected Apps.'+(partialWarning?' '+partialWarning:''),'warning');else if(partialWarning)showAlert('HomeServer is connected. '+partialWarning,'warning');else if(!busy)showAlert('');}
  if(pending&&!pollTimer)schedulePoll();if(['connected','disconnected','connection_error'].includes(state)&&!pending)stopPoll();}
-function renderError(e){if(e?.payload?.status)render(e.payload.status,{preserveAlert:true});else if(observation)observation.observe(null,true);else if(els.pill){els.pill.dataset.state='connection_error';els.label.textContent=labels.connection_error;}showAlert(e?.message||'HomeServer request failed.');}
+function renderError(e){if(connectors)connectors.hidden=true;if(e?.payload?.status)render(e.payload.status,{preserveAlert:true});else if(observation)observation.observe(null,true);else if(els.pill){els.pill.dataset.state='connection_error';els.label.textContent=labels.connection_error;}showAlert(e?.message||'HomeServer request failed.');}
 function applyTokenResponse(data,message){const token=data.account_pairing_token||{},value=token.token||'';if(!value)throw new Error('VP3 did not return the new pairing token.');rawToken=value;els.token.textContent=value;els.tokenResult.hidden=false;render(data.status||{});showAlert(message,'success');schedulePoll();}
 async function generateToken(){if(busy)return;setBusy(true);try{const data=await post('generate_pairing_token');applyTokenResponse(data,'Pairing token generated. Paste it into HomeServer → VP3 Cloud Connection.');}catch(e){renderError(e);}finally{setBusy(false);}}
 function schedulePoll(){stopPoll();pollCount=0;const tick=async()=>{if(pollCount++>300){stopPoll();showAlert('HomeServer connection or reconciliation did not finish. Refresh status or start over if the problem persists.');return;}try{const data=await getStatus(true);const status=data.status||{},reconciling=status.connection_state==='connected'&&Boolean(status.reconciliation?.needs_reconciliation);render(status);if(status.connection_state==='connected'&&!reconciling){stopPoll();showAlert('HomeServer connected and continuity reconciled successfully.','success');return;}if(tokenPending(status)||reconciling)pollTimer=setTimeout(tick,3000);else stopPoll();}catch(e){stopPoll();renderError(e);}};pollTimer=setTimeout(tick,2000);}

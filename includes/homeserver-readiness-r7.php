@@ -12,6 +12,7 @@ function homeserver_readiness_contract_r7(): array
         '=user_id','=token_hash'];
     $receipts = ['id,user_id,operation,idempotency_key,response_json,created_at,updated_at',
         '=id','=user_id,operation,idempotency_key'];
+    $grants = ['user_id,connector,revision,binding,state,updated_at','=user_id,connector'];
     return [
         'connection'=>[
             'homeserver_connections'=>[
@@ -40,10 +41,12 @@ function homeserver_readiness_contract_r7(): array
             'homeserver_workspace_chunks_v1'=>['user_id,dataset,revision,byte_offset,chunk_base64,total_bytes,session_hash,updated_at','=user_id,dataset,byte_offset'],
         ],
         'scheduling'=>[
+            'homeserver_connector_grants'=>$grants,
             'homeserver_scheduling_tokens'=>$tokens,
             'homeserver_scheduling_idempotency'=>[...$receipts,'created_at'],
         ],
         'commerce'=>[
+            'homeserver_connector_grants'=>$grants,
             'homeserver_commerce_agent_tokens'=>$tokens,
             'homeserver_commerce_agent_idempotency'=>$receipts,
         ],
