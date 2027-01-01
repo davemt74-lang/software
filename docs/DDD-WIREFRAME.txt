@@ -145,3 +145,33 @@ studio.glb and the license files. Serve .bin as application/octet-stream and
 and the sample studio remains available. New room tracking uses same-origin
 Pinch or the bundled Cloud MediaPipe installation. A tracker already running
 in DDD is shared. No second camera connection is requested.
+
+Two people (R30)
+In a saved Chat, open live DDD. Start Agent Eyes before inviting the second
+person into frame. Select Two people to pause recognition and Pinch on this
+camera. Both people must agree in the local dialog. Choose where A starts in
+the unmirrored camera image. An optional height for either person changes
+only their neutral wireframe. The optional finger solver uses up to four
+hands from the same frame. Ambiguous wrists stay unassigned.
+
+Comparison places A and B in separate display lanes. For a shared floor,
+mark the corners and center of a measured rectangle. Select Map a measured
+rectangle, keep the camera still and step out of view. Select the far left,
+far right, near right and near left corners and the independently measured
+center. Enter width and depth in metres, verify the empty floor, then choose
+Use floor. Once both people enter, each estimated foot position uses the
+same origin at the far left. The grid spacing is half a metre. A missing foot
+or a position outside the floor switches the display back to comparison.
+A camera change or insufficient background detail requires another check.
+
+A and B are temporary assignments. This view does not recognize faces or
+establish identity. Keep bystanders outside the frame. Occlusion, missed
+detections or a person entering can make assignments unreliable. Reassign
+before replacing a partner, even if no interruption was detected. Confirm
+both roles again after an interruption. Never use the preview for safety,
+contact decisions or workout credit.
+
+Closing the dialog, leaving the active Chat, losing focus or stopping the
+camera ends the session. The pair uses only the installed Cloud runtime.
+It creates no recording, animation, GLB, shared report or saved floor.
+Solo room mapping, Mirror and Pose Studio remain separate.

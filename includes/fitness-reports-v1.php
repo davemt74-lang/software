@@ -9,11 +9,15 @@ function vp3_fit_schema_ready_v1(PDO $db): bool
         && schema_metadata_table_exists($db, 'vp3_fit_reports_v1');
 }
 
+function vp3_fit_revisions_ready_v30(PDO $db):bool {
+    return schema_metadata_table_exists($db,'vp3_fit_revisions_v30');
+}
+
 // Only the upgrade and owner settings page install tables. A background review
 // or a signed inbound report must never run DDL or commit another transaction.
 function vp3_fit_install_v1(PDO $db): void
 {
-    if (vp3_fit_schema_ready_v1($db)) return;
+    if (vp3_fit_schema_ready_v1($db)&&vp3_fit_revisions_ready_v30($db)) return;
     if ($db->inTransaction()) throw new LogicException('Install Fitness storage outside transactions.');
     $mysql = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
     $engine = $mysql ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4' : '';
@@ -25,6 +29,12 @@ function vp3_fit_install_v1(PDO $db): void
         owner_id INT UNSIGNED NOT NULL, session_ref CHAR(64) NOT NULL, started BIGINT NOT NULL,
         summary TEXT NOT NULL, PRIMARY KEY(owner_id,session_ref),
         FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE".$index.")".$engine);
+    // Only opaque owner-scoped keys survive a withdrawal. A negative revision
+    // retires a legacy time-based reference after its first R30 replacement.
+    $db->exec("CREATE TABLE IF NOT EXISTS vp3_fit_revisions_v30(
+        owner_id INT UNSIGNED NOT NULL, session_ref CHAR(64) NOT NULL, revision BIGINT NOT NULL,
+        removed SMALLINT NOT NULL, digest CHAR(64) NOT NULL, PRIMARY KEY(owner_id,session_ref),
+        FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE)".$engine);
 }
 function vp3_fit_approval_v1(PDO $db,int $owner,bool $lock=false):string {
     $suffix=$lock && $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
@@ -86,7 +96,13 @@ function vp3_fit_choice_v1(PDO $db,array $user,string $op,?string $expectedRevis
             $key=($op==='allow-detail'?'detail:':'').bin2hex(random_bytes(24));
             $db->prepare('INSERT INTO vp3_fit_consent_v1(owner_id,approval) VALUES(?,?)')->execute([$owner,$key]);
         }
-        if ($op==='clear') $db->prepare('DELETE FROM vp3_fit_reports_v1 WHERE owner_id=?')->execute([$owner]);
+        if ($op==='clear') {
+            $db->prepare('DELETE FROM vp3_fit_reports_v1 WHERE owner_id=?')->execute([$owner]);
+            // This grant is revoked in the same transaction. No request signed
+            // against it can replay after a fresh opt-in.
+            if(vp3_fit_revisions_ready_v30($db))
+                $db->prepare('DELETE FROM vp3_fit_revisions_v30 WHERE owner_id=?')->execute([$owner]);
+        }
         $db->commit();
         return true;
     } catch (Throwable $e) {
@@ -163,12 +179,123 @@ function vp3_fit_visible23(string $raw,string $grant):?array {
     $s['moves']=array_values($rows);
     return $s;
 }
+function vp3_fit_head_v30(PDO $db,int $owner,string $ref):array {
+    // Use a current read even under MySQL REPEATABLE READ. Another writer
+    // may have committed while this request waited for its approval lock.
+    $lock=$db->inTransaction()&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+    $q=$db->prepare('SELECT revision,removed,digest FROM vp3_fit_revisions_v30 WHERE owner_id=? AND session_ref=?'.$lock);
+    $q->execute([$owner,$ref]);
+    $row=$q->fetch(PDO::FETCH_ASSOC);
+    return ['revision'=>(int)($row['revision']??0),'removed'=>!empty($row['removed']),'digest'=>$row['digest']??''];
+}
+function vp3_fit_record_v30(PDO $db,int $owner,string $ref,int $revision,bool $removed,string $digest):void {
+    $db->prepare('DELETE FROM vp3_fit_revisions_v30 WHERE owner_id=? AND session_ref=?')->execute([$owner,$ref]);
+    $db->prepare('INSERT INTO vp3_fit_revisions_v30(owner_id,session_ref,revision,removed,digest) VALUES(?,?,?,?,?)')
+        ->execute([$owner,$ref,$revision,(int)$removed,$digest]);
+}
+
+// Caller holds the current owner, connection and workout approval locks. The
+// receiver accepts only the next revision or an exact retry of the current one.
+// No room, joint identity or new partner field is part of this protocol.
+function vp3_fit_apply_v30(PDO $db,int $owner,array $m):array {
+    $op=$m['op'];
+    $remove=$op==='workout-remove';
+    $fields=['op','uid','ts','approval'];
+    $ref=$op==='workout-send'?$m['summary']['ref']:($m['ref']??null);
+    $validRef=static fn($v)=>is_string($v)&&preg_match('/^[a-f0-9]{64}$/D',$v);
+    if(!$validRef($ref))throw new InvalidArgumentException('Invalid reference');
+    $head=vp3_fit_head_v30($db,$owner,$ref);
+    if($op==='workout-head'){
+        if(array_diff(array_keys($m),[...$fields,'ref']))throw new InvalidArgumentException('Invalid request');
+        return ['state'=>'ready','revision'=>$head['revision'],'removed'=>$head['removed']];
+    }
+    $rev=$m['revision']??null;
+    $legacy=$m['legacyRef']??null;
+    $allowed=$remove?['ref']:['summary','automatic'];
+    if(array_diff(array_keys($m),[...$fields,'legacyRef','revision',...$allowed])||
+        !is_int($rev)||$rev<1||$rev>9007199254740991||!$validRef($legacy)||$ref===$legacy||
+        (!$remove&&!is_bool($m['automatic']??null)))throw new InvalidArgumentException('Invalid revision');
+    $digest=$remove?'':hash('sha256',json_encode([$legacy,$m['summary']],JSON_THROW_ON_ERROR));
+    $success=['state'=>$remove?'removed':'sent','revision'=>$rev];
+    if($head['revision']===$rev&&$head['removed']===$remove&&hash_equals($head['digest'],$digest))return $success;
+    if($head['revision']<0||$rev!==$head['revision']+1)return ['state'=>'stale'];
+    $alias=vp3_fit_head_v30($db,$owner,$legacy);
+    if($alias['revision']>0)return ['state'=>'stale'];
+    if(!$remove&&$m['automatic']&&$head['revision']>0){
+        // Automatic retries cannot restore a removed workout or overwrite a
+        // correction. Allow narrowing an existing detail to its own summary.
+        $lock=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+        $q=$db->prepare('SELECT summary FROM vp3_fit_reports_v1 WHERE owner_id=? AND session_ref=?'.$lock);
+        $q->execute([$owner,$ref]);
+        $previous=(string)$q->fetchColumn();
+        if($head['removed']||($digest!==$head['digest']&&
+            vp3_fit_visible23($previous,'summary')!==$m['summary']))return ['state'=>'stale'];
+    }
+    $db->prepare('DELETE FROM vp3_fit_reports_v1 WHERE owner_id=? AND session_ref IN (?,?)')->execute([$owner,$ref,$legacy]);
+    if(!$remove){
+        $s=$m['summary'];
+        $db->prepare('INSERT INTO vp3_fit_reports_v1(owner_id,session_ref,started,summary) VALUES(?,?,?,?)')
+            ->execute([$owner,$ref,$s['started'],json_encode($s,JSON_THROW_ON_ERROR)]);
+    }
+    if(!$alias['revision']){
+        // Retain the existing private Feed receipt on a legacy migration so
+        // the next scheduled pass cannot emit another after-workout post.
+        if(!$head['revision']&&schema_metadata_table_exists($db,'vp3_fit_post_v28')){
+            $lock=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $q=$db->prepare('SELECT 1 FROM vp3_fit_post_v28 WHERE owner_id=? AND post_key=?'.$lock);
+            $q->execute([$owner,$ref]);
+            if(!$q->fetchColumn())
+                $db->prepare('UPDATE vp3_fit_post_v28 SET post_key=? WHERE owner_id=? AND post_key=?')->execute([$ref,$owner,$legacy]);
+        }
+        vp3_fit_record_v30($db,$owner,$legacy,-1,true,'');
+    }
+    vp3_fit_record_v30($db,$owner,$ref,$rev,$remove,$digest);
+    return $success;
+}
+
+// Bind a dashboard withdrawal to the exact visible report, grant and
+// revision. The browser never sees the underlying personal reference.
+function vp3_fit_latest_v30(PDO $db,int $owner,string $grant,bool $lock=false):array {
+    $suffix=$lock&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+    $q=$db->prepare('SELECT r.summary,v.revision FROM vp3_fit_reports_v1 r
+        LEFT JOIN vp3_fit_revisions_v30 v ON v.owner_id=r.owner_id AND v.session_ref=r.session_ref
+        WHERE r.owner_id=? ORDER BY r.started DESC,r.session_ref LIMIT 30'.$suffix);
+    $q->execute([$owner]);
+    $reports=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $summary=vp3_fit_visible23($row['summary'],$grant);
+        if(!$summary)continue;
+        $revision=(int)$row['revision'];
+        $stamp=$revision>0?hash_hmac('sha256',$owner.'|'.$summary['ref'].'|'.$revision,$grant):'';
+        $reports[]=[$summary,$revision,$stamp];
+    }
+    return $reports;
+}
+function vp3_fit_withdraw_v30(PDO $db,array $user,string $stamp):bool {
+    if(!preg_match('/^[a-f0-9]{64}$/D',$stamp)||!vp3_fitness_private_v2($user))return false;
+    $owner=(int)$user['id'];
+    $db->beginTransaction();
+    try{
+        if(vp3_fit_access_v1($db,$user)==='available'&&($grant=vp3_fit_approval_v1($db,$owner,true))!==''){
+            foreach(vp3_fit_latest_v30($db,$owner,$grant,true) as [$s,$rev,$current]){
+                if(!hash_equals($current,$stamp))continue;
+                $db->prepare('DELETE FROM vp3_fit_reports_v1 WHERE owner_id=? AND session_ref=?')->execute([$owner,$s['ref']]);
+                vp3_fit_record_v30($db,$owner,$s['ref'],$rev+1,true,'');
+                $db->commit();
+                return true;
+            }
+        }
+        $db->rollBack();
+        return false;
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+}
+
 function vp3_fit_receive_v1(PDO $db,string $secret,string $body,string $sig):array {
     if (strlen($secret)<32||strlen($body)>15360||!hash_equals(hash_hmac('sha256',"VP3-Fitness/13\n".$body,$secret),$sig))
         throw new InvalidArgumentException('Invalid request');
     $m=json_decode($body,true,8);
     if (!is_array($m)||!is_int($m['ts']??null)||abs(time()-$m['ts'])>90||!is_int($m['uid']??null)||$m['uid']<1||
-        !in_array($m['op']??null,['check','send','confirm','meal','nutrition-check','nutrition-send','nutrition-remove','nutrition-detach'],true)) throw new InvalidArgumentException('Invalid request');
+        !in_array($m['op']??null,['check','send','workout-head','workout-send','workout-remove','confirm','meal','nutrition-check','nutrition-send','nutrition-remove','nutrition-detach'],true)) throw new InvalidArgumentException('Invalid request');
     $owner=$m['uid'];
     $q=$db->prepare('SELECT * FROM users WHERE id=? AND is_active=1');
     $q->execute([$owner]);$u=$q->fetch(PDO::FETCH_ASSOC);
@@ -192,10 +319,16 @@ function vp3_fit_receive_v1(PDO $db,string $secret,string $body,string $sig):arr
     $grant=vp3_fit_approval_v1($db,$owner);
     $key=vp3_fit_wire_key23($grant);
     if ($key==='')return ['state'=>'consent'];
-    if ($m['op']==='check') return ['state'=>'ready','approval'=>$key,'canDetail'=>true,'detailed'=>vp3_fit_detailed23($grant)];
-    $s=$m['summary']??[];
-    if(is_array($s)&&array_key_exists('details',$s)&&!vp3_fit_detailed23($grant))return ['state'=>'consent'];
-    if (!is_array($s)||!vp3_fit_valid_summary_v1($s)||!is_string($m['approval']??null))throw new InvalidArgumentException('Invalid summary');
+    $versioned=vp3_fit_revisions_ready_v30($db);
+    if ($m['op']==='check') return ['state'=>'ready','approval'=>$key,'canDetail'=>true,'detailed'=>vp3_fit_detailed23($grant),
+        'workoutRevisions'=>$versioned];
+    if (!$versioned&&$m['op']!=='send')return ['state'=>'unsupported'];
+    if (!is_string($m['approval']??null))throw new InvalidArgumentException('Invalid approval');
+    if(in_array($m['op'],['send','workout-send'],true)){
+        $s=$m['summary']??[];
+        if(is_array($s)&&array_key_exists('details',$s)&&!vp3_fit_detailed23($grant))return ['state'=>'consent'];
+        if(!is_array($s)||!vp3_fit_valid_summary_v1($s))throw new InvalidArgumentException('Invalid summary');
+    }
     $db->beginTransaction();
     try {
         $state=vp3_fit_access_v1($db,$u);
@@ -205,6 +338,15 @@ function vp3_fit_receive_v1(PDO $db,string $secret,string $body,string $sig):arr
         }
         if (!hash_equals($key,$m['approval'])||!hash_equals($grant,vp3_fit_approval_v1($db,$owner,true))){
             $db->rollBack();return ['state'=>'consent'];
+        }
+        if($m['op']!=='send'){
+            $result=vp3_fit_apply_v30($db,$owner,$m);
+            $db->commit();
+            return $result;
+        }
+        // A legacy sender remains valid for unversioned sessions only.
+        if ($versioned&&vp3_fit_head_v30($db,$owner,$s['ref'])['revision']!==0){
+            $db->rollBack();return ['state'=>'stale'];
         }
         $db->prepare('DELETE FROM vp3_fit_reports_v1 WHERE owner_id=? AND session_ref=?')->execute([$owner,$s['ref']]);
         $db->prepare('INSERT INTO vp3_fit_reports_v1 (owner_id,session_ref,started,summary) VALUES(?,?,?,?)')

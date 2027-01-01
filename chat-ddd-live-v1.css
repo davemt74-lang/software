@@ -440,6 +440,11 @@
 .ddd dialog.ddd-studio {position:fixed;inset:0;margin:auto;padding:0;border:none;border-radius:17px;background:#0a1625;width:min(1180px,96vw);height:min(900px,94dvh);max-height:100dvh;max-width:100vw;overflow:hidden}
 .ddd .ddd-studio::backdrop {background:#071a338f;backdrop-filter:blur(5px)}
 .ddd .studio-host {height:100%;display:block}
+@container (max-width:840px) {
+  .ddd .ddd-motion:has([data-pair]:not([hidden])) {flex-direction:column;gap:4px}
+  .ddd .ddd-interactive:has([data-pair]:not([hidden])) .ddd-body {bottom:92px}
+  .ddd .ddd-interactive:has([data-pair]:not([hidden])):has(.pose-meters:not([hidden])) .ddd-body {bottom:157px}
+}
 @container (max-width:625px){
   .ddd .ddd-motion {flex-direction:column;gap:4px}
   .ddd .ddd-camera-controls {flex-wrap:wrap;max-width:100%}
@@ -457,6 +462,13 @@
     grid-template-columns:minmax(0,1.35fr) minmax(50px,.65fr) minmax(0,1fr)
   }
   .ddd .ddd-camera-controls button {padding-inline:3px;white-space:normal;text-wrap:balance}
+  .ddd .ddd-motion .ddd-camera-controls:has([data-pair]:not([hidden])) {
+    grid-template-columns:repeat(6,minmax(0,1fr))
+  }
+  .ddd .ddd-camera-controls:has([data-pair]:not([hidden])) button {grid-column:span 3}
+  .ddd .ddd-camera-controls:has([data-pair]:not([hidden])):has([data-viewfinder]:not([hidden]))
+    :is([data-room],[data-pair],[data-viewfinder]) {grid-column:span 2}
+
 }
 @media(max-width:960px){
   .ddd .ddd-interactive .pose-stage {height:min(100%,90cqw)}

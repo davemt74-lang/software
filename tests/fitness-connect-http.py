@@ -256,6 +256,28 @@ def exercise(port, db, private, client, fit_db):
     choose("allow")
     print("PASS changed consent blocks stale preview, details honor downgrade, pause hides history")
 
+    if status.get("workoutRevisions"):
+        original_form = Inputs(request(consent_page)).hidden
+        revised = dict(selection, start=selection["start"] - 3600000)
+        updated = dict(workout, start=revised["start"], originalStart30=selection["start"])
+        client.api("journal-save", dict(account, key="vp3.fitness.r4.sessions", version=1, rows=[updated]))
+        revised_preview = client.api("reports-preview", revised)
+        send = dict(revised, confirm=True, preview=revised_preview["preview"])
+        assert client.api("reports-send", send)["state"] == "sent"
+        assert db.execute("SELECT started FROM vp3_fit_reports_v1 WHERE owner_id=7").fetchall() == [(revised["start"] // 1000,)]
+        request(consent_page, dict(original_form, choice="withdraw"), 303)
+        assert 'role="alert"' in request(consent_page)
+        choose("withdraw")
+        assert "Bicycle" not in request(consent_page)
+        client.api("reports-send", send, 409)
+        fresh = client.api("reports-preview", revised)
+        assert client.api("reports-send", dict(send, preview=fresh["preview"]))["state"] == "sent"
+        client.api("journal-save", dict(account, key="vp3.fitness.r4.sessions", version=2, rows=[dict(updated, excluded28=True)]))
+        client.api("reports-preview", revised, 409)
+        assert client.api("reports-withdraw", dict(revised, confirm=True))["state"] == "removed"
+        assert not db.execute("SELECT 1 FROM vp3_fit_reports_v1 WHERE owner_id=7").fetchone()
+        print("PASS R30 signed correction, stale form, both owner withdrawals and replay denial")
+
     path, form = start("reconnect")
     callback = decision(path, form)
     code = parse_qs(urlsplit(callback).query)["code"][0]

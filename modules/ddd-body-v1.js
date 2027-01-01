@@ -38,7 +38,7 @@ export async function checkCloudPose(base,signal){
 }
 // Give a stalled model its own deadline. A late tracker cannot claim a
 // different session or leak a WASM instance after cancellation.
-async function trySource(dir,parent,stage){
+async function trySource(dir,parent,stage,pair=false){
  const child=new AbortController(),stop=()=>child.abort();
  parent.addEventListener('abort',stop,{once:true});
  const timer=setTimeout(stop,12000);
@@ -51,7 +51,7 @@ async function trySource(dir,parent,stage){
  }
  try{
   return await Promise.race([
-   loadPose(dir,child.signal,stage).then(pose=>{
+   loadPose(dir,child.signal,stage,pair).then(pose=>{
     if(child.signal.aborted){pose.close();child.signal.throwIfAborted()}
     return pose;
    }),
@@ -82,7 +82,15 @@ async function runtime(dir,signal){
   signal.removeEventListener('abort',cancel);
  }
 }
-async function loadPose(local,signal,stage){
+// Keep the same runtime, deadline and CPU path. A third candidate is a
+// bystander signal only. No segmentation or remote model fallback in a pair.
+export function openPairPose(signal){
+ const base=new URL('../assets/mediapipe',import.meta.url);
+ if(base.origin!==location.origin||!isSecureContext)throw Error('A secure local pose runtime is required.');
+ signal.throwIfAborted();
+ return trySource(base.href,signal,()=>{},true);
+}
+async function loadPose(local,signal,stage,pair){
  const dir=local||vendor;
  const {FilesetResolver,PoseLandmarker}=await runtime(dir,signal);
  signal.throwIfAborted();
@@ -92,8 +100,8 @@ async function loadPose(local,signal,stage){
  stage('model');
  return PoseLandmarker.createFromOptions(wasm,{
   baseOptions:{modelAssetPath:local?dir+'/pose_landmarker_lite.task':model,delegate:'CPU'},
-  runningMode:'VIDEO',numPoses:2,minPoseDetectionConfidence:.55,
-  minPosePresenceConfidence:.55,minTrackingConfidence:.55,outputSegmentationMasks:true
+  runningMode:'VIDEO',numPoses:pair?3:2,minPoseDetectionConfidence:.55,
+  minPosePresenceConfidence:.55,minTrackingConfidence:.55,outputSegmentationMasks:!pair
  });
 }
 // Preserve only a bounded, transient alpha plane. Never store camera frames.

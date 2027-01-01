@@ -15,6 +15,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
   '<button type="button" data-selfie hidden title="Preview on this device without recognition">Mirror</button>'+
   '<button type="button" data-pipe role="switch" aria-checked="false" title="Follow one body with local pose tracking">MediaPipe Off</button>'+
   '<button type="button" data-room hidden title="Estimate a local wireframe from one camera frame">Map room</button>'+
+  '<button type="button" data-pair hidden title="Pause recognition and gestures for two local wireframes. Closing turns off the camera.">Two people</button>'+
   '<button type="button" data-viewfinder hidden aria-pressed="false" title="Show or hide a mirrored preview on this device">Preview</button></span>'+
   '<span><select aria-label="Wireframe animation" data-animation><option>Idle</option><option>Walk</option><option>Run</option><option disabled>Custom</option></select>'+
   '<select aria-label="Wireframe view" data-angle><option>Front</option><option>Three-quarter</option><option>Left</option><option>Back</option><option>Right</option><option>Overhead</option><option>Below</option><option>360°</option><option disabled selected>Orbit</option></select>'+
@@ -24,7 +25,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
  const scope=new AbortController();
  signal.addEventListener('abort',()=>scope.abort(),{once:true});
  const enabled=()=>root.dataset.still!=='true'&&!root.hidden&&!root.hasAttribute('data-history');
- const room=$('[data-room]'),selfie=$('[data-selfie]');
+ const room=$('[data-room]'),pair=$('[data-pair]'),selfie=$('[data-selfie]');
  let roomNotice='',roomRetry=0;
  const preview=$('[data-viewfinder]'),mirror=document.createElement('canvas');
  mirror.hidden=true;mirror.className='ddd-mirror';mirror.setAttribute('aria-label','Local camera preview');
@@ -47,13 +48,14 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
   studioView=studio({raw,style,scope,embedded:true,owner:Number(window.STONEFELLOW_CHAT?.userId)||0,agent:Number(options.agentId),
    conversation:Number(options.conversationId),base:new URL('../assets/mediapipe',import.meta.url).href,
    dock,panel,paintFrame,eyes:()=>window.VP3AgentEyes,live:options.live,enabled,
-   paused:()=>root.hidden||root.hasAttribute('data-history'),
+   paused:()=>root.hidden||root.hasAttribute('data-history'),pairActive:()=>pair.disabled,
    onDraw(points){dock.poseAnchors=points;requestDraw()},
    changeView(name){angle.value=name},
    changeClip(name,count){clip.options[3].disabled=!count;clip.value=name},
    status(s,text){
     showMeters(s);
     room.hidden=!s.active||s.starting||s.busy||s.poseOnly;
+    pair.hidden=room.hidden||!window.VP3AgentEyes?.claimPairCamera;
     selfie.hidden=s.active||s.starting||s.busy||!window.VP3AgentEyes?.openMirror;
     preview.hidden=!s.enabled||s.waiting;
     if(preview.hidden||s.poseStage==='multiple'||s.reason==='stalled'||s.reason==='queued')closePreview();
@@ -78,18 +80,47 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
   if(preview.getAttribute('aria-pressed')==='true')closePreview();
   else if(!preview.hidden)preview.setAttribute('aria-pressed','true');
  });
- on(room,'click',async()=>{
-  if(room.disabled||room.hidden||signal.aborted)return;
+ function roomSession(){
   const api=window.VP3AgentEyes,id=api?.motionSource?.()?.capture_id;
   const owner=Number(window.STONEFELLOW_CHAT?.userId),agent=Number(options.agentId),chat=Number(options.conversationId);
+  const current=()=>!signal.aborted&&enabled()&&options.live()&&window.VP3AgentEyes===api&&!!id&&
+    owner>0&&(agent>0||options.agentId===0||options.agentId==='0')&&chat>0&&owner===Number(window.STONEFELLOW_CHAT?.userId)&&
+    agent===Number(options.agentId)&&chat===Number(options.conversationId);
   const valid=()=>{
    const source=api?.motionSource?.(),ctx=source?.context;
-   return !signal.aborted&&!root.hidden&&!root.hasAttribute('data-history')&&options.live()&&
-     window.VP3AgentEyes===api&&!!id&&source?.capture_id===id&&ctx&&
-     owner>0&&(agent>0||options.agentId===0||options.agentId==='0')&&chat>0&&owner===Number(window.STONEFELLOW_CHAT?.userId)&&
-     agent===Number(options.agentId)&&chat===Number(options.conversationId)&&
-     ctx.owner_user_id===owner&&ctx.agent_id===agent&&ctx.conversation_id===chat
+   return current()&&source?.capture_id===id&&ctx&&ctx.owner_user_id===owner&&ctx.agent_id===agent&&ctx.conversation_id===chat;
   };
+  return {api,id,current,valid};
+ }
+ on(pair,'click',async event=>{
+  if(pair.hidden||pair.disabled||!event.isTrusted)return;
+  const {api,id,current,valid}=roomSession(),life=new AbortController();
+  const lease=valid()&&api.claimPairCamera?.(id,event,life.signal);
+  if(!lease){$('small').textContent='Finish Pinch recording, recognition tests or TV Watching and return to your live camera.';return}
+  const close=()=>life.abort();
+  signal.addEventListener('abort',close,{once:true});
+  window.addEventListener('vp3:agent-eyes-stopped',close,{signal:life.signal});
+  window.addEventListener('blur',close,{signal:life.signal});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)close()},{signal:life.signal});
+  pair.disabled=true;closePreview();studioView.haltTracking();
+  let deadline;
+  try{
+   const {pairView}=await Promise.race([
+    import(new URL(asset('modules/ddd-pair-r30.js'),document.baseURI).href),
+    new Promise((_,reject)=>{
+     deadline=setTimeout(()=>reject(Error('Pair view load timed out')),15000);
+     life.signal.addEventListener('abort',()=>reject(life.signal.reason),{once:true});
+    })
+   ]);
+   clearTimeout(deadline);
+   if(current()&&lease.active())await pairView({raw,lease,current,life});
+  }catch{
+   if(!life.signal.aborted)$('small').textContent='Unable to open Two people. Check the local pose files and restart the camera.';
+  }finally{clearTimeout(deadline);signal.removeEventListener('abort',close);close();pair.disabled=false}
+ });
+ on(room,'click',async()=>{
+  if(room.disabled||room.hidden||signal.aborted)return;
+  const {api,id,valid}=roomSession();
   roomNotice='';
   if(!valid()||!api?.detectBodyFrame){$('small').textContent=roomNotice='Keep this live Chat in focus and wait for the camera.';return}
   room.disabled=true;room.textContent='Preparing…';closePreview();

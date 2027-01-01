@@ -516,7 +516,7 @@ export function studio(config){
   const enabled=!document.hidden&&live()&&(opened||config.enabled());
   if(body.tracking()&&(!live()||document.hidden||suspended||(!opened&&config.paused())))body.off();
   // A full-screen room owns drawing while subscribed. Keep acquisition running.
-  if(!visible||!live()||document.hidden||suspended||roomListener)return;
+  if(!visible||!live()||document.hidden||suspended||roomListener||config.pairActive?.())return;
   const moving=enabled&&(opened?playing:animating)&&!body.tracking();
   if(moving&&duration()>0){phase=(phase+delta*rate/duration())%1;pose=sample();dirty=true}
   if(rotation&&enabled){view.yaw+=delta*.56;dirty=true}

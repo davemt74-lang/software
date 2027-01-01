@@ -86,6 +86,27 @@ scope_check(str_contains($visible[0]['message'],'Dumbbell curl')&&str_contains($
 scope_check(!str_contains(vp3_fit_replay_v28($pdo,$one,18,180,(int)$rows[0]['id']),'Dumbbell')
     && !str_contains(vp3_fit_replay_v28($pdo,$two,19,190,(int)$rows[0]['id']),'Dumbbell'),'Feed receipts cannot cross agent or account boundaries');
 
+// A corrected legacy workout keeps its existing private Feed receipt. The
+// same message is re-projected under current permissions on every display.
+$send30=static function(array $operation)use($pdo,$scope):string {
+    $secret=(string)getenv('VP3_FITNESS_CLIENT_SECRET');
+    $body=json_encode($operation+['uid'=>1,'ts'=>time(),'approval'=>vp3_fit_wire_key23($scope['grant'])],JSON_THROW_ON_ERROR);
+    return vp3_fit_receive_v1($pdo,$secret,$body,hash_hmac('sha256',"VP3-Fitness/13\n".$body,$secret))['state'];
+};
+$stable30=hash('sha256','stable personal workout');
+$revision30=['op'=>'workout-send','revision'=>1,'legacyRef'=>$session['ref'],'automatic'=>false,
+    'summary'=>['ref'=>$stable30,'seconds'=>80,'moves'=>[['Bicycle',80,null]]]+$session];
+unset($revision30['summary']['details']);
+$replay30=static fn()=>vp3_fit_replay_v28($pdo,$one,17,170,(int)$rows[0]['id']);
+scope_check($send30($revision30)==='sent'&&str_contains($replay30(),'80 tracked seconds')&&
+    !str_contains($replay30(),'Dumbbell')&&str_contains(vp3_fit_replay_v28($pdo,$one,17,170,(int)$rows[1]['id']),'155 seconds'),
+    'Corrected owner totals replace prior activity in weekly and workout Feed replay');
+scope_check($send30(['op'=>'workout-remove','ref'=>$stable30,'revision'=>2,'legacyRef'=>$session['ref']])==='removed'&&
+    $send30($revision30)==='stale'&&!str_contains($replay30(),'tracked seconds')&&
+    !str_contains($ask('Compare my workouts',171)['answer'],'Bicycle'),'Withdrawal hides the Feed entry and keeps shared Chat private');
+scope_check($send30(['revision'=>3,'summary'=>['ref'=>$stable30]+$session]+$revision30)==='sent'&&
+    vp3_fit_follow_user_v28($pdo,1,$weeklyAt+3600)===0,'Explicit reshare cannot duplicate an existing Feed post');
+
 // The scope fixture supplies the model router. A handled local tool needs only
 // these execution labels. No network or fallback model is available.
 function vp3_agent_runtime_tool_plan_v420(...$args):array {return ['route'=>'vp3_tool'];}

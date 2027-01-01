@@ -72,6 +72,9 @@ try{
   assert.ok(Number.isInteger(ddd.timings[key])&&ddd.timings[key]>=0,'startup timing for '+key);
  assert.equal(await page.evaluate(()=>acquisitions),1);
  pass('DDD launch records bounded stage timings and starts a single camera without a false retry');
+ const {pairBrowser}=await import('./ddd-pair-r30.mjs');
+ await pairBrowser(page,base);
+ pass('DDD pair owns one camera, blocks solo and Pinch, requires two confirmations, discards snapshots and stops on account change');
  await fresh('face_throw');await start();assert.equal(await page.evaluate(()=>acquisitions),0);
  await page.evaluate(()=>fault='');await start();
  assert.equal(await page.evaluate(()=>loads.filter(x=>x==='participants').length),2,'Retry must explicitly reload participants after the first load failed');

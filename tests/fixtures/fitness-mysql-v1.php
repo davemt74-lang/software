@@ -32,6 +32,26 @@ for ($i=0;$i<2;$i++) {
 vp3_fit_install_v1($pdo);
 sm_mysql_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_fit_reports_v1 WHERE owner_id=2')->fetchColumn()===1,
     'Resending and re-running setup preserves one workout');
+$event=json_decode($body,true,8,JSON_THROW_ON_ERROR);
+$event['op']='workout-send';$event['automatic']=false;$event['revision']=1;
+$event['legacyRef']=$event['summary']['ref'];
+$event['summary']['ref']=hash('sha256','exercise-stable');
+$deliver=static function(array $message)use($pdo,$app):array{
+    $body=json_encode($message,JSON_THROW_ON_ERROR);
+    return vp3_fit_receive_v1($pdo,$app['client_secret'],$body,hash_hmac('sha256',"VP3-Fitness/13\n".$body,$app['client_secret']));
+};
+sm_mysql_check($deliver($event)['state']==='sent'&&$deliver($event)['state']==='sent','Revision retry adopts legacy report once');
+$corrected=$event;$corrected['revision']=2;$corrected['summary']['started']-=120;
+sm_mysql_check($deliver($corrected)['state']==='sent'&&$deliver($event)['state']==='stale'&&
+    (int)$pdo->query('SELECT COUNT(*) FROM vp3_fit_reports_v1 WHERE owner_id=2')->fetchColumn()===1,'Stale correction blocked');
+$remove=['uid'=>2,'op'=>'workout-remove','ts'=>time(),'approval'=>$event['approval'],'revision'=>3,
+    'legacyRef'=>$event['legacyRef'],'ref'=>$event['summary']['ref']];
+sm_mysql_check($deliver($remove)['state']==='removed'&&$deliver($corrected)['state']==='stale'&&
+    !(int)$pdo->query('SELECT COUNT(*) FROM vp3_fit_reports_v1 WHERE owner_id=2')->fetchColumn(),'Deletion survives retry');
+sm_mysql_check($deliver(['revision'=>4]+$corrected)['state']==='sent','Manual re-share after withdrawal');
+$stamp=vp3_fit_latest_v30($pdo,2,vp3_fit_approval_v1($pdo,2))[0][2];
+sm_mysql_check(vp3_fit_withdraw_v30($pdo,$user,$stamp)&&!vp3_fit_withdraw_v30($pdo,$user,$stamp)&&
+    $deliver(['revision'=>4]+$corrected)['state']==='stale','Owner withdrawal invalidates form and previous report');
 vp3_connected_site_revoke_v100($pdo,2,$grant['connection_id']);
 sm_mysql_check(!vp3_fitness_link_v2($pdo,$user)['enabled'] && vp3_fit_approval_v1($pdo,2)==='' &&
     vp3_fit_receive_v1($pdo,$app['client_secret'],$body,$sign)['state']==='disconnected','Disconnect frees the slot and stops future reports');
