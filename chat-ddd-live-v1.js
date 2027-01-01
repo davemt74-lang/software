@@ -2316,12 +2316,18 @@ export function mount(panel,options) {
     // A transient outage can leave a saved connection uncertain. Never
     // retain the previous owner's identity after access changes.
     if(clearOwner)homeObservation?.stop();
-    else if(failed&&homeObservation&&links.home.saved)next.home=links.home;
+    else if(failed&&homeObservation&&links.owner===owner&&links.home.saved===true&&
+        contactButton?.dataset.healthOwner===String(owner)&&String(window.STONEFELLOW_CHAT?.userId)===String(owner)){
+      // A sidebar refresh stops our expiry timer and clears its cached sample.
+      // The displayed, owner-bound record still identifies a saved connection.
+      next.owner=owner;
+      next.home=links.home;
+    }
     links=next;linkRequest=null;
     if(refresh){refresh.disabled=false;refresh.textContent='Refresh status';}
     const time=detail.querySelector('.ddd-connection-time');
     if(time)time.textContent=links.checked?'Checked '+displayTime(links.checked):'Check failed';
-    if(homeObservation)homeObservation.observe(failed?null:next.home,failed);
+    if(homeObservation)homeObservation.observe(next.home,failed);
     else{
       if(current)showProfile(root,current,options.conversationId,links);
       options.connectionChanged?.();

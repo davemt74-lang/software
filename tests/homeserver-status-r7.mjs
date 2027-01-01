@@ -126,8 +126,23 @@ try{
   await check('Uncertain','Unverified');
   await refresh('live');
   await check('Connected','Agent Chat ready');
-  await refresh('denied');
-  await check('Uncertain','Unverified');
+  // Complete a sidebar-only refresh after DDD. That handoff stops the
+  // DDD expiry timer and used to discard its saved identity on the next 503.
+  await page.evaluate(()=>{
+    window.sidebarRefreshed=false;
+    document.getElementById('vp3HomeServerStatus').addEventListener('vp3:home-contact-r7',()=>{
+      window.sidebarRefreshed=true;
+    },{once:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(()=>window.sidebarRefreshed);
+  for(let outage=0;outage<2;outage++){
+    const unavailable=page.waitForResponse(r=>r.url().endsWith('/api/ddd-connections-v1.php')&&r.status()===503);
+    await refresh('denied');
+    await (await unavailable).finished();
+    await page.waitForFunction(()=>canvas.connectionReport().includes('Status check failed'));
+    await check('Uncertain','Unverified');
+  }
   for(const invalid of ['other','expired']){
     await refresh(invalid);
     await page.waitForFunction(()=>document.getElementById('hsSaved').textContent==='Unknown'&&
