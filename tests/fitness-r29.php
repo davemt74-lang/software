@@ -70,6 +70,19 @@ scope_check(!str_contains($ask($meal,171),'314')&&!str_contains($ask($meal,190),
 vp3_fit_choice_v1($pdo,$one,'allow');
 scope_check(str_contains($ask($both),'Bicycle')&&str_contains($ask($both),'314 kcal')
     && !str_contains($ask($meal),'Bicycle') && !str_contains($ask('Compare my workouts'),'314 kcal'),'Combined review retains independent permissions');
+scope_check(str_contains($ask($meal.' today'),'314 kcal') && !str_contains($ask($meal.' yesterday'),'314 kcal'),
+    'Single-day questions respect the diary clock and never substitute a different date');
+$setStart=static function(int $time)use($pdo,$workout):void {
+    $pdo->prepare('UPDATE vp3_fit_reports_v1 SET started=?,summary=? WHERE owner_id=1 AND session_ref=?')
+        ->execute([$time,json_encode(['started'=>$time]+$workout),$workout['ref']]);
+};
+$first=$local->modify('-7 days')->setTime(0,0)->getTimestamp();
+$setStart($first);
+scope_check(str_contains($ask($both),'Bicycle')&&str_contains($ask($both),$day.' America/Phoenix'),'Combined review includes the first instant of the local diary week');
+$setStart($first-1);
+scope_check(!str_contains($ask($both),'Bicycle') && str_contains($ask($both),'No shared workouts') && str_contains($ask('Compare my workouts'),'Bicycle'),
+    'A workout before the diary week stays available only in the separate workout review');
+$setStart($workout['started']);
 $fact=['source_kind'=>'nutrition_summary','nutrition_authorized'=>true,'coverage_checked'=>true,'revision'=>1,'current_revision'=>1];
 scope_check(!vp3_review_domain_stop_v8('fitness',$fact) && vp3_review_domain_stop_v8('fitness',['current_revision'=>2]+$fact)
     && vp3_review_domain_stop_v8('fitness',['nutrition_authorized'=>false]+$fact),'Review rules refuse stale or revoked nutrition evidence');

@@ -68,14 +68,24 @@ function vp3_fit_chat_v28(PDO $db,array $user,array $principal,int $cid,string $
         $owner=(int)$user['id'];
         $nutrition=$food?vp3_nutrition_grant_v29($db,$owner):'';
         $grant=$exercise&&vp3_fit_schema_ready_v1($db)?vp3_fit_approval_v1($db,$owner):'';
-        $sections=[];
+        $sections=[];$days=[];$endDay=null;$length=7;
         if ($food) {
             if ($nutrition==='') {
                 $sections[]='Nutrition sharing is off. Open Fitness Specialist → Nutrition sharing in VP3 Connections, then preview a day in Fitness → Food & Diet.';
             } else {
                 $days=vp3_nutrition_days_v29($db,$user,$nutrition);
-                $sections[]=$days?"Fitness Specialist · Shared nutrition\n\n".implode("\n\n",vp3_nutrition_lines_v29($days)):
-                    'No shared nutrition days yet. Preview and approve a day in Fitness → Food & Diet.';
+                if ($days && !$exercise && preg_match('/\b(today|yesterday|latest day)\b/i',$query,$when)) {
+                    $length=1;
+                    $clock=new DateTimeImmutable('now',new DateTimeZone($days[0]['zone']));
+                    $endDay=match(strtolower($when[1])) {
+                        'today'=>$clock->format('Y-m-d'),
+                        'yesterday'=>$clock->modify('-1 day')->format('Y-m-d'),
+                        default=>$days[0]['day']
+                    };
+                    $days=vp3_nutrition_days_v29($db,$user,$nutrition,$endDay,$length);
+                }
+                $sections[]=$days?"Fitness Specialist · Shared nutrition\n\n".implode("\n\n",vp3_nutrition_lines_v29($days,$length)):
+                    ($endDay?"No shared nutrition report for $endDay.":'No shared nutrition days yet.').' Preview and approve a day in Fitness → Food & Diet.';
             }
         }
         if ($exercise) {
@@ -83,21 +93,28 @@ function vp3_fit_chat_v28(PDO $db,array $user,array $principal,int $cid,string $
                 if (!$food) return $result;
                 $sections[]='Workout sharing is off. Choose Workout sharing in VP3 Connections to compare tracked activity.';
             } else {
-                $p=vp3_fit_progress_v1($db,$user);
+                // Match workout start times to the same seven local diary dates.
+                $until=$days?(new DateTimeImmutable($days[0]['day'],new DateTimeZone($days[0]['zone'])))->modify('+1 day'):null;
+                $p=vp3_fit_progress_v1($db,$user,$until);
                 $lines=vp3_fit_review_lines_v28($p);
                 if (!$lines) {
-                    $sections[]='No shared Fitness reports are available yet. Select a completed camera workout in Fitness to share it.';
+                    $sections[]=$until?'No shared workouts started in the same seven diary days. Unshared activity is unknown.':
+                        'No shared Fitness reports are available yet. Select a completed camera workout in Fitness to share it.';
                 } else {
-                    if ($p['end_day']!==gmdate('Y-m-d')) array_unshift($lines,'The comparison is anchored to your most recent shared workout. Newer activity may be missing.');
-                    $lines=array_merge($lines,vp3_fit_brief_v1($db,$user));
+                    if ($until) {
+                        array_unshift($lines,'Workout start times use the latest shared diary time zone. Each meal keeps its recorded local date.');
+                    } else {
+                        if ($p['end_day']!==gmdate('Y-m-d')) array_unshift($lines,'The comparison is anchored to your most recent shared workout. Newer activity may be missing.');
+                        $lines=array_merge($lines,vp3_fit_brief_v1($db,$user));
+                    }
                     $lines[]='Preview an editable routine in Fitness. Nothing is scheduled or saved until you choose it. '.VP3_FIT_PLAN_REVIEW_V28;
                     $sections[]="Fitness Specialist · Shared workouts\n\n".implode("\n\n",$lines);
                 }
             }
         }
-        if ($food && $exercise && $grant && $nutrition) $sections[]='Diary dates and workout periods can differ. Tracked activity is a gross estimate and cannot establish a daily energy balance.';
+        if ($food && $exercise && $grant && $nutrition) $sections[]='Tracked activity is a gross estimate and cannot establish a daily energy balance.';
         if (vp3_fit_access_v1($db,$user)!=='available' || ($grant && !hash_equals($grant,vp3_fit_approval_v1($db,$owner)))
-            || ($nutrition && (!hash_equals($nutrition,vp3_nutrition_grant_v29($db,$owner)) || $days!==vp3_nutrition_days_v29($db,$user,$nutrition)))
+            || ($nutrition && (!hash_equals($nutrition,vp3_nutrition_grant_v29($db,$owner)) || $days!==vp3_nutrition_days_v29($db,$user,$nutrition,$endDay,$length)))
             || !vp3_fit_private_chat_v28($db,$user,(int)($principal['agent_id']??0),$cid)) return $result;
         $result['answer']=implode("\n\n",$sections);
     } catch(Throwable $e) {
