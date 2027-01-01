@@ -35,11 +35,32 @@ export function assignHands(views,hands,aspect){
 
 export function actor(rig,scale=1){
  let pose=null,root=null,last=-Infinity;
- const reset=()=>{pose=null;root=null;last=-Infinity};
+ const observed=new Float64Array(33).fill(-Infinity);
+ const reset=()=>{pose=null;root=null;last=-Infinity;observed.fill(-Infinity)};
+ // An arm requires a continuous shoulder-elbow-wrist chain. Never carry
+ // rotation from the other actor or from an earlier consent interval.
+ const dependencies=rig.joints.map(name=>{
+  const k=name.endsWith('.R')?1:0;
+  if(name.startsWith('Thigh'))return [23+k,25+k];
+  if(/^(Shin|Foot|Toe)/.test(name))return [23+k,25+k,27+k];
+  if(name.startsWith('UpperArm'))return [11+k,13+k];
+  if(/^(Forearm|Hand|Thumb|Index|Middle|Ring|Little)/.test(name))return [11+k,13+k,15+k];
+  return [];
+ });
  function solve(view,hands,position){
   if(!view){reset();return null}
   const dt=view.t-last;
   if(!(dt>0&&dt<.32))reset();
+  for(let j=0;j<33;j++){
+   const p=view.landmarks[j],w=view.world[j];
+   if(p?.visibility>=.5&&(p.presence??1)>.45&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1&&
+      [w?.x,w?.y,w?.z].every(Number.isFinite)&&!['unknown','estimate'].includes(view.joint31?.[j]?.source))observed[j]=view.t;
+  }
+  const visibility31=Float32Array.from(dependencies,(indices,j)=>{
+   const age=indices.reduce((m,k)=>Math.max(m,view.t-observed[k]),0);
+   if(age>=.16&&pose)pose.set(rig.rest.subarray(j*7,j*7+7),j*7);
+   return age>=.16?0:1-age/.16;
+  });
   const data=rig.track({landmarks:[view.landmarks],worldLandmarks:[view.world]},pose,view.aspect);
   if(!data){reset();return null}
   const current=hands?rig.fingers(data.pose,view.landmarks,hands,view.aspect):data.pose;
@@ -49,7 +70,7 @@ export function actor(rig,scale=1){
   else if(!root)root=position.slice();
   else root=root.map((x,i)=>x+(position[i]-x)*(1-Math.exp(-dt*14)));
   last=view.t;
-  return {pose,root,scale};
+  return {pose:pose.slice(),root,scale,visibility31};
  }
  return {solve,reset};
 }
@@ -97,13 +118,15 @@ function stageView(stage,raw){
    canvas.hidden=!row;
    if(!row)return;
    if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H}
-   const [x,y,d]=anchors[i],bodyScale=scale*row.scale;
+   const inset=!!map&&!row.root;
+   const [x,y,d]=inset?[W*(i?.84:.16),H*.9,Infinity]:anchors[i],bodyScale=inset?Math.min(H*.1,W*.115):scale*row.scale;
+   canvas.style.opacity=inset?'.65':'1';
    canvas.style.zIndex=d>(anchors[1-i]?.[2]??0)?'2':'1';
    ctx.strokeStyle=colors[i];ctx.lineWidth=1.5*pixel;
-   ctx.beginPath();ctx.ellipse(x,y,.28*bodyScale,.28*bodyScale*Math.max(.17,se),0,0,Math.PI*2);ctx.stroke();
+   if(!inset){ctx.beginPath();ctx.ellipse(x,y,.28*bodyScale,.28*bodyScale*Math.max(.17,se),0,0,Math.PI*2);ctx.stroke()}
    ctx.fillStyle=colors[i];ctx.font='bold '+14*pixel+'px system-ui';ctx.textAlign='center';
-   ctx.fillText(i?'B':'A',x,y+.16*bodyScale+14*pixel);
-   renderer.paint(row.pose,{yaw,elev,xray:false,panX:x/W-.5,panY:(y-.885*bodyScale*ce)/H-.5},bodyScale,pixel);
+   ctx.fillText((i?'B':'A')+(inset?' · unmapped':''),x,y+.16*bodyScale+14*pixel);
+   renderer.paint(row.pose,{yaw,elev,visibility31:row.visibility31,xray:false,panX:x/W-.5,panY:(y-.885*bodyScale*ce)/H-.5},bodyScale,pixel);
   });
  }
  function reset(){
@@ -172,7 +195,7 @@ export async function pairView({raw,lease,current,life}){
  const {signal}=life;
  const valid=()=>!signal.aborted&&current()&&lease.active();
  if(!valid())return;
- const scene=window.VP3Scene30,tracker=scene.tracker(),roomId=crypto.randomUUID();
+ const scene=window.VP3Scene30,tracker=scene.tracking31(),roomId=crypto.randomUUID();
  const dialog=document.createElement('dialog'),host=document.createElement('div');
  dialog.setAttribute('aria-label','Two people · Local DDD camera');
  dialog.style.cssText='margin:auto;border:0;padding:0;width:100vw;height:100dvh;max-width:100%;max-height:100%;overflow:hidden;background:#08111e';
@@ -279,22 +302,26 @@ export async function pairView({raw,lease,current,life}){
     return true;
    }
    if(state!=='run')return true;
-   const update=tracker.update(result,now/1000,w/h);
-   if(update.blocked||update.uncertain&&result.landmarks?.length===2){setup(update.reason+'. Both assignments paused.');return true}
-   if(update.uncertain){say(update.reason+'. Stand separately with A on camera '+lens()[0]+'.',handWarning);return true}
+   const update=tracker.update({result,t:now/1000,aspect:w/h,map,camera:'local'});
+   if(update.blocked){setup(update.reason+'. Both assignments paused.');return true}
    const views=update.out;
-   if(check&&!check(input,views)){
+   if(check&&!check(input,result.landmarks.map(landmarks=>({landmarks})))){
     setup('Camera position or background changed. Recheck the floor or compare only.');return true;
    }
+   if(update.uncertain&&!update.partial){
+    stage.reset();stage.paint([null,null],map,yaw);
+    for(const el of $('#legend').children)el.textContent='';
+    say(update.reason+'. Stand separately with A on camera '+lens()[0]+'.',handWarning);return true
+   }
    let matches;
-   if(hands){
+   if(hands&&!update.uncertain){
     try{matches=assignHands(views,hands.detectForVideo(source,now),w/h)}
     catch{hands.close();hands=null;handWarning='Finger tracking unavailable. Body tracking continues.'}
    }
-   const positions=views.map(v=>map?scene.foot(v,map):null);
-   const measured=map&&positions.every(Boolean);
-   const rows=stage.actors.map(({state},i)=>state.solve(views[i],matches?.[i],measured?positions[i]:null));
-   if(!rows.every(Boolean)||performance.now()-now>650){
+   const positions=update.positions;
+   const measured=map&&positions.some(Boolean);
+   const rows=stage.actors.map(({state},i)=>state.solve(views[i],matches?.[i],positions[i]));
+   if(rows.some((row,i)=>!row&&views[i])||performance.now()-now>650){
     setup('Tracking uncertain. Check lighting and framing.');return true;
    }
    seen=true;
@@ -303,10 +330,14 @@ export async function pairView({raw,lease,current,life}){
    $('#rotate').hidden=!layout;
    lens().forEach((side,i)=>{
     const id=i?'B':'A',pos=positions[i];
-    set($('#legend').children[i],id+' · '+(measured?pos.map(x=>x.toFixed(2)).join(', ')+' m':map&&!pos?'Position unknown':'Camera '+side));
+    const view=views[i],position=pos?pos.map(x=>x.toFixed(2)).join(', ')+' m':map?'Position unknown':view?'Camera '+(view.x<views[1-i]?.x?'left':views[1-i]?'right':side):'';
+    const partial=rows[i]?.visibility31?.some(x=>x<1);
+    const height=heights[i].valueAsNumber;
+    const figure=Number.isFinite(height)?' · '+height+' cm figure':'';
+    set($('#legend').children[i],id+' · '+(!view?'Obscured':position+(partial?' · partial':'')+figure));
    });
-   say(layout?'Shared floor · '+map.width+' × '+map.depth+' m':map?'Comparison only · Keep both feet inside the marked floor.':'Comparison only · Separate lanes',
-    [layout?'Estimated X, Z from far left · Center error '+Math.round(map.error*100)+' cm':'No physical distance or contact inferred.',handWarning].filter(Boolean).join(' '));
+   say(update.uncertain?'Tracking paused · '+update.reason:layout?'Shared floor · '+map.width+' × '+map.depth+' m':map?'Comparison only · Keep both feet inside the marked floor.':'Comparison only · Separate lanes',
+    ['One camera · '+views.filter(Boolean).length+'/2 visible.',update.recovered?'Both in view again.':'',layout?'Estimated X, Z from far left · Center error '+Math.round(map.error*100)+' cm. Heights are display only. No hand distance.':'No physical distance or contact inferred.',handWarning].filter(Boolean).join(' '));
    return true;
   }finally{for(const mask of result.segmentationMasks||[])mask.close()}
  }
