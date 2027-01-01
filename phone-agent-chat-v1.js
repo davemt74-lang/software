@@ -123,6 +123,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
   }
   function closeApps(restoreFocus = false) {
     menu.hidden = true;
+    apps.meals?.sync();
     toggle.setAttribute('aria-expanded','false');
     if (restoreFocus) toggle.focus();
   }
@@ -130,6 +131,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
     if (!menu.hidden) { closeApps(true); return; }
     menu.hidden = false;
     toggle.setAttribute('aria-expanded','true');
+    apps.meals?.sync();
     get('app-camera').focus();
   });
   for (const [id,open] of [['app-camera',apps.camera],['app-save-place',apps.savePlace]]) {

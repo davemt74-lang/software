@@ -116,6 +116,7 @@ jobs:
           php tests/fitness-specialist-v1.php --configured
           php tests/fitness-reports-v1.php
           php tests/fitness-r28.php
+          php tests/phone-meal-v1.php
       - name: Check out the matching public Fitness R25 account and report code
         if: matrix.php == '8.4'
         uses: actions/checkout@v4

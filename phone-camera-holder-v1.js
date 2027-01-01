@@ -1,7 +1,7 @@
 'use strict';
 
 // Camera authority belongs to this phone and one request. GPS has its own controls.
-window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo = null) {
+window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo = null, meals = null) {
   const element = name => document.getElementById('phone-camera' + name);
   const card = element(''), status = element('-status'), video = element('-preview');
   const start = element('-start'), stop = element('-stop'), decline = element('-decline');
@@ -12,7 +12,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   // Only the paired camera app has a holder-controlled microphone choice.
   const mic = app && chatVideo && document.getElementById('clip-mic');
   const audioStatus = mic && element('-audio-status');
-  let captureFailed = false;
+  let captureFailed = false, cameraChecked = false;
   let expanded = false, preview = null, opening = null, preparing = null, facing = 'environment';
   let deviceId = null, owner = '', current = null, run = null, notice = '';
   let revision = 0, polling = false, pendingStop = null, stopping = false;
@@ -69,6 +69,8 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     chatVideo?.sync(current,run?.granted ? run.stream : null,run?.granted ? run.mic : null,!!run?.askingMic);
     recording?.sync(current,run?.granted ? run.stream : null);
     recording?.connectionLost?.(!!run?.interrupted);
+    meals?.camera(expanded, cameraChecked && !!deviceId && !current && !run && !opening && !preparing && !pendingStop
+      && !recording?.isActive?.() && !chatVideo?.isActive?.() && document.getElementById('phone-recording')?.hidden);
     if (status.textContent !== message) status.textContent = message;
     start.hidden = (!current && !expanded) || (!!current && current.state !== 'requested') || !!run;
     start.disabled = !ready() || !supported() || !!preparing || !!opening || !!pendingStop;
@@ -572,6 +574,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       const heartbeat=run?.granted ? {session_id:run.id,heartbeat:true,map_source_live:live} : {};
       const {camera,ice_servers} = await request('camera_status',heartbeat);
       if (stamp !== revision || !ready()) return;
+      cameraChecked = true;
       const next = valid(camera) && camera.session_id !== pendingStop?.sessionId ? camera : null;
       if (run && next?.session_id !== run.id) end('This camera session has ended.',false);
       if (next && next.session_id !== current?.session_id) notice = '';
@@ -589,6 +592,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       }
     } catch (error) {
       if (stamp !== revision) return;
+      cameraChecked = false;
       if (run && temporary(error)) interrupt(run);
       else if (run) end(failureMessage(error));
       else {
@@ -598,6 +602,8 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     } finally { polling = false; render(); }
   }
   function suspend() {
+    cameraChecked = false;
+    meals?.camera(expanded,false);
     if (run) end('Camera sharing stopped when this page became inactive.',true,true);
     else if (opening || preview || preparing) { stopPreview(); notice = 'Camera paused. Tap Preview to resume.'; render(); }
   }
@@ -617,7 +623,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       if (expanded) leave();
       else if (!current) { notice = ''; render(); }
     });
-    app.addEventListener('cancel',event => { event.preventDefault(); leave(); });
+    app.addEventListener('cancel',event => { event.preventDefault(); if (!meals?.dismiss()) leave(); });
     local.addEventListener('click',localPreview);
     lens.addEventListener('click',() => {
       if (!ready() || run || opening || preparing) return;
@@ -664,6 +670,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     owner = name;
     if (id === deviceId) return;
     expanded = false;
+    cameraChecked = false;
     if (app?.open) app.close();
     end('',!!run,true);
     deviceId = id;captureFailed=false;

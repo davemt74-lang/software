@@ -168,7 +168,7 @@ function vp3_fit_receive_v1(PDO $db,string $secret,string $body,string $sig):arr
         throw new InvalidArgumentException('Invalid request');
     $m=json_decode($body,true,8);
     if (!is_array($m)||!is_int($m['ts']??null)||abs(time()-$m['ts'])>90||!is_int($m['uid']??null)||$m['uid']<1||
-        !in_array($m['op']??null,['check','send','confirm'],true)) throw new InvalidArgumentException('Invalid request');
+        !in_array($m['op']??null,['check','send','confirm','meal'],true)) throw new InvalidArgumentException('Invalid request');
     $owner=$m['uid'];
     $q=$db->prepare('SELECT * FROM users WHERE id=? AND is_active=1');
     $q->execute([$owner]);$u=$q->fetch(PDO::FETCH_ASSOC);
@@ -176,6 +176,11 @@ function vp3_fit_receive_v1(PDO $db,string $secret,string $body,string $sig):arr
     if ($m['op']==='confirm') {
         require_once __DIR__.'/fitness-connection-v2.php';
         return vp3_fitness_confirm_v2($db,$u,is_string($m['proof']??null)?$m['proof']:'');
+    }
+    if ($m['op']==='meal') {
+        if (count($m)!==4 || !is_string($m['proof']??null)) return ['state'=>'locked'];
+        require_once __DIR__.'/phone-meal-v1.php';
+        return vp3_phone_meal_verify_v1($db,$u,$secret,$m['proof']);
     }
     $state=vp3_fit_access_v1($db,$u);
     if ($state!=='available')return ['state'=>$state];

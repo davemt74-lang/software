@@ -1,5 +1,7 @@
 """Run PHP_BINARY=php python3 tests/fitness-connect-http.py ../fitness with a vfit checkout.
 
+Append --meals to also exercise a paired phone with the Food & Diet build,
+Playwright and Chromium (set CHROMIUM_PATH to use a system executable).
 Requires PHP 8.2+ with curl, mbstring, openssl and pdo_sqlite.
 Two disposable PHP servers use only 127.0.0.1. Cloud bootstrap provides a signed-in
 fixture and a SQLite dialect adapter. Fitness keeps its real session, journal, client,
@@ -64,6 +66,10 @@ def stage(root):
     # The report itself is real. Global navigation and notifications are outside this fixture.
     for name in ("workspace-sidebar-v82.php", "member-header.php"):
         (cloud / "includes" / name).write_text("")
+    if "--meals" in sys.argv[2:]:
+        shutil.copyfile(CLOUD / "api/phone-location-v1.php", cloud / "api/phone-location-v1.php")
+        shutil.copytree(VFIT / "app", fit)
+        return cloud, fit
     fit.mkdir()
     for file in (VFIT / "app").glob("*.php"):
         shutil.copyfile(file, fit / file.name)
@@ -162,6 +168,11 @@ def exercise(port, db, private, client, fit_db):
     member = complete(callback, "signed-in")
     assert member["email"] == "member@example.test" and member["vp3"]
     assert grant() == ("active", "confirmed") and not specialist()["enabled"]
+    if "--meals" in sys.argv[2:]:
+        from fitness_phone_meal import exercise_meal
+        def approve_meal_login(path):
+            return decision(path, Inputs(request(path)))
+        exercise_meal(CLOUD, VFIT, port, db, client, fit_db, member, approve_meal_login)
     assert "Reports &amp; consent" in directory() and "Activate Fitness Specialist" in request(manager)
     assert complete(callback, "expired")["id"] == member["id"]
     code = parse_qs(urlsplit(callback).query)["code"][0]
