@@ -139,7 +139,7 @@ function homeserver_scheduling_v620_dispatch(int $userId,string $operation,array
         return ['personal'=>$personal,'teams'=>$team,'team_upcoming'=>$teamUpcoming];
     }
     if($operation==='availability'){
-        $eventId=max(1,(int)($args['event_type_id']??$args['target_id']??0));
+        $eventId=(int)($args['event_type_id']??$args['target_id']);
         $date=(string)($args['date']??'');
         $event=homeserver_scheduling_v620_event($pdo,$userId,$eventId);
         if(!preg_match('/^20\d{2}-\d{2}-\d{2}$/',$date))throw new InvalidArgumentException('date must be YYYY-MM-DD.');
@@ -213,6 +213,32 @@ function homeserver_scheduling_v620_dispatch(int $userId,string $operation,array
     throw new InvalidArgumentException('Unsupported scheduling operation.');
 }
 
+// Keep the supplied values intact for receipt matching. A cast alone can
+// turn a malformed value into a real booking, event or team identifier.
+function homeserver_scheduling_v620_validate_ids(string $operation,array $args): void
+{
+    $required=match($operation){
+        'availability','booking.create'=>['event_type_id'],
+        'team.availability','team.booking.create'=>['pool_id'],
+        'booking.cancel','booking.reschedule'=>['booking_id'],
+        'team.booking.cancel'=>['pool_id','booking_id'],
+        default=>[],
+    };
+    foreach($required as $name){
+        $alias=$name!=='booking_id'&&array_key_exists('target_id',$args);
+        $ids=[];
+        if(array_key_exists($name,$args))$ids[]=$args[$name];
+        if($alias)$ids[]=$args['target_id'];
+        if(!$ids)throw new InvalidArgumentException("Missing $name.");
+        foreach($ids as $id){
+            if((!is_int($id)&&!is_string($id))||!ctype_digit((string)$id)||(int)$id<1
+                ||ltrim((string)$id,'0')!==(string)(int)$id||(int)$id!==(int)$ids[0]){
+                throw new InvalidArgumentException("Invalid or conflicting $name.");
+            }
+        }
+    }
+}
+
 function homeserver_scheduling_v620_execute(int $userId,string $operation,array $args,string $idempotencyKey,string $rawToken): array
 {
     $operation = trim($operation);
@@ -226,6 +252,7 @@ function homeserver_scheduling_v620_execute(int $userId,string $operation,array 
         $operation=$args['operation'];
         $args=$args['arguments'];
     }
+    homeserver_scheduling_v620_validate_ids($operation,$args);
     if(!in_array($operation,$writes,true)){
         if(homeserver_scheduling_v620_authenticate($rawToken)!==$userId)throw new RuntimeException('Scheduling access changed.');
         return homeserver_scheduling_v620_dispatch($userId,$operation,$args);

@@ -184,6 +184,16 @@ denied(fn()=>homeserver_scheduling_v620_execute(1,'receipt.lookup',['operation'=
 denied(fn()=>homeserver_scheduling_v620_execute(2,'receipt.lookup',['operation'=>'booking.create','arguments'=>$args],
     'missing',$tokens['scheduling']),'access changed');
 check(!(int)$pdo->query('SELECT COUNT(*) FROM homeserver_scheduling_idempotency')->fetchColumn(),'Missing lookup reserved an action');
+foreach([[1],true,1.25,'1xyz',0,'999999999999999999999'] as $badId){
+    denied(fn()=>homeserver_scheduling_v620_execute(1,'booking.cancel',['booking_id'=>$badId],
+        'wrong-booking',$tokens['scheduling']),'booking_id');
+    denied(fn()=>$book(['event_type_id'=>$badId]+$args,'wrong-event'),'event_type_id');
+    denied(fn()=>homeserver_scheduling_v620_execute(1,'team.booking.cancel',['booking_id'=>1,'pool_id'=>$badId],
+        'wrong-pool',$tokens['scheduling']),'pool_id');
+}
+denied(fn()=>$book(['target_id'=>2]+$args,'two-events'),'event_type_id');
+check(!(int)$pdo->query('SELECT COUNT(*) FROM homeserver_scheduling_idempotency')->fetchColumn(),'Invalid IDs reserved a booking');
+echo "PASS malformed and conflicting booking, event and pool IDs rejected before reservation\n";
 $receipt=$book($args,'first');
 check($lookup($args,'first')===['state'=>'confirmed','receipt'=>$receipt],'Read-only lookup failed');
 denied(fn()=>$lookup(['guest_name'=>'Changed']+$args,'first'),'different scheduling request');
