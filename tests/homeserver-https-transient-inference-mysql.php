@@ -153,7 +153,11 @@ try{
         $GLOBALS['nativePhaseFile']=$gate.'/phase-'.$index;htnPhase('worker.snapshot');
         $config=json_decode((string)file_get_contents($gate.'/config-'.$index.'.json'),true,16,JSON_THROW_ON_ERROR);
         $snapshot=homeserver_https_v1300_session(1);
-        file_put_contents($gate.'/ready-'.$index,json_encode(['connection_id'=>(int)$pdo->query('SELECT CONNECTION_ID()')->fetchColumn()],JSON_THROW_ON_ERROR));
+        // The parent treats the ready file's existence as permission to read the complete snapshot.
+        $ready=$gate.'/ready-'.$index;
+        $readyJson=json_encode(['connection_id'=>(int)$pdo->query('SELECT CONNECTION_ID()')->fetchColumn()],JSON_THROW_ON_ERROR);
+        if(file_put_contents($ready.'.tmp',$readyJson)!==strlen($readyJson)||!rename($ready.'.tmp',$ready))
+            throw new RuntimeException('Unable to publish the native relay snapshot.');
         htnWait(static fn()=>is_file($gate.'/go-'.$index),'worker.go');
         if($mode==='--complete'){
             $requests=[];

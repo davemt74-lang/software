@@ -78,11 +78,11 @@ on:
       - 'settings-homeserver.php'
       - 'homeserver-*.js'
       - 'homeserver-vp3.css'
-permissions:
-  contents: read
 concurrency:
   group: r7-phone-${{ github.ref }}
   cancel-in-progress: true
+permissions:
+  contents: read
 jobs:
   diagnostics:
     # The R7 checkout pins Playwright 1.58, which supports Ubuntu 24.04.

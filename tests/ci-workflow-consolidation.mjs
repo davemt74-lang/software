@@ -9,8 +9,10 @@ const archiveDir=path.join(root,'.github','workflow-archive');
 // Supplemental development rehearsals never replace a main release gate.
 // Keep each separately pinned to the integration branch and its own evidence.
 const reader='vp3-reader-windows.yml';
+const r7='homeserver-r7-status-phone.yml';
 const rehearsals=new Map([
   [reader,'python -B tests/vp3-windows-player.py'],
+  [r7,'python -B tools/homeserver-qualification-r7.py ../native'],
   ['specialist-contention.yml','tests/cloud-session-recovery-v1.mjs --phase2'],
   ['specialist-phase7.yml','tests/phase7/paired-v8.py'],
   ['specialist-remediation.yml','tests/agent-finding-proof-v9.php --chat-open'],
@@ -259,6 +261,12 @@ for(const file of active){
       assert.match(source,/^        run: go test -count=1 -v \.$/m);
       for(const item of ['tests/vp3-windows-player.py','vp3-player.php','assets/vp3-player/**','assets/vp3m/**'])
         assert.ok(push.includes("'"+item+"'"),'Windows recovery trigger missing '+item);
+    } else if(file===r7){
+      assert.match(push,/^    branches: \[codex\/r7-cloud-status-phone\]$/m);
+      assertMySQL8(source,2,'R7 diagnostics and compatibility');
+      assert.match(source,/^      mariadb:\n        image: mariadb:11\.8$/m);
+      for(const command of ['db_check mysql 3306','db_check mariadb 3307','php tests/fourbag-connect-v33.php','php tests/fitness-r29.php'])
+        assert.ok(source.includes(command),'R7 integration must retain '+command);
     } else assert.match(push,/^    branches: \[vp3-specialist-remediation\]$/m);
     assert.equal(push.match(/^    branches(?:-ignore)?:/gm)?.length,1);
     assert.match(source,/^permissions:\n  contents: read\njobs:/m);
