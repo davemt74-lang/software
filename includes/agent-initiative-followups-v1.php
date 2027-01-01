@@ -92,7 +92,17 @@ function vp3_initiative_followup_delivered_v1(PDO $pdo,array $user,array $goal,i
 
 function vp3_initiative_followup_worker_maintenance_v1(PDO $pdo,int $limit=50): array
 {
-    if(!reminder_ready_v1($pdo))return ['state'=>'unavailable','reason'=>'reminder_upgrade_required','processed'=>0];
-    try{$processed=reminder_tick_v1($pdo,null,null,$limit);$counts=$GLOBALS['VP3_FOLLOWUP_TICK_V1']??[];return ['state'=>empty($counts['blocked'])?'ready':'limited','reason'=>empty($counts['blocked'])?'':'followup_sources_blocked','processed'=>$processed]+$counts;}
-    catch(Throwable $error){return ['state'=>'unavailable','reason'=>'followup_tick_unavailable','processed'=>0];}
+    $fitness=[];
+    if (schema_metadata_table_exists($pdo,'vp3_fit_follow_v28')) {
+        try {
+            require_once __DIR__.'/fitness-followups-v28.php';
+            $fitness=['fitness'=>vp3_fit_follow_tick_v28($pdo,$limit,time())];
+        } catch(Throwable $e) {
+            if ($pdo->inTransaction()) throw $e;
+            $fitness=['fitness'=>['processed'=>0,'failed'=>1]];
+        }
+    }
+    if(!reminder_ready_v1($pdo))return ['state'=>'unavailable','reason'=>'reminder_upgrade_required','processed'=>0]+$fitness;
+    try{$processed=reminder_tick_v1($pdo,null,null,$limit);$counts=$GLOBALS['VP3_FOLLOWUP_TICK_V1']??[];return ['state'=>empty($counts['blocked'])?'ready':'limited','reason'=>empty($counts['blocked'])?'':'followup_sources_blocked','processed'=>$processed]+$counts+$fitness;}
+    catch(Throwable $error){return ['state'=>'unavailable','reason'=>'followup_tick_unavailable','processed'=>0]+$fitness;}
 }

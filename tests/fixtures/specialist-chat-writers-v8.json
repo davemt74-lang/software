@@ -336,6 +336,10 @@
       "event": "GitHub watch confirmation",
       "policy": "response"
     },
+    "includes/fitness-followups-v28.php#vp3_fit_post_once_v28@1": {
+      "event": "Opted-in Fitness review placeholder with live Main Feed permission checks",
+      "policy": "review"
+    },
     "includes/chat-sources-chat-v1.php#vp3_chat_sources_send_v1@1": {
       "event": "Source request and answer",
       "policy": "input"
@@ -577,6 +581,7 @@
     "vp3_call_visual_propose_v1 <- includes/agent-operator-participation-v1.php#vp3_operator_participation_decide_v1 *1",
     "vp3_callback_reminder_tick_v1 <- api/chat-v236.php#@entry *1",
     "vp3_callback_reminder_tick_v1 <- cron/agent-reminders-v1.php#@entry *1",
+    "vp3_fit_post_once_v28 <- includes/fitness-followups-v28.php#vp3_fit_follow_user_v28 *2",
     "vp3_campaign_test_action <- includes/agent-try-on-v1.php#vp3_try_on_action *1",
     "vp3_casual_checkin_reply_chat_v1 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_v2160 *1",
     "vp3_chat_github_watch_create_v1 <- api/chat-github-watches-v1.php#@entry *1",
