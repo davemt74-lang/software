@@ -17,7 +17,9 @@ function homeserver_execution_v220_registry(int $owner):array{
 function homeserver_execution_v230_execute(int $owner,string $operation,array $payload,?callable $fallback=null,bool $transient=false):array{
     $GLOBALS['runtimeProviderCalls'][]=[$owner,$operation,$payload];
     if(isset($GLOBALS['runtimeProviderHook']))($GLOBALS['runtimeProviderHook'])();
-    return ['result'=>['reply'=>'{"draft":"Verified result"}','provider'=>'fixture-local','model'=>'fixture','usage'=>[]],
+    return ['result'=>['reply'=>'{"draft":"Verified result"}','provider'=>'ollama','model'=>'fixture','requested_provider'=>'ollama','requested_model'=>'fixture',
+        'fallback'=>false,'cloud_tokens_debited'=>0,'compute_source'=>'homeserver_local','stateless'=>true,'tools_enabled'=>false,
+        'usage'=>['prompt_tokens'=>1,'completion_tokens'=>2,'total_tokens'=>3]],
         'execution'=>['status'=>'completed']];
 }
 // The fixture uses a fake key choice and a real canonical reservation ledger.

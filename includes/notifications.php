@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 require_once __DIR__.'/notification-read-transactions-v1.php';
 
@@ -121,12 +122,16 @@ function notification_unread_count(?array $user = null): int
     }
 
     try {
+        // A hidden historical row must not leave a permanent unread badge.
+        // Read only the provenance fields, never the caption.
         $stmt = $pdo->prepare(
-            'SELECT COUNT(*) FROM notifications WHERE user_id=? AND is_read=0 AND ' . notification_system_sql_predicate()
+            'SELECT type,source_type,target_url FROM notifications WHERE user_id=? AND is_read=0 AND ' . notification_system_sql_predicate()
                 . ' AND ' . notification_gmail_inbox_scope_sql_v1($pdo,$user)
         );
         $stmt->execute([(int)$user['id']]);
-        return (int)$stmt->fetchColumn();
+        $count=0;
+        while($row=$stmt->fetch(PDO::FETCH_ASSOC))if(vp3_cloud_alert_notice_r7($row))$count++;
+        return $count;
     } catch (Throwable $e) {
         return 0;
     }
@@ -156,7 +161,7 @@ function notification_recent(?array $user = null, int $limit = 8): array
              LIMIT ' . max(1, min(200, $limit))
         );
         $stmt->execute([(int)$user['id']]);
-        return array_map(static fn(array $row):array=>notification_profile_projection_pa4b($pdo,$user,$row),$stmt->fetchAll());
+        return array_map(static fn(array $row):array=>notification_profile_projection_pa4b($pdo,$user,$row),vp3_cloud_alert_rows_r7($stmt->fetchAll()));
     } catch (Throwable $e) {
         return [];
     }
@@ -202,7 +207,7 @@ function notification_agent_brain_activity_after(?array $user, int $afterId = 0,
                  ORDER BY n.id ASC LIMIT {$limit}"
             );
             $stmt->execute([(int)$user['id'], $afterId, ...$scopeParams]);
-            return $stmt->fetchAll() ?: [];
+            return vp3_cloud_alert_rows_r7($stmt->fetchAll());
         }
 
         $stmt = $pdo->prepare(
@@ -213,7 +218,7 @@ function notification_agent_brain_activity_after(?array $user, int $afterId = 0,
              ORDER BY n.created_at DESC,n.id DESC LIMIT {$limit}"
         );
         $stmt->execute([(int)$user['id'], ...$scopeParams]);
-        return $stmt->fetchAll() ?: [];
+        return vp3_cloud_alert_rows_r7($stmt->fetchAll());
     } catch (Throwable $e) {
         return [];
     }
@@ -226,6 +231,7 @@ function notification_agent_brain_activity_after(?array $user, int $afterId = 0,
  */
 function notification_requires_attention(array $notification): bool
 {
+    if(!vp3_cloud_alert_notice_r7($notification))return false;
     // The dedicated reminder ledger already owns Chat delivery and spoken presentation.
     if (($notification['type'] ?? '') === 'personal_reminder') return false;
     if (notification_is_gmail_inbox_review_v1($notification) || notification_is_gmail_github_actions_v1($notification)) return false;
@@ -371,7 +377,7 @@ function notification_attention_after(?array $user, int $afterId = 0, int $limit
                 $stmt->execute([(int)$user['id']]);
             }
         }
-        $rows = array_map(static fn(array $row):array=>notification_profile_projection_pa4b($pdo,$user,$row),$stmt->fetchAll() ?: []);
+        $rows = array_map(static fn(array $row):array=>notification_profile_projection_pa4b($pdo,$user,$row),vp3_cloud_alert_rows_r7($stmt->fetchAll()));
         if ($afterId < 1) $rows = array_reverse($rows);
         return array_values(array_filter($rows, 'notification_requires_attention'));
     } catch (Throwable $e) {
@@ -426,6 +432,8 @@ function notification_create_locked(
     if (!$pdo || $userId < 1 || !table_exists('notifications')) {
         return;
     }
+
+    if(!vp3_cloud_alert_notice_r7(['type'=>$type,'source_type'=>$sourceType,'target_url'=>$targetUrl]))return;
 
     // profile_attention_from_event historically prefixes profile_ onto the
     // already-prefixed profile_view event. Normalize new writes while the read
@@ -537,7 +545,7 @@ function create_notification_for_permission(
             }
         }
     } catch (Throwable $e) {
-        error_log('Notification permission fanout failed: ' . $e->getMessage());
+        error_log('Notification permission fanout failed ('.get_class($e).', '.(int)$e->getCode().').');
     }
 }
 
@@ -613,7 +621,7 @@ function notification_profile_attention_after_v1341(array $user,int $afterId=0,i
       AND (n.source_type IN ('profile_event','radar_event') OR n.type IN ('profile_view','profile_profile_view','profile_conversation_started')) {$profileGuard}
       ORDER BY n.id ASC LIMIT 50");
     $s->execute([(int)$user['id'],$afterId]);
-    foreach($s->fetchAll()?:[] as $row){
+    foreach(vp3_cloud_alert_rows_r7($s->fetchAll()) as $row){
         $row=notification_profile_projection_pa4b($pdo,$user,$row);
         $out['latest_id']=max($out['latest_id'],(int)$row['id']);
         if(notification_is_profile_attention_v1341($row)){

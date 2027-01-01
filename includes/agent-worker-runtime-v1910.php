@@ -24,6 +24,7 @@ require_once __DIR__.'/homeserver-vp3.php';
 require_once __DIR__.'/homeserver-capability-registry-v033.php';
 require_once __DIR__.'/agent-tool-authorization-v400.php';
 require_once __DIR__.'/agent-worker-health-v1.php';
+require_once __DIR__.'/homeserver-worker-r7.php';
 
 function agent_worker_runtime_slug_v1910(string $value,int $limit=60): string
 {
@@ -59,6 +60,8 @@ function agent_worker_runtime_homeserver_registry_v1910(int $ownerUserId): array
         return homeserver_capability_v033_empty('capability_registry_unavailable');
     }
     try{
+        $session=homeserver_https_v1300_session($ownerUserId);
+        if($session!==null)return homeserver_worker_r7_registry($ownerUserId,$session);
         return homeserver_capability_v033_registry($ownerUserId,true);
     }catch(Throwable $e){
         return homeserver_capability_v033_empty('remote_unavailable');
@@ -72,7 +75,6 @@ function agent_worker_runtime_homeserver_registry_v1910(int $ownerUserId): array
  */
 function agent_worker_runtime_homeserver_transport_v1910(string $capabilityKey): ?array
 {
-    $capabilityKey=agent_worker_runtime_slug_v1910($capabilityKey,120);
     $allowed=[
         'agent.next_action'=>VP3_AGENT_WORKER_HOMESERVER_OPERATION_V1910,
         'calendar.review_conflict'=>VP3_AGENT_WORKER_HOMESERVER_OPERATION_V1910,
@@ -125,16 +127,17 @@ function agent_worker_runtime_homeserver_capability_keys_v1910(array $registry):
 
 function agent_worker_runtime_supports_capability_v1910(array $worker,string $capabilityKey): bool
 {
-    $capabilityKey=agent_worker_runtime_slug_v1910($capabilityKey,120);
     if($capabilityKey==='')return false;
-    if((string)($worker['executor']??'')==='cloud')return true; // Capability narrows routing; it never grants authority.
+    if((string)($worker['executor']??'')==='cloud')return agent_worker_runtime_slug_v1910($capabilityKey,120)!=='';
+    if(($worker['executor']??'')!=='homeserver')return false;
     $transport=agent_worker_runtime_homeserver_transport_v1910($capabilityKey);
     if(!$transport)return false;
     $supported=array_fill_keys((array)($worker['capability_keys']??[]),true);
     // The paired HomeServer must explicitly advertise the mapped operation.
     // This only proves transport availability; HomeServer still enforces the
     // paired app's permissions, scoped tools and local action policy.
-    return isset($supported[(string)$transport['operation']]);
+    return isset($supported[(string)$transport['operation']]) &&
+        (!isset($worker['worker_grant_r7']) || isset($supported['worker.submit'],$supported['worker.status']));
 }
 
 function agent_worker_runtime_worker_v1910(PDO $pdo,array $user,string $executor,string $requestedWorkerId='primary'): array
@@ -195,6 +198,10 @@ function agent_worker_runtime_worker_v1910(PDO $pdo,array $user,string $executor
     $base['capability_count']=count($base['capability_keys']);
 
     if(empty($registry['available'])){
+        if(in_array($registry['reason']??'',['homeserver_credentials_unavailable','worker_permission_unavailable'],true)){
+            $base['reason']=$registry['reason'];$base['state']='capability_unavailable';
+            return $base;
+        }
         $seenAt=strtotime($base['last_seen_at'])?:0;
         $base['reason']=$seenAt>0&&$seenAt<time()-VP3_AGENT_WORKER_STALE_SECONDS_V1910?'homeserver_stale':'homeserver_offline';
         $base['state']=$base['reason']==='homeserver_stale'?'stale':'offline';
@@ -205,6 +212,15 @@ function agent_worker_runtime_worker_v1910(PDO $pdo,array $user,string $executor
         return $base;
     }
 
+    if(isset($registry['worker_grant_r7'])){
+        if($deviceId!==$registry['device_id']||!in_array('agent.chat',$registry['operations'],true)
+            ||!in_array('worker.submit',$registry['operations'],true)
+            ||!in_array('worker.status',$registry['operations'],true)){
+            $base['reason']='homeserver_worker_upgrade_required';$base['state']='capability_unavailable';
+            return $base;
+        }
+        $base['worker_grant_r7']=$registry['worker_grant_r7'];
+    }
     $base['ready']=true;$base['state']='ready';$base['reason']='ready';
     return $base;
 }
@@ -237,9 +253,12 @@ function agent_worker_runtime_authorize_claim_v1910(PDO $pdo,array $user,array $
     if(agent_workflow_owner_chat_action_v1400($row))return ['authorized'=>false,'reason'=>'owner_chat_action'];
     if((string)$row['run_status']!=='executing'||(string)$row['action_status']!=='executing')return ['authorized'=>false,'reason'=>'claim_not_executing'];
     if(!hash_equals((string)$row['lease_owner'],$workerId)||!hash_equals((string)$row['lease_token'],(string)($claim['lease_token']??'')))return ['authorized'=>false,'reason'=>'lease_identity_mismatch'];
-    if((strtotime((string)$row['lease_expires_at'])?:0)<time())return ['authorized'=>false,'reason'=>'lease_expired'];
+    if(agent_job_utc_timestamp_v1900($row['lease_expires_at']??null)<=time())return ['authorized'=>false,'reason'=>'lease_expired'];
     if((string)$row['execution_target']!==(string)($worker['executor']??''))return ['authorized'=>false,'reason'=>'executor_mismatch'];
-    if((!empty($row['run_requires_approval'])||!empty($row['action_requires_approval']))&&!in_array((string)$row['approval_status'],['approved','not_required'],true))return ['authorized'=>false,'reason'=>'approval_required'];
+    if(!empty($row['run_requires_approval'])||!empty($row['action_requires_approval'])){
+        $allow=isset($worker['worker_grant_r7'])?['approved']:['approved','not_required'];
+        if(!in_array((string)$row['approval_status'],$allow,true))return ['authorized'=>false,'reason'=>'approval_required'];
+    }
     $capability=(string)($row['capability_key']??'');
     if(!agent_worker_runtime_supports_capability_v1910($worker,$capability))return ['authorized'=>false,'reason'=>'capability_unavailable'];
     return ['authorized'=>true,'reason'=>'authorized','capability_key'=>$capability,'principal_user_id'=>$uid,'server_derived'=>true];
@@ -358,7 +377,6 @@ function agent_worker_runtime_homeserver_safe_result_v1910(array $response): arr
         if($requestId!==''&&preg_match('/^[A-Za-z0-9._:-]{1,128}$/',$requestId))$requests[$requestId]=true;
         if(count($requests)>=50)break;
     }
-    $reply=mb_strimwidth(trim((string)($response['reply']??'')),0,1600,'…');
     $provider=agent_worker_runtime_slug_v1910((string)($response['provider']??''),80);
     $model=mb_strimwidth(trim((string)($response['model']??'')),0,160,'');
     $compute=agent_worker_runtime_slug_v1910((string)($response['compute_source']??''),80);
@@ -366,7 +384,7 @@ function agent_worker_runtime_homeserver_safe_result_v1910(array $response): arr
     $runId=max(0,(int)($response['run_id']??0));
     return [
         'effect_state'=>$requests?'homeserver_approval_pending':'reported_complete',
-        'reply'=>$reply,'provider'=>$provider,'model'=>$model,'compute_source'=>$compute,
+        'provider'=>$provider,'model'=>$model,'compute_source'=>$compute,
         'conversation_id'=>$conversationId,'homeserver_run_id'=>$runId,
         'local_action_request_count'=>count($requests),
     ];
@@ -384,7 +402,7 @@ function agent_worker_runtime_homeserver_failure_v1910(PDO $pdo,array $user,arra
  * relay. This is server-side infrastructure; it is intentionally not exposed
  * by an HTTP/browser executor endpoint.
  */
-function agent_worker_runtime_execute_homeserver_once_v1910(PDO $pdo,array $user,int $limit=25): array
+function agent_worker_runtime_execute_homeserver_once_v1910(PDO $pdo,array $user,int $limit=25,?array $requested=null): array
 {
     $uid=(int)($user['id']??0);
     if($uid<1)return ['ok'=>false,'reason'=>'invalid_owner','claim'=>null,'build'=>VP3_AGENT_WORKER_RUNTIME_V1910];
@@ -413,13 +431,27 @@ function agent_worker_runtime_execute_homeserver_once_v1910(PDO $pdo,array $user
         return ['ok'=>false,'reason'=>'identity_changed','receipt'=>$receipt,'build'=>VP3_AGENT_WORKER_RUNTIME_V1910];
     }
 
+    $https=isset($poll['worker']['worker_grant_r7']);
     try{
-        $relayToken=homeserver_vp3_decrypt((string)($connection['relay_token_enc']??''));
-        $homeToken=homeserver_vp3_decrypt((string)($connection['homeserver_token_enc']??''));
+        $choice=homeserver_executor_r7_job($pdo,$uid,(int)$claim['run_id']);
+        if($requested!==null&&homeserver_executor_r7_request($requested)!==$choice)
+            throw new RuntimeException('A worker cannot override the model scheduled for this job.');
+        if(!$https&&$choice!==null)throw new RuntimeException('This transport cannot enforce an exact model.');
+    }catch(Throwable){
+        $receipt=agent_worker_runtime_homeserver_failure_v1910($pdo,$user,$claim,'homeserver_model_unavailable',false,
+            'The scheduled model could not be verified. No fallback was used.');
+        return ['ok'=>false,'reason'=>'model_unavailable','receipt'=>$receipt,'build'=>VP3_AGENT_WORKER_RUNTIME_V1910];
+    }
+    try{
+        $session=homeserver_https_v1300_session($uid);
+        if($https!==($session!==null)||($https&&$deviceId!==$session['device_id']))
+            throw new RuntimeException('HomeServer transport changed.');
+        $relayToken=$https?'':homeserver_vp3_decrypt((string)($connection['relay_token_enc']??''),true);
+        $homeToken=homeserver_vp3_decrypt((string)($connection['homeserver_token_enc']??''),true);
     }catch(Throwable $e){
         $relayToken='';$homeToken='';
     }
-    if($relayToken===''||$homeToken===''){
+    if($homeToken===''||(!$https&&$relayToken==='')){
         $receipt=agent_worker_runtime_homeserver_failure_v1910($pdo,$user,$claim,'homeserver_credentials_unavailable',false,'HomeServer execution stopped because the paired credentials are unavailable.');
         return ['ok'=>false,'reason'=>'credentials_unavailable','receipt'=>$receipt,'build'=>VP3_AGENT_WORKER_RUNTIME_V1910];
     }
@@ -435,6 +467,37 @@ function agent_worker_runtime_execute_homeserver_once_v1910(PDO $pdo,array $user
             $specialist=vp3_specialist_native_job_v1($pdo,$user,$specialistId,true,'distributed',(string)$claim['run_id']);
             $message.=$specialist->instructions();
             $specialist->assertCurrent();
+        }
+        if($https){
+            try{
+                $safe=homeserver_worker_r7_exchange($pdo,$user,$poll['worker'],$claim,$session,$message,$specialist,$choice);
+            }catch(Vp3SpecialistUnavailableV1 $denied){throw $denied;}
+            catch(Throwable $error){$safe=['operation_id'=>homeserver_worker_r7_id($uid,$claim),'state'=>'unresolved','executor'=>'homeserver'];}
+            $state=$safe['state'];
+            if($specialist!==null)$safe+=$specialist->receipt();
+            // The existing workflow projection accepts scalar fields only and
+            // removes keys containing 'token'. Keep bounded numeric counters.
+            if(isset($safe['usage'])){
+                $safe['input_units']=$safe['usage']['prompt_tokens'];
+                $safe['output_units']=$safe['usage']['completion_tokens'];
+                $safe['cloud_debit']=$safe['cloud_tokens_debited'];
+                $safe['fallback_used']='no';
+                unset($safe['usage']);
+            }
+            $safe['effect_state']=$state;
+            $complete=$state==='completed';
+            $retry=in_array($state,['accepted','running'],true);
+            $key=$complete?'worker-r7-'.$safe['operation_id']:'worker-r7-status-'.$safe['operation_id'].'-'.(int)$claim['action']['attempt_count'];
+            $summary=match($state){
+                'completed'=>'HomeServer finished local preparation. No external action was taken.',
+                'accepted','running'=>'HomeServer accepted the action. Check the original operation for completion.',
+                'awaiting_approval'=>'HomeServer is waiting for approval. No action was confirmed.',
+                'unavailable'=>'The requested local model or grant is unavailable. No fallback was used.',
+                default=>'HomeServer completion is unverified. Review the original action before continuing.',
+            };
+            $receipt=agent_worker_runtime_result_v1910($pdo,$user,$claim,$key,$complete,$summary,$safe,
+                $complete?'':'homeserver_'.$state,$retry);
+            return ['ok'=>$complete,'reason'=>$state,'effect_state'=>$state,'receipt'=>$receipt,'build'=>VP3_AGENT_WORKER_RUNTIME_V1910];
         }
         $remote=agent_worker_runtime_homeserver_relay_v1910($relayToken,$homeToken,(string)$transport['operation'],['message'=>$message,'conversation_id'=>null]);
         $specialist?->assertCurrent();

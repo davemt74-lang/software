@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 /**
  * VP3 Universal Display Cards v5.20 — Phase 11B.3.
@@ -32,7 +33,8 @@ function vp3_cognitive_cards_notification_v520(PDO $pdo,array $user,int $id): ?a
     if($id<1||!table_exists('notifications'))return null;
     $stmt=$pdo->prepare('SELECT * FROM notifications WHERE id=? AND user_id=? LIMIT 1');
     $stmt->execute([$id,(int)($user['id']??0)]);
-    return $stmt->fetch()?:null;
+    $row=$stmt->fetch(PDO::FETCH_ASSOC);
+    return $row&&vp3_cloud_alert_notice_r7($row)?$row:null;
 }
 
 function vp3_cognitive_cards_message_v520(PDO $pdo,array $user,int $id): ?array

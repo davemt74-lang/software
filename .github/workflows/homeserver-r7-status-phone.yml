@@ -1,4 +1,4 @@
-name: R7 Cloud contact, phone, connectors and approvals
+name: R7 Cloud integration, private drafts and local workers
 on:
   push:
     branches: [codex/r7-cloud-status-phone]
@@ -7,6 +7,26 @@ on:
       - '.github/workflows/homeserver-r7-status-phone.yml'
       - '**/homeserver-*r7*'
       - '**/phone-*r7*'
+      - '**/chat-*r7*'
+      - '**/private-alert*r7*'
+      - 'agent-workflows*'
+      - 'chat.php'
+      - 'api/chat*.php'
+      - 'api/phone-chat-reply-v1.php'
+      - 'api/agent-workflow-runs-v1400.php'
+      - 'includes/agent-workflow-runs-v1400.php'
+      - 'includes/agent-work-dependencies-v174.php'
+      - 'includes/agent-job-worker-v1900.php'
+      - 'includes/agent-worker-runtime-v1910.php'
+      - 'includes/agent-initiative-model-v1.php'
+      - 'includes/homeserver-model-inventory-v1.php'
+      - 'includes/homeserver-agent-v025.php'
+      - 'includes/main-feed-push*.php'
+      - 'includes/phone-push*.php'
+      - 'includes/notifications.php'
+      - 'includes/owner-alert-events-v3.php'
+      - 'main-feed-worker-v1.js'
+      - 'phone-service-worker-v1.js'
       - 'includes/ddd-connections-v1.php'
       - 'includes/homeserver-https-relay-v1300.php'
       - 'api/homeserver-connection-v1200.php'
@@ -40,7 +60,7 @@ jobs:
   diagnostics:
     # The R7 checkout pins Playwright 1.58, which supports Ubuntu 24.04.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     services:
       mysql:
         image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
@@ -127,6 +147,35 @@ jobs:
           python -B tests/homeserver-approval-joint-r7.py ../native
           node tests/homeserver-decision-r7.mjs
           node tests/homeserver-connector-settings-r7.mjs
+      - name: Exercise workflow selection, local execution and queue recovery
+        working-directory: cloud
+        env:
+          VP3_CONNECTION_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=connection;charset=utf8mb4
+          VP3_CONNECTION_MYSQL_USER: root
+          VP3_CONNECTION_MYSQL_PASSWORD: connection-fixture
+        run: |
+          php tests/agent-chat-model-v1.php
+          php tests/agent-initiative-model-v1.php
+          php tests/agent-initiative-office-entry-pipeline-v1.php
+          php tests/agent-specialist-runtime-v1.php
+          php tests/homeserver-worker-r7.php
+          php tests/homeserver-worker-queue-r7.php
+          php tests/homeserver-model-rollback-r7.php
+          node tests/agent-workflows-model-r7.mjs
+          python -B tests/homeserver-worker-r7.py ../native
+      - name: Check private drafts, ordinary Chat and owner and phone alerts
+        working-directory: cloud
+        env:
+          VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;charset=utf8mb4
+          VP3_TEST_MYSQL_USER: root
+          VP3_TEST_MYSQL_PASS: connection-fixture
+        run: |
+          node tests/chat-home-r7.mjs
+          node tests/chat-send-recovery.mjs
+          node tests/main-feed-canonical-ui-contract.mjs
+          php tests/private-alerts-r7.php
+          node tests/private-alerts-r7.mjs
+          node tests/alert-workers-v4.cjs --with-mysql
       - name: Check the Chat sidebar, DDD, Settings and phone controls
         working-directory: cloud
         run: |
@@ -147,6 +196,12 @@ jobs:
           python -B tests/phone_diagnostics_r7.py
           python -B tests/system_health_r7.py
           python -B tests/phone_joint_r7.py
+          python -B tests/local_executor_r7.py
+          python -B tests/private_store_r7.py
+          python -B tests/private_relay_r7.py
+          python -B tests/private_channel_r7.py
+          python -B tests/private_incidents_r7.py
+          python -B tests/private_flow_r7.py
 
       # The general recovery workflow covers these on PRs, but not this branch.
       - name: Confirm existing camera sharing and Chat receipts

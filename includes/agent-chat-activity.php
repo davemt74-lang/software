@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 /**
  * Canonical operational activity bridge.
@@ -105,12 +106,13 @@ function agent_chat_activity_reconcile_tools(PDO $pdo, array $user): void
         foreach ($stmt->fetchAll() ?: [] as $row) {
             $toolKey = (string)($row['tool_key'] ?? '');
             $status = (string)($row['status'] ?? '');
-            if (!agent_chat_activity_tool_is_meaningful($toolKey, $status)) continue;
+            if (vp3_home_alert_kind_r7($toolKey)||!agent_chat_activity_tool_is_meaningful($toolKey, $status)) continue;
             // Stem edit events get a richer direct record below.
             if ($toolKey === 'stem.edit_ledger') continue;
 
             $result = json_decode((string)($row['result_json'] ?? ''), true);
             if (!is_array($result)) $result = [];
+            if (!vp3_cloud_alert_fields_r7($result)) continue;
             $label = trim(ucwords(str_replace(['.','_','-'], ' ', $toolKey))) ?: 'Agent Tool';
             $failed = !in_array(strtolower($status), ['success','ok','completed'], true);
             $request = agent_chat_activity_text((string)($row['request_text'] ?? ''), 340);
@@ -127,7 +129,7 @@ function agent_chat_activity_reconcile_tools(PDO $pdo, array $user): void
             );
         }
     } catch (Throwable $e) {
-        error_log('Agent Chat tool activity reconcile failed: ' . $e->getMessage());
+        error_log('Agent Chat tool activity reconcile failed (' . get_class($e) . ').');
     }
 }
 
@@ -149,6 +151,9 @@ function agent_chat_activity_reconcile_stem(PDO $pdo, array $user): void
         );
         $stmt->execute([$uid]);
         foreach ($stmt->fetchAll() ?: [] as $row) {
+            $changes = json_decode((string)($row['changes_json'] ?? ''), true);
+            if (vp3_home_alert_kind_r7((string)($row['action_key']??''))
+                || (is_array($changes)&&!vp3_cloud_alert_fields_r7($changes))) continue;
             $trackId = max(0, (int)($row['project_id'] ?? 0));
             $trackTitle = '';
             if ($trackId > 0 && table_exists('tracks')) {
@@ -156,7 +161,6 @@ function agent_chat_activity_reconcile_stem(PDO $pdo, array $user): void
                 $trackStmt->execute([$trackId]);
                 $trackTitle = trim((string)$trackStmt->fetchColumn());
             }
-            $changes = json_decode((string)($row['changes_json'] ?? ''), true);
             $changeCount = is_array($changes) ? count($changes) : 0;
             $request = agent_chat_activity_text((string)($row['request_text'] ?? ''), 330);
             $action = agent_chat_activity_text(str_replace(['_','.'], ' ', (string)($row['action_key'] ?? 'edit')), 90);
@@ -177,7 +181,7 @@ function agent_chat_activity_reconcile_stem(PDO $pdo, array $user): void
             );
         }
     } catch (Throwable $e) {
-        error_log('Agent Chat Stem activity reconcile failed: ' . $e->getMessage());
+        error_log('Agent Chat Stem activity reconcile failed (' . get_class($e) . ').');
     }
 }
 
@@ -222,7 +226,7 @@ function agent_chat_activity_reconcile_transcriptions(PDO $pdo, array $user): vo
                 );
             }
         } catch (Throwable $e) {
-            error_log('Agent Chat transcription analysis reconcile failed: ' . $e->getMessage());
+            error_log('Agent Chat transcription analysis reconcile failed (' . get_class($e) . ').');
         }
     }
 
@@ -243,6 +247,7 @@ function agent_chat_activity_reconcile_transcriptions(PDO $pdo, array $user): vo
             foreach ($stmt->fetchAll() ?: [] as $row) {
                 $meta = json_decode((string)($row['metadata_json'] ?? ''), true);
                 if (!is_array($meta)) $meta = [];
+                if (!vp3_cloud_alert_fields_r7($meta)) continue;
                 $sessionId = max(0, (int)($meta['session_id'] ?? 0));
                 $title = trim((string)($meta['title'] ?? '')) ?: ($sessionId > 0 ? 'Transcript #' . $sessionId : 'Transcript analysis');
                 agent_chat_activity_notify(
@@ -257,7 +262,7 @@ function agent_chat_activity_reconcile_transcriptions(PDO $pdo, array $user): vo
                 );
             }
         } catch (Throwable $e) {
-            error_log('Agent Chat transcription memory reconcile failed: ' . $e->getMessage());
+            error_log('Agent Chat transcription memory reconcile failed (' . get_class($e) . ').');
         }
     }
 
@@ -290,7 +295,7 @@ function agent_chat_activity_reconcile_transcriptions(PDO $pdo, array $user): vo
                 );
             }
         } catch (Throwable $e) {
-            error_log('Agent Chat transcription knowledge reconcile failed: ' . $e->getMessage());
+            error_log('Agent Chat transcription knowledge reconcile failed (' . get_class($e) . ').');
         }
     }
 }
@@ -316,6 +321,7 @@ function agent_chat_activity_reconcile_proactive(PDO $pdo, array $user): void
             $prompt = trim((string)($row['prompt'] ?? ''));
             if ($title === '' || $prompt === '') continue;
             $source = trim((string)($row['source_kind'] ?? ''));
+            if (vp3_home_alert_kind_r7($source)||!vp3_cloud_alert_post_r7($row)) continue;
             agent_chat_activity_notify(
                 $user,
                 'opportunity',
@@ -328,7 +334,7 @@ function agent_chat_activity_reconcile_proactive(PDO $pdo, array $user): void
             );
         }
     } catch (Throwable $e) {
-        error_log('Agent Chat proactive activity reconcile failed: ' . $e->getMessage());
+        error_log('Agent Chat proactive activity reconcile failed (' . get_class($e) . ').');
     }
 }
 

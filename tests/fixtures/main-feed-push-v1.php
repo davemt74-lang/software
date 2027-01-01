@@ -284,6 +284,14 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         vp3_owner_alert_event_v3($db,1,'agent_post',(string)$early);
         vp3_cloud_alert_drain_v2($db,$fast);
         ppd_check($eventWrites===$begin+4,'a late producer cannot resend a post already sent by the Main Feed cursor');
+        $withdrawn=$fresh(11);
+        $db->prepare('UPDATE chat_messages SET context_json=? WHERE id=?')->execute([
+            json_encode(['phone_v1'=>['kind'=>'voicemail'],'origin'=>['chat_storage'=>'home',
+                'title'=>'PRIVATE_TITLE','album'=>'PRIVATE_ALBUM','reaction_cue'=>'PRIVATE_REACTION']]),$withdrawn]);
+        vp3_cloud_alert_drain_v2($db,$fast);
+        ppd_check($eventWrites===$begin+4&&!$db->query("SELECT 1 FROM vp3_main_pending_v2 WHERE source_ref='$withdrawn'")->fetchColumn()
+            &&!$db->query("SELECT 1 FROM vp3_main_receipts_v2 WHERE message_id=$withdrawn")->fetchColumn(),
+            'a protected source invalidates both a queued reference and cursor fallback before any provider receipt');
         $post(11);
         $replacement=$sub;$replacement['endpoint'].='_renewed';
         $recovery=['endpoint_hash'=>hash('sha256',$replacement['endpoint']),'installation'=>$identity['installation'],

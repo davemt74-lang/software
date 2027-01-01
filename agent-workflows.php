@@ -28,6 +28,10 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             if($action==='create_from_brain'){
                 $priority=agent_workflow_find_brain_priority_v1400($user,trim((string)($_POST['priority_key']??'')),trim((string)($_POST['suggestion_hash']??'')));
                 if(!$priority)throw new RuntimeException('That Agent Brain priority is no longer available. Refresh and try again.');
+                if(array_key_exists('local_model_r7',$_POST)&&$_POST['local_model_r7']!==''){
+                    $priority=agent_workflow_select_execution_r7($priority,$durable,
+                        ['provider'=>'ollama','model'=>$_POST['local_model_r7']]);
+                }
                 $run=$durable?agent_job_enqueue_from_brain_v1900($pdo,$user,$priority):agent_workflow_create_from_priority_v1400($pdo,$user,$priority);
                 $notice=$durable?'Durable job created from the Agent Brain plan.':'Workflow created from the Agent Brain plan.';
             }elseif($action==='approve'){
@@ -144,7 +148,7 @@ $browserControl=$detail&&vp3_browser_control_schema_ready_v2280($pdo)?vp3_browse
 function workflow_v1400_status_label(string $status): string{return str_replace('_',' ',ucwords($status,'_'));}
 function workflow_v1400_time(string $value): string{$ts=strtotime($value);return $ts?date('M j, g:i A',$ts):'—';}
 ?>
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f7f5"><title><?= e(system_agent_name()) ?> | Agent Workflows</title><link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>"><link rel="stylesheet" href="<?= e(url('/agent-workflows-v1400.css?v=1400')) ?>"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f7f5"><title><?= e(system_agent_name()) ?> | Agent Workflows</title><link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>"><link rel="stylesheet" href="<?= e(url('/agent-workflows-v1400.css?v=1400-r7')) ?>"></head>
 <body class="workflow-page"><div class="chat-app">
 <?php $workspaceSidebarUser=$user;$workspaceSidebarActive='agent_workflows';require __DIR__.'/includes/workspace-sidebar-v82.php'; ?><div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div>
 <main class="chat-main workflow-main">
@@ -598,7 +602,21 @@ function workflow_v1400_time(string $value): string{$ts=strtotime($value);return
 <section class="workflow-panel brain-priorities"><div class="workflow-panel-head"><div><small>Agent Brain</small><h2>Ready to become workflows</h2></div><span><?= count($priorities) ?> priorities</span></div>
 <div class="workflow-priority-grid">
 <?php foreach($priorities as $priority): $key=(string)($priority['key']??'');$hash=(string)($priority['suggestion_hash']??'');if($key==='')continue; ?>
-<article class="workflow-priority"><div class="workflow-priority-top"><span><?= e((string)($priority['source']??'Agent Brain')) ?></span><span><?= e(ucfirst((string)($priority['risk_level']??'low'))) ?> risk</span></div><h3><?= e((string)($priority['title']??'Agent next action')) ?></h3><p><?= e((string)($priority['reason']??'')) ?></p><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="create_from_brain"><input type="hidden" name="priority_key" value="<?= e($key) ?>"><input type="hidden" name="suggestion_hash" value="<?= e($hash) ?>"><button class="workflow-button primary" type="submit"><?= $durable?'Create durable job':'Create workflow' ?></button></form></article>
+<article class="workflow-priority"><div class="workflow-priority-top"><span><?= e((string)($priority['source']??'Agent Brain')) ?></span><span><?= e(ucfirst((string)($priority['risk_level']??'low'))) ?> risk</span></div><h3><?= e((string)($priority['title']??'Agent next action')) ?></h3><p><?= e((string)($priority['reason']??'')) ?></p><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="create_from_brain"><input type="hidden" name="priority_key" value="<?= e($key) ?>"><input type="hidden" name="suggestion_hash" value="<?= e($hash) ?>">
+<?php if($durable&&agent_workflow_execution_target_v1400($priority)==='homeserver'
+    &&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null)): ?>
+<?php if(array_key_exists('execution_r7',$priority)): ?>
+  <p>HomeServer model · <?= e((string)($priority['execution_r7']['model']??'Local default')) ?></p>
+<?php else: ?>
+  <div class="workflow-local-model" data-local-model-url="<?= e(url('/api/homeserver-model-inventory-v1.php')) ?>">
+    <label>HomeServer model
+      <select name="local_model_r7"><option value="">Use local default</option></select>
+    </label>
+    <button type="button" class="workflow-button" data-refresh-local>Find local models</button>
+    <small role="status">Choose a model to require it for this job. HomeServer checks availability at execution.</small>
+  </div>
+<?php endif; endif; ?>
+<button class="workflow-button primary" type="submit"><?= $durable?'Create durable job':'Create workflow' ?></button></form></article>
 <?php endforeach; ?>
 <?php if(!$priorities): ?><div class="workflow-empty">No current Brain priorities are ready to turn into a workflow.</div><?php endif; ?>
 </div></section>
@@ -607,4 +625,4 @@ function workflow_v1400_time(string $value): string{$ts=strtotime($value);return
 <?php foreach($runs as $row): ?><a class="workflow-run" href="<?= e(url('/agent-workflows.php?id='.(int)$row['id'])) ?>"><div><small>#<?= (int)$row['id'] ?> · <?= e(workflow_v1400_status_label((string)$row['workflow_type'])) ?></small><strong><?= e((string)$row['title']) ?></strong><span><?= e((string)$row['decision_summary']) ?></span></div><div class="workflow-run-meta"><span class="workflow-status <?= e((string)$row['status']) ?>"><?= e(workflow_v1400_status_label((string)$row['status'])) ?></span><small><?= e(workflow_v1400_time((string)$row['updated_at'])) ?></small></div></a><?php endforeach; ?>
 <?php if(!$runs): ?><div class="workflow-empty">No workflow runs yet. Convert a Brain priority above to create the first one.</div><?php endif; ?>
 </div></section>
-</div></section></main></div><script src="<?= e(url('/member-shell-v77.js?v=20260911')) ?>"></script></body></html>
+</div></section></main></div><script src="<?= e(url('/member-shell-v77.js?v=20260911')) ?>"></script><script src="<?= e(url('/agent-workflows-model-r7.js?v=1')) ?>" defer></script></body></html>

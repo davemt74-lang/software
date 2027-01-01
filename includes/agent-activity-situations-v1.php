@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/cognitive-runtime-v500.php';
@@ -138,6 +139,7 @@ function vp3_activity_situation_notifications_v1(PDO $pdo,array $user,array $pri
     }
     $signals=[];$incomplete=false;
     foreach($rows as $row){
+        if(!vp3_cloud_alert_notice_r7($row))continue;
         $id=(int)$row['id'];$source=(string)($row['source_type']??'');$sourceId=(int)($row['source_id']??0);
         $memorySource=in_array($source,['brain_memory','agent_memory_item','agent_memory','agent_task'],true);
         if(!$memorySource&&function_exists('notification_is_agent_brain_activity')&&notification_is_agent_brain_activity($row))continue;
