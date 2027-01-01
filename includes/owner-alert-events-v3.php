@@ -10,7 +10,7 @@ function vp3_owner_alert_event_v3(PDO $db,int $owner,string $kind,string $ref,?i
     if($owner<1||$ref===''||strlen($ref)>64)return;
     try{
         $now=$created??time();
-        vp3_main_queue_v2($db,$owner,$kind,$ref,$now);
+        if(!vp3_main_queue_v2($db,$owner,$kind,$ref,$now))return;
         try{vp3_alert_capture_v4($db,$owner,$kind,$ref,$now);}
         catch(Throwable $error){error_log('VP3 notification reference unavailable ('.get_class($error).').');}
         if(PHP_SAPI!=='cli'&&in_array($kind,['agent_post','image_ready'],true)){
@@ -20,7 +20,7 @@ function vp3_owner_alert_event_v3(PDO $db,int $owner,string $kind,string $ref,?i
         if(in_array($kind,['listening','youtube_play','playlist_play','opportunity'],true))
             vp3_owner_activity_phone_v3($db,$owner,$kind,$ref,$now);
     }catch(Throwable $e){
-        error_log('VP3 owner alert enqueue failed ('.$kind.', '.get_class($e).', '.(int)$e->getCode().').');
+        error_log('VP3 owner alert enqueue failed ('.get_class($e).', '.(int)$e->getCode().').');
     }
 }
 
@@ -41,7 +41,7 @@ function vp3_owner_post_v3(PDO $db,int $owner,int $agent,int $mid):?array
     foreach([$mid,$owner,$agent,$owner] as $i=>$n)$q->bindValue($i+1,$n,PDO::PARAM_INT);
     $q->execute();
     $post=$q->fetch(PDO::FETCH_ASSOC);
-    if(!$post||!vp3_phone_agent_private_chat_v1($db,$owner,$agent,(int)$post['conversation_id']))return null;
+    if(!$post||!vp3_cloud_alert_post_r7($post)||!vp3_phone_agent_private_chat_v1($db,$owner,$agent,(int)$post['conversation_id']))return null;
     return $post;
 }
 
@@ -57,6 +57,7 @@ function vp3_owner_media_caption_v3(PDO $db,array $user,array $feed,int $mid,boo
         if($id){
             require_once __DIR__.'/music-chat-library-v1.php';
             $view=vp3_music_chat_result_read_v1($db,$user,$agent,$cid,$id);
+            if(!vp3_cloud_alert_fields_r7($view))return null;
             $items=array_values(array_filter($view['items']??[],static fn($item)=>!empty($item['available'])));
             $count=count($items);
             if(!$count||($view['source_message_id']??0)!==$mid)return null;
@@ -69,7 +70,7 @@ function vp3_owner_media_caption_v3(PDO $db,array $user,array $feed,int $mid,boo
     require_once __DIR__.'/agent-connection-youtube-chat-v1.php';
     $result=agent_connection_youtube_results_read_v1($db,$owner,$agent,$cid,[$mid])[$mid]??null;
     $count=count($result['videos']??[]);
-    if(!$count)return null;
+    if(!$count||!vp3_cloud_alert_fields_r7($result))return null;
     $label=($result['suggestion_kind']??'')==='playlist'?'YouTube playlist':'YouTube search';
     return vp3_owner_detail_v3($label.' · '.$count.' video'.($count===1?'':'s').' ready.',
         $result['query']??$result['videos'][0]['title']??null,$preview);
@@ -98,7 +99,7 @@ function vp3_owner_native_alert_v3(PDO $db,array $row,string $kind,string $ref,i
         if(!preg_match('/^[a-f0-9-]{36}$/D',$ref))return null;
         require_once __DIR__.'/phone-agent-workspace-sources-v1.php';
         $item=vp3_phone_agent_source_resolve_v1($db,$user,$agent,'image',$ref,$now);
-        if(!$item||$item['state']!=='ready')return null;
+        if(!$item||!vp3_cloud_alert_fields_r7($item)||$item['state']!=='ready')return null;
         return ['body'=>vp3_owner_detail_v3($item['summary'],$item['title'],$preview),'conversation'=>$item['conversation_id']];
     }
     return vp3_owner_listening_alert_v3($db,$user,$agent,$kind,$ref,$preview);
@@ -108,6 +109,7 @@ function vp3_owner_listening_alert_v3(PDO $db,array $user,int $agent,string $kin
 {
     $owner=(int)$user['id'];
     if($kind==='opportunity'&&ctype_digit($ref)){
+        if(!vp3_cloud_alert_reference_r7($db,$owner,$kind,$ref))return null;
         $title=vp3_phone_sql_v1($db,"SELECT p.title FROM agent_proactive_events p WHERE p.id=? AND p.user_id=?
             AND p.event_type='shown' AND p.source_kind='objective_proposal' AND NOT EXISTS (
                 SELECT 1 FROM agent_proactive_events later WHERE later.user_id=p.user_id AND later.suggestion_hash=p.suggestion_hash
@@ -124,7 +126,7 @@ function vp3_owner_listening_alert_v3(PDO $db,array $user,int $agent,string $kin
             require_once __DIR__.'/music-media.php';
         if($preview&&function_exists('music_media_track')&&function_exists('can_view_track')){
             $track=music_media_track((int)$play,$user);
-            if(!$track||!can_view_track($track,$user))return null;
+            if(!$track||!vp3_cloud_alert_fields_r7($track)||!can_view_track($track,$user))return null;
         }
         return ['body'=>vp3_owner_detail_v3('A music track started playing.',$track['title']??null,$preview)];
     }
@@ -148,6 +150,7 @@ function vp3_owner_listening_alert_v3(PDO $db,array $user,int $agent,string $kin
         if(!$list||(int)$list['cached_until']<=time()||!vp3_owner_post_v3($db,$owner,$agent,(int)$list['source_message_id']))return null;
         $videos=json_decode($list['videos_json'],true)?:[];
     }
+    if(!is_array($videos)||!vp3_cloud_alert_fields_r7($videos))return null;
     foreach($videos as $video)if(($video['video_id']??null)===$play['video_id']&&($video['made_for_kids']??null)===false){
         return ['body'=>vp3_owner_detail_v3($kind==='youtube_play'?'YouTube playback started.':'A YouTube playlist track started.',
             $video['title']??null,$preview)]+$target;

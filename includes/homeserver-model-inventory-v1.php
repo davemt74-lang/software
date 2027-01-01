@@ -60,7 +60,9 @@ function vp3_homeserver_model_inventory_v1(mixed $raw): array
 /** Bind manual picks to a private inventory from this exact pairing. No credentials leave Cloud. */
 function vp3_chat_local_proof_v1(array $session,string $model):string
 {
-    return hash_hmac('sha256',json_encode(['vp3.chat-model.v1',(int)$session['user_id'],$session['device_id'],$model],JSON_THROW_ON_ERROR),
+    // A pre-envelope relay must reject a pick cached by the current UI, even
+    // before a database guard is available. Refresh choices on version change.
+    return hash_hmac('sha256',json_encode(['vp3.chat-model.exact-r7',(int)$session['user_id'],$session['device_id'],$model],JSON_THROW_ON_ERROR),
         $session['session_token_hash']);
 }
 

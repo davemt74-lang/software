@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Explicit MySQL only: every run creates and drops its own random database.
+// Explicit MySQL or MariaDB only: every run creates and drops its own random database.
 // Never print connection arguments, credentials, raw driver errors or context.
 ini_set('zend.exception_ignore_args','1');
 $GLOBALS['nativePhase']='startup';$GLOBALS['nativeBarrierEvidence']=[];
@@ -76,9 +76,28 @@ function htnChildEvidence(array $child,string $phaseFile): array
 }
 function htnOwnerLockWaiting(PDO $observer,int $waiter,int $blocker,string $database): bool
 {
-    // Observe the live wait edge itself. INNODB_TRX is a transaction snapshot;
-    // this proof requires this child's primary users(1) record request to be
-    // blocked by this exact parent connection, not merely a running process.
+    // Both engines must show this child waiting for the exact parent on users(1).
+    if(stripos((string)$observer->getAttribute(PDO::ATTR_SERVER_VERSION),'MariaDB')!==false){
+        // Polling every 10 ms can keep MariaDB's InnoDB snapshot from refreshing.
+        // Rate-limit those reads only. A delay alone never satisfies this barrier.
+        static $nextRead=0;
+        if(hrtime(true)<$nextRead)return false;
+        // MariaDB exposes the wait edge via InnoDB transaction IDs. Resolve both
+        // connections and the actual requested record in the same query.
+        $q=$observer->prepare("SELECT 1 FROM information_schema.INNODB_LOCK_WAITS w
+            JOIN information_schema.INNODB_TRX requester ON requester.TRX_ID=w.REQUESTING_TRX_ID
+                AND requester.TRX_REQUESTED_LOCK_ID=w.REQUESTED_LOCK_ID
+            JOIN information_schema.INNODB_TRX blocker ON blocker.TRX_ID=w.BLOCKING_TRX_ID
+            JOIN information_schema.INNODB_LOCKS requested ON requested.LOCK_ID=w.REQUESTED_LOCK_ID
+                AND requested.LOCK_TRX_ID=w.REQUESTING_TRX_ID
+            WHERE requester.TRX_MYSQL_THREAD_ID=? AND blocker.TRX_MYSQL_THREAD_ID=?
+                AND requester.TRX_STATE='LOCK WAIT' AND requested.LOCK_TABLE=?
+                AND requested.LOCK_INDEX='PRIMARY' AND requested.LOCK_TYPE='RECORD'
+                AND requested.LOCK_DATA='1' LIMIT 1");
+        $q->execute([$waiter,$blocker,'`'.$database.'`.`users`']);
+        $nextRead=hrtime(true)+150_000_000;
+        return $q->fetchColumn()!==false;
+    }
     $q=$observer->prepare("SELECT 1 FROM performance_schema.data_lock_waits w
         JOIN performance_schema.threads requester ON requester.THREAD_ID=w.REQUESTING_THREAD_ID
         JOIN performance_schema.threads blocker ON blocker.THREAD_ID=w.BLOCKING_THREAD_ID
@@ -134,7 +153,11 @@ try{
         $GLOBALS['nativePhaseFile']=$gate.'/phase-'.$index;htnPhase('worker.snapshot');
         $config=json_decode((string)file_get_contents($gate.'/config-'.$index.'.json'),true,16,JSON_THROW_ON_ERROR);
         $snapshot=homeserver_https_v1300_session(1);
-        file_put_contents($gate.'/ready-'.$index,json_encode(['connection_id'=>(int)$pdo->query('SELECT CONNECTION_ID()')->fetchColumn()],JSON_THROW_ON_ERROR));
+        // The parent treats the ready file's existence as permission to read the complete snapshot.
+        $ready=$gate.'/ready-'.$index;
+        $readyJson=json_encode(['connection_id'=>(int)$pdo->query('SELECT CONNECTION_ID()')->fetchColumn()],JSON_THROW_ON_ERROR);
+        if(file_put_contents($ready.'.tmp',$readyJson)!==strlen($readyJson)||!rename($ready.'.tmp',$ready))
+            throw new RuntimeException('Unable to publish the native relay snapshot.');
         htnWait(static fn()=>is_file($gate.'/go-'.$index),'worker.go');
         if($mode==='--complete'){
             $requests=[];

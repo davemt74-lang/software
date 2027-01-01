@@ -253,6 +253,9 @@
   const mediaReviews=window.VP3PhoneMediaReviewsHolderV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
   const savedPlace = window.VP3PhoneSavedPlace?.(request);
   const ownerLocation = window.VP3PhoneOwnerLocationV1?.(request);
+  const diagnostics = window.VP3PhoneDiagnosticsR7?.({
+    busy: () => !!chatVideo?.isActive?.() || !['idle','requested','error','unsupported'].includes(camera?.health?.())
+  });
   let agentWorkspace = null;
   const catchup=el('catchup');
   let notificationLanding=new URL(location.href).searchParams.has('push_event');
@@ -608,6 +611,7 @@
     if(recoveryScope!==recoveryKey){recoveryScope=recoveryKey;clearActivity();recover=true;retryRecovery=0;}
     scenes?.bind(paired);
     camera?.bind(paired?.id || null, owner);
+    diagnostics?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     camera?.draftDevice?.(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     chatVideo?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     mediaSubmission?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);

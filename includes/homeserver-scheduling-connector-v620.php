@@ -1,15 +1,20 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/homeserver-connector-grants-r7.php';
+require_once __DIR__.'/homeserver-connector-intent-r7.php';
+
 const VP3_HOMESERVER_SCHEDULING_CONNECTOR_V620='homeserver-scheduling-connector-v620-20260911';
 
 function homeserver_scheduling_v620_schema_ready(): bool
 {
-    return function_exists('table_exists') && table_exists('homeserver_scheduling_tokens') && table_exists('homeserver_scheduling_idempotency');
+    $pdo = db();
+    return $pdo && homeserver_readiness_r7($pdo,'scheduling')['ready'];
 }
 
 function homeserver_scheduling_v620_ensure_schema(PDO $pdo): void
 {
+    homeserver_grant_r7_ensure_schema($pdo);
     $pdo->exec("CREATE TABLE IF NOT EXISTS homeserver_scheduling_tokens (
         user_id INT UNSIGNED NOT NULL PRIMARY KEY,
         token_hash CHAR(64) NOT NULL UNIQUE,
@@ -36,117 +41,29 @@ function homeserver_scheduling_v620_ensure_schema(PDO $pdo): void
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 }
 
-function homeserver_scheduling_v620_issue_token(int $userId,bool $rotate=false): array
-{
-    $pdo=db();
-    if(!$pdo||$userId<1)throw new RuntimeException('Scheduling connector is unavailable.');
-    homeserver_scheduling_v620_ensure_schema($pdo);
-    if(!$rotate){
-        $stmt=$pdo->prepare("SELECT token_enc,token_prefix,provisioned_at FROM homeserver_scheduling_tokens WHERE user_id=? AND status='active' LIMIT 1");
-        $stmt->execute([$userId]);
-        $row=$stmt->fetch();
-        if($row){
-            $token=homeserver_vp3_decrypt((string)$row['token_enc']);
-            if($token!=='')return ['token'=>$token,'prefix'=>(string)$row['token_prefix'],'provisioned_at'=>$row['provisioned_at']??null,'rotated'=>false];
-        }
-    }
-    $token='vps_'.rtrim(strtr(base64_encode(random_bytes(36)),'+/','-_'),'=');
-    $hash=hash('sha256',$token);
-    $prefix=substr($token,0,12);
-    $stmt=$pdo->prepare("INSERT INTO homeserver_scheduling_tokens(user_id,token_hash,token_enc,token_prefix,status,provisioned_at)
-        VALUES(?,?,?,?, 'active',NULL)
-        ON DUPLICATE KEY UPDATE token_hash=VALUES(token_hash),token_enc=VALUES(token_enc),token_prefix=VALUES(token_prefix),status='active',provisioned_at=NULL,last_used_at=NULL,updated_at=NOW()");
-    $stmt->execute([$userId,$hash,homeserver_vp3_encrypt($token),$prefix]);
-    return ['token'=>$token,'prefix'=>$prefix,'provisioned_at'=>null,'rotated'=>true];
-}
-
 function homeserver_scheduling_v620_revoke(int $userId): void
 {
-    $pdo=db();
-    if(!$pdo||$userId<1)return;
-    homeserver_scheduling_v620_ensure_schema($pdo);
-    $pdo->prepare("UPDATE homeserver_scheduling_tokens SET status='revoked',provisioned_at=NULL,updated_at=NOW() WHERE user_id=?")
-        ->execute([$userId]);
+    homeserver_grant_r7_revoke($userId,'scheduling');
 }
 
 function homeserver_scheduling_v620_authenticate(string $rawToken): ?int
 {
-    $rawToken=trim($rawToken);
-    if($rawToken===''||strlen($rawToken)>256)return null;
-    $pdo=db();
-    if(!$pdo)return null;
-    homeserver_scheduling_v620_ensure_schema($pdo);
-    $stmt=$pdo->prepare("SELECT user_id FROM homeserver_scheduling_tokens WHERE token_hash=? AND status='active' LIMIT 1");
-    $stmt->execute([hash('sha256',$rawToken)]);
-    $id=(int)($stmt->fetchColumn()?:0);
-    if($id>0)$pdo->prepare('UPDATE homeserver_scheduling_tokens SET last_used_at=NOW() WHERE user_id=?')->execute([$id]);
-    return $id>0?$id:null;
+    return homeserver_grant_r7_authenticate('scheduling',$rawToken);
 }
 
 function homeserver_scheduling_v620_connector_status(int $userId): array
 {
-    $pdo=db();
-    if(!$pdo||$userId<1)return ['configured'=>false,'provisioned'=>false,'version'=>'v6.20'];
-    homeserver_scheduling_v620_ensure_schema($pdo);
-    $stmt=$pdo->prepare('SELECT token_prefix,status,provisioned_at,last_used_at,updated_at FROM homeserver_scheduling_tokens WHERE user_id=? LIMIT 1');
-    $stmt->execute([$userId]);
-    $row=$stmt->fetch();
-    return [
-        'configured'=>is_array($row)&&($row['status']??'')==='active',
-        'provisioned'=>is_array($row)&&($row['status']??'')==='active'&&!empty($row['provisioned_at']),
-        'token_prefix'=>(string)($row['token_prefix']??''),
-        'last_used_at'=>$row['last_used_at']??null,
-        'updated_at'=>$row['updated_at']??null,
-        'version'=>'v6.20',
-    ];
+    return homeserver_grant_r7_status($userId,'scheduling') + ['version'=>'v6.20'];
 }
 
 function homeserver_scheduling_v620_provision(int $userId,bool $rotate=false): array
 {
-    $status=homeserver_vp3_status($userId,false);
-    if(empty($status['connected'])||empty($status['paired']))throw new RuntimeException('HomeServer must be online and paired first.');
-    $row=homeserver_vp3_connection($userId);
-    if(!$row)throw new RuntimeException('HomeServer connection was not found.');
-    $relay=homeserver_vp3_decrypt((string)($row['relay_token_enc']??''));
-    $hsToken=homeserver_vp3_decrypt((string)($row['homeserver_token_enc']??''));
-    if($relay===''||$hsToken==='')throw new RuntimeException('HomeServer pairing credentials are unavailable.');
-
-    $issued=homeserver_scheduling_v620_issue_token($userId,$rotate);
-    $endpoint=url('/api/homeserver-scheduling-v620.php');
-    if(!preg_match('#^https://#i',$endpoint)&&!preg_match('#^http://(?:127\.0\.0\.1|localhost)(?::\d+)?/#i',$endpoint)){
-        throw new RuntimeException('Scheduling connector requires HTTPS.');
-    }
-    try{
-        $response=homeserver_vp3_remote_operation($relay,'vp3.connector.configure',[
-            'endpoint'=>$endpoint,
-            'token'=>(string)$issued['token'],
+    return homeserver_grant_r7_setup($userId,'scheduling',$rotate,url('/api/homeserver-scheduling-v620.php'),
+        'vp3.connector.configure',[
             'version'=>'v6.20',
             'capabilities'=>['overview','availability','booking.create','booking.reschedule','booking.cancel','team.availability','team.booking.create','team.booking.cancel'],
-        ],$hsToken);
-    }catch(Throwable $e){
-        homeserver_scheduling_v620_revoke($userId);
-        throw $e;
-    }
-    $accepted=$response;
-    if(isset($response['payload'])&&is_array($response['payload']))$accepted=$response['payload'];
-    if(empty($accepted['configured'])){
-        homeserver_scheduling_v620_revoke($userId);
-        throw new RuntimeException('HomeServer did not accept the scheduling connector.');
-    }
-    $pdo=db();
-    homeserver_scheduling_v620_ensure_schema($pdo);
-    $pdo->prepare('UPDATE homeserver_scheduling_tokens SET status=\'active\',provisioned_at=NOW(),updated_at=NOW() WHERE user_id=?')->execute([$userId]);
-    return homeserver_scheduling_v620_connector_status($userId);
-}
-
-function homeserver_scheduling_v620_maybe_provision(int $userId,array $status): array
-{
-    $connector=homeserver_scheduling_v620_connector_status($userId);
-    if(!empty($status['connected'])&&!empty($status['paired'])&&empty($connector['provisioned'])){
-        try{$connector=homeserver_scheduling_v620_provision($userId,false);}
-        catch(Throwable $e){$connector['error']='Scheduling connector is awaiting a compatible paired HomeServer.';}
-    }
-    return $connector;
+        ],static fn(array $result): bool => ($result['cloud_version'] ?? '') === 'v6.20'
+    ) + ['version'=>'v6.20'];
 }
 
 function homeserver_scheduling_v620_safe_booking(array $row,string $kind='personal'): array
@@ -222,7 +139,7 @@ function homeserver_scheduling_v620_dispatch(int $userId,string $operation,array
         return ['personal'=>$personal,'teams'=>$team,'team_upcoming'=>$teamUpcoming];
     }
     if($operation==='availability'){
-        $eventId=max(1,(int)($args['event_type_id']??$args['target_id']??0));
+        $eventId=(int)($args['event_type_id']??$args['target_id']);
         $date=(string)($args['date']??'');
         $event=homeserver_scheduling_v620_event($pdo,$userId,$eventId);
         if(!preg_match('/^20\d{2}-\d{2}-\d{2}$/',$date))throw new InvalidArgumentException('date must be YYYY-MM-DD.');
@@ -296,33 +213,77 @@ function homeserver_scheduling_v620_dispatch(int $userId,string $operation,array
     throw new InvalidArgumentException('Unsupported scheduling operation.');
 }
 
-function homeserver_scheduling_v620_execute(int $userId,string $operation,array $args,string $idempotencyKey=''): array
+// Keep the supplied values intact for receipt matching. A cast alone can
+// turn a malformed value into a real booking, event or team identifier.
+function homeserver_scheduling_v620_validate_ids(string $operation,array $args): void
 {
+    $required=match($operation){
+        'availability','booking.create'=>['event_type_id'],
+        'team.availability','team.booking.create'=>['pool_id'],
+        'booking.cancel','booking.reschedule'=>['booking_id'],
+        'team.booking.cancel'=>['pool_id','booking_id'],
+        default=>[],
+    };
+    foreach($required as $name){
+        $alias=$name!=='booking_id'&&array_key_exists('target_id',$args);
+        $ids=[];
+        if(array_key_exists($name,$args))$ids[]=$args[$name];
+        if($alias)$ids[]=$args['target_id'];
+        if(!$ids)throw new InvalidArgumentException("Missing $name.");
+        foreach($ids as $id){
+            if((!is_int($id)&&!is_string($id))||!ctype_digit((string)$id)||(int)$id<1
+                ||ltrim((string)$id,'0')!==(string)(int)$id||(int)$id!==(int)$ids[0]){
+                throw new InvalidArgumentException("Invalid or conflicting $name.");
+            }
+        }
+    }
+}
+
+function homeserver_scheduling_v620_execute(int $userId,string $operation,array $args,string $idempotencyKey,string $rawToken): array
+{
+    $operation = trim($operation);
     $writes=['booking.create','booking.reschedule','booking.cancel','team.booking.create','team.booking.cancel'];
-    if(!in_array($operation,$writes,true))return homeserver_scheduling_v620_dispatch($userId,$operation,$args);
+    $lookup=$operation==='receipt.lookup';
+    if($lookup){
+        if(!in_array($args['operation']??null,$writes,true)||!is_array($args['arguments']??null)
+            ||array_diff(array_keys($args),['operation','arguments'])){
+            throw new InvalidArgumentException('A scheduling action and its original arguments are required.');
+        }
+        $operation=$args['operation'];
+        $args=$args['arguments'];
+    }
+    homeserver_scheduling_v620_validate_ids($operation,$args);
+    if(!in_array($operation,$writes,true)){
+        if(homeserver_scheduling_v620_authenticate($rawToken)!==$userId)throw new RuntimeException('Scheduling access changed.');
+        return homeserver_scheduling_v620_dispatch($userId,$operation,$args);
+    }
     $key=trim($idempotencyKey);
     if($key===''||strlen($key)>160)throw new InvalidArgumentException('A valid idempotency_key is required for scheduling mutations.');
     $pdo=db();
-    homeserver_scheduling_v620_ensure_schema($pdo);
-    $lockName='vp3_hs_sched_'.substr(hash('sha256',$userId.'|'.$operation.'|'.$key),0,48);
+    if(!$pdo||$pdo->inTransaction())throw new RuntimeException('Scheduling actions are unavailable.');
+    // MySQL key comparison follows the installation's collation. One
+    // actor-level admission lock closes the gap between colliding key
+    // spellings and different operations without assuming a collation.
+    // Also wait for any pre-upgrade worker holding the original operation
+    // lock. Always take the owner lock first and release in reverse order.
+    $locks=['vp3_hs_sched_'.substr(hash('sha256',(string)$userId),0,48),
+        'vp3_hs_sched_'.substr(hash('sha256',$userId.'|'.$operation.'|'.$key),0,48)];
+    $held=[];
     $lock=$pdo->prepare('SELECT GET_LOCK(?,5)');
-    $lock->execute([$lockName]);
-    if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Scheduling action is already in progress.');
     try{
-        $q=$pdo->prepare('SELECT response_json FROM homeserver_scheduling_idempotency WHERE user_id=? AND operation=? AND idempotency_key=? LIMIT 1');
-        $q->execute([$userId,$operation,$key]);
-        $existing=$q->fetchColumn();
-        if(is_string($existing)&&$existing!==''){
-            $decoded=json_decode($existing,true);
-            if(is_array($decoded))return $decoded;
+        foreach($locks as $name){
+            $lock->execute([$name]);
+            if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Scheduling action is already in progress.');
+            $held[]=$name;
         }
-        $result=homeserver_scheduling_v620_dispatch($userId,$operation,$args);
-        $json=json_encode($result,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
-        if($json===false)throw new RuntimeException('Scheduling response could not be stored.');
-        $stmt=$pdo->prepare('INSERT INTO homeserver_scheduling_idempotency(user_id,operation,idempotency_key,response_json) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE response_json=COALESCE(response_json,VALUES(response_json)),updated_at=NOW()');
-        $stmt->execute([$userId,$operation,$key,$json]);
-        return $result;
+        // A disconnect or rotation can finish while the request waits on the lock.
+        if(homeserver_scheduling_v620_authenticate($rawToken)!==$userId)throw new RuntimeException('Scheduling access changed.');
+        return homeserver_intent_r7_run($pdo,$userId,'scheduling',$operation,$key,$args,$lookup,
+            static fn()=>homeserver_scheduling_v620_dispatch($userId,$operation,$args),
+            static fn()=>homeserver_scheduling_v620_authenticate($rawToken)===$userId);
     }finally{
-        try{$r=$pdo->prepare('SELECT RELEASE_LOCK(?)');$r->execute([$lockName]);}catch(Throwable $ignored){}
+        foreach(array_reverse($held) as $name){
+            try{$r=$pdo->prepare('SELECT RELEASE_LOCK(?)');$r->execute([$name]);}catch(Throwable $ignored){}
+        }
     }
 }

@@ -7,6 +7,8 @@ const exists = path => fs.existsSync(new URL(`../${path}`, import.meta.url));
 const connector = read('includes/homeserver-scheduling-connector-v620.php');
 const endpoint = read('api/homeserver-scheduling-v620.php');
 const status = read('api/homeserver-status.php');
+const settings = read('api/homeserver-connection-v1200.php');
+const grants = read('includes/homeserver-connector-grants-r7.php');
 const approvals = read('includes/homeserver-approvals-v028.php');
 
 assert.match(connector, /VP3_HOMESERVER_SCHEDULING_CONNECTOR_V620/, 'connector must expose a versioned v6.20 contract');
@@ -15,7 +17,8 @@ assert.match(connector, /token_hash CHAR\(64\).*UNIQUE/s, 'reverse credential mu
 assert.match(connector, /token_enc TEXT NOT NULL/, 'reverse credential must be encrypted at rest');
 assert.match(connector, /status ENUM\('active','revoked'\)/, 'reverse credential must be revocable');
 assert.match(connector, /function homeserver_scheduling_v620_revoke/, 'connector must expose credential revocation');
-assert.match(connector, /hash\('sha256',\$rawToken\)/, 'incoming reverse bearer must be verified by hash');
+assert.match(connector, /homeserver_grant_r7_authenticate\('scheduling',\$rawToken\)/, 'machine credentials must pass the scheduling grant gate');
+assert.match(grants, /hash\('sha256',\$rawToken\)/, 'incoming reverse bearer must be verified by hash');
 
 assert.match(connector, /homeserver_scheduling_idempotency/, 'booking mutations must retain retry receipts');
 assert.match(connector, /UNIQUE KEY uq_hs_sched_idempotency \(user_id,operation,idempotency_key\)/, 'idempotency keys must be user+operation scoped');
@@ -23,12 +26,16 @@ assert.match(connector, /GET_LOCK\(\?,5\)/, 'duplicate mutation attempts must se
 assert.match(connector, /A valid idempotency_key is required for scheduling mutations/, 'cloud mutations must reject missing idempotency keys');
 
 assert.match(connector, /'vp3\.connector\.configure'/, 'provisioning must use the bounded HomeServer bootstrap operation');
-assert.match(connector, /catch\(Throwable \$e\)\{\s*homeserver_scheduling_v620_revoke\(\$userId\)/s, 'failed provisioning must revoke the newly issued reverse credential');
-assert.match(status, /homeserver_scheduling_v620_revoke\(\$userId\);\s*homeserver_cloud_v1200_disconnect\(\$userId\)/s, 'disconnect must revoke scheduling access before safe relay rotation');
+assert.match(grants, /SET state='revoked'\s+WHERE user_id=\? AND connector=\? AND revision=\? AND binding=\? AND state='pending'/, 'failure may revoke only the pending grant that initiated setup');
+for (const api of [status, settings]) {
+    const disconnect = api.slice(api.indexOf("$action === 'disconnect'"), api.indexOf('homeserver_cloud_v1200_disconnect($userId)'));
+    assert.match(disconnect, /homeserver_scheduling_v620_revoke\(\$userId\)/, 'disconnect must revoke scheduling before relay rotation');
+    assert.match(disconnect, /homeserver_commerce_agent_v1000_revoke\(\$userId\)/, 'disconnect must revoke commerce before relay rotation');
+}
 assert.doesNotMatch(status, /homeserver_vp3_disconnect\(\$userId\)/, 'legacy destructive relay disconnect must not be reachable from the status API');
 assert.doesNotMatch(status, /REQUEST_METHOD.*GET[\s\S]*homeserver_scheduling_v620_provision/s, 'plain status reads must not provision the connector');
-assert.match(status, /\$action === 'check_pairing'[\s\S]*\$pairing\['ready'\][\s\S]*homeserver_scheduling_v620_provision/s, 'successful pairing completion should provision scheduling');
-
+assert.match(status, /\$action === 'provision_scheduling' \|\| \$action === 'rotate_scheduling'[\s\S]*homeserver_scheduling_v620_provision/, 'setup must require an explicit connector action');
+assert.doesNotMatch(settings, /homeserver_scheduling_v620_(?:maybe_)?provision/, 'pairing must never implicitly provision scheduling');
 assert.match(approvals, /'scheduling\.read','scheduling\.write'/, 'VP3 pairing must request bounded scheduling permissions');
 assert.match(connector, /'overview','availability','booking\.create','booking\.reschedule','booking\.cancel','team\.availability','team\.booking\.create','team\.booking\.cancel'/, 'connector must expose the complete personal+Team scheduling operation allowlist');
 assert.match(connector, /agent_scheduling_slots_for_date_v430/, 'personal availability must reuse canonical conflict-safe scheduling');

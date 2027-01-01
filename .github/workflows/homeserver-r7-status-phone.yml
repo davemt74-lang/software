@@ -1,0 +1,413 @@
+name: R7 Cloud, local workers, camera and notification delivery
+on:
+  push:
+    branches: [codex/r7-cloud-status-phone]
+  pull_request:
+    paths:
+      - '.github/workflows/homeserver-r7-status-phone.yml'
+      - '**/homeserver-*r7*'
+      - '**/phone-*r7*'
+      - '**/chat-*r7*'
+      - '**/private-alert*r7*'
+      - 'agent-workflows*'
+      - 'chat.php'
+      - 'api/chat*.php'
+      - 'api/phone-chat-reply-v1.php'
+      - 'api/agent-workflow-runs-v1400.php'
+      - 'includes/agent-workflow-runs-v1400.php'
+      - 'includes/agent-work-dependencies-v174.php'
+      - 'includes/agent-job-worker-v1900.php'
+      - 'includes/agent-worker-runtime-v1910.php'
+      - 'includes/agent-initiative-model-v1.php'
+      - 'includes/homeserver-model-inventory-v1.php'
+      - 'includes/homeserver-agent-v025.php'
+      - 'includes/main-feed-push*.php'
+      - 'includes/phone-push*.php'
+      - 'includes/notifications.php'
+      - 'includes/owner-alert-events-v3.php'
+      - 'main-feed-worker-v1.js'
+      - 'phone-service-worker-v1.js'
+      - 'includes/ddd-connections-v1.php'
+      - 'includes/homeserver-https-relay-v1300.php'
+      - 'api/homeserver-connection-v1200.php'
+      - 'api/homeserver-status.php'
+      - 'api/homeserver-approvals-v028.php'
+      - 'api/homeserver-commerce-agent-v1000.php'
+      - 'api/homeserver-scheduling-v620.php'
+      - 'approvals-v028.js'
+      - 'approvals.php'
+      - 'includes/homeserver-commerce-agent-v1000.php'
+      - 'includes/homeserver-scheduling-connector-v620.php'
+      - 'includes/homeserver-governed-actions-v233.php'
+      - 'tools/test_homeserver_approval_federation_v028.py'
+      - 'tests/homeserver-scheduling-v620-contract.mjs'
+      - 'api/ddd-connections-v1.php'
+      - 'api/phone-location-v1.php'
+      - 'phone-location*'
+      - 'phone-diagnostics-*'
+      - 'phone-camera-*'
+      - 'phone-video-scene-capture-v1.js'
+      - 'connections.php'
+      - 'fourbag-connect.php'
+      - 'api/fourbag-token-v33.php'
+      - 'includes/fourbag-*.php'
+      - 'includes/connected-sites-chat-v1.php'
+      - 'tests/fourbag-connect-v33.php'
+      - 'phone-meal-v1.js'
+      - 'includes/phone-meal-v1.php'
+      - 'includes/phone-camera-app-view.php'
+      - 'includes/fitness-reports-v1.php'
+      - 'agent-eyes.js'
+      - 'agent-orb*'
+      - 'chat-ddd-live-v1.css'
+      - 'chat-cognitive-presentation-v510.js'
+      - 'chat-media-v86.js'
+      - 'chat-voice.js'
+      - 'chat.js'
+      - 'modules/ddd-*'
+      - 'premium-voice-v117.js'
+      - 'private-speech-r7.js'
+      - 'assets/mediapipe/**'
+      - 'tests/motion-*r7*'
+      - 'tests/ddd-pose-drafts-r7.mjs'
+      - 'tests/private-capture-r7.mjs'
+      - 'tests/phone-meal-*'
+      - 'chat-ddd-live-v1.js'
+      - 'chat-startup-requests-v1.js'
+      - 'includes/main-sidebar.php'
+      - 'settings-homeserver.php'
+      - 'homeserver-*.js'
+      - 'homeserver-vp3.css'
+concurrency:
+  group: r7-phone-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  diagnostics:
+    # The R7 checkout pins Playwright 1.58, which supports Ubuntu 24.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: connection-fixture
+          MYSQL_DATABASE: connection
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -pconnection-fixture"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: cloud
+      - uses: actions/checkout@v4
+        with:
+          repository: davemt74-lang/otro
+          ref: 22beb998882bab110912e6913cf81c79b108ba29
+          persist-credentials: false
+          path: native
+      - uses: actions/checkout@v4
+        with:
+          repository: davemt74-lang/vfit
+          ref: 3b8b861a0cd9393aa41af9ed6c7729d539fea6e8
+          persist-credentials: false
+          path: fitness
+      - uses: actions/checkout@v4
+        with:
+          ref: 9714e97cfbdb95066a214bd159d151da80f1c562
+          path: legacy-workers
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /main-feed-worker-v1.js
+            /phone-service-worker-v1.js
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, pdo_mysql, mbstring, curl
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare transport and check status, permissions and signaling
+        working-directory: cloud
+        run: |
+          cmp phone-diagnostics-transport-r7.js ../native/ui/phone-peer-r7.js
+          php tests/homeserver-status-r7.php
+          php tests/phone-diagnostics-r7.php
+          php tests/phone-signal-r7.php
+          python -B tests/homeserver-health-http-r7.py
+      - name: Verify the current schema, older installs and access failures
+        working-directory: cloud
+        env:
+          VP3_CONNECTION_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=connection;charset=utf8mb4
+          VP3_CONNECTION_MYSQL_PASSWORD: connection-fixture
+        run: |
+          php tests/homeserver-readiness-r7.php
+          php tests/homeserver-connector-grants-r7.php
+      - name: Protect ordinary relay traffic and transient requests during approval handling
+        working-directory: cloud
+        env:
+          VP3_TRANSIENT_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=connection;charset=utf8mb4
+          VP3_TRANSIENT_MYSQL_PASSWORD: connection-fixture
+        run: |
+          php tests/homeserver-https-transient-inference-v1.php
+          php tests/homeserver-https-transient-inference-mysql.php
+          node tests/homeserver-https-relay-v1300-contract.mjs
+      - name: Verify connector contracts, permissions and decision receipts
+        working-directory: cloud
+        run: |
+          php tests/homeserver-scheduling-v620-static.php
+          php tests/agent-permissions-v035-contract.php
+          php tests/homeserver-v233-governed-actions-unit.php
+          php tests/homeserver-decision-r7.php
+          node tests/homeserver-v233-governed-actions-contract.mjs
+          node tests/homeserver-settings-recovery-v1220-contract.mjs
+          node tests/homeserver-scheduling-v620-contract.mjs
+          node tests/commerce-agent-v1-contract.mjs
+          node tests/agent-tool-authorization-v400.mjs
+          python -B tools/test_homeserver_approval_federation_v028.py
+      - name: Install the browser and native test dependencies
+        run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.58.0
+          grep -E '^(fastapi|uvicorn\[standard\]|pydantic|numpy|httpx|playwright|cryptography|Pillow|pypdf|python-docx|python-multipart|tzdata)==' native/requirements.txt > "$RUNNER_TEMP/r7-phone.txt"
+          python -m pip install -r "$RUNNER_TEMP/r7-phone.txt"
+          python -m playwright install --with-deps chromium
+      - name: Exercise lost replies, duplicate actions and deadlines across Cloud and HomeServer
+        working-directory: cloud
+        env:
+          VP3_CONNECTION_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=connection;charset=utf8mb4
+          VP3_CONNECTION_MYSQL_PASSWORD: connection-fixture
+        run: |
+          python -B tests/homeserver-connectors-joint-r7.py ../native
+          python -B tests/homeserver-approval-joint-r7.py ../native
+          node tests/homeserver-decision-r7.mjs
+          node tests/homeserver-connector-settings-r7.mjs
+      - name: Exercise workflow selection, local execution and queue recovery
+        working-directory: cloud
+        env:
+          VP3_CONNECTION_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=connection;charset=utf8mb4
+          VP3_CONNECTION_MYSQL_USER: root
+          VP3_CONNECTION_MYSQL_PASSWORD: connection-fixture
+        run: |
+          php tests/agent-chat-model-v1.php
+          php tests/agent-initiative-model-v1.php
+          php tests/agent-initiative-office-entry-pipeline-v1.php
+          php tests/agent-specialist-runtime-v1.php
+          php tests/homeserver-worker-r7.php
+          php tests/homeserver-worker-queue-r7.php
+          php tests/homeserver-model-rollback-r7.php
+          node tests/agent-workflows-model-r7.mjs
+          python -B tests/homeserver-worker-r7.py ../native
+      - name: Check private drafts, ordinary Chat and owner and phone alerts
+        working-directory: cloud
+        env:
+          VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;charset=utf8mb4
+          VP3_TEST_MYSQL_USER: root
+          VP3_TEST_MYSQL_PASS: connection-fixture
+        run: |
+          node tests/chat-home-r7.mjs
+          node tests/chat-send-recovery.mjs
+          node tests/main-feed-canonical-ui-contract.mjs
+          php tests/private-alerts-r7.php
+          VP3_R7_LEGACY_WORKERS=../legacy-workers node tests/private-alerts-r7.mjs
+          node tests/alert-workers-v4.cjs --with-mysql
+      - name: Check Fourbag consent and independent Connected Sites and Fitness routing
+        working-directory: cloud
+        run: |
+          php tests/fourbag-connect-v33.php
+          php tests/connected-sites-chat-v1.php
+          php tests/fitness-r29.php
+          node tests/phone-groceries-r29.mjs
+      - name: Check Upload Meal, existing camera sessions and the released Fitness handoff
+        working-directory: cloud
+        run: |
+          php tests/phone-meal-v1.php
+          node tests/phone-meal-browser-v1.mjs
+          PHP_BINARY=php python -B tests/fitness-connect-http.py ../fitness --meals
+      - name: Check the Chat sidebar, DDD, Settings and phone controls
+        working-directory: cloud
+        run: |
+          node tests/homeserver-status-r7.mjs
+          node tests/homeserver-chat-r7.mjs
+          node tests/phone-diagnostics-r7.mjs
+          node tests/phone-peer-r7.mjs
+      - name: Check actual Cloud and R7 services on loopback with synthetic inputs
+        working-directory: native
+        env:
+          VP3_CLOUD_SOURCE: ${{ github.workspace }}/cloud
+        run: |
+          export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+          python -B tests/remote_bridge_sqlite_recovery.py
+          python -B tests/approval_federation_v031.py
+          python -B tests/action_approvals.py
+          python -B tests/governed_actions_v230.py
+          python -B tests/phone_diagnostics_r7.py
+          python -B tests/system_health_r7.py
+          python -B tests/phone_joint_r7.py
+          python -B tests/local_executor_r7.py
+          python -B tests/gnm_r7.py
+          python -B tests/private_store_r7.py
+          python -B tests/private_relay_r7.py
+          python -B tests/private_channel_r7.py
+          python -B tests/private_incidents_r7.py
+          python -B tests/private_flow_r7.py
+
+      # The general recovery workflow covers these on PRs, but not this branch.
+      - name: Confirm existing camera sharing and Chat receipts
+        if: github.event_name == 'push'
+        working-directory: cloud
+        run: |
+          node tests/phone-camera-e2e.mjs --receipts
+          node tests/phone-camera-e2e.mjs
+
+  motion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring
+          coverage: none
+      - name: Prepare verified images and a virtual camera
+        run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          npx playwright install chromium
+          echo "VP3_MP_TEST_DIR=$RUNNER_TEMP/vision-samples" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/vision-samples"
+          cd "$RUNNER_TEMP/vision-samples"
+          for sample in portrait.jpg right_hands.jpg; do
+            curl --fail --silent --show-error --retry 3 --max-time 60 "https://storage.googleapis.com/mediapipe-assets/$sample" -o "$sample"
+          done
+          echo "a6f11efaa834706db23f275b6115058fa87fc7f14362681e6abe14e82749de3e  portrait.jpg" | sha256sum --check
+          echo "4b5134daa4cb60465535239535f9f74c2842aba3aa5fd30bf04ef5678f93d87f  right_hands.jpg" | sha256sum --check
+          python3 -m pip install --target "$RUNNER_TEMP/tools" imageio-ffmpeg==0.6.0
+          ffmpeg=$(PYTHONPATH="$RUNNER_TEMP/tools" python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
+          "$ffmpeg" -loglevel error -loop 1 -i portrait.jpg -vf scale=400:500 -frames:v 30 -r 30 -pix_fmt yuv420p -f yuv4mpegpipe test-stream-r7.y4m
+      - name: Verify the private camera, pose editor, voice clocks and real landmarks
+        run: |
+          node tests/ddd-pose-drafts-r7.mjs
+          node tests/chat-fast-voice-v144.mjs
+          node tests/private-capture-r7.mjs
+          node tests/motion-r7.mjs
+      - name: Confirm single frame ownership and camera release
+        run: node tests/motion-sustained-r7.mjs 32
+      - name: Qualify sustained memory and recovery on a dedicated runner
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-media]')
+        run: node tests/motion-sustained-r7.mjs 1030
+
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: matrix-fixture
+          MYSQL_DATABASE: connection
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -pmatrix-fixture"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: matrix-fixture
+          MARIADB_DATABASE: connection
+        ports: ['3307:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: cloud
+      # Pin the released Cloud independently of the candidate checkout depth.
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a95cb0c63d105748078a2909fda17eea7e49fb7
+          persist-credentials: false
+          path: released
+      - uses: actions/checkout@v4
+        with:
+          repository: davemt74-lang/otro
+          ref: 22beb998882bab110912e6913cf81c79b108ba29
+          fetch-depth: 2
+          persist-credentials: false
+          path: native
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, curl
+          coverage: none
+      - name: Prepare pinned snapshots and the browser
+        run: |
+          git -C cloud fetch --depth=1 --no-tags ../released HEAD
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          npx playwright install chromium
+          grep -E '^(fastapi|uvicorn\[standard\]|pydantic|numpy|httpx|playwright|cryptography|Pillow|pypdf|python-docx|python-multipart|tzdata)==' native/requirements.txt > "$RUNNER_TEMP/matrix.txt"
+          python -m pip install -r "$RUNNER_TEMP/matrix.txt"
+          mkdir evidence
+      - name: Check the evidence validator and compare quiet Chat startup with released Cloud
+        working-directory: cloud
+        run: |
+          python -B tests/homeserver-qualification-r7.py
+          node tests/homeserver-performance-r7.mjs "$(git -C ../released rev-parse HEAD)" baseline > ../evidence/baseline.jsonl
+      - name: Exercise eight version combinations on both databases and measure concurrent Chat startup
+        working-directory: cloud
+        env:
+          VP3_CONNECTION_MYSQL_USER: root
+          VP3_CONNECTION_MYSQL_PASSWORD: matrix-fixture
+          VP3_TRANSIENT_MYSQL_PASSWORD: matrix-fixture
+        run: |
+          set -euo pipefail
+          db_check() {
+            export VP3_CONNECTION_MYSQL_DSN="mysql:host=127.0.0.1;port=$2;dbname=connection;charset=utf8mb4"
+            if [ "$1" = mariadb ]; then
+              # The diagnostics job exercises these shared contracts on MySQL.
+              php tests/homeserver-model-rollback-r7.php
+              php tests/homeserver-readiness-r7.php
+              php tests/homeserver-connector-grants-r7.php
+              VP3_TRANSIENT_MYSQL_DSN="$VP3_CONNECTION_MYSQL_DSN" php tests/homeserver-https-transient-inference-mysql.php
+            fi
+            python -B tests/homeserver-matrix-r7.py ../native --engine "$1" > "../evidence/$1.json"
+          }
+          db_check mysql 3306 & mysql_pid=$!
+          db_check mariadb 3307 & maria_pid=$!
+          node tests/homeserver-performance-r7.mjs "$(git -C ../released rev-parse HEAD)" combined > ../evidence/combined.jsonl
+          wait "$mysql_pid"
+          wait "$maria_pid"
+      - name: Verify both database identities, rollback and benchmark evidence
+        working-directory: cloud
+        run: |
+          set -euo pipefail
+          python -B tools/homeserver-qualification-r7.py ../native \
+            --mysql ../evidence/mysql.json --mariadb ../evidence/mariadb.json \
+            --baseline ../evidence/baseline.jsonl --combined ../evidence/combined.jsonl \
+            | tee ../evidence/qualification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-r7-source-evidence
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: error

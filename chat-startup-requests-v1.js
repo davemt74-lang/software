@@ -27,6 +27,7 @@
     'phone-workspace-v1.php':['','state'],
     'agent-chat-read-v1.php':['','state','sidebar'],
     'homeserver-status.php':[''],
+    'homeserver-health-r7.php':[''],
     'studio-voice-profile.php':['state'],
     'agent-screen-sessions-v1.php':['list','initiative_status'],
     'tv-watching-v1.php':['status'],
@@ -83,13 +84,13 @@
     (name==='agent-phone-shell-v1.php'&&action==='activity')||
     (name==='player-library-v76.php'&&action==='recent_history');
   const sharedReads=new Set(['team-chat-v109.php','team-chat-v320.php','chat-notifications-brain-v240.php',
-    'agent-chat-read-v1.php','phone-workspace-v1.php','cognitive-presentation-v510.php','homeserver-status.php',
+    'agent-chat-read-v1.php','phone-workspace-v1.php','cognitive-presentation-v510.php','homeserver-status.php','homeserver-health-r7.php',
     'specialist-management-v1.php','agent-discovery-v1.php','studio-participants.php','initiative-research-status-v1.php','profile-calls-pa3c.php',
     'profile-speech-pa4a.php','agent-top-of-mind-v1.php','artist-recordings-v198.php','studio-voice-profile.php']);
   let longestSource='',lastTimeout='',cooling=0;
   // Only passive polling can back off. User actions, calls, alerts, worker
   // wakes, and live DDD reads always retain their normal schedule.
-  const passive=new Set(['team-chat-v109.php','team-chat-v320.php','homeserver-status.php','artist-recordings-v198.php','player-library-v76.php']);
+  const passive=new Set(['team-chat-v109.php','team-chat-v320.php','homeserver-status.php','homeserver-health-r7.php','artist-recordings-v198.php','player-library-v76.php']);
   const backoff=new Map();
   let passiveActive=0,passiveExpired=0;
   const pauseError=()=>deferred('Slow background refresh deferred');

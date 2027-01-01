@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 require_once __DIR__.'/main-feed-v1.php';
 
 function agent_chat_v101_latest_conversation_id(PDO $pdo, int $userId): int
@@ -119,13 +120,14 @@ function agent_chat_v101_intro(array $user): array
     if ($pdo && $userId > 0 && table_exists('notifications')) {
         try {
             $stmt=$pdo->prepare(
-                'SELECT id,type,title,body,target_url,created_at
+                'SELECT id,type,title,body,target_url,created_at,source_type
                  FROM notifications
                  WHERE user_id=? AND created_at>? AND is_read=0
                  ORDER BY id DESC LIMIT 8'
             );
             $stmt->execute([$userId,$since]);
-            $updates=$stmt->fetchAll();
+            $updates=vp3_cloud_alert_rows_r7($stmt->fetchAll());
+            foreach($updates as $index=>$update)unset($updates[$index]['source_type']);
         } catch (Throwable $e) {}
     }
     if ($pdo && $userId > 0 && table_exists('agent_edit_events') && table_exists('tracks')) {

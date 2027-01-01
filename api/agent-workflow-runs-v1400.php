@@ -44,6 +44,9 @@ try{
         $key=trim((string)($input['priority_key']??''));$hash=trim((string)($input['suggestion_hash']??''));
         $priority=agent_workflow_find_brain_priority_v1400($user,$key,$hash);
         if(!$priority)throw new RuntimeException('That Agent Brain priority is no longer available. Refresh and try again.');
+        if(array_key_exists('execution_r7',$input)){
+            $priority=agent_workflow_select_execution_r7($priority,$durable,$input['execution_r7']);
+        }
         $run=$durable?agent_job_enqueue_from_brain_v1900($pdo,$user,$priority):agent_workflow_create_from_priority_v1400($pdo,$user,$priority);
     }elseif($action==='approve'){
         $run=$control?agent_work_control_approve_v173($pdo,$user,$runId):agent_workflow_approve_v1400($pdo,$user,$runId);

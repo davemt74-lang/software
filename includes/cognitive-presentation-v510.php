@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 
@@ -109,7 +110,7 @@ function vp3_cognitive_presentation_notification_rows_v510(PDO $pdo,array $user,
         if(function_exists('notification_gmail_inbox_scope_sql_v1'))$predicate.=' AND '.notification_gmail_inbox_scope_sql_v1($pdo,$user,'n');
         $s=$pdo->prepare("SELECT n.* FROM notifications n WHERE n.user_id=? AND n.id>? AND n.is_read=0 AND {$predicate} ORDER BY n.id ASC LIMIT {$limit}");
         $s->execute([$uid,max(0,$afterId)]);
-        return $s->fetchAll()?:[];
+        return vp3_cloud_alert_rows_r7($s->fetchAll());
     }catch(Throwable $e){
         error_log('VP3 Cognitive Presentation notification read unavailable: '.$e->getMessage());
         return [];
@@ -120,7 +121,7 @@ function vp3_cognitive_presentation_digest_items_v510(array $rows,int $idleMinut
 {
     $groups=[];
     foreach($rows as $row){
-        if(!is_array($row))continue;
+        if(!is_array($row)||!vp3_cloud_alert_notice_r7($row))continue;
         $attention=function_exists('notification_requires_attention')&&notification_requires_attention($row);
         if($idleMinutes<VP3_COGNITIVE_DIGEST_NORMAL_IDLE_MINUTES_V510&&!$attention)continue;
         $sourceType=strtolower(trim((string)($row['source_type']??'')));$sourceId=max(0,(int)($row['source_id']??0));
@@ -171,9 +172,12 @@ function vp3_cognitive_presentation_digest_summary_v510(array $items): string
 
 function vp3_cognitive_presentation_digest_public_v510(array $row): array
 {
+    $stored=vp3_cognitive_decode_array_v500($row['items_json']??'[]');
+    $items=vp3_cloud_alert_rows_r7($stored);
     return [
         'id'=>(string)($row['public_id']??''),'idle_minutes'=>max(0,(int)($row['idle_minutes']??0)),
-        'summary'=>(string)($row['summary']??''),'items'=>vp3_cognitive_decode_array_v500($row['items_json']??'[]'),
+        'summary'=>count($items)===count($stored)?(string)($row['summary']??''):vp3_cognitive_presentation_digest_summary_v510($items),
+        'items'=>$items,
         'status'=>(string)($row['status']??'presented'),'created_at'=>(string)($row['created_at']??''),
     ];
 }
@@ -184,6 +188,7 @@ function vp3_cognitive_presentation_open_digest_v510(PDO $pdo,array $user,string
     $s->execute([(int)$user['id'],$namespace]);$row=$s->fetch();
     if(!is_array($row))return null;
     $digest=vp3_cognitive_presentation_digest_public_v510($row);
+    if(!$digest['items'])return null;
     if(!array_filter($digest['items'],static fn($item):bool=>is_array($item)&&vp3_cognitive_presentation_gmail_private_v510($item)))return $digest;
 
     $currentNotice=table_exists('notifications')?$pdo->prepare('SELECT 1 FROM notifications WHERE id=? AND user_id=?
@@ -247,13 +252,13 @@ function vp3_cognitive_presentation_homeserver_presence_v220(PDO $pdo,array $use
     $uid=(int)($user['id']??0);
     if($uid<1||!table_exists('notifications'))return null;
     try{
-        $s=$pdo->prepare("SELECT id,type,title,body,target_url,created_at
+        $s=$pdo->prepare("SELECT id,type,title,body,target_url,created_at,source_type
           FROM notifications
           WHERE user_id=? AND type IN ('homeserver_connection_update','homeserver_needs_attention')
             AND created_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY)
           ORDER BY id DESC LIMIT 1");
         $s->execute([$uid]);$row=$s->fetch();
-        if(!is_array($row))return null;
+        if(!is_array($row)||!vp3_cloud_alert_notice_r7($row))return null;
         return [
           'id'=>(int)$row['id'],
           'type'=>(string)$row['type'],
@@ -279,6 +284,7 @@ function vp3_cognitive_presentation_voice_sensitive_v510(array $row): bool
 
 function vp3_cognitive_presentation_voice_allowed_type_v510(array $row): bool
 {
+    if(!vp3_cloud_alert_notice_r7($row))return false;
     if(vp3_cognitive_presentation_gmail_private_v510($row))return false;
     if(vp3_cognitive_presentation_voice_sensitive_v510($row))return false;
     if(strtolower(trim((string)($row['source_type']??'')))==='tracky_event'&&function_exists('tracky_v272_notification_voice_allowed')){
@@ -299,6 +305,7 @@ function vp3_cognitive_presentation_gmail_private_v510(array $row): bool
 
 function vp3_cognitive_presentation_voice_text_v510(array $user,array $row,int $count=1): string
 {
+    if(!vp3_cloud_alert_notice_r7($row))return '';
     $name=trim((string)($user['display_name']??''));$first=$name!==''?(preg_split('/\s+/',$name)[0]??''):'';
     $title=vp3_cognitive_text_v500($row['title']??'You have a new notification.',180);
     $body=vp3_cognitive_text_v500($row['body']??'',150);

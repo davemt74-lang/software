@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 require_once __DIR__.'/schema-metadata.php';
 require_once __DIR__.'/cloud-alert-wake-v1.php';
@@ -39,13 +40,38 @@ function vp3_main_notice_labels_v2():array
     ];
 }
 
+/** The four phone references point to immutable device notices, not bell rows. */
+function vp3_main_bell_source_v2(string $kind):bool
+{
+    return isset(vp3_main_notice_labels_v2()[$kind])
+        &&!in_array($kind,['phone_response','phone_stream','phone_location','phone_editor'],true);
+}
+
+/** An existing notice can be replayed through several dispatch paths. Recheck
+ * the same owner, source and unread state on both enqueue and delivery. */
+function vp3_main_bell_notice_v2(PDO $pdo,int $owner,string $kind,string $ref):?array
+{
+    if(!ctype_digit($ref)||(int)$ref<1)return null;
+    $source=schema_metadata_column_exists($pdo,'notifications','source_type');
+    $columns=$source?'source_type':'1 AS present';
+    if($kind==='github_update'&&$source&&schema_metadata_column_exists($pdo,'notifications','body'))$columns.=',body';
+    if(schema_metadata_column_exists($pdo,'notifications','target_url'))$columns.=',target_url';
+    $query=$pdo->prepare("SELECT $columns FROM notifications WHERE user_id=? AND id=? AND type=? AND is_read=0");
+    $query->execute([$owner,$ref,$kind]);
+    $notice=$query->fetch(PDO::FETCH_ASSOC);
+    return $notice&&vp3_cloud_alert_notice_r7($notice)?$notice:null;
+}
+
 /** Join the native write. A rollback leaves nothing for the dispatcher to send.
  * No replay on enrollment, no implicit grants for a paired phone. */
-function vp3_main_queue_v2(PDO $pdo,int $owner,string $kind,string $ref,int $now):void
+function vp3_main_queue_v2(PDO $pdo,int $owner,string $kind,string $ref,int $now):bool
 {
+    // False is a privacy veto for every related target, including phone fallback.
+    if(!vp3_cloud_alert_reference_r7($pdo,$owner,$kind,$ref))return false;
+    if(vp3_main_bell_source_v2($kind)&&!vp3_main_bell_notice_v2($pdo,$owner,$kind,$ref))return false;
     if(!in_array($kind,['reminder','agent_post','image_ready','listening','youtube_play','playlist_play','opportunity'],true)
-        &&!isset(vp3_main_notice_labels_v2()[$kind]))return;
-    if(!schema_metadata_table_exists($pdo,'vp3_main_pending_v2'))return;
+        &&!isset(vp3_main_notice_labels_v2()[$kind]))return true;
+    if(!schema_metadata_table_exists($pdo,'vp3_main_pending_v2'))return true;
     $sql="INSERT INTO vp3_main_pending_v2(installation,kind,source_ref,created_epoch)
         SELECT s.installation,?,?,? FROM vp3_main_push_v1 s
         WHERE s.owner_user_id=? AND s.last_result<>'expired'";
@@ -61,6 +87,7 @@ function vp3_main_queue_v2(PDO $pdo,int $owner,string $kind,string $ref,int $now
         require_once __DIR__.'/owner-phone-alerts-v1.php';
         vp3_owner_pwa_capture_v1($pdo,$owner,$kind,$ref,$now);
     }catch(Throwable $error){error_log('VP3 owner phone alert unavailable ('.get_class($error).').');}
+    return true;
 }
 
 /** Resolve from authoritative state at selection and again inside the claim.
@@ -82,14 +109,10 @@ function vp3_main_native_v2(PDO $pdo,array $row,array $pending,int $now):?array
     }
     $label=vp3_main_notice_labels_v2()[$kind]??null;
     if(!$label||!ctype_digit($ref)||(int)$ref<1)return null;
-    if(!in_array($kind,['phone_response','phone_stream','phone_location','phone_editor'],true)){
-        $github=$kind==='github_update'&&schema_metadata_column_exists($pdo,'notifications','source_type')
-            &&schema_metadata_column_exists($pdo,'notifications','body');
-        $columns=$github?'source_type,body':'1 AS present';
-        $notice=vp3_phone_sql_v1($pdo,"SELECT $columns FROM notifications WHERE user_id=? AND id=? AND type=? AND is_read=0",
-            [$owner,$ref,$kind])->fetch(PDO::FETCH_ASSOC);
+    if(vp3_main_bell_source_v2($kind)){
+        $notice=vp3_main_bell_notice_v2($pdo,$owner,$kind,$ref);
         if(!$notice)return null;
-        if($github&&$notice['source_type']==='github_tracking_v1'){
+        if($kind==='github_update'&&($notice['source_type']??null)==='github_tracking_v1'&&isset($notice['body'])){
             // Only the public milestone may appear outside the private repository workspace.
             $state=explode('.',(string)$notice['body'],2)[0];
             if(in_array($state,['Checks passed','Checks need attention','Merged','Merge conflict','Review changes requested'],true))
@@ -172,6 +195,7 @@ function vp3_main_next_native_v2(PDO $pdo,array $row,int $now):?array
 function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $post,array $context,int $now,bool $preview=false):?string
 {
     require_once __DIR__.'/agent-notification-text-v1.php';
+    if(!vp3_cloud_alert_fields_r7($context))return null;
     $source=$context['source']??'';
     $owner=(int)$user['id'];$cid=$feed['conversation_id'];$agent=$feed['agent_id'];
     if($source==='operator_callback_reminder'){

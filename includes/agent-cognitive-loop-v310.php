@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 /**
  * VP3 Agent Brain cognitive loop v310.
@@ -108,6 +109,7 @@ function agent_cognitive_loop_v310_notification_signals(PDO $pdo,array $user,str
     ];
     $signals=[];
     foreach($rows as $row){
+        if(!vp3_cloud_alert_notice_r7($row))continue;
         if(function_exists('notification_is_agent_brain_activity')&&notification_is_agent_brain_activity($row))continue;
         $type=(string)($row['type']??'');
         $attention=function_exists('notification_requires_attention')&&notification_requires_attention($row);

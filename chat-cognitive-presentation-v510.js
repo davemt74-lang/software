@@ -1672,6 +1672,12 @@
       if(count(pose.width)&&count(pose.height)&&count(pose.empty)&&count(pose.partial)&&count(pose.upper)&&count(pose.multiple)){
         if(count(pose.frames)&&count(pose.samplingMs)&&pose.samplingMs>500)
           lines.push('MediaPipe body inference: '+(pose.frames*1000/pose.samplingMs).toFixed(1)+' FPS · separate from Pinch hand gestures');
+        if(pose.samplingMs>500&&[pose.mapped,pose.samplingMs,pose.display,pose.distinctDisplays,pose.frameP95,pose.dropped,pose.stale].every(count)){
+          const fps=n=>(n*1000/pose.samplingMs).toFixed(1);
+          lines.push('Fresh mapped poses: '+fps(pose.mapped)+' FPS · '+fps(pose.display)+' FPS drawn ('+(pose.cpu?'CPU':'GPU')+
+            ') · '+pose.distinctDisplays+' distinct filtered poses · '+pose.frameP95+' ms p95 queue to draw',
+            'Estimated skipped camera frames: '+pose.dropped+' · stale solves discarded: '+pose.stale);
+        }
         const light=['dark','normal','bright'].includes(pose.light)?' · lighting '+pose.light:'';
         lines.push('MediaPipe input: '+pose.width+'×'+pose.height+(pose.recovery?' · recovery enabled':' · standard')+light,
           'MediaPipe results: '+pose.empty+' no landmarks · '+pose.partial+' unclear · '+pose.multiple+' multiple · '+pose.upper+' upper body');

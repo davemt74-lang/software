@@ -77,7 +77,36 @@ function agent_work_delegate_target_v174(string $target): string
 }
 function agent_work_delegate_v174(PDO $pdo,array $user,int $runId,string $target,string $actor='user'): array
 {
-    $uid=agent_work_dependencies_require_v174($pdo,$user);$target=agent_work_delegate_target_v174($target);try{$pdo->beginTransaction();$run=agent_workflow_row_v1400($pdo,$uid,$runId,true);if(!$run)throw new RuntimeException('Workflow not found.');agent_work_dependency_assert_mutable_v174($run);$from=(string)($run['execution_target']??'cloud');$pdo->prepare('UPDATE agent_workflow_runs SET execution_target=? WHERE id=? AND owner_user_id=?')->execute([$target,$runId,$uid]);$pdo->prepare("UPDATE agent_workflow_actions SET execution_target=? WHERE run_id=? AND owner_user_id=? AND status<>'completed'")->execute([$target,$runId,$uid]);if($from!==$target)agent_workflow_event_v1400($pdo,$uid,$runId,'execution_delegated',(string)$run['status'],(string)$run['status'],$actor,'Remaining workflow execution was delegated.',['from'=>$from,'to'=>$target]);$pdo->commit();}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}return agent_work_dependencies_state_v174($pdo,$user,$runId,true);
+    $uid=agent_work_dependencies_require_v174($pdo,$user);
+    $target=agent_work_delegate_target_v174($target);
+    try{
+        $pdo->beginTransaction();
+        $run=agent_workflow_row_v1400($pdo,$uid,$runId,true);
+        if(!$run)throw new RuntimeException('Workflow not found.');
+        agent_work_dependency_assert_mutable_v174($run);
+        $from=(string)($run['execution_target']??'cloud');
+        $actions="UPDATE agent_workflow_actions SET execution_target=? WHERE run_id=? AND owner_user_id=? AND status<>'completed'";
+        if(($run['origin']??null)==='brain'){
+            require_once __DIR__.'/agent-worker-runtime-v1910.php';
+            if(agent_worker_runtime_homeserver_transport_v1910((string)$run['capability_key'])!==null){
+                if($from==='homeserver'&&$target==='cloud'&&homeserver_executor_r7_job($pdo,$uid,$runId,true)!==null){
+                    throw new RuntimeException('A job scheduled with a local model must stay on HomeServer.',409);
+                }
+                // Match the v124 plan at creation. Only execute has a HomeServer capability.
+                if($target==='homeserver'){
+                    $actions="UPDATE agent_workflow_actions SET execution_target=CASE
+                        WHEN action_type IN ('read','resolve','prepare','verify') AND capability_key='' THEN 'cloud' ELSE ? END
+                        WHERE run_id=? AND owner_user_id=? AND status<>'completed'";
+                }
+            }
+        }
+        $pdo->prepare('UPDATE agent_workflow_runs SET execution_target=? WHERE id=? AND owner_user_id=?')->execute([$target,$runId,$uid]);
+        $pdo->prepare($actions)->execute([$target,$runId,$uid]);
+        if($from!==$target)agent_workflow_event_v1400($pdo,$uid,$runId,'execution_delegated',(string)$run['status'],
+            (string)$run['status'],$actor,'Remaining workflow execution was delegated.',['from'=>$from,'to'=>$target]);
+        $pdo->commit();
+    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+    return agent_work_dependencies_state_v174($pdo,$user,$runId,true);
 }
 function agent_work_dependencies_state_v174(PDO $pdo,array $user,int $runId,bool $history=false): array
 {

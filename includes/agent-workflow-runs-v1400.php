@@ -460,6 +460,8 @@ function agent_workflow_find_brain_priority_v1400(array $user,string $key,string
 function agent_workflow_type_v1400(array $priority): string
 {
     $source=(string)($priority['source']??'');$title=mb_strtolower((string)($priority['title']??''));
+    // HomeServer is the execution target, not a separate calendar action type.
+    if(str_starts_with($source,'homeserver_'))$source=substr($source,11);
     if($source==='calendar_conflict')return 'calendar_conflict_resolution';
     if(in_array($source,['calendar_upcoming','calendar_priority'],true))return 'calendar_commitment_prep';
     if(str_contains($title,'follow-up')||str_contains($title,'follow up'))return 'post_meeting_followup';
@@ -478,6 +480,22 @@ function agent_workflow_execution_target_v1400(array $priority): string
     return str_starts_with($source,'homeserver_')||str_contains($source,'local_private')?'homeserver':'cloud';
 }
 
+/** A named local model can constrain an existing HomeServer job, never reroute a Cloud action. */
+function agent_workflow_select_execution_r7(array $priority,bool $durable,mixed $choice): array
+{
+    if(!$durable||agent_workflow_execution_target_v1400($priority)!=='homeserver'
+        ||(function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null)){
+        throw new RuntimeException('Only the owner can select a model for a HomeServer job.');
+    }
+    require_once __DIR__.'/homeserver-executor-r7.php';
+    $execution=homeserver_executor_r7_request($choice);
+    if(array_key_exists('execution_r7',$priority)&&homeserver_executor_r7_request($priority['execution_r7'])!==$execution){
+        throw new RuntimeException('This priority already specifies a different HomeServer model.');
+    }
+    $priority['execution_r7']=$execution;
+    return $priority;
+}
+
 function agent_workflow_create_from_priority_v1400(PDO $pdo,array $user,array $priority,?int $agentId=null): array
 {
     require_once __DIR__.'/agent-specialist-native-v1.php';
@@ -486,6 +504,12 @@ function agent_workflow_create_from_priority_v1400(PDO $pdo,array $user,array $p
     $key=agent_workflow_text_v1400($priority['key']??'',190);$hash=agent_workflow_text_v1400($priority['suggestion_hash']??$priority['hash']??'',40);$title=agent_workflow_text_v1400($priority['title']??'',190);
     if($key===''||$title==='')throw new RuntimeException('This Brain priority cannot start a workflow.');
     $source=agent_workflow_text_v1400($priority['source']??'agent_brain',100);$workflowType=agent_workflow_type_v1400($priority);$capability=agent_workflow_capability_v1400($workflowType);$target=agent_workflow_execution_target_v1400($priority);
+    $created=['source'=>$source,'key'=>$key];
+    if(array_key_exists('execution_r7',$priority)){
+        if($target!=='homeserver')throw new RuntimeException('The requested workflow does not run on HomeServer.');
+        require_once __DIR__.'/homeserver-executor-r7.php';
+        $created['execution_r7']=homeserver_executor_r7_request($priority['execution_r7']);
+    }
     $goal=agent_workflow_text_v1400($priority['prompt']??$title,2000);$decision=agent_workflow_text_v1400($priority['reason']??$title,1500);$dedupe=hash('sha256','brain|'.$ownerUserId.'|'.$key.'|'.$hash);
     $action=['source'=>$source,'title'=>$title,'prompt'=>$goal,'score'=>(float)($priority['score']??0.5),'hash'=>$hash!==''?$hash:sha1($source.'|'.$key),'action_id'=>(string)($priority['action_id']??'workflow-action-'.sha1($key))];
     $event=['id'=>(string)($priority['event_id']??'workflow-event-'.sha1($key))];
@@ -495,7 +519,7 @@ function agent_workflow_create_from_priority_v1400(PDO $pdo,array $user,array $p
         $pdo->beginTransaction();
         $stmt=$pdo->prepare("INSERT INTO agent_workflow_runs (owner_user_id,agent_id,workflow_type,origin,source_kind,source_key,source_hash,dedupe_key,title,goal,decision_summary,status,risk_level,requires_approval,approval_status,execution_target,capability_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?)");
         $stmt->execute([$ownerUserId,$agentId&&$agentId>0?$agentId:null,$workflowType,'brain',$source,$key,$hash,$dedupe,$title,$goal,$decision,$riskLevel,$requiresApproval?1:0,$requiresApproval?'pending':'not_required',$target,$capability]);$runId=(int)$pdo->lastInsertId();
-        agent_workflow_event_v1400($pdo,$ownerUserId,$runId,'created','','queued','agent','Workflow created from canonical Agent Brain priority.',['source'=>$source,'key'=>$key]);
+        agent_workflow_event_v1400($pdo,$ownerUserId,$runId,'created','','queued','agent','Workflow created from canonical Agent Brain priority.',$created);
         $pdo->prepare("UPDATE agent_workflow_runs SET status='planning' WHERE id=? AND owner_user_id=?")->execute([$runId,$ownerUserId]);agent_workflow_event_v1400($pdo,$ownerUserId,$runId,'planned','queued','planning','system','Canonical v124 action plan attached to workflow.',['workflow_type'=>$workflowType]);
         $steps=array_values(array_filter((array)($plan['steps']??[]),'is_array'));if(!$steps)$steps=[['id'=>'execute','kind'=>'execute','label'=>'Execute next action','instruction'=>$goal,'requires_approval'=>$requiresApproval]];
         $insert=$pdo->prepare('INSERT INTO agent_workflow_actions (run_id,owner_user_id,sequence_no,action_key,action_type,label,summary,status,requires_approval,execution_target,capability_key) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
@@ -508,7 +532,17 @@ function agent_workflow_create_from_priority_v1400(PDO $pdo,array $user,array $p
         $row=agent_workflow_row_v1400($pdo,$ownerUserId,$runId);if(!$row)throw new RuntimeException('Workflow could not be loaded.');return agent_workflow_public_run_v1400($pdo,$row,true);
     }catch(PDOException $e){
         if($pdo->inTransaction())$pdo->rollBack();
-        if((string)$e->getCode()==='23000'){$stmt=$pdo->prepare('SELECT * FROM agent_workflow_runs WHERE owner_user_id=? AND dedupe_key=? LIMIT 1');$stmt->execute([$ownerUserId,$dedupe]);$existing=$stmt->fetch();if(is_array($existing))return agent_workflow_public_run_v1400($pdo,$existing,true);}throw $e;
+        if((string)$e->getCode()==='23000'){
+            $stmt=$pdo->prepare('SELECT * FROM agent_workflow_runs WHERE owner_user_id=? AND dedupe_key=? LIMIT 1');
+            $stmt->execute([$ownerUserId,$dedupe]);$existing=$stmt->fetch();
+            if(is_array($existing)){
+                if(isset($created['execution_r7'])&&homeserver_executor_r7_job($pdo,$ownerUserId,(int)$existing['id'])!==$created['execution_r7']){
+                    throw new RuntimeException('This workflow was already scheduled with another model.',409);
+                }
+                return agent_workflow_public_run_v1400($pdo,$existing,true);
+            }
+        }
+        throw $e;
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
 

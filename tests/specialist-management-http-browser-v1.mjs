@@ -17,7 +17,7 @@ const files=['specialist-training-first-list.php','specialist-training.php','spe
   'specialist-training.js','task-workspace-v1.css','task-workspace-v1.js','includes/specialist-training-page.php','specialist-training-dashboard.php','specialist-training-planning.php','specialist-training-reminder.php','specialist-training.css','specialist-training-dashboard.css',
   'chat.css','chat-header-ui.css','site-branding.css','homeserver-vp3.css','agent-policy-v035.css','agent-ui-v034.css',
   'coding-canvas-sidebar-v1.css','profile-commerce-products-shell-v1310.css','member-agent-voice-menu.css','member-page-scroll.css',
-  'chat-notifications-drawer-v240.css','homeserver-vp3.js','agent-ui-v034.js','coding-canvas-sidebar-v1.js','member-agent-voice-menu.js',
+  'chat-notifications-drawer-v240.css','homeserver-status-r7.js','homeserver-vp3.js','agent-ui-v034.js','coding-canvas-sidebar-v1.js','member-agent-voice-menu.js',
   'vp3-authenticated-runtime-bridge.js','member-shell-v77.js','chat-notifications-drawer-v240.js','media-library-picker-v1.js','chat-settings-v237.js','chat-settings-v237.css','chat-specialist-management-v1.js',
   'chat-specialist-management-v1.css','specialist-usage-v1.js','specialist-usage-v1.css','chat-specialist-rail-v1.js','chat-specialist-rail-v1.css','chat-mobile-specialists-v1.js',
   'api/specialist-management-v1.php','admin/specialists.php'];

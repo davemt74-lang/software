@@ -75,6 +75,7 @@
       // Attach both tracks together, independent of ontrack dispatch order.
       // One player also means one mute control and no duplicate playback.
       video.srcObject=new MediaStream(tracks);
+      window.VP3_ORB_ADAPTER?.registerRemoteViewer?.(video.srcObject);
       play(peer);
       if (video.requestVideoFrameCallback) {
         const tick=(_,info)=>{

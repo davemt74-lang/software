@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 /**
  * VP3 Cognitive Feed Composition v5.30 — Phase 11B.4.
@@ -371,6 +372,7 @@ function vp3_cognitive_feed_notification_candidates_v530(PDO $pdo,array $user): 
     }catch(Throwable $e){return [];}
     $out=[];
     foreach($rows as $row){
+        if(!vp3_cloud_alert_notice_r7($row))continue;
         $id=(int)($row['id']??0);if($id<1)continue;
         $attention=function_exists('notification_requires_attention')&&notification_requires_attention($row);
         $request=function_exists('vp3_cognitive_cards_notification_request_v520')

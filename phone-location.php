@@ -101,6 +101,11 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-home-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-home-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-shell-v1.js?v=<?= substr(hash_file('sha256',__DIR__.'/phone-shell-v1.js'),0,12) ?>" defer></script>
   <script src="phone-location-checkins-v1.js?v=1" defer></script>
+  <link rel="stylesheet" href="phone-diagnostics-r7.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-diagnostics-r7.css'), 0, 12) ?>">
+  <?php if (is_file(__DIR__ . '/phone-diagnostics-transport-r7.js')): ?>
+  <script src="phone-diagnostics-transport-r7.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-diagnostics-transport-r7.js'), 0, 12) ?>" defer></script>
+  <?php endif; ?>
+  <script src="phone-diagnostics-r7.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-diagnostics-r7.js'), 0, 12) ?>" defer></script>
   <script src="phone-location-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-location-v1.js'), 0, 12) ?>" defer></script>
 </head>
 <body>
@@ -167,8 +172,9 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
         <summary>Connection health <span id="phone-health-summary">Checking…</span></summary>
         <ul id="phone-health-rows" aria-label="Connection checks"></ul>
         <button type="button" id="phone-health-check" class="secondary">Check now</button>
+        <button type="button" id="phone-diagnostics-open" aria-haspopup="dialog" aria-controls="phone-diagnostics" hidden>Test camera &amp; microphone</button>
         <p id="phone-health-note" role="status"></p>
-        <p>While this app is open, the account owner can recheck services and see status codes. Checks share no messages, location or camera images.</p>
+        <p>While this app is open, the account owner can recheck services and see status codes. Connection checks share no messages, location or camera images. Only you can start a camera or microphone test.</p>
       </details>
       <section id="phone-agent-enrollment" class="phone-permission" aria-labelledby="phone-agent-enrollment-title" hidden></section>
       <form id="phone-pair-entry" hidden autocomplete="off">
@@ -441,6 +447,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
     </div>
   </footer>
 </main>
+<?php require __DIR__.'/includes/phone-diagnostics-view-r7.php'; ?>
 <?php require __DIR__.'/includes/phone-save-place-view.php'; ?>
 <dialog id="clip-review" aria-labelledby="clip-heading">
   <h2 id="clip-heading">Review video</h2>

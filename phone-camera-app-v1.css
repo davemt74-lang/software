@@ -75,3 +75,5 @@ dialog.phone-camera-app:modal {
   .phone-camera-app:modal .camera-toolbar { padding-top:6px; padding-bottom:max(6px,env(safe-area-inset-bottom)); }
   .phone-camera-app:modal .camera-feedback { bottom:7px; }
 }
+
+.phone-camera-app:modal #phone-camera-preview[data-front-mirror=true] { transform:scaleX(-1); }

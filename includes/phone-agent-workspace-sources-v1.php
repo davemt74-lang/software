@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 require_once __DIR__.'/agent-activity-scope-v1.php';
 
@@ -233,6 +234,7 @@ function vp3_phone_agent_source_result_load_v1(PDO $pdo,array $scope,string $id)
     $scope=vp3_phone_agent_source_scope_v1($pdo,$scope['user'],$scope['agent_id'],(int)$chat);
     require_once __DIR__.'/agent-initiative-followthrough-v1.php';
     $loaded=vp3_initiative_followthrough_load_v1($pdo,$scope['user'],$scope['principal'],(int)$chat,(int)$id);
+    if(!vp3_cloud_alert_fields_r7($loaded['context']??[]))return null;
     if(($loaded['state']['coordination_source_changed']??false)||($loaded['state']['state']??null)==='stale')return null;
     // Native emails and artifacts get their own exact cards instead of a second approval/result copy.
     $output=$loaded['context']['initiative_output']??[];
@@ -251,7 +253,7 @@ function vp3_phone_agent_source_result_v1(PDO $pdo,array $scope,string $id,int $
         WHERE c.user_id=? AND COALESCE(c.user_agent_id,0)=? AND m.role='assistant' AND m.id=?");
     foreach([(int)$scope['user']['id'],$scope['agent_id'],(int)$id] as $index=>$value)$q->bindValue($index+1,$value,PDO::PARAM_INT);
     $q->execute();
-    if(!($message=$q->fetch(PDO::FETCH_ASSOC)))return null;
+    if(!($message=$q->fetch(PDO::FETCH_ASSOC))||!vp3_cloud_alert_post_r7($message))return null;
     $ctx=json_decode((string)$message['context_json'],true);
     $origin=$ctx['source']??'';
     if($origin!=='agent_initiative'){

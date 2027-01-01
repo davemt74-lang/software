@@ -139,6 +139,7 @@ function vp3_extension_notification_rows_v2140(PDO $pdo,array $user): array
 
 function vp3_extension_notification_from_row_v2140(array $user,array $row): ?array
 {
+    if(!vp3_cloud_alert_notice_r7($row))return null;
     $attention=function_exists('notification_requires_attention')&&notification_requires_attention($row);
     $voiceEligible=function_exists('vp3_cognitive_presentation_voice_allowed_type_v510')
         &&vp3_cognitive_presentation_voice_allowed_type_v510($row);

@@ -1597,7 +1597,11 @@ async function runStandard(){
     await page.emulateMedia({reducedMotion:'no-preference'});
     const bar=locator('.ddd-motion'),studio=locator('.ddd-studio');
     const button=id=>studio.locator('#'+id);
-    const keys=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('vp3.poses.v1:7')).keys);
+    const keys=async()=>{
+      // The editor takes an exclusive lock, writes and reads back before confirming a local draft.
+      await studio.locator('#storage[data-state="draft"]').waitFor({timeout:5000});
+      return page.evaluate(()=>JSON.parse(localStorage.getItem('vp3.poses.v1:7')).keys);
+    };
     check(await bar.isVisible()&&await locator('.ddd-body .pose-dots').isVisible(),'model on DDD');
     await bar.locator('[data-animation]').selectOption('Walk');
     await bar.locator('[data-angle]').selectOption('Overhead');
@@ -1867,7 +1871,13 @@ async function runStandard(){
       await panel.waitFor({state:'visible',timeout:4000});
     };
     await pressStatus('home');await inside.getByText('Update available').waitFor();
-    check((await inside.innerText()).includes('1.4.1')&&await inside.locator('a').getAttribute('href')===origin+'/settings-homeserver.php','installed version and latest release');
+    const settingsLink=inside.getByRole('link',{name:'Open HomeServer settings',exact:true});
+    const localHealth=inside.getByRole('link',{name:/^Open the phone check on this PC/});
+    check((await inside.innerText()).includes('1.4.1')&&
+      await settingsLink.getAttribute('href')===origin+'/settings-homeserver.php'&&
+      await localHealth.getAttribute('href')==='http://127.0.0.1:4377/assets/phone-check-r7.html'&&
+      await localHealth.getAttribute('rel')==='noopener noreferrer',
+      'installed version, latest release and separate local health destination');
     if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/server.png'});
     check(!await launchArc.count(),'no simulator in HomeServer');
     await click('dismiss');await pressStatus('hardware');await inside.getByText('Audio starter kit').waitFor();

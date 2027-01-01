@@ -98,7 +98,7 @@
     return {id:String(id),name:profile.display_name,consentRevision:revision,record:saved.record};
   }
 
-  const displayStreams=new WeakSet();
+  const displayTracks=new WeakSet(),remoteTracks=new WeakSet();
   const recording=()=>Boolean(document.querySelector('[data-recording="true"],.is-recording,.chat-media-studio button.recording,[data-agent-state="recording"]'));
   const state=()=>{const current=window.VP3ConversationControls?.state().state||document.body.dataset.stonefellowAgentState;const pending=$('chatThread')?.querySelector('.message.assistant.typing')||((!current||current==='idle')&&$('sendChatButton')?.disabled);return {state:audible||current==='speaking'?'speaking':preparing||pending?'thinking':current||'idle',recording:recording(),voiceEnabled:window.VP3ConversationControls?.isEnabled?.()??$('chatVoiceButton')?.getAttribute('aria-pressed')==='true'};};
   // A focused first draft can bind one local voice turn before Chat is saved.
@@ -152,12 +152,15 @@
       try{await voiceReady;if(epoch!==voiceEpoch||!isCurrent())return false;return await window.STONEFELLOW_NOTIFICATION_CENTER?.announceWhen(text,()=>epoch===voiceEpoch&&isCurrent());}
       finally{if(epoch===voiceEpoch)preparing=false;}
     },
-    registerDisplayStream:stream=>displayStreams.add(stream),
-    cameraAllowed:async({allowHidden=false}={})=>(allowHidden||!document.hidden)&&!!window.isSecureContext&&!!navigator.mediaDevices?.getUserMedia
+    registerDisplayStream:stream=>stream.getVideoTracks().forEach(track=>displayTracks.add(track)),
+    // Register the exact receiver tracks. New local tracks on the same stream still
+    // block another camera request, regardless of element attributes.
+    registerRemoteViewer:stream=>stream.getVideoTracks().forEach(track=>remoteTracks.add(track)),
+    cameraAllowed:async({allowHidden=false,source=null}={})=>(allowHidden||!document.hidden)&&!!window.isSecureContext&&!!navigator.mediaDevices?.getUserMedia
       &&!Array.from(document.querySelectorAll('video')).some(video=>{
         const stream=video.srcObject;
-        return !video.closest('.vp3-eyes-camera')&&!displayStreams.has(stream)
-          &&stream?.getVideoTracks?.().some(track=>track.readyState==='live'&&!track.getSettings?.()?.displaySurface);
+        return stream!==source&&stream?.getVideoTracks?.().some(track=>track.readyState==='live'
+          &&!displayTracks.has(track)&&!remoteTracks.has(track)&&!track.getSettings?.()?.displaySurface);
       }),
     loadEyesProfiles:async({signal}={})=>{
       const [data,local]=await Promise.all([participantApi(undefined,signal),samples('read',null,null,alwaysCurrent,signal)]);

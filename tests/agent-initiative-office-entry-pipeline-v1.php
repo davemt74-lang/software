@@ -27,12 +27,15 @@ function homeserver_execution_v220_registry(int $owner):array
 function homeserver_execution_v230_execute(int $owner,string $operation,array $payload,?callable $fallback=null,bool $transientContext=false):array
 {
     $protocol=VP3_INITIATIVE_OFFICE_REPORT_PROTOCOL_V1;
-    if($owner!==1||$operation!=='agent.infer.local'||array_keys($payload)!==['messages']
+    if($owner!==1||$operation!=='agent.infer.local'||array_keys($payload)!==['messages','execution_r7']
+        ||$payload['execution_r7']!==['provider'=>'ollama','model'=>null]
         ||($payload['messages'][0]['content']??null)!==vp3_tool_json_contract_v1($protocol)){
         throw new LogicException('Expected the canonical stateless Office review transport.');
     }
     $GLOBALS['pipelineInference'][]=['protocol'=>$protocol,'context'=>ai_v100_service_context()];
-    return ['result'=>['reply'=>($GLOBALS['pipelineModel'])($payload['messages'][1]['content'],$protocol)],
+    return ['result'=>['reply'=>($GLOBALS['pipelineModel'])($payload['messages'][1]['content'],$protocol),'provider'=>'ollama','model'=>'fixture','requested_provider'=>'ollama','requested_model'=>'fixture',
+        'fallback'=>false,'cloud_tokens_debited'=>0,'compute_source'=>'homeserver_local','stateless'=>true,'tools_enabled'=>false,
+        'usage'=>['prompt_tokens'=>1,'completion_tokens'=>2,'total_tokens'=>3]],
         'execution'=>['status'=>'completed']];
 }
 

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/private-alert-policy-r7.php';
 
 /**
  * VP3 Cognitive Runtime v23.80 — Domain Integration I.
@@ -291,7 +292,9 @@ function vp3_cognitive_domain_row_v2380(PDO $pdo,array $user,array $ref): ?array
     }
     if(in_array($type,['contact','relationship'],true)&&ctype_digit($id)&&function_exists('vp3_agent_crm_contact'))return vp3_agent_crm_contact($pdo,$uid,(int)$id);
     if($type==='notification'&&ctype_digit($id)){
-        $stmt=$pdo->prepare('SELECT id,user_id,type,title,body,target_url,source_type,source_id,is_read,read_at,created_at FROM notifications WHERE id=? AND user_id=? LIMIT 1');$stmt->execute([(int)$id,$uid]);return $stmt->fetch()?:null;
+        $stmt=$pdo->prepare('SELECT id,user_id,type,title,body,target_url,source_type,source_id,is_read,read_at,created_at FROM notifications WHERE id=? AND user_id=? LIMIT 1');
+        $stmt->execute([(int)$id,$uid]);$row=$stmt->fetch(PDO::FETCH_ASSOC);
+        return $row&&vp3_cloud_alert_notice_r7($row)?$row:null;
     }
     return null;
 }

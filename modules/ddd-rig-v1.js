@@ -176,6 +176,8 @@ function track(result,previous,aspect){
  }
  const hipQ=upper?[0,0,0,1]:basis(sub(v[23],v[24]),add(up,[0,1.8,0])),chestQ=basis(sub(v[11],v[12]),up);
  loc.set(upper?rest:(previous||rest));
+ // Reset hand landmarks on every body solve, including after opting out.
+ loc.set(rest.subarray(23*7),23*7);
  setWorld('Hips',hipQ);
  setWorld('Spine',slerp(hipQ,chestQ,.65));
  setWorld('Spine1',slerp(hipQ,chestQ,.88));
@@ -217,6 +219,38 @@ function track(result,previous,aspect){
   return [frame[27+k].x,Math.max(...foot.map(i=>frame[i].y))];
  });
  return {pose:loc.slice(),pairs,upper,soles};
+}
+// The stock mesh has three movable links per finger. Assign sides by
+// same-frame anatomical wrists, never CSS mirroring or array order.
+function fingers(pose,body,hands,aspect){
+ solve(pose);
+ for(let i=23;i<53;i++)loc.set(rest.subarray(i*7,i*7+7),i*7);
+ const points=hands?.landmarks;
+ if(body?.length!==33||!points||points.length>2)return loc.slice();
+ const used=new Set(),matches=[];
+ for(const [i,row] of points.entries()){
+  const w=hands.worldLandmarks?.[i];
+  if(row?.length!==21||w?.length!==21||!w.every(p=>[p?.x,p?.y,p?.z].every(Number.isFinite)))continue;
+  const costs=[15,16].map(j=>{
+   const p=body[j];
+   return (p?.visibility??0)>.6?Math.hypot((row[0].x-p.x)*aspect,row[0].y-p.y):Infinity;
+  });
+  if(!(Math.min(...costs)<.09&&Math.abs(costs[0]-costs[1])>.045))continue;
+  const side=costs[0]<costs[1]?'.L':'.R';
+  if(used.has(side))return loc.slice();
+  used.add(side);matches.push([side,w.map(p=>[p.x,-p.y,-p.z])]);
+ }
+ for(const [side,w] of matches){
+  for(const [i,name] of ['Thumb','Index','Middle','Ring','Little'].entries()){
+   for(let n=1;n<=3;n++){
+    const j=i*4+n;
+    const dir=sub(w[j+1],w[j]);
+    if(len(dir)<.004||len(dir)>.1)break;
+    aim(name+n+side,neutral(name+Math.min(3,n+1)+side),dir);
+   }
+  }
+ }
+ return loc.slice();
 }
 function fit(pose,pairs){
  solve(pose);
@@ -446,5 +480,5 @@ function software(canvas){
   draw(Math.cos(view.yaw),Math.sin(view.yaw),Math.cos(view.elev),Math.sin(view.elev),scale,width);
  },free(){if(!cpu)canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()}};
 }
-return {sample,rest,clips,points,drag,turn,track,fit,handles,renderer,exportAnimation,groundMesh};
+return {sample,rest,clips,points,drag,turn,track,fingers,fit,handles,renderer,exportAnimation,groundMesh,joints:Object.freeze(names.slice())};
 }

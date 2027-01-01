@@ -53,7 +53,10 @@ function homeserver_connection_v1200_response(int $userId, bool $force=false): a
 try {
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $force = (string)($_GET['refresh'] ?? '') === '1';
-        echo json_encode(['ok'=>true,'status'=>homeserver_connection_v1200_response($userId,$force)], JSON_UNESCAPED_SLASHES);
+        require_once dirname(__DIR__).'/includes/homeserver-readiness-r7.php';
+        $status = homeserver_connection_v1200_response($userId,$force);
+        $status['readiness'] = homeserver_readiness_public_r7(db());
+        echo json_encode(['ok'=>true,'status'=>$status], JSON_UNESCAPED_SLASHES);
         exit;
     }
 

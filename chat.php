@@ -1,6 +1,33 @@
 <?php
 declare(strict_types=1);
 
+// Resolve the destination before the legacy shell, composer or media scripts
+// can run. A failed private load must never fall through to ordinary Chat.
+if (isset($_SERVER['HTTP_X_VP3_CHAT_STORAGE']) ||
+    array_intersect(['chat_storage','storage_destination','home_storage','private_home'],array_keys($_GET+$_POST))) {
+    header('Cache-Control: private, no-store');
+    if (($_SERVER['REQUEST_METHOD']??'')!=='GET' || $_GET!==['chat_storage'=>'home']
+        || isset($_SERVER['HTTP_X_VP3_CHAT_STORAGE'])) {
+        http_response_code(400); exit('Invalid Chat destination.');
+    }
+    define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
+    require __DIR__.'/includes/bootstrap.php';
+    require_once __DIR__.'/includes/participant-updates-v1.php';
+    require_once __DIR__.'/includes/chat-home-r7.php';
+    $owner=current_user();
+    if (!$owner || !has_permission('chat.access',$owner) || !has_permission('account.access',$owner)
+        || vp3_participant_scope_v1()!==null) {
+        http_response_code(403); exit('Open Main Feed as its owner.');
+    }
+    try {
+        $projection=vp3_home_feed_r7(db(), (int)$owner['id']);
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        vp3_home_draft_r7($projection,url('/chat.php'));
+    } catch (Throwable) {
+        http_response_code(503); exit('Private draft unavailable. Verify your Main Feed and try again.');
+    }
+}
+
 $chatRequestStarted = hrtime(true);
 $chatPhpEntry = microtime(true);
 // Keep the original destination before legacy selection or return-token routing can rewrite GET.
@@ -26,6 +53,7 @@ $voiceCacheBuild .= '-eyes-v1344-speech-recovery-20261031-mic-startup-20261101';
 $voiceCacheBuild .= '-learn-my-voice-v1-quiet-abort-20261102-eyes-cross-tab-v1';
 $voiceCacheBuild .= '-eyes-named-setups-v1';
 $voiceCacheBuild .= '-quiet-chat-startup';
+$premiumVoiceBuild .= '-' . substr(hash_file('sha256', __DIR__ . '/premium-voice-v117.js'),0,12);
 $voiceCacheBuild .= '-' . substr(hash_file('sha256', __DIR__ . '/chat-voice.js'), 0, 12);
 $recordingUiBuild = 'chat-recording-results-v206-20260901-'.substr(hash_file('sha256',__DIR__.'/artist-listening-recordings.js'),0,12);
 $recordingPersistenceBuild = 'chat-recordings-v242-20260902';
@@ -135,6 +163,7 @@ $html = str_replace('</head>', '<link rel="manifest" href="'.e(url('/main-feed.w
     . '<link rel="apple-touch-icon" href="'.e(url('/assets/phone-pwa/icon-180.png')).'"></head>', $html);
 // Keep the source fallback short and version it independently of unrelated controls.
 $html = str_replace('chat.js?v=101', 'chat.js?v=' . $chatScriptVersion, $html);
+$html = str_replace('chat-media-v86.js?v=95', 'chat-media-v86.js?v=' . substr(hash_file('sha256', __DIR__.'/chat-media-v86.js'),0,12), $html);
 $html = str_replace('chat.css?v=206-source-light-20260905', 'chat.css?v=' . $chatStyleVersion, $html);
 $html = str_replace('agent-activity-v94.js?v=101', 'agent-activity-v94.js?v=' . $activityBuild, $html);
 
@@ -297,11 +326,13 @@ if(($_GET['hardware_builds']??null)==='1'&&vp3_hardware_builds_enabled_v1()&&has
 if(($_GET['hardware_owned']??null)==='1'&&vp3_hardware_builds_enabled_v1()&&has_permission('account.access',$user))$mainSidebarActive='hardware_builds';
 if(($_GET['hardware_store']??null)==='1'&&(string)setting('vp3_hardware_store_enabled_v1','1')==='1'&&has_permission('account.access',$user))$mainSidebarActive='hardware_store';
 $mainSidebarUseNewChatButton = true;
+$mainSidebarPrivateDraft = $mainFeedDestination && has_permission('account.access',$user)
+    && schema_metadata_table_exists($pdoForAgent, 'agent_main_feeds_v1');
 $mainSidebarHistoryRows = isset($recent) && is_array($recent) ? $recent : [];
 ob_start();
 require __DIR__ . '/includes/main-sidebar.php';
 $canonicalSidebarHtml = (string)ob_get_clean();
-unset($mainSidebarUser, $mainSidebarActive, $mainSidebarUseNewChatButton, $mainSidebarHistoryRows);
+unset($mainSidebarPrivateDraft, $mainSidebarUser, $mainSidebarActive, $mainSidebarUseNewChatButton, $mainSidebarHistoryRows);
 $html = preg_replace(
     '~<aside class="chat-sidebar" id="chatSidebar">.*?</aside>~s',
     $canonicalSidebarHtml,

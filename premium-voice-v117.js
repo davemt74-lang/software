@@ -236,7 +236,7 @@
         const blob=await response.blob();
         if(!blob.size)throw new Error('ElevenLabs returned empty audio.');
         if(typeof URL?.createObjectURL!=='function')return {src:streamUrl,revoke:false};
-        return {src:URL.createObjectURL(blob),revoke:true};
+        return {src:URL.createObjectURL(blob),revoke:true,blob};
       }catch(error){
         proof.audioFetchFailures+=1;
         if(error?.name==='AbortError'&&signal?.aborted)throw abortError();
@@ -268,7 +268,7 @@
       const controller=new AbortController();
       const queue=[];
       let buffer='';
-      let audio=null;
+      let audio=null,playbackIndex=0;
       let stopped=false;
       let ended=false;
       let playing=false;
@@ -393,6 +393,7 @@
               try{callbacks.onStart?.();}catch(error){}
               settleStarted(true);
             }
+            try{callbacks.onPlayback?.(current,source.blob,++playbackIndex);}catch{}
             try{callbacks.onChunkStart?.(text);}catch(error){}
           };
           current.onended=()=>{proof.chunkEnds+=1;try{callbacks.onChunkEnd?.(text);}catch(error){};finish(true);clearAudio(current);};

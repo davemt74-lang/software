@@ -56,7 +56,7 @@ if (!$user) redirect(url('/login.php'));
             <div class="hs-step" data-step="2"><span>2</span><div><strong>Paste and pair</strong><small>Open HomeServer → VP3 Cloud Connection, paste the VP3 token, and click Pair. HomeServer connects automatically.</small></div></div>
           </div>
 
-          <div class="hs-claim-form" id="hsTokenPanel">
+          <div class="hs-claim-form" id="hsTokenPanel" hidden>
             <label>VP3 account pairing token</label>
             <div><button class="hs-button primary" id="hsGenerateToken" type="button">Generate Pairing Token</button></div>
             <small>VP3 creates this token for your signed-in account. It expires after 15 minutes and can be redeemed only once by the HomeServer that submits its private device identity.</small>
@@ -83,6 +83,19 @@ if (!$user) redirect(url('/login.php'));
           </div>
         </section>
 
+        <section class="hs-card" id="hsProtectionR7" aria-labelledby="hsProtectionTitle">
+          <div class="hs-card-head"><div>
+            <small>Private records · View locked</small>
+            <h2 id="hsProtectionTitle">Data Protection &amp; Recovery</h2>
+            <p>A recent connection cannot verify a saved change. On your HomeServer, open <strong>Setup &amp; Diagnostics → System Health</strong> to check independent copies, backup age and the last verified restore.</p>
+          </div></div>
+          <dl class="hs-info-grid">
+            <div><dt>Protection status</dt><dd>Unknown</dd></div>
+            <div><dt>Backup coverage</dt><dd>Private</dd></div>
+            <div><dt>Restore controls</dt><dd>Local owner only</dd></div>
+          </dl>
+        </section>
+
         <?php $eyesCardClass="hs-card";$eyesCardSite="";require __DIR__."/includes/tracky-agent-eyes-card-v1g4.php"; ?>
         <script src="<?= e(url("/tracky-agent-eyes-v1g4.js")) ?>" defer></script>
 
@@ -90,12 +103,17 @@ if (!$user) redirect(url('/login.php'));
           <div class="hs-card-head"><div><small>Connection details</small><h2>Your HomeServer</h2><p>Only connection and capability information needed by VP3 is shown here.</p></div><button class="hs-button quiet" id="hsRefresh" type="button">Refresh</button></div>
           <dl class="hs-info-grid">
             <div><dt>HomeServer</dt><dd id="hsDeviceName">—</dd></div>
+            <div><dt>Connection record</dt><dd id="hsSaved">—</dd></div>
+            <div><dt>Availability</dt><dd id="hsAvailability">—</dd></div>
+            <div><dt>Update status</dt><dd id="hsUpdate">—</dd></div>
+            <div><dt>Capability readiness</dt><dd id="hsReadiness">—</dd></div>
+            <div><dt>Blocker</dt><dd id="hsBlocker">—</dd></div>
             <div><dt>Device</dt><dd id="hsDeviceId">—</dd></div>
             <div><dt>Transport</dt><dd id="hsRelayStatus">—</dd></div>
             <div><dt>Last successful contact</dt><dd id="hsLastSeen">—</dd></div>
             <div><dt>Version</dt><dd id="hsVersion">—</dd></div>
             <div><dt>Reconnect</dt><dd id="hsReconnectStatus">—</dd></div>
-            <div><dt>Round trip</dt><dd id="hsRoundTripStatus">Not tested</dd></div>
+            <div><dt>Last verified round trip</dt><dd id="hsRoundTripStatus">Not tested</dd></div>
             <div><dt>Shared Agent sync</dt><dd id="hsSharedSync">Not yet</dd></div>
             <div><dt>Agent Brain</dt><dd id="hsBrainStatus">Checking…</dd></div>
           </dl>
@@ -105,6 +123,21 @@ if (!$user) redirect(url('/login.php'));
           <div class="hs-card-head"><div><small>Authorized capabilities</small><h2>Available to VP3</h2><p>HomeServer remains the source of truth. VP3 receives only the scopes and capability projection authorized for this pairing.</p></div></div>
           <div class="hs-chips" id="hsCapabilities"><span>None reported</span></div>
         </section>
+        <section class="hs-card" id="hsConnectorAccess" data-api="<?= e(url('/api/homeserver-status.php')) ?>" hidden>
+          <div class="hs-card-head"><div><small>Optional access</small><h2>Scheduling and Commerce</h2>
+            <p id="hsConnectorSummary"></p>
+          </div></div>
+          <div data-connector="scheduling" hidden>
+            <div class="hs-actions"><strong>Scheduling</strong><span role="status"></span></div>
+            <div class="hs-actions" data-controls></div>
+          </div>
+          <div data-connector="commerce_agent" hidden>
+            <div class="hs-actions"><strong>Commerce</strong><span role="status"></span></div>
+            <div class="hs-actions" data-controls></div>
+          </div>
+          <p class="hs-action-note" role="status" id="hsConnectorNotice" hidden></p>
+        </section>
+
         <section class="hs-card" data-hs-model-inventory data-api="<?= e(url('/api/homeserver-model-inventory-v1.php')) ?>" data-csrf="<?= e(csrf_token()) ?>">
           <div class="hs-card-head">
             <div><small>Model management</small><h2>Model Inventory</h2><p>Discover models reported by your paired HomeServer. Discovery does not verify local execution or authorize specialist assignments.</p></div>
@@ -140,8 +173,8 @@ if (!$user) redirect(url('/login.php'));
   </main>
 </div>
 <script src="<?= e(url('/member-shell-v77.js')) ?>"></script>
-<script src="<?= e(url('/homeserver-settings-v1210.js?v=continuity-permissions-20261007')) ?>" defer></script>
+<script src="<?= e(url('/homeserver-settings-v1210.js?v=continuity-permissions-20261007-r7-3')) ?>" defer></script>
 <script src="<?= e(url('/homeserver-device-code-v1.js?v=2')) ?>" defer></script>
-<script src="<?= e(url('/homeserver-model-inventory-v1.js?v=1')) ?>" defer></script>
+<script src="<?= e(url('/homeserver-model-inventory-v1.js?v=1-r7-2')) ?>" defer></script>
 </body>
 </html>

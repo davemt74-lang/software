@@ -41,6 +41,19 @@ try {
             exit;
         }
         $action = trim((string)($_POST['action'] ?? ''));
+        // Owners can reconcile an uncertain connector revocation without
+        // disconnecting the HomeServer or reissuing its identity.
+        if ($action === 'revoke_scheduling' || $action === 'revoke_commerce_agent') {
+            if ($action === 'revoke_scheduling') {
+                homeserver_scheduling_v620_revoke($userId);
+                $connector=homeserver_scheduling_v620_connector_status($userId);
+            } else {
+                homeserver_commerce_agent_v1000_revoke($userId);
+                $connector=homeserver_commerce_agent_v1000_status($userId);
+            }
+            echo json_encode(['ok'=>true,'connector'=>$connector],JSON_UNESCAPED_SLASHES);
+            exit;
+        }
         if ($action === 'provision_scheduling' || $action === 'rotate_scheduling') {
             $connector=homeserver_scheduling_v620_provision($userId,$action==='rotate_scheduling');
             $status=homeserver_status_with_connectors_v1000($userId,homeserver_vp3_status($userId,false));$status['scheduling_connector']=$connector;
@@ -70,6 +83,8 @@ try {
 
     $force = (string)($_GET['refresh'] ?? '') === '1';
     $statusSnapshot=homeserver_status_with_connectors_v1000($userId,homeserver_cloud_v1200_status($userId,$force));
+    require_once dirname(__DIR__).'/includes/homeserver-readiness-r7.php';
+    $statusSnapshot['readiness']=homeserver_readiness_public_r7(db());
     $response=['ok'=>true,'status'=>$statusSnapshot];
     if((string)($_GET['registry'] ?? '')==='1'){
         try{$response['registry']=homeserver_capability_v033_registry($userId,$force);}

@@ -5,7 +5,11 @@ const chat=new URL('./chat.php',self.location.href);
 const endpoint=new URL('./api/main-feed-push-v1.php',self.location.href);
 const ref=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value);
 const validProof=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
-const route=data=>data?.v===1&&ref(data.event)&&ref(data.installation)&&Number.isSafeInteger(data.agent)&&data.agent>=0
+// HomeServer deliveries have no v1 representation. Keep legacy url input
+// inert and refuse unknown fields on both a push and a later tap.
+const fields=new Set(['v','event','installation','agent','conversation','message','phone','reminder','notice','proof','open','tap','title','body','url']);
+const route=data=>data?.v===1&&Object.keys(data).every(k=>fields.has(k)&&['string','number'].includes(typeof data[k]))
+  &&ref(data.event)&&ref(data.installation)&&Number.isSafeInteger(data.agent)&&data.agent>=0
   &&Number.isSafeInteger(data.conversation)&&data.conversation>0&&Number.isSafeInteger(data.message)&&data.message>=0
   &&(data.phone===undefined||ref(data.phone))&&(data.reminder===undefined||ref(data.reminder))
   &&(data.notice===undefined||(Number.isSafeInteger(data.notice)&&data.notice>0))

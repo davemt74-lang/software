@@ -18,6 +18,19 @@ function phonePushPayload(event){
     return {v:1,event_ref:value.event_ref,receipt_token:value.receipt_token,display};
   }catch(_error){return null;}
 }
+// A denial wins over any bundled text, sender alias or stale live caption.
+// Ignore the two inert fields older servers supplied. Treat new scopes as
+// unavailable until this Cloud-only protocol explicitly understands them.
+function phonePreviewDenial(value){
+  if(!value||value.ok!==true||Object.keys(value).some(k=>!['ok','already_seen','trip_delay_minutes',
+      'trip_eta_arrival_epoch','sender_name','activity_preview','preview_result','url','name'].includes(k)))return {reason:'withdrawn'};
+  if(value.already_seen===true)return {reason:'duplicate'};
+  if(value.preview_result==='private')return {reason:'private'};
+  if(value.preview_result!==undefined&&value.preview_result!=='no_template')return {reason:'withdrawn'};
+  if(value.preview_result==='no_template'&&value.activity_preview)return {reason:'withdrawn'};
+  if(value.activity_preview&&Object.keys(value.activity_preview).some(k=>!['title','body','url'].includes(k)))return {reason:'withdrawn'};
+  return null;
+}
 // WebKit sends Origin: null for same-origin POSTs with no-referrer.
 // Keep requests on this origin, without sending the app path or query string.
 async function phonePushActivityPreview(payload){
@@ -34,9 +47,8 @@ async function phonePushActivityPreview(payload){
       if([403,404,409,410].includes(response.status))return {reason:'withdrawn'};
       return {reason:response.status===401?'access':'unavailable',useDispatch:response.status>=500||[408,429].includes(response.status)};
     }
-    const value=await response.json();
-    if(value?.ok!==true)return {reason:'unavailable'};
-    if(value.already_seen===true)return {reason:'duplicate'};
+    const value=await response.json(),denial=phonePreviewDenial(value);
+    if(denial)return denial;
     const minutes=value.trip_delay_minutes,arrival=value.trip_eta_arrival_epoch,now=Math.floor(Date.now()/1000);
     const sender=typeof value.sender_name==='string'&&value.sender_name.trim()&&Array.from(value.sender_name).length<=40?value.sender_name:null;
     if([5,10,15].includes(minutes))return {title:sender??'Running late',body:'Running about '+minutes+' minutes late.'};
@@ -51,9 +63,12 @@ async function phonePushActivityPreview(payload){
       &&typeof preview.body==='string'&&preview.body.trim()&&Array.from(preview.body).length<=160){
       return {title:preview.title,body:preview.body};
     }
-    const reason=['private','no_template','unavailable','access'].includes(value.preview_result)?value.preview_result:'unavailable';
-    return {reason:reason==='access'||value.preview_result==='unavailable'?'withdrawn':reason,title:sender};
-  }catch(_error){return {reason:controller.signal.aborted?'timeout':'network',useDispatch:true};}
+    return {reason:value.preview_result==='no_template'?'no_template':'unavailable',title:sender};
+  }catch(error){
+    // A successful HTTP response with invalid JSON is not an offline grant.
+    if(error?.name==='SyntaxError')return {reason:'withdrawn'};
+    return {reason:controller.signal.aborted?'timeout':'network',useDispatch:true};
+  }
   finally{clearTimeout(timer);}
 }
 // The push subscription stays available to an installed PWA when a background fetch lacks its holder cookie.
@@ -77,9 +92,9 @@ async function phonePushBackgroundAction(payload,primary){
       referrerPolicy:'strict-origin',signal:controller.signal,headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
       body:JSON.stringify({event_ref:payload.event_ref,proof})});
     if(!response.ok)return {...primary,useDispatch:response.status>=500||[408,429].includes(response.status)};
-    const value=await response.json(),caption=value.activity_preview;
-    if(value.ok===true&&value.already_seen===true)return {reason:'duplicate'};
-    if(value.ok===true&&value.preview_result==='private')return {reason:'private'};
+    const value=await response.json(),denial=phonePreviewDenial(value);
+    if(denial)return denial;
+    const caption=value.activity_preview;
     if(value.ok===true&&typeof caption?.title==='string'&&caption.title.trim()&&Array.from(caption.title).length<=80
       &&typeof caption.body==='string'&&caption.body.trim()&&Array.from(caption.body).length<=160)
       return {title:caption.title,body:caption.body,reason:'background_action'};
@@ -87,7 +102,9 @@ async function phonePushBackgroundAction(payload,primary){
     return value.ok===true && typeof sender==='string' && sender.trim() && Array.from(sender).length<=40
       ? {...primary,title:sender,useDispatch:false} : {...primary,useDispatch:false};
   };
-  try{return await Promise.race([read(),timedOut]);}catch{return offline;}finally{clearTimeout(timer);}
+  try{return await Promise.race([read(),timedOut]);}
+  catch(error){return error?.name==='SyntaxError'?{reason:'withdrawn'}:offline;}
+  finally{clearTimeout(timer);}
 }
 // Keep an outcome-specific proof, never the push capability, payload, phone
 // credential or caption. A proof cannot change the outcome or resolve a tap.
@@ -281,5 +298,5 @@ self.addEventListener('push',event=>{
 self.addEventListener('notificationclick',event=>{
   event.notification.close();const data=event.notification.data;
   if(event.action||!phonePushScope()||data?.v!==1||!phonePushRef(data.event_ref)||Object.keys(data).some(key=>!['v','event_ref'].includes(key))||event.notification.tag!=='vp3-phone-'+data.event_ref)return;
-  event.waitUntil(phonePushOpen(data.event_ref));
+  event.waitUntil(caches.has(muteKey).then(off=>off?undefined:phonePushOpen(data.event_ref)).catch(()=>{}));
 });

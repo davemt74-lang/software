@@ -295,3 +295,27 @@ body:has(#chatQueueDrawer:not([hidden])) .vp3-orb-root{display:none}
 .vp3-live-edit input,.vp3-live-edit textarea,.vp3-live-detail select{max-width:100%;width:100%;box-sizing:border-box;font:inherit}
 .vp3-live-detail details{margin:.65rem 0}.vp3-live-detail summary{cursor:pointer}.vp3-live-detail button{min-height:2rem}
 @media(max-width:550px){.vp3-live-rail{padding-inline:.25rem}.vp3-live-card{padding:.65rem}.vp3-live-person{min-height:2.5rem}.vp3-live-avatars .vp3-live-picture{width:2.25rem;height:2.25rem}}
+
+/* The selfie mirror is separate from participant recognition and recording. */
+dialog.vp3-local-mirror{margin:auto;padding:16px;width:min(92vw,520px);max-height:94dvh;border:1px solid #3f5369;border-radius:18px;background:#0e1b2a;color:#f0f6ff;box-sizing:border-box;font:15px/1.45 system-ui,sans-serif}
+dialog.vp3-local-mirror::backdrop{background:#050d1ac9}
+.vp3-local-mirror :is(header,footer){display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.vp3-local-mirror video{display:block;width:100%;max-height:58dvh;border-radius:12px;margin:12px 0;background:#080f19}
+.vp3-local-mirror [role=status]{font-size:14px;color:#c5d6e7;margin:12px 0}
+.vp3-local-mirror button{min-height:42px;padding:8px 13px;border:1px solid #54728f;background:#20364e;color:#e6efff;border-radius:9px;cursor:pointer;font:600 14px system-ui,sans-serif}
+.vp3-local-mirror [hidden]{display:none}
+.vp3-local-mirror [data-stop]{background:#582935;color:#ffe2e5;border-color:#984457}
+.vp3-local-mirror [data-pose]{background:#97e8cf;color:#0c2937}
+.vp3-local-mirror button:disabled{opacity:.55}
+/* A non-modal lens preview keeps Chat usable and never captures input. */
+dialog.vp3-local-mirror.vp3-avatar-dock{position:fixed;z-index:2147471000;inset:76px 12px auto auto;width:min(228px,calc(100vw - 24px));margin:0;padding:10px 12px;max-height:calc(100dvh - 170px);box-shadow:0 6px 24px #06132740;font-size:13px}
+.vp3-avatar-dock footer{display:none}
+.vp3-avatar-dock video{width:54px;height:54px;object-fit:cover;float:left;margin:10px 10px 4px 0}
+.vp3-avatar-dock button{font-size:12px;padding:5px 8px;min-height:36px}
+.vp3-avatar-pair>div{display:flex;justify-content:space-evenly;gap:4px}
+.vp3-avatar-pair figure{margin:4px 0;text-align:center}
+.vp3-avatar-pair canvas{display:block;width:56px;height:56px}
+.vp3-avatar-pair :is(small,span,button,label){display:block;margin:4px 0}
+.vp3-avatar-pair small{color:#c1d1df}
+.vp3-avatar-pair [data-explain],.vp3-avatar-pair [data-calibrate]{background:#95e1ce;color:#07261e}
+@media(max-width:500px){dialog.vp3-local-mirror.vp3-avatar-dock{inset:64px 6px auto auto;width:196px;padding:7px 9px}.vp3-avatar-dock video,.vp3-avatar-pair canvas{width:44px;height:44px}.vp3-avatar-dock header strong{font-size:12px}.vp3-avatar-pair small{font-size:11px}}
