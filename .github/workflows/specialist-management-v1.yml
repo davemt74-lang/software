@@ -113,7 +113,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: davemt74-lang/vfit
-          ref: f4307b255d1b9b978154030409d92ecaac08538c
+          ref: 2e3f17a73d670228e8a0b2eb165d668669d04b96
           path: .fitness-r30
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
