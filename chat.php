@@ -704,6 +704,26 @@ $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-specialis
     . '<script src="'.e(url('/call-image-followups-v1.js?v='.substr(hash_file('sha256',__DIR__.'/call-image-followups-v1.js'),0,12))).'"></script>'
     . '<script>window.VP3_CANVAS_MEDIA_V1='.json_encode(['endpoint'=>url('/api/chat-canvas-media-v1.php'),'csrf'=>csrf_token(),'userId'=>(int)$user['id'],'agentId'=>(int)($activeUserAgent['id']??0)],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE).';</script>'
     . '<script src="'.e(url('/chat-canvas-media-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-canvas-media-v1.js'),0,12))).'"></script>';
+require_once __DIR__.'/includes/fourbag-v33.php';
+if ($pdoForAgent && vp3_fb33_private($user) && empty($activeUserAgent['is_profile_agent'])
+    && !in_array($activeUserAgent['agent_role'] ?? '', ['platform_admin','profile'], true)) {
+    try {
+        $fourbagConfig = [
+            'endpoint'=>url('/api/fourbag-player-v1.php'), 'csrf'=>csrf_token(),
+            'ownerId'=>(int)$user['id'], 'agentId'=>(int)($activeUserAgent['id']??0),
+            'connected'=>(vp3_fb33_row($pdoForAgent,(int)$user['id'])['link_state']??'')==='linked',
+            'manageUrl'=>url('/connections.php?app=fourbag#connections-app-fourbag'),
+            'fourbagUrl'=>vp3_fb33_origin().'/connect.php#agent',
+        ];
+        $cognitiveCardsRuntime .= '<script>window.VP3_FOURBAG_V1='.json_encode($fourbagConfig,
+            JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_THROW_ON_ERROR).';</script>'
+            . '<link rel="stylesheet" href="'.e(url('/chat-fourbag-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-fourbag-v1.css'),0,12))).'">'
+            . '<script src="'.e(url('/chat-fourbag-character-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-fourbag-character-v1.js'),0,12))).'" defer></script>'
+            . '<script src="'.e(url('/chat-fourbag-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-fourbag-v1.js'),0,12))).'" defer></script>';
+    } catch (Throwable) {
+        // A missing or unavailable connection must not prevent private Chat from opening.
+    }
+}
 require_once __DIR__.'/includes/hardware-builds-chat-v1.php';
 $cognitiveCardsRuntime .= vp3_hardware_chat_runtime_v1($user,(int)($activeUserAgent['id']??0),(string)$workingAttentionBinding);
 require_once __DIR__.'/includes/hardware-store-chat-v1.php';

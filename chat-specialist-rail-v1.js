@@ -10,8 +10,10 @@
     image_generation:'image-generator',missions:'mission','agent-eyes':'eyes',transcriptions:'transcripts',
     transcript:'transcripts',annotations:'annotation','canvas-apps':'canvas','agent-development':'development',brainstorming:'brainstorm'};
   const specialistId = key => { const id = String(key).split(':',1)[0]; return aliases[id] || id; };
-  const allowed = entry => !managed || specialistId(entry.type || entry.key) === 'ob1'
-    || roster?.get(specialistId(entry.type || entry.key))?.rail_visible === true;
+  // Fourbag has its own launcher but uses the existing Connected Sites grant.
+  const permissionId = entry => entry.type === 'fourbag' ? 'connected-sites' : specialistId(entry.type || entry.key);
+  const allowed = entry => !managed || permissionId(entry) === 'ob1'
+    || roster?.get(permissionId(entry))?.rail_visible === true;
   const compact = window.matchMedia('(max-width: 760px)');
   const drawer = window.matchMedia('(max-width: 820px)');
   const activeStates = new Set(['queued','running','paused']);
@@ -20,6 +22,7 @@
   const presenceStates = new Set([...assignmentStates,'thinking','working','waiting_specialist','waiting_owner','waiting_reply',
     'ready_to_report','checked','idle','unknown','blocked','unavailable','armed','awaiting_consent']);
   const icons = {
+    fourbag:'M7 3h10l4 17H3L7 3Z M10 8a2 1.7 0 1 0 4 0 2 1.7 0 1 0-4 0 M9 14l4-1 1 4-4 1z',
     production:'M3 7h18v14H3z M3 7l-1-4 18-3 1 4z M7 2l3 4 M14 1l3 4',
     video:'M3 5h13v14H3z M16 10l5-4v12l-5-4 M6 5v14 M3 9h3 M3 15h3',
     annotation:'M4 4h16v16H4z M7 15l8-8 2 2-8 8H7z',
@@ -171,7 +174,7 @@
       }
     }
     for (const entry of entries.values()) {
-      const id = specialistId(entry.type || entry.key);
+      const id = permissionId(entry);
       if (!allowed(entry)) {
         if (opened?.entry === entry) closePanel(true);
         if (previous?.get(id)?.rail_visible) {
@@ -192,6 +195,12 @@
 
   function setButtonPanel(entry, expanded = false) {
     const button = entry.button;
+    if (entry.type === 'fourbag') {
+      button.setAttribute('aria-controls','vp3FourbagDialog');
+      button.setAttribute('aria-expanded',String(!!document.getElementById('vp3FourbagDialog')?.open));
+      button.setAttribute('aria-haspopup','dialog');
+      return;
+    }
     if (!expanded && button.getAttribute('aria-controls') === 'vp3ChatSpecialistActivity'
         && button.getAttribute('aria-expanded') === 'true') return;
     button.setAttribute('aria-controls',!expanded && window.VP3AgentActivityHub?.openSpecialist
@@ -270,6 +279,10 @@
     if (!entry || !allowed(entry)) return false;
     if (!fresh(entry)) expire(entry);
     if (!entries.has(key)) return false;
+    if (entry.type === 'fourbag') {
+      closePanel(false);
+      return entry.onView?.(trigger || entry.button,focusReturn) === true;
+    }
     if (opened?.entry === entry) closePanel(true);
     else openPanel(entry,trigger || entry.button,focusReturn);
     return true;
@@ -282,6 +295,7 @@
     if (!fresh(entry)) expire(entry);
     if (!entries.has(key)) return false;
     const launcher = trigger || entry.button;
+    if (entry.type === 'fourbag') return open(key,launcher,focusReturn);
     const hub = window.VP3AgentActivityHub;
     if (hub?.openSpecialist) {
       closePanel(false);

@@ -7029,6 +7029,9 @@
       }
       applyInitiativeFollowthroughV1(data.initiative_followthrough);
       if (data.initiative_followthrough) window.dispatchEvent(new Event('vp3:initiative-reply-updated'));
+      if (data.connected_site_context_v1?.provider === 'fourbag' || data.answer?.startsWith?.('Fourbag · ')) {
+        window.dispatchEvent(new Event('vp3:fourbag-player-changed'));
+      }
       bindCoordinationReplyV1(reply,data);
       bindInitiativeActionV1(reply,data.initiative_action,data.initiative_followthrough);
       bindMeetingActionV1(reply,data.meeting_action);
@@ -8087,6 +8090,7 @@
     isRestoring:() => initialRestorePending || restoringConversation > 0,
     isInitialRestorePending:() => initialRestorePending,
     isReady:() => contextReady && restoringConversation === 0,
+    isPrivateOwner:() => initiativeIdentityMatchesV1() && !historyParticipant && !window.VP3ParticipantContinuity?.selectedContext?.(),
     historyLanding:()=>({conversation_id:conversationId,focus_unread:historyFocusUnread}),
     isBusy:() => busy || emailInstructionTurn !== null || initialRestorePending || restoringConversation > 0,
     retireInterruptedVoiceTurn:() => {
