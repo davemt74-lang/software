@@ -155,6 +155,12 @@ if(isset($mainSidebarLinkIndex['music_workspace'])){
         }else{
             $mainSidebarLinkIndex[$key]=['key'=>$key,'label'=>$label,'url'=>url($path),'group'=>'creator'];
         }
+        // A direct Builder link may select a different authorized studio than
+        // the active session. Preserve that context only after the menu gate.
+        if($mainSidebarActive==='vp3_builder' && ($mainSidebarBuilderWorkspaceId??0)>0
+            && in_array($key,['vp3_builder','music_workspace','music_library','music_releases'],true)){
+            $mainSidebarLinkIndex[$key]['url']=url($path.'?workspace='.(int)$mainSidebarBuilderWorkspaceId);
+        }
         $mainSidebarPrimaryOrder[]=$key;$mainSidebarPrimaryKeys[$key]=true;
         $mainSidebarPrimaryLabels[$key]=$label;$mainSidebarPrimaryIcons[$key]=$icon;$mainSidebarPrimarySections[$key]='Music';
     }
@@ -417,4 +423,4 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
 <?php if ($mainSidebarIsChat): ?><script data-chat-rail-controls-v132 src="<?= e(url('/chat-rail-controls-v132.js?v='.substr(hash_file('sha256', __DIR__.'/../chat-rail-controls-v132.js'), 0, 12))) ?>" defer></script><?php endif; ?>
 <?php if ($mainSidebarRenderAgentVoiceAssets): ?><script data-member-agent-voice-menu src="<?= e(url('/member-agent-voice-menu.js?v=' . $mainSidebarAgentVoiceMenuBuild)) ?>" defer></script><?php endif; ?>
 
-<?php require __DIR__.'/agent-orb.php'; ?>
+<?php if ($mainSidebarShowAgentOrb ?? true) require __DIR__.'/agent-orb.php'; ?>

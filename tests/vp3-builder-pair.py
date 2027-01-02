@@ -82,15 +82,41 @@ def editor(browser, details, output, engine):
     if not cookie:
         sf['login'](page, base)
     loc = page.locator
+    def warns_on_leave():
+        return page.evaluate("!window.dispatchEvent(new Event('beforeunload', {cancelable:true}))")
+
+    # Sample the leave guard while each request is actually pending. Drop the
+    # first audio chunk after autosave, then reselect the same file and retry.
+    transfers = re.compile(r'[?&]op=(chunk|prepare|build|freeze)(?:&|$)')
+    protected = []
+    def check_transfer(route):
+        op = transfers.search(route.request.url).group(1)
+        protected.append((op, warns_on_leave()))
+        if op == 'chunk' and len(protected) == 1:
+            route.abort()
+        else:
+            route.continue_()
+    page.route(transfers, check_transfer)
+
+    def check_shell():
+        header, sidebar = (('[data-member-header]', '#chatSidebar') if cookie
+                           else ('.admin-topbar', '#sidebar'))
+        expect(loc(header)).to_have_count(1)
+        expect(loc(header)).to_contain_text('VP3 Builder')
+        expect(loc(sidebar)).to_have_count(1)
+        expect(loc('#vp3-builder')).to_have_css('background-color','rgb(255, 255, 255)')
+        assert loc('#vp3-builder').evaluate('root => root.scrollWidth <= root.clientWidth + 1')
     def tab(n):
         loc(f'[data-section="{n}"]').click()
         small(page)
+        check_shell()
     def complete():
         expect(loc('#notice')).not_to_have_class(re.compile('busy'), timeout=30000)
         assert not loc('#notice.error').count(), loc('#notice').inner_text()
     try:
         page.goto(base+url)
         expect(loc('#library')).to_be_visible()
+        check_shell()
         expect(loc('#choices :checked')).to_have_count(1)
         loc('#attach').click()
         complete()
@@ -103,12 +129,20 @@ def editor(browser, details, output, engine):
         loc('#artist').fill('Private studio')
         loc('#title').fill('Field Studies')
         loc('[data-key="tracks.0.title"]').fill('Opening')
+        assert warns_on_leave()
+        loc('#files').set_input_files(silent())
+        expect(loc('#notice.error')).to_be_visible()
+        assert protected == [('chunk', True)]
+        expect(loc('#revision')).to_contain_text('Saved')
+        assert not warns_on_leave()
         loc('#files').set_input_files(silent())
         complete()
+        expect(loc('[data-repeat]')).to_have_count(2)
+        assert not warns_on_leave()
         loc('[data-repeat="0"]').click()
         expect(loc('[data-repeat]')).to_have_count(3)
         for i, line in enumerate(['First appearance', 'Interlude', 'Return appearance']):
-            loc('summary').nth(i).click()
+            loc('#panel summary').nth(i).click()
             loc(f'[data-key="tracks.{i}.lyrics"]').fill(line)
         if args.extras:
             def fill(key, value):
@@ -212,6 +246,7 @@ def editor(browser, details, output, engine):
                 profile='VP3M 1.1' if args.extras else 'VP3M 1.0'
                 expect(loc('.dispatch-title')).to_contain_text(profile)
                 expect(loc('[data-act="reserve"]')).to_be_enabled()
+                check_shell()
                 print('PASS order desk',engine,brand,kind,profile,flush=True)
                 loc('[data-act="back"]').click()
                 complete()
@@ -244,6 +279,7 @@ def editor(browser, details, output, engine):
         complete()
         expect(loc('.recent')).to_have_count(1)
         small(page)
+        check_shell()
         loc('[data-new="ep"]').click()
         complete()
         loc('#title').fill('Overlapping edit')
@@ -260,6 +296,9 @@ def editor(browser, details, output, engine):
         complete()
         expect(loc('#title')).to_have_value('Overlapping edit')
         assert peer.url != page.url
+        assert not warns_on_leave()
+        assert {op for op, _ in protected} == {'chunk', 'prepare', 'build', 'freeze'}
+        assert all(guard for _, guard in protected), protected
         assert not errors, errors
     except Exception:
         print(page.url, errors, loc('body').inner_text()[:800], flush=True)

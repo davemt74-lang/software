@@ -66,7 +66,7 @@ function vp3b_music_context(bool $api): array
         return [
             'brand'=>'vp3','scope'=>"artist:$owner:workspace:$wid",'actor'=>(string)$uid,
             'authority'=>"vp3:artist:$owner:workspace:$wid",'authorized'=>$authorized,'publish'=>$owner===$uid,
-            'title'=>(string)$workspace['workspace_name'],'releaseTitle'=>$title,
+            'workspaceId'=>$wid,'title'=>(string)$workspace['workspace_name'],'releaseTitle'=>$title,
             'back'=>url('/music-workspace.php?workspace='.$wid),
             'endpoint'=>url('/api/vp3-builder.php?workspace='.$wid.($release!==''?'&release='.$release:'')),
             'csrf'=>$token,
