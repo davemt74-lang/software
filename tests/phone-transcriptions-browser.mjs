@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
@@ -35,7 +36,7 @@ try{
    return ok({});
  });
  await page.goto('https://companion.test/phone-location.php');
- await page.getByRole('tab',{name:'Transcriptions'}).click();
+ await openPhoneApp(page,'transcriptions');
  await page.getByRole('link',{name:'Studio interview'}).click();
  await page.getByRole('heading',{name:'Studio interview'}).waitFor();
  assert.equal(await page.evaluate(()=>!!window.testMic),false);

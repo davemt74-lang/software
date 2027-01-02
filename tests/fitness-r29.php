@@ -33,6 +33,8 @@ $wire=static function(string $op,array $extra=[])use($pdo):array {
     $body=json_encode(['uid'=>1,'ts'=>time(),'op'=>$op]+$extra,JSON_THROW_ON_ERROR);
     return vp3_fit_receive_v1($pdo,$key,$body,hash_hmac('sha256',"VP3-Fitness/13\n".$body,$key));
 };
+require_once dirname(__DIR__).'/includes/fitness-chat-card-v1.php';
+$card=static fn()=>vp3_fitness_chat_card_sync_v1($pdo,$one,17,170);
 $both='Compare my meals and workouts';
 $meal='Fitness Specialist, compare my meals';
 scope_check(str_contains($ask($meal),'no active'),'Disabled specialist cannot read nutrition');
@@ -62,6 +64,10 @@ foreach ([$s+['photo'=>'jpeg'],['totals'=>['protein'=>['notes'=>'secret']+$total
     try { $send($bad); throw new LogicException('Accepted invalid summary'); }
     catch (InvalidArgumentException $e) {}
 }
+$diary=$card();
+scope_check(!$diary['workouts_allowed'] && !$diary['workouts'] && $diary['nutrition_allowed']
+    && $diary['nutrition']===['day'=>$day,'kcal'=>314,'partial'=>false,'water_ml'=>200]
+    && !$diary['activity'],'Nutrition-only Chat card keeps the diary date and omits unshared workouts');
 scope_check(str_contains($ask('Compare my meals'),'314 kcal')&&str_contains($ask($meal),'17.5 g protein (partial)')
     &&str_contains($ask($both),'Workout sharing is off')&&!str_contains($ask('Compare my workouts'),'314 kcal'),
     'Nutrition-only accounts get dated coverage with missing and partial facts');
@@ -107,10 +113,16 @@ $rows=$pdo->query("SELECT id,role,message,context_json,created_at FROM chat_mess
 $read=static fn()=>vp3_agent_chat_history_content_v2160($pdo,$one,17,170,$rows)[0]['message'];
 scope_check(count($rows)===1 && !str_contains(json_encode($rows),'428 kcal') && str_contains($read(),'428 kcal') && !str_contains($read(),'314 kcal'),
     'Stored receipts are generic, replay projects the corrected day');
+$delivered=$card();
+scope_check($delivered['nutrition']['kcal']===428 && array_column($delivered['activity'],'action')===['nutrition_review'],
+    'Nutrition card receipt matches the approved, published digest');
 $s['revision']=3;$s['totals']['kcal']['value']=501;
 scope_check($send($s)==='sent'&&str_contains($read(),'501 kcal')&&!str_contains($read(),'428 kcal'),'Existing posts update without duplication');
 scope_check($wire('nutrition-remove',['summary'=>['day'=>$day,'revision'=>4],'approval'=>$key])['state']==='sent'
     &&$send($s)==='stale'&&!str_contains($read(),'501 kcal')&&!str_contains($ask($meal),'501 kcal'),'Tombstones prevent stale delivery and replay');
+$retracted=$card();
+scope_check(!$retracted['nutrition'] && !$retracted['activity'] && $retracted['nutrition_allowed'],
+    'Removing a day hides both the totals and the review from the card');
 $s['revision']=5;$send($s);
 scope_check($choice('pause')&&$send($s)==='consent'&&!str_contains($read(),'501 kcal')&&$choice('allow')&&$send($s)==='consent'
     &&!str_contains($ask($meal),'501 kcal'),'Resume requires a new preview and cannot resurface hidden days');

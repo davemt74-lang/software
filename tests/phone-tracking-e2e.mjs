@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -237,7 +238,7 @@ async function verifyTwoPhoneRoutes(baseURL, apiOwner, owner, other) {
 }
 
 async function openPhoneLocation(page){
-  await page.locator('#phone-tab-location').click();
+  await openPhoneApp(page,'location');
   if(!await page.locator('#phone-location-controls').evaluate(el=>el.open))await page.locator('#phone-location-controls summary').click();
 }
 async function startWithFreshSensorReading(page, context, reading) {
@@ -470,7 +471,7 @@ async function browserJourney(baseURL, owner, other) {
   await panel.getByLabel('Information message',{exact:true}).fill('What time is best for the private fixture review?');
   await panel.getByRole('button',{name:'Send to phone',exact:true}).click();
   await panel.getByText('What time is best for the private fixture review?',{exact:true}).waitFor();
-  await phone.getByRole('tab',{name:'Requests',exact:true}).click();
+  await openPhoneApp(phone,'requests');
   const holderInbox=phone.locator('#phone-information');
   await eventually('Phone did not receive open request count',async()=> (await holderInbox.locator('summary').innerText()).includes('(1 open)'));
   assert.equal(await holderInbox.evaluate(el=>el.open),true);
@@ -628,7 +629,6 @@ async function browserJourney(baseURL, owner, other) {
 
 async function verifyPhoneTabs(phone) {
   const connection = phone.locator('#phone-tab-connection');
-  const chat = phone.getByRole('tab', {name:'Chat', exact:true});
   const input = phone.locator('#phone-chat-input');
   async function verifyDock() {
     assert.equal(await input.isVisible(), true);
@@ -654,8 +654,8 @@ async function verifyPhoneTabs(phone) {
   await connection.click();
   await verifyConnection();
   await screenshot(phone, 'phone-connection-tab');
-  await chat.click();
-  assert.equal(await chat.getAttribute('aria-selected'), 'true');
+  await openPhoneApp(phone,'chat');
+  assert.equal(await phone.locator('#phone-chat').isVisible(),true);
   assert.equal(await phone.locator('#phone-controls').isVisible(), false);
   await input.fill('Meet me at the studio');
   assert.equal(await phone.locator('#phone-chat-send').isEnabled(), true);
@@ -664,7 +664,7 @@ async function verifyPhoneTabs(phone) {
   await screenshot(phone, 'phone-chat-tab');
   await connection.click();
   await verifyConnection();
-  await chat.click();
+  await openPhoneApp(phone,'chat');
   assert.equal(await input.inputValue(), 'Meet me at the studio');
   await input.fill('');
   await connection.click();
@@ -828,7 +828,7 @@ async function multiPhoneJourney({ baseURL, desktop, outsider, owner, other, map
   await choosePhone(deviceId);
   // The owner enables a single paired phone to create a place while its live GPS remains off.
   const grantButton = map.locator('#phone-detail [data-action=set_holder_place_access]');
-  await phone.getByRole('tab',{name:'Chat',exact:true}).click();
+  await openPhoneApp(phone,'chat');
   await phone.locator('#phone-apps-toggle').click();
   assert.equal(await phone.locator('#phone-app-save-place').isVisible(),false);
   await grantButton.click();

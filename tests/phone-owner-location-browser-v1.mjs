@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {spawn,execFileSync} from 'node:child_process';
@@ -95,7 +96,7 @@ try{
   await main.locator('#phone-section-trips').click();
   await main.locator('#phone-owner-share-duration').selectOption('15');
   if(!tripMode)await main.locator('#phone-section-location').click();
-  await phone.getByRole('tab',{name:'Location',exact:true}).click();
+  await openPhoneApp(phone,'location');
   assert.equal(await phone.locator('#phone-owner-map').isVisible(),true);
   assert.equal(await phone.locator('#phone-connection #phone-checkins').count(),0);
   assert.equal(await phone.locator('#phone-location-controls').evaluate(e=>e.open),false,'map is primary; personal controls start collapsed');
@@ -274,10 +275,10 @@ try{
   assert.ok((await phoneAPI(handset,'status')).device.owner_location.arrival.arrived_epoch>0,'native browser movement confirms owner arrival at the receiver');
   assert.equal((await phoneAPI(second,'status')).device.owner_location.arrival.arrived_epoch,0,'another phone does not receive this arrival');
   await phone.locator('#phone-location-controls summary').click();
-  await phone.getByRole('tab',{name:'Chat',exact:true}).click();await phone.getByRole('tab',{name:'Location',exact:true}).click();
+  await openPhoneApp(phone,'chat');await openPhoneApp(phone,'location');
   assert.equal(await phone.locator('#phone-location-page').evaluate(e=>e.scrollTop),0,'returning to Location brings the map and arrival banner back to the top');
   await phone.locator('#phone-owner-map').dispatchEvent('pointerdown');
-  if(process.env.VP3_PHONE_SCREENSHOTS){mkdirSync(process.env.VP3_PHONE_SCREENSHOTS,{recursive:true});for(const width of [320,390,1280]){await phone.setViewportSize({width,height:844});await phone.getByRole('tab',{name:'Chat',exact:true}).click();await phone.getByRole('tab',{name:'Location',exact:true}).click();await phone.screenshot({path:path.join(process.env.VP3_PHONE_SCREENSHOTS,(tripMode?'trip-status-':'owner-location-')+width+'.png')});const geometry=await phone.evaluate(()=>({body:document.documentElement.scrollWidth,width:innerWidth,bottom:document.getElementById('phone-location').getBoundingClientRect().bottom,height:innerHeight}));assert.ok(geometry.body<=geometry.width+1&&geometry.bottom<=geometry.height+2,JSON.stringify(geometry));}}
+  if(process.env.VP3_PHONE_SCREENSHOTS){mkdirSync(process.env.VP3_PHONE_SCREENSHOTS,{recursive:true});for(const width of [320,390,1280]){await phone.setViewportSize({width,height:844});await openPhoneApp(phone,'chat');await openPhoneApp(phone,'location');await phone.screenshot({path:path.join(process.env.VP3_PHONE_SCREENSHOTS,(tripMode?'trip-status-':'owner-location-')+width+'.png')});const geometry=await phone.evaluate(()=>({body:document.documentElement.scrollWidth,width:innerWidth,bottom:document.getElementById('phone-location').getBoundingClientRect().bottom,height:innerHeight}));assert.ok(geometry.body<=geometry.width+1&&geometry.bottom<=geometry.height+2,JSON.stringify(geometry));}}
   await main.getByRole('button',{name:stopLabel,exact:true}).click();
   await phone.getByText(/No location is being shared/).waitFor();
   assert.equal(await phone.locator('#phone-owner-map .phone-owner-position,#phone-owner-map .phone-owner-accuracy').count(),0,'stopping owner removes its pin and accuracy');
@@ -294,7 +295,7 @@ try{
     await phone.getByRole('button',{name:'Phone settings',exact:true}).first().click();
     await phone.getByText('View notification history',{exact:true}).click();
     for(const label of ['On my way','Nearby','Arrived','Trip ended'])await phone.locator('#phone-push-history strong').filter({hasText:label+' · '}).first().waitFor();
-    await phone.getByRole('tab',{name:'Location',exact:true}).click();
+    await openPhoneApp(phone,'location');
     await phone.locator('#phone-owner-trip-progress summary').click();
     assert.equal(await phone.locator('#phone-owner-trip-progress li[data-reached=true]').count(),4,'Location retains the complete four-stage timeline after ending');
     if(process.env.VP3_PHONE_SCREENSHOTS){
@@ -370,7 +371,7 @@ try{
     const shareEta=main.getByRole('checkbox',{name:'Share live route and driving ETA'});
     assert.equal(await shareEta.isChecked(),false,'per-trip route consent is off by default');
     await shareEta.check();
-    await phone.getByRole('tab',{name:'Chat',exact:true}).click();
+    await openPhoneApp(phone,'chat');
     await desktop.setGeolocation({latitude:33.455,longitude:-112.07,accuracy:8});
     pushFixture('dispatch');
     await main.getByRole('button',{name:'On my way',exact:true}).click();
@@ -378,7 +379,7 @@ try{
     const tripRef=(await phoneAPI(handset,'status')).device.owner_location.trip.current.trip_ref;
     assert.equal((await phoneAPI(second,'trip_eta',{trip_ref:tripRef})).refreshed,false,'the other paired phone cannot request an estimate');
     assert.equal(routeCalls.length,0,'status reads and an inactive Location tab do not contact the route service');
-    await phone.getByRole('tab',{name:'Location',exact:true}).click();
+    await openPhoneApp(phone,'location');
     await phone.locator('#phone-owner-destination-legend').filter({hasText:'Studio'}).waitFor();
     await phone.locator('#phone-owner-distance-label').filter({hasText:'Distance to destination'}).waitFor();
     assert.equal(await phone.locator('.phone-trip-phone-position').count(),0);
@@ -404,8 +405,8 @@ try{
       mkdirSync(process.env.VP3_PHONE_SCREENSHOTS,{recursive:true});
       for(const width of [320,390,1280]){
         await phone.setViewportSize({width,height:844});
-        await phone.getByRole('tab',{name:'Chat',exact:true}).click();
-        await phone.getByRole('tab',{name:'Location',exact:true}).click();
+        await openPhoneApp(phone,'chat');
+        await openPhoneApp(phone,'location');
         await phone.locator('#phone-owner-route-value').filter({hasText:/1[01] min/}).waitFor();
         // Measure the route overview after using its control at each viewport.
         await phone.locator('#phone-owner-follow').click();
@@ -484,7 +485,7 @@ try{
       &&response.request().postDataJSON()?.action==='push_resolve');
     await phone.goto('/phone-location.php?push_event='+etaRef);
     assert.deepEqual((await (await etaOpened).json()).target,{tab:'location'});
-    await phone.getByRole('tab',{name:'Location',exact:true}).waitFor();
+    await phone.locator('#phone-location-page').waitFor();
     const etaRecord=(await phoneAPI(handset,'status')).device.push.delivery.history.items.find(item=>item.kind==='owner_trip_eta');
     assert.equal(etaRecord?.stage,'opened');
     assert.equal(etaRecord.eta_arrival_epoch,etaPreview.trip_eta_arrival_epoch);

@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -321,7 +322,7 @@ async function verifyMapMarker(origin, desktop, owner, idle) {
   assert.equal(await map.locator('#phone-detail').getAttribute('data-device-id'),idle.device.id);
   assert.equal(await map.locator('#phone-stream-dialog').isVisible(),false,'an ordinary GPS pin still selects its phone');
   assert.equal(await map.locator('.phone-map-marker.is-streaming').count(),0);
-  await paired.phone.getByRole('tab',{name:'Chat',exact:true}).click();
+  await openPhoneApp(paired.phone,'chat');
   await paired.phone.locator('#phone-apps-toggle').click();
   await paired.phone.locator('#phone-app-camera').click();
   await paired.phone.locator('#phone-camera-local').click();
@@ -402,7 +403,7 @@ async function quickShareHistory(origin,desktop,owner) {
   writeFileSync(worker,simulated);
   const {phone,context,device}=await pair(origin,desktop,owner,'Pocket camera');
   await context.grantPermissions(['camera','microphone'],{origin});
-  await phone.locator('#phone-tab-chat').click();
+  await openPhoneApp(phone,'chat');
   await phone.locator('#phone-apps-toggle').click();
   await phone.locator('#phone-app-camera').click();
   await phone.locator('#phone-camera-local').click();
@@ -645,7 +646,7 @@ async function verifyPreviews(origin,desktop,owner,outsider){
   // Enter via the phone's app menu with only the existing pairing cookie.
   await selected.context.clearCookies({name:'PHPSESSID'});
   await selected.phone.goto('/phone-location.php');
-  await selected.phone.getByRole('tab',{name:'Chat',exact:true}).click();
+  await openPhoneApp(selected.phone,'chat');
   await selected.phone.locator('#phone-apps-toggle').click();
   await selected.phone.locator('#phone-app-camera').click();
   assert.equal(await selected.phone.evaluate(()=>window.cameraReads.length),0,'opening Camera leaves the sensor idle');

@@ -39,22 +39,40 @@ function vp3_phone_meal_mac_v1(string $secret,array $device,int $grant,string $c
 function vp3_phone_meal_holder_v1(PDO $pdo,string $token,string $action,array $input): array
 {
     $id=$input['device_id']??null;
-    if (!in_array($action,['meal_status','meal_open'],true) || count($input)!==1
+    if (!in_array($action,['meal_status','meal_open','connected_apps'],true) || count($input)!==1
         || !is_string($id) || !preg_match('/^[a-f0-9]{32}$/D',$id)) {
         throw new RuntimeException('Check the phone request.',422);
     }
-    if (!vp3_phone_secret_valid_v1($token)) return ['eligible'=>false];
+    $apps=$action==='connected_apps';
+    $off=$apps?['fitness'=>false,'fourbag'=>false,'eligible'=>false]:['eligible'=>false];
+    if (!vp3_phone_secret_valid_v1($token)) return $off;
     $hash=vp3_extension_hash_v2000($token);
     $owner=(int)vp3_phone_sql_v1($pdo,'SELECT owner_user_id FROM vp3_phone_devices_v1 WHERE id=? AND token_hash=?',
         [$id,$hash])->fetchColumn();
     $secret=vp3_fitness_client_secret_v1();
-    if (!$owner || $secret==='') return ['eligible'=>false];
-    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$id,$hash,$secret,$action):array {
-        $grant=vp3_phone_meal_grant_v1($pdo,$owner);
-        if ($grant===null) return ['eligible'=>false];
+    if (!$owner || (!$apps && $secret==='')) return $off;
+    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$id,$hash,$secret,$action,$apps,$off):array {
+        if ($apps) {
+            if (vp3_phone_authorized_owner_v1($pdo,$owner,true)===null
+                || (function_exists('vp3_participant_scope_v1') && vp3_participant_scope_v1()!==null)
+                || !vp3_phone_dashboard_ready_v1($pdo)) return $off;
+        } else {
+            $grant=vp3_phone_meal_grant_v1($pdo,$owner);
+            if ($grant===null) return $off;
+        }
         $device=vp3_phone_row_v1($pdo,$owner,$id);
-        if (!hash_equals($device['token_hash'],$hash) || !vp3_phone_meal_personal_v1($pdo,$device)) {
-            return ['eligible'=>false];
+        if (!hash_equals($device['token_hash'],$hash) || !vp3_phone_meal_personal_v1($pdo,$device)) return $off;
+        if ($apps) {
+            // Home needs link flags only. Never open either app, issue a meal proof,
+            // read a player token or poll a third-party gateway on a phone refresh.
+            $fitness=!empty(vp3_fitness_grant_v2($pdo,$owner)['linked']);
+            $fourbag=false;
+            if (schema_metadata_table_exists($pdo,'vp3_fourbag_v33')) {
+                $check=$pdo->prepare("SELECT 1 FROM vp3_fourbag_v33 WHERE owner_id=? AND link_state='linked' AND created_at>?");
+                $check->execute([$owner,time()-90*86400]);
+                $fourbag=(bool)$check->fetchColumn();
+            }
+            return ['fitness'=>$fitness,'fourbag'=>$fourbag,'eligible'=>$fitness&&$secret!==''];
         }
         if ($action==='meal_status') return ['eligible'=>true];
         $challenge=(time()+VP3_PHONE_MEAL_SECONDS_V1).'.'.bin2hex(random_bytes(16));

@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {execFileSync,spawn} from 'node:child_process';
@@ -127,7 +128,7 @@ try{
   }
   await main.goto('/phone-tracking.php');
   await phone.goto('/phone-location.php');
-  await phone.getByRole('tab',{name:'Location',exact:true}).click();
+  await openPhoneApp(phone,'location');
   await main.locator('#phone-selector').click();
   await main.locator('[data-focus="'+device.id+'"]').click();
   await main.locator('#phone-section-trips').click();
@@ -403,7 +404,7 @@ try{
   const returned=await handset.newPage();
   returned.on('pageerror',error=>errors.push(error.message));
   await returned.goto('/phone-location.php');
-  await returned.getByRole('tab',{name:'Location',exact:true}).click();
+  await openPhoneApp(returned,'location');
   await returned.getByRole('link',{name:'Directions to destination',exact:true}).waitFor();
   await returned.locator('.phone-trip-road-route').waitFor({state:'attached'});
   assert.equal(await returned.locator('.phone-trip-stop-position').count(),0);

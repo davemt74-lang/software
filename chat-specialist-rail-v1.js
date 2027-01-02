@@ -22,6 +22,7 @@
   const presenceStates = new Set([...assignmentStates,'thinking','working','waiting_specialist','waiting_owner','waiting_reply',
     'ready_to_report','checked','idle','unknown','blocked','unavailable','armed','awaiting_consent']);
   const icons = {
+    fitness:'M2 10v4 M5 6v12 M8 8v8 M8 12h8 M16 8v8 M19 6v12 M22 10v4 M2 12h3 M19 12h3',
     fourbag:'M7 3h10l4 17H3L7 3Z M10 8a2 1.7 0 1 0 4 0 2 1.7 0 1 0-4 0 M9 14l4-1 1 4-4 1z',
     production:'M3 7h18v14H3z M3 7l-1-4 18-3 1 4z M7 2l3 4 M14 1l3 4',
     video:'M3 5h13v14H3z M16 10l5-4v12l-5-4 M6 5v14 M3 9h3 M3 15h3',
@@ -195,9 +196,9 @@
 
   function setButtonPanel(entry, expanded = false) {
     const button = entry.button;
-    if (entry.type === 'fourbag') {
-      button.setAttribute('aria-controls','vp3FourbagDialog');
-      button.setAttribute('aria-expanded',String(!!document.getElementById('vp3FourbagDialog')?.open));
+    if (entry.dialogId) {
+      button.setAttribute('aria-controls',entry.dialogId);
+      button.setAttribute('aria-expanded',String(!!document.getElementById(entry.dialogId)?.open));
       button.setAttribute('aria-haspopup','dialog');
       return;
     }
@@ -279,7 +280,7 @@
     if (!entry || !allowed(entry)) return false;
     if (!fresh(entry)) expire(entry);
     if (!entries.has(key)) return false;
-    if (entry.type === 'fourbag') {
+    if (entry.dialogId) {
       closePanel(false);
       return entry.onView?.(trigger || entry.button,focusReturn) === true;
     }
@@ -295,7 +296,7 @@
     if (!fresh(entry)) expire(entry);
     if (!entries.has(key)) return false;
     const launcher = trigger || entry.button;
-    if (entry.type === 'fourbag') return open(key,launcher,focusReturn);
+    if (entry.dialogId) return open(key,launcher,focusReturn);
     const hub = window.VP3AgentActivityHub;
     if (hub?.openSpecialist) {
       closePanel(false);
@@ -325,6 +326,7 @@
       host.append(button);
     }
     entry.type = type;
+    entry.dialogId = typeof options.dialogId === 'string' && typeof options.onView === 'function' ? options.dialogId : '';
     entry.managedLauncher = options.managedLauncher === true;
     entry.policySuspended = managed && roster && !allowed(entry);
     entry.presence = options.presence === true;

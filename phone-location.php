@@ -128,7 +128,8 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
           </div>
         </details>
       </div>
-      <div class="phone-tabs" id="phone-tabs" role="tablist" aria-label="Connected phone" hidden>
+      <!-- Private app registry. Only the Home tiles and dock are visible launchers. -->
+      <div id="phone-tabs" role="tablist" aria-label="Connected phone" hidden>
         <button type="button" role="tab" id="phone-tab-home" aria-controls="phone-home" aria-selected="false" tabindex="-1">Home</button>
         <button type="button" role="tab" id="phone-tab-chat" aria-controls="phone-chat" aria-selected="false" tabindex="-1">Chat</button>
         <button type="button" role="tab" id="phone-tab-agent" aria-controls="phone-agent" aria-selected="false" tabindex="-1" hidden>Inbox<span id="phone-agent-unread" class="phone-agent-unread" hidden></span></button>
@@ -146,6 +147,12 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
       <div id="phone-managed-alert-host"></div>
     </div>
   </header>
+  <dialog id="phone-meal-help" aria-labelledby="phone-meal-title" aria-describedby="phone-meal-message">
+    <h2 id="phone-meal-title">Meal Photo</h2>
+    <p id="phone-meal-message" role="status"></p>
+    <a id="phone-meal-connect" href="connections.php?app=fitness#connections-app-fitness">Check VP3 Fitness connection</a>
+    <button type="button" id="phone-meal-close">Close</button>
+  </dialog>
   <dialog id="phone-response-dialog" aria-label="Phone response"><section id="phone-response-receipt" tabindex="-1" hidden></section><form method="dialog"><button type="submit">Close response</button></form></dialog>
   <section id="phone-home" role="tabpanel" aria-labelledby="phone-tab-home" hidden>
     <div class="phone-home-inner">
@@ -377,6 +384,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
           <div><dt>Agent</dt><dd>On your enrolled owner phone, review your Main Agent’s results and email drafts. Reading an item does not approve it.</dd></div>
           <div><dt>Chat</dt><dd>Send a private message and see replies.</dd></div>
           <div><dt>Calls</dt><dd>Review the destination and choose whether to approve. Carrier charges may apply.</dd></div>
+          <div><dt>Meal Photo</dt><dd>On your personal Owner phone, choose Meal Photo on Home to photograph a meal for VP3 Fitness. Review the photo before you submit it.</dd></div>
           <div><dt>Location &amp; camera</dt><dd>You decide when to share or stop.</dd></div>
           <div><dt>Information</dt><dd>Review questions and requests for photos or files.</dd></div>
         </dl>

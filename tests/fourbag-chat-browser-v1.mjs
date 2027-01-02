@@ -8,8 +8,8 @@ const {chromium} = createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MOD
 
 const origin='https://vp3.test', endpoint='/api/fourbag-player-v1.php', manageUrl='/connections.php?app=fourbag#connections-app-fourbag';
 const styles=['chat.css','chat-media-v86.css','chat-media-v91.css','chat-media-v93.css','agent-proactive-v93.css',
-  'chat-v97.css','team-chat-v109.css','chat-specialist-rail-v1.css','chat-fourbag-v1.css'];
-const scripts=['chat.js','chat-specialist-rail-v1.js','chat-mobile-specialists-v1.js','chat-fourbag-character-v1.js','chat-fourbag-v1.js'];
+  'chat-v97.css','team-chat-v109.css','chat-specialist-rail-v1.css','chat-connection-card-v1.css','chat-fourbag-v1.css'];
+const scripts=['chat.js','chat-specialist-rail-v1.js','chat-mobile-specialists-v1.js','chat-connection-card-v1.js','chat-fourbag-character-v1.js','chat-fourbag-v1.js'];
 const files=new Map([...styles,...scripts,'assets/fourbag/player-r352.js'].map(file=>['/'+file,readFileSync(new URL('../'+file,import.meta.url),'utf8')]));
 const shell=connected=>`<!doctype html><html lang="en"><meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -56,7 +56,7 @@ const shell=connected=>`<!doctype html><html lang="en"><meta charset="utf-8">
     window.VP3SpecialistManagement={snapshot:()=>roster(true),open:id=>{window.settingsId=id;}};
     window.VP3_FOURBAG_V1={connected:${connected},fourbagUrl:"https://fourbag.com/connect.php#agent",ownerId:7,agentId:0,csrf:'fixture',endpoint:'${endpoint}',manageUrl:'${manageUrl}'};
   </script>
-  ${scripts.map(file=>`<script src="/${file}"${/mobile|fourbag/.test(file)?' defer':''}></script>`).join('')}</html>`;
+  ${scripts.map(file=>`<script src="/${file}"${/mobile|connection-card|fourbag/.test(file)?' defer':''}></script>`).join('')}</html>`;
 const post={id:12,role:'assistant',message:'Fourbag player connection.',context_json:JSON.stringify({source:'fourbag_connection_v1'})};
 const feed={agent_id:0,conversation_id:42,message_id:post.id,created:false};
 const rows=[{id:10,role:'assistant',message:'Your private Main Feed is ready.'}];

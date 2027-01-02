@@ -77,6 +77,9 @@ function flash(string $key, ?string $message=null): ?string
 
 if (!table_exists('users')) {
     db()->exec("CREATE TABLE settings(setting_key TEXT PRIMARY KEY,setting_value TEXT);
+        CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER,is_shared INTEGER,updated_at TEXT);
+        CREATE TABLE chat_messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,user_id INTEGER,role TEXT,message TEXT,context_json TEXT,created_at TEXT);
+        INSERT INTO chat_conversations VALUES(70,7,NULL,0,NULL),(71,7,NULL,1,NULL),(72,8,NULL,0,NULL);
         CREATE TABLE users(id INTEGER PRIMARY KEY,role TEXT,is_active INTEGER,email TEXT,display_name TEXT);
         CREATE TABLE subscription_packages(id INTEGER PRIMARY KEY,slug TEXT,name TEXT,description TEXT,ai_tokens_monthly INTEGER,trial_tokens INTEGER,trial_days INTEGER,is_trial INTEGER,is_public INTEGER,is_active INTEGER);
         CREATE TABLE package_entitlements(package_id INTEGER,capability_key TEXT,is_enabled INTEGER,limit_value INTEGER,metadata_json TEXT,PRIMARY KEY(package_id,capability_key));

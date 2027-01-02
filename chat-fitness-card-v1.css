@@ -1,0 +1,60 @@
+/* Private Fitness summary and report details. */
+:is(.vp3-fit-card,#vp3FitnessDialog) {
+  --cc-ink:#133b3d;
+  --cc-line:#dce9e7;
+  --cc-quiet:#476568;
+}
+.vp3-fit-head {
+  display:flex;align-items:center;gap:15px;padding:16px 18px;
+  background:radial-gradient(ellipse at 12% 140%,#116f64,transparent 65%),linear-gradient(120deg,#0e3c41,#102b39);
+  color:#fff;
+}
+.vp3-fit-mark {
+  display:block;position:relative;width:62px;flex:none;aspect-ratio:1;
+  background:#031a2544;border:1px solid #91eac269;border-radius:50%;
+}
+.vp3-fit-mark::before,.vp3-fit-mark::after {
+  position:absolute;content:"";background:#a1f3ce;border-radius:3px;
+  left:50%;top:50%;transform:translate(-50%,-50%) rotate(-30deg);
+}
+.vp3-fit-mark::before {width:38px;height:4px}
+.vp3-fit-mark::after {width:5px;height:24px;background:none;box-shadow:-11px 0 #a1f3ce,11px 0 #a1f3ce,-17px 0 0 -1px #a1f3ce,17px 0 0 -1px #a1f3ce}
+.vp3-fit-identity {min-width:0}
+.vp3-fit-head .vp3-fit-title {display:block;font-size:21px;font-weight:720;letter-spacing:-.035em;line-height:1.2;color:#fff}
+.vp3-fit-status {display:block;color:#ebfff8;font-size:13px;margin-top:4px}
+.vp3-fit-status::before {content:"";display:inline-block;width:7px;height:7px;background:#91efbf;border-radius:50%;margin-right:6px}
+.vp3-fit-time {display:block;font-size:12px;font-weight:450;color:var(--cc-quiet);margin-top:2px}
+.vp3-fit-head .vp3-fit-time {color:#c3e4dd}
+.vp3-fit-sharing {
+  display:grid;grid-template-columns:1fr 1fr;gap:20px;
+  padding:12px 18px;background:#f2f8f6;font-size:12px;font-weight:550;
+}
+.vp3-fit-share {display:flex;align-items:center;justify-content:flex-start;gap:8px}
+.vp3-fit-on,.vp3-fit-off {white-space:nowrap;flex:none;padding:3px 7px;border-radius:12px;font-size:12px;line-height:1.3;font-weight:650}
+.vp3-fit-on {background:#d4f2e5;color:#106149}
+.vp3-fit-off {background:#e2ebee;color:#415764}
+.vp3-fit-report {padding:14px 18px}
+.vp3-fit-report+.vp3-fit-report {border-top:1px solid var(--cc-line)}
+.vp3-fit-report .vp3-fit-heading {margin:0;font-size:11px;color:var(--cc-quiet);letter-spacing:.08em;text-transform:uppercase;line-height:1.4;font-weight:700}
+.vp3-fit-report .vp3-fit-row+.vp3-fit-heading {margin-top:14px}
+.vp3-fit-row {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:6px;font-size:14px}
+.vp3-fit-report[data-fitness-activity] .vp3-fit-value {padding:3px 8px;border-radius:16px;background:#e3f6ed;color:#155c4b;font-size:12px}
+.vp3-fit-row+.vp3-fit-row {margin-top:10px}
+.vp3-fit-value {font-variant-numeric:tabular-nums;font-weight:650;text-align:right}
+.vp3-fit-stats {display:flex;gap:6px 12px;flex-wrap:wrap;margin:10px 0 0}
+.vp3-fit-stats div {display:flex;flex-direction:column-reverse;flex:1 0 auto}
+.vp3-fit-stats dt {color:var(--cc-quiet);font-size:12px;font-weight:500}
+.vp3-fit-stats dd {margin:0;font-size:17px;letter-spacing:-.02em;font-variant-numeric:tabular-nums;font-weight:700;line-height:1.25}
+@media(max-width:480px) {
+  .vp3-fit-head {gap:12px;padding:14px}
+  .vp3-fit-mark {width:50px}
+  .vp3-fit-head .vp3-fit-title {font-size:19px}
+  .vp3-fit-sharing {padding:12px;gap:10px;grid-template-columns:auto auto}
+  .vp3-fit-share {gap:4px;justify-content:space-between}
+  .vp3-fit-sharing strong {padding-inline:5px}
+  .vp3-fit-report {padding:12px 14px}
+  .vp3-fit-stats dd {font-size:16px}
+}
+@media(max-width:385px) {
+  .vp3-fit-sharing {grid-template-columns:1fr;gap:6px}
+}

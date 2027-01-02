@@ -705,8 +705,30 @@ $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-specialis
     . '<script>window.VP3_CANVAS_MEDIA_V1='.json_encode(['endpoint'=>url('/api/chat-canvas-media-v1.php'),'csrf'=>csrf_token(),'userId'=>(int)$user['id'],'agentId'=>(int)($activeUserAgent['id']??0)],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE).';</script>'
     . '<script src="'.e(url('/chat-canvas-media-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-canvas-media-v1.js'),0,12))).'"></script>';
 require_once __DIR__.'/includes/fourbag-v33.php';
-if ($pdoForAgent && vp3_fb33_private($user) && empty($activeUserAgent['is_profile_agent'])
+require_once __DIR__.'/includes/fitness-connection-v2.php';
+require_once __DIR__.'/includes/connected-card-v1.php';
+if ($pdoForAgent && vp3_connected_card_private_v1($user) && empty($activeUserAgent['is_profile_agent'])
     && !in_array($activeUserAgent['agent_role'] ?? '', ['platform_admin','profile'], true)) {
+    $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-connection-card-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-connection-card-v1.css'),0,12))).'">'
+        . '<script src="'.e(url('/chat-connection-card-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-connection-card-v1.js'),0,12))).'" defer></script>';
+    try {
+        $fitnessGrant = vp3_fitness_grant_v2($pdoForAgent,(int)$user['id']);
+        if ($fitnessGrant || isset(vp3_specialist_catalog_v1()['fitness'])) {
+            $fitnessCard = [
+                'endpoint'=>url('/api/fitness-chat-card-v1.php'), 'csrf'=>csrf_token(),
+                'ownerId'=>(int)$user['id'], 'agentId'=>(int)($activeUserAgent['id']??0),
+                'connected'=>!empty($fitnessGrant['linked']),
+                'manageUrl'=>url('/connections.php?app=fitness#connections-app-fitness'),
+                'reportsUrl'=>url('/fitness-specialist.php'), 'fitnessUrl'=>'https://fitness.vp3.me/',
+            ];
+            $cognitiveCardsRuntime .= '<script>window.VP3_FITNESS_CARD_V1='.json_encode($fitnessCard,
+                JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_THROW_ON_ERROR).';</script>'
+                . '<link rel="stylesheet" href="'.e(url('/chat-fitness-card-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-fitness-card-v1.css'),0,12))).'">'
+                . '<script src="'.e(url('/chat-fitness-card-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-fitness-card-v1.js'),0,12))).'" defer></script>';
+        }
+    } catch (Throwable) {
+        // A Fitness outage must not delay private Chat or block another connection.
+    }
     try {
         $fourbagConfig = [
             'endpoint'=>url('/api/fourbag-player-v1.php'), 'csrf'=>csrf_token(),

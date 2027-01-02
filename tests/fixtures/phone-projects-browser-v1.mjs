@@ -1,3 +1,4 @@
+import {openPhoneApp} from './phone-navigation-v1.mjs';
 import {watchPhoneApi} from './phone-site-v1.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -14,7 +15,7 @@ export async function testProjects({mobile,baseURL,mainAction,ok,post,endpoint,o
   const phoneIdle=watchPhoneApi(holder);
   const visit=async()=>{
     await mike.goto('/phone-location.php');
-    await mike.getByRole('tab',{name:'Requests',exact:true}).click();
+    await openPhoneApp(mike,'requests');
     await mike.locator('#phone-information > summary').waitFor();
   };
   const board=ownerPage.getByRole('dialog',{name:'Phone tasks',exact:true});
@@ -94,7 +95,7 @@ export async function testProjects({mobile,baseURL,mainAction,ok,post,endpoint,o
       &&response.request().postDataJSON()?.action==='status'&&response.ok());
     await holder.reload();
     await refreshed;
-    await holder.getByRole('tab',{name:'Requests',exact:true}).click();
+    await openPhoneApp(holder,'requests');
     await photo(inspect,'Behind the refrigerator');
     await approve(1,'Behind the refrigerator');
     await visit();

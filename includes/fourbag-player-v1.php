@@ -2,27 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/fourbag-main-feed-v1.php';
-
-/** Re-check the current private surface after network I/O too. Never accept an owner or link from the browser. */
-function vp3_fourbag_player_scope_v1(PDO $db,array $actor,int $agent,int $chat):array
-{
-    if(!vp3_fb33_private($actor)||$chat<0)throw new Vp3PrivateOwnerChatExceptionV1('private_chat_required');
-    if($chat>0){
-        $scope=vp3_private_owner_chat_scope_v1($db,$actor,$agent,$chat,false,true);
-        $selected=$scope['agent'];
-        $owner=$scope['user'];
-    }else{
-        // Blank private Chat before its first message. Do not create a conversation for a refresh.
-        $q=$db->prepare('SELECT * FROM users WHERE id=?');
-        $q->execute([(int)$actor['id']]);
-        $owner=$q->fetch(PDO::FETCH_ASSOC);
-        if(!$owner||!vp3_fb33_private($owner))throw new Vp3PrivateOwnerChatExceptionV1('owner_unavailable');
-        $selected=vp3_private_owner_agent_v1($db,$owner,$agent);
-    }
-    if(in_array($selected['agent_role']??'',['profile','platform_admin'],true))
-        throw new Vp3PrivateOwnerChatExceptionV1('private_chat_required');
-    return $owner;
-}
+require_once __DIR__.'/connected-card-v1.php';
 
 /** Project only the documented R33 public result lines. Unknown gateway text never becomes Chat content. */
 function vp3_fourbag_player_stats_v1(array $lines):?array
@@ -120,7 +100,7 @@ function vp3_fourbag_player_snapshot_v1(array $row,bool $enabled,callable $remot
 function vp3_fourbag_player_sync_v1(PDO $db,array $actor,int $agent,int $chat,?callable $remote=null):array
 {
     if($db->inTransaction())throw new LogicException('Cannot contact Fourbag during a transaction.');
-    $user=vp3_fourbag_player_scope_v1($db,$actor,$agent,$chat);
+    $user=vp3_connected_card_scope_v1($db,$actor,$agent,$chat);
     $owner=(int)$user['id'];
     $row=vp3_fb33_row($db,$owner);
     $enabled=vp3_fb33_allowed($db,$user);
@@ -131,7 +111,7 @@ function vp3_fourbag_player_sync_v1(PDO $db,array $actor,int $agent,int $chat,?c
         }catch(VP3FourbagException33 $e){
             $result=['state'=>match($e->getCode()){401=>'expired',403=>'paused',default=>'unavailable'}];
         }
-        $user=vp3_fourbag_player_scope_v1($db,$actor,$agent,$chat);
+        $user=vp3_connected_card_scope_v1($db,$actor,$agent,$chat);
         $fresh=vp3_fb33_row($db,$owner);
         if($fresh!==$row)$result=['state'=>($fresh['link_state']??'')==='paused'?'paused':'off'];
         if(!empty($result['linked'])){

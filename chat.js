@@ -7032,6 +7032,9 @@
       if (data.connected_site_context_v1?.provider === 'fourbag' || data.answer?.startsWith?.('Fourbag · ')) {
         window.dispatchEvent(new Event('vp3:fourbag-player-changed'));
       }
+      if (data.connected_site_context_v1?.provider === 'fitness' || data.answer?.startsWith?.('Fitness Specialist · ')) {
+        window.dispatchEvent(new Event('vp3:fitness-card-changed'));
+      }
       bindCoordinationReplyV1(reply,data);
       bindInitiativeActionV1(reply,data.initiative_action,data.initiative_followthrough);
       bindMeetingActionV1(reply,data.meeting_action);

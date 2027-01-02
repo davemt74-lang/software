@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -57,12 +58,11 @@ async function sendFromFooter(phone,message) {
   }
   phone.page=await phone.context.newPage();
   await phone.page.goto('/phone-location.php',{waitUntil:'domcontentloaded'});
-  const home=phone.page.getByRole('tab',{name:'Home',exact:true});
+  const home=phone.page.locator('#phone-home-grid');
   await home.waitFor();
-  assert.equal(await home.getAttribute('aria-selected'),'true');
-  const chatTab=phone.page.getByRole('tab',{name:'Chat',exact:true});
-  await chatTab.click();
-  assert.equal(await chatTab.getAttribute('aria-selected'),'true');
+  assert.equal(await phone.page.locator('#phone-home').isVisible(),true);
+  await openPhoneApp(phone.page,'chat');
+  assert.equal(await phone.page.locator('#phone-chat').isVisible(),true);
   const input=phone.page.locator('#phone-chat-input');
   await input.fill(message);
   const sent=phone.page.waitForResponse(r=>new URL(r.url()).pathname===holder && r.request().postDataJSON()?.action==='chat_send');
@@ -135,7 +135,7 @@ async function ownerUI(context,first,turn,action,second) {
   await ownerBubble.waitFor({timeout:20000});
   assert.equal(await ownerBubble.locator('small').innerText(),'Map Operator','the holder sees the account name of the human author');
   await first.page.reload({waitUntil:'commit'});
-  await first.page.getByRole('tab',{name:'Chat',exact:true}).click();
+  await openPhoneApp(first.page,'chat');
   await ownerBubble.waitFor({timeout:20000});
   assert.equal(await ownerBubble.count(),1);
   assert.equal(await first.page.getByText(normalMessage,{exact:true}).count(),0);

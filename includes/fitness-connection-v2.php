@@ -86,6 +86,8 @@ function vp3_fitness_confirm_v2(PDO $db,array $user,string $proof): array
         }
         $revision=$meta['fitness_enable']??'';
         unset($meta['fitness_proof'],$meta['fitness_enable']);
+        // Revoke clears metadata but reuses the row id. Repeated sign-in keeps the same announcement.
+        if (!$row['linked']) $meta['fitness_feed_link_v1']=bin2hex(random_bytes(12));
         $meta['fitness_status']='confirmed';
         $db->prepare('UPDATE user_connected_sites SET metadata_json=? WHERE id=?')
             ->execute([json_encode($meta,JSON_THROW_ON_ERROR),$row['id']]);
@@ -94,13 +96,22 @@ function vp3_fitness_confirm_v2(PDO $db,array $user,string $proof): array
         if ($db->inTransaction()) $db->rollBack();
         throw $e;
     }
-    if ($revision==='') return ['state'=>'linked'];
     try {
+        if ($revision==='') return ['state'=>'linked'];
         vp3_fitness_switch_v2($db,$user,true,$revision);
         return ['state'=>'activated'];
     } catch (Throwable $e) {
         // The link is still valid if eligibility or the settings revision changed.
         return ['state'=>'linked-review'];
+    } finally {
+        // Confirmation is committed. A busy or unopened Main Feed can catch up in private Chat.
+        try {
+            require_once __DIR__.'/fitness-main-feed-v1.php';
+            $grant=vp3_fitness_grant_v2($db,(int)$user['id']);
+            if ($grant) vp3_fitness_feed_sync_v1($db,$user,$grant);
+        } catch (Throwable) {
+            // Feed availability cannot change the verified sign-in result.
+        }
     }
 }
 

@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {spawn,execFileSync} from 'node:child_process';
@@ -158,7 +159,7 @@ try{
     return readFileSync(await item.path());
   };
   assert.deepEqual(await download(),trial.buffer);
-  await click('Close');await one.locator('#phone-tab-home').click();await launch(one);
+  await click('Close');await openPhoneApp(one,'home');await launch(one);
   await button('Open '+trial.name).waitFor();
   assert.equal((await stored()).length,4);
   await reload();assert.equal(await button('Open '+trial.name).count(),0);assert.equal(await button('Use once').count(),0);

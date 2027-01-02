@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  // Shared artwork for the strip, launcher and dock. Paths use a 24 x 24 view box.
+  // Shared artwork for the launcher and dock. Paths use a 24 x 24 view box.
   const paths = {
     home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
     chat: 'M21 11.5c0 4.7-4 8.5-9 8.5a10 10 0 0 1-4.4-1L3 21l1.5-5C3.5 14.7 3 13.2 3 11.5 3 6.8 7 3 12 3s9 3.8 9 8.5ZM8 10h8m-8 4h5',
@@ -17,6 +17,9 @@
     add: 'M12 5v14M5 12h14',
     storage: 'M3 13 6 4h12l3 9v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 13h18M7 16.5h.1m3 0h.1',
     editor: 'm14 6 4 4M4 16l13-13a1.5 1.5 0 0 1 2 0l2 2a1.5 1.5 0 0 1 0 2L8 20l-5 1ZM13 21h8',
+    fitness: 'M2 10v4 M5 6v12 M8 8v8 M8 12h8 M16 8v8 M19 6v12 M22 10v4 M2 12h3 M19 12h3',
+    fourbag: 'M7 3h10l4 17H3L7 3Z M10 8a2 1.7 0 1 0 4 0 2 1.7 0 1 0-4 0 M9 14l4-1 1 4-4 1z',
+    meal: 'M1.5 3v5a2.25 2.25 0 0 0 4.5 0V3 M3.75 3v18 M22.5 21V3c-2 1-3 6-3 10h3 M17 12a4.7 4.7 0 1 1-9.4 0 4.7 4.7 0 0 1 9.4 0 M12.3 12h.1',
     camera: 'M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
     settings: 'M9.5 2h5l.6 2.5 2 .95 2.4-.55 2.3 4-1.8 1.8v2.6l1.8 1.8-2.3 4-2.4-.55-2 .95-.6 2.5h-5l-.6-2.5-2-.95-2.4.55-2.3-4L4 13.3v-2.6L2.2 8.9l2.3-4 2.4.55 2-.95ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
     refresh: 'M4 10a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 14A8 8 0 0 1 6 17l-2-3m0 6v-6h6',
@@ -37,24 +40,23 @@
     return svg;
   }
 
-  window.VP3PhoneHomeV1 = ({chat,open,openCamera,refreshInbox,request,openApp}) => {
+  window.VP3PhoneHomeV1 = ({chat,open,openCamera,meals,refreshInbox,request,openApp}) => {
     const get=id=>document.getElementById('phone-'+id);
     const grid=get('home-grid'),tabs=get('tabs'),root=get('location');
     if(!grid||!tabs)return null;
     const dock=get('app-dock'),nav=dock.querySelector('nav');
     const dialog=get('app-settings'),options=get('settings-options'),status=get('settings-status');
     const arrange=get('arrange'),hint=get('home-instructions');
-    const names={home:'Home',camera:'Camera',settings:'Settings',connection:'Phone',info:'Help'};
+    const names={home:'Home',camera:'Camera',meal:'Meal Photo',fitness:'VP3 Fitness',fourbag:'Fourbag',settings:'Settings',connection:'Phone',info:'Help'};
     const buttons=new Map(), tiles=new Map();
     for(const tab of tabs.querySelectorAll('[role="tab"]')){
       const key=tab.id.slice('phone-tab-'.length);
       names[key]=tab.firstChild.textContent.trim();
-      tab.setAttribute('aria-label',names[key]);
-      tab.title=names[key];
-      tab.firstChild.replaceWith(icon(key));
       buttons.set(key,tab);
     }
     const defaultOrder=[...buttons.keys()].filter(key=>key!=='home').concat('camera','settings');
+    defaultOrder.splice(defaultOrder.indexOf('requests')+1,0,'meal','fitness','fourbag');
+    let mealAvailable=false;
     let storageKey='', order=defaultOrder.slice(), preferences={}, editing=false, picked=null, drag=null;
     const themes=['Lagoon','Sunset','Midnight'];
     const toggles={
@@ -87,11 +89,7 @@
       return el;
     }
     function orderApps(){
-      // Moving the original tabs keeps permissions, event handlers and keyboard order together.
-      for(const key of order){
-        grid.append(tiles.get(key));
-        if(buttons.has(key))tabs.append(buttons.get(key));
-      }
+      for(const key of order)grid.append(tiles.get(key));
     }
     function syncActions(){
       for(const item of nav.querySelectorAll('[data-source]')){
@@ -103,7 +101,9 @@
       syncActions();
       for(const [key,tile] of tiles){
         const source=buttons.get(key);
-        tile.hidden=source?.hidden||false;
+        if(key==='meal')tile.hidden=!mealAvailable;
+        else if(key==='fitness'||key==='fourbag')tile.hidden=!mealAvailable||!meals.visible(key);
+        else tile.hidden=source?.hidden||false;
         tile.disabled=key==='camera'&&get('app-camera').disabled&&!editing;
         const badge=source?.querySelector('.phone-agent-unread');
         const count=tile.querySelector('.phone-tile-count');
@@ -123,6 +123,8 @@
           return;
         }
         if(key==='camera')openCamera();
+        else if(key==='meal')void meals.openHome();
+        else if(key==='fitness'||key==='fourbag')meals.launch(key);
         else if(key==='settings')settings('home');
         else buttons.get(key).click();
       });
@@ -136,6 +138,7 @@
       tile.append(art,label);
       tiles.set(key,tile);
     }
+    meals?.onApps(sync);
     let lastApps='',savedOrder=[];
     function renderApps(apps){
       const sig=JSON.stringify(apps);
@@ -321,12 +324,6 @@
       edit(false);
       if(dialog.open&&dialog.dataset.app!=='camera')dialog.close();
       get('current-app').textContent=storageKey&&view!=='home'?names[view]:'Phone';
-      const tab=buttons.get(view);
-      if(tab){
-        const bounds=tab.getBoundingClientRect(),strip=tabs.getBoundingClientRect();
-        if(bounds.left<strip.left)tabs.scrollLeft+=bounds.left-strip.left-4;
-        if(bounds.right>strip.right)tabs.scrollLeft+=bounds.right-strip.right+4;
-      }
       dock.hidden=!storageKey||view==='chat'||!root.dataset.tab;
       nav.replaceChildren();
       if(dock.hidden)return;
@@ -336,6 +333,9 @@
         get('home-date').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric'}).format(new Date());
         action('chat','Chat',chat.openChat);
         action('camera','Camera',openCamera).dataset.source='app-camera';
+        const meal=action('meal',names.meal,()=>void meals?.openHome());
+        meal.dataset.phoneMeal='';
+        meal.hidden=!mealAvailable;
         action('location','Location',chat.openLocation);
       }else if(view==='connection'){
         action('home','Home',chat.openHome);
@@ -392,7 +392,14 @@
       const key=view==='connection'?'home':view;
       action('settings','Settings',()=>settings(key),names[key]+' settings').setAttribute('aria-haspopup','dialog');
     }
-    function bind(id){
+    function bind(id,personal=false){
+      const available=!!id&&personal&&typeof meals?.openHome==='function';
+      if(mealAvailable!==available){
+        mealAvailable=available;
+        const shortcut=nav.querySelector('[data-phone-meal]');
+        if(shortcut)shortcut.hidden=!available;
+        sync();
+      }
       // Pairing IDs survive a new GPS session. Never save content, grants or user details.
       const next=id?'vp3:home:v1:'+location.pathname+':'+id:'';
       if(next===storageKey)return;

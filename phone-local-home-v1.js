@@ -39,6 +39,7 @@
     src.width=src.height=1;
     return {blob,img:await decode(blob),prefs:defaults()};
   };
+  const blurScale=(blur,width,height)=>1+4*blur/Math.max(1,Math.min(width,height));
   function paint(canvas,photo,width,height){
     canvas.hidden=!photo;
     if(!photo){canvas.width=canvas.height=1;return;}
@@ -50,18 +51,59 @@
     ctx.drawImage(img,x,y,img.width*scale,img.height*scale);
     ctx.fillStyle='rgba(0,0,0,'+p.dim/100+')';ctx.fillRect(0,0,w,h);
     canvas.style.filter='brightness('+p.brightness+'%) contrast('+p.contrast+'%) blur('+p.blur+'px)';
-    canvas.style.transform='scale('+(1+4*p.blur/Math.max(1,Math.min(width,height)))+')';
+    canvas.style.transform='scale('+blurScale(p.blur,width,height)+')';
   }
   window.VP3PhoneLocalHomeV1=({get,request,openApp,refreshInbox,renderApps})=>{
     const home=get('home'),grid=get('home-grid'),agent=get('agent'),options=get('settings-options'),dialog=get('app-settings');
+    const root=get('location'),header=root.querySelector('.phone-header'),dock=get('app-dock');
     const surface=make('canvas',null,'phone-local-wall'),inbox=make('div',null,'phone-install-list');
-    surface.hidden=inbox.hidden=true;surface.setAttribute('aria-hidden','true');home.prepend(surface);agent.prepend(inbox);
+    surface.hidden=inbox.hidden=true;surface.setAttribute('aria-hidden','true');root.prepend(surface);agent.prepend(inbox);
     let key='',id='',photo=null,draft=null,epoch=0,serial=0,loadRevision=0,state=null,last=0,timer=0,saving=false;
     const localStatus=make('p',null,'phone-local-status');localStatus.setAttribute('role','status');grid.after(localStatus);
+    // Sample the cropped, dimmed wallpaper locally. The header, launcher and dock
+    // can sit on very different parts of a photo. Nothing is saved or uploaded.
+    const sample=make('canvas');
+    sample.width=32;sample.height=64;
+    function tones(){
+      const zones=[header,home,dock];
+      if(!photo){
+        for(const zone of zones){delete zone.dataset.wallTone;zone.removeAttribute('data-wall-mixed');}
+        return;
+      }
+      const {brightness,contrast,blur}=photo.prefs;
+      const ctx=sample.getContext('2d',{willReadFrequently:true}),w=sample.width,h=sample.height;
+      const scale=blurScale(blur,root.clientWidth,root.clientHeight);
+      ctx.drawImage(surface,(1-scale)*w/2,(1-scale)*h/2,w*scale,h*scale);
+      let pixels;
+      try{pixels=ctx.getImageData(0,0,w,h).data;}
+      catch{
+        // Some browsers restrict pixel reads. Pair white labels with dark backing.
+        for(const zone of zones){zone.dataset.wallTone='dark';zone.toggleAttribute('data-wall-mixed',true);}
+        return;
+      }finally{ctx.clearRect(0,0,w,h);}
+      // Match the CSS brightness and contrast filters before computing relative luminance.
+      const linear=n=>{
+        const v=clamp((n/255*brightness/100-.5)*contrast/100+.5,0,1);
+        return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+      };
+      for(const zone of zones){
+        const y=zone.offsetTop,ratio=h/Math.max(1,root.clientHeight);
+        const top=clamp(Math.round(y*ratio),0,h-1),bottom=clamp(Math.round((y+zone.offsetHeight)*ratio),top+1,h);
+        let bright=0;
+        for(let i=top*w*4;i<bottom*w*4;i+=4){
+          const luma=.2126*linear(pixels[i])+.7152*linear(pixels[i+1])+.0722*linear(pixels[i+2]);
+          if(luma>.195)bright++;
+        }
+        const coverage=bright/((bottom-top)*w);
+        zone.dataset.wallTone=coverage>.5?'light':'dark';
+        zone.toggleAttribute('data-wall-mixed',coverage>.02&&coverage<.98);
+      }
+    }
     function draw(){
       home.classList.toggle('custom-photo',!!photo);
-      if(home.hidden&&!photo){paint(surface,null,1,1);return;}
-      if(!home.hidden)paint(surface,photo,home.clientWidth,home.clientHeight);
+      if(home.hidden&&photo)return;
+      paint(surface,photo,root.clientWidth,root.clientHeight);
+      tones();
     }
     if('ResizeObserver' in window)new ResizeObserver(draw).observe(home);
     else window.addEventListener('resize',draw);

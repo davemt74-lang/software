@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -49,7 +50,7 @@ try{
  });
  page.setDefaultTimeout(12000);
  await page.goto(origin+'/phone-location.php');
- await page.locator('#phone-tab-chat').click();
+ await openPhoneApp(page,'chat');
  const chooser=page.waitForEvent('filechooser');
  await page.getByRole('button',{name:'Attach video'}).click();
  await (await chooser).setFiles(repo+'/tests/fixtures/phone-camera-recording-vp8.webm');

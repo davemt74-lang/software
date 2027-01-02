@@ -46,7 +46,6 @@ window.VP3PhoneAgentChat = function (request, apps) {
       if(tab.getAttribute('role')==='tab'){tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;}
       else tab.setAttribute('aria-expanded',String(active));
     }
-    if(home&&!tabs.hidden&&!tabs.querySelector('[aria-selected="true"]'))get('tab-home').tabIndex=0;
     info.hidden=view!=='info';
     if(deviceId)main.dataset.tab=view;
     else delete main.dataset.tab;
@@ -75,9 +74,9 @@ window.VP3PhoneAgentChat = function (request, apps) {
   if(infoTab&&!tabItems.some(([key])=>key==='info'))infoTab.addEventListener('click',openGuide);
   get('setup-guide').addEventListener('click',openGuide);
   get('info-back').addEventListener('click',async()=>{
-    if(await navigateTab(deviceId&&home?'home':'connection'))(deviceId?get('tab-home')||connectionTab:get('setup-guide')).focus({preventScroll:true});
+    if(await navigateTab(deviceId&&home?'home':'connection'))(deviceId?main.querySelector('[data-phone-open="home"]')||connectionTab:get('setup-guide')).focus({preventScroll:true});
   });
-  tabs.addEventListener('keydown',event=>{
+  if(!home)tabs.addEventListener('keydown',event=>{
     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
     event.preventDefault();
     const visible=Array.from(tabs.querySelectorAll('[role="tab"]:not([hidden])'),button=>tabItems.find(([,tab])=>tab===button)).filter(Boolean);
@@ -324,7 +323,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
       input.value = '';
       transcript.replaceChildren();
       empty.hidden = false;
-      tabs.hidden = !id;
+      tabs.hidden = Boolean(home) || !id;
       if(agentTab)agentTab.hidden=!id;
       if(connectionTab.getAttribute('role')!=='tab')connectionTab.hidden=!id;
       dock.hidden = !id;

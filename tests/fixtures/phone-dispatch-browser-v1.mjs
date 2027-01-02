@@ -1,3 +1,4 @@
+import {openPhoneApp} from './phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
@@ -12,7 +13,7 @@ export async function testDispatch({thread,mobile,baseURL,mainAction,ok,post,end
   for(const p of [ownerPage,holder,bea])p.setDefaultTimeout(16000);
   const visit=async()=>{
     await bea.goto('/phone-location.php');
-    await bea.getByRole('tab',{name:'Requests',exact:true}).click();
+    await openPhoneApp(bea,'requests');
     await bea.locator('#phone-information > summary').waitFor();
   };
   await ownerPage.setViewportSize({width:360,height:760});

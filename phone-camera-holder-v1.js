@@ -74,7 +74,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     recording?.sync(current,run?.granted ? run.stream : null);
     recording?.connectionLost?.(!!run?.interrupted);
     meals?.camera(expanded, cameraChecked && !!deviceId && !current && !run && !opening && !preparing && !pendingStop
-      && !recording?.isActive?.() && !chatVideo?.isActive?.() && document.getElementById('phone-recording')?.hidden);
+      && !recording?.isActive?.() && !chatVideo?.isActive?.() && document.getElementById('phone-recording')?.hidden, cameraChecked);
     if (status.textContent !== message) status.textContent = message;
     start.hidden = (!current && !expanded) || (!!current && current.state !== 'requested') || !!run;
     start.disabled = !ready() || !supported() || !!preparing || !!opening || !!pendingStop;
@@ -618,7 +618,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   }
   function suspend() {
     cameraChecked = false;
-    meals?.camera(expanded,false);
+    meals?.camera(expanded,false,false);
     if (run) end('Camera sharing stopped when this page became inactive.',true,true);
     else if (opening || preview || preparing) { stopPreview(); notice = 'Camera paused. Tap Preview to resume.'; render(); }
   }

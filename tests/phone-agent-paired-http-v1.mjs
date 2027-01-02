@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -43,7 +44,7 @@ try{
       catch(error){if(await page.locator('.phone-agent-approval').isVisible())throw error;}
     }
   }
-  await page.goto('/phone-location.php');await page.locator('#phone-tab-agent').click();
+  await page.goto('/phone-location.php');await openPhoneApp(page,'agent');
   const gate=page.locator('.phone-agent-approval');
   await gate.getByText(/No login is needed/).waitFor();
   // Hold a resume check in flight. The holder must see progress immediately,
@@ -65,7 +66,7 @@ try{
   await page.locator('#phone-tab-connection').click();
   await agentSettings.getByRole('button',{name:'Check for approval'}).click();
   await agentSettings.getByText(/Still waiting for approval/).waitFor();
-  await page.locator('#phone-tab-agent').click();
+  await openPhoneApp(page,'agent');
   assert.equal((await pairedAction({action:'status',device_id:d.id})).state,'approval_required');
   assert.equal((await pairedAction({action:'enroll',device_id:d.id,confirmed:true,expected_revision:0,csrf_token:owner.csrf})).status,401);
   const browsed={...canvas,conversation_id:9}; // Open an existing Canvas while a different owned Chat is selected.
@@ -125,7 +126,7 @@ try{
   ok(await mainAction('agent_access',{device_id:d.id,generation:d.generation,expected_revision:s.revision,enabled:false}));
   const stale=await pairedAction({action:'feed',device_id:d.id,csrf_token:s.csrf_token,enrollment_revision:s.enrollment_revision,scope_revision:s.scope_revision});assert.ok([401,403,409].includes(stale.status));
   await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));await page.locator('.phone-agent-approval').waitFor();
-  assert.equal(await page.locator('.phone-agent-native-frame').count(),0);assert.equal(await page.locator('#phone-tab-agent').isVisible(),true);
+  assert.equal(await page.locator('.phone-agent-native-frame').count(),0);assert.equal(await page.locator('#phone-agent').isVisible(),true);
   assert.equal((await pairedAction({action:'status',device_id:d.id})).state,'approval_required');
   assert.equal(await page.getByRole('link',{name:'Sign in to your account'}).count(),0);
   const mainPage=await main.newPage();mainPage.setDefaultTimeout(12000);mainPage.setDefaultNavigationTimeout(30000);
@@ -149,8 +150,8 @@ try{
   await mainPage.getByRole('button',{name:'Send Canvas app',exact:true}).click();
   await mainPage.getByRole('button',{name:'Send for approval',exact:true}).click();
   await mainPage.getByText('Sent for approval.',{exact:true}).waitFor();
-  await page.locator('#phone-tab-home').click();
-  await page.locator('#phone-tab-agent').click();
+  await openPhoneApp(page,'home');
+  await openPhoneApp(page,'agent');
   await page.getByRole('button',{name:'Add to Home',exact:true}).click();
   await page.locator('.phone-agent-item').first().waitFor();
   assert.equal((await pairedAction({action:'status',device_id:d.id})).authorization_mode,'paired_device');
@@ -190,13 +191,13 @@ try{
   },endpoint);
   const record=()=>check.evaluate(()=>window.phoneChecks);
   await check.goto('/phone-location.php');
-  await check.locator('#phone-tab-agent').click();
+  await openPhoneApp(check,'agent');
   await check.locator('.phone-agent-item').first().waitFor();
   const {expired,renewals,visits}=await record();
   assert.ok(expired&&renewals>0&&visits>=3,'Recovered the session and retried the interrupted feed');
   const row=name=>check.locator('#phone-health [data-feature="'+name+'"] .phone-health-state');
   const expectState=(name,value)=>row(name).filter({hasText:value}).waitFor({state:'attached'});
-  await check.locator('#phone-tab-chat').click();
+  await openPhoneApp(check,'chat');
   await expectState('chat',/Loaded|Empty/);
   assert.ok((await record()).chats>=2,'Recovered an interrupted Chat read');
   await check.locator('[aria-label="User menu"]').click();

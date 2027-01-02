@@ -1,3 +1,4 @@
+import {openPhoneApp} from './phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
@@ -65,7 +66,7 @@ export async function exerciseItemPlaces({desktop,handset,unrelated,db,site,owne
   const companion=await handset.newPage();
   try{
     await companion.goto('/phone-location.php');
-    await companion.getByRole('tab',{name:'Lists',exact:true}).click();
+    await openPhoneApp(companion,'lists');
     const panel=companion.locator('#phone-shared-task-lists');
     await panel.getByRole('button',{name:'Open Weekend errands',exact:true}).click();
     const firstRow=panel.locator('article').first();await firstRow.getByText('For this stop',{exact:true}).waitFor();
@@ -79,7 +80,7 @@ export async function exerciseItemPlaces({desktop,handset,unrelated,db,site,owne
     await firstRow.getByText('For this stop',{exact:true}).waitFor();
     assert.equal(await firstRow.getAttribute('data-shared-task'),String(item));
     await companion.reload();
-    await companion.getByRole('tab',{name:'Lists',exact:true}).click();
+    await openPhoneApp(companion,'lists');
     await panel.getByRole('heading',{name:'Weekend errands'}).waitFor();
     await firstRow.getByText('For this stop',{exact:true}).waitFor();
   }finally{await companion.close();}

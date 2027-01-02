@@ -103,3 +103,21 @@ foreach ([
 }
 $db->exec("UPDATE user_connected_sites SET id=11,metadata_json='{\"fitness_status\":\"confirmed\"}' WHERE user_id=1");
 check_meal($verify($proof)===$locked && $verify($holder()['proof'])===$ready,'replacement confirmed grant requires a fresh launch');
+
+$none=['fitness'=>false,'fourbag'=>false,'eligible'=>false];
+$both=['fitness'=>true,'fourbag'=>true,'eligible'=>true];
+$apps=static fn()=>$holder('connected_apps');
+check_meal($apps()===['fitness'=>true,'fourbag'=>false,'eligible'=>true],'confirmed identity without sharing still has Meal Photo');
+$db->exec("CREATE TABLE vp3_fourbag_v33(owner_id INTEGER PRIMARY KEY,link_state TEXT,created_at INTEGER)");
+$db->prepare("INSERT INTO vp3_fourbag_v33 VALUES(1,'linked',?)")->execute([time()]);
+check_meal($apps()===$both,'Home exposes only the connection flags for this personal owner');
+check_meal(vp3_phone_meal_holder_v1($db,$guestToken,'connected_apps',$guest)===$none &&
+    vp3_phone_meal_holder_v1($db,$otherToken,'connected_apps',$device)===$none &&
+    !vp3_phone_meal_holder_v1($db,$otherToken,'connected_apps',$other)['fourbag'],'No guest or foreign app discovery');
+$db->exec("UPDATE user_connected_sites SET status='revoked' WHERE user_id=1");
+putenv('VP3_FITNESS_CLIENT_SECRET=invalid');
+check_meal($apps()===['fitness'=>false,'fourbag'=>true,'eligible'=>false],'Fourbag works without Fitness or its client key');
+$db->exec("UPDATE vp3_fourbag_v33 SET link_state='paused'");
+check_meal($apps()===$none,'No inactive app tiles');
+$db->exec("UPDATE vp3_fourbag_v33 SET link_state='linked',created_at=1");
+check_meal($apps()===$none,'Expired Fourbag link hidden');

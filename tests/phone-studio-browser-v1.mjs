@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {spawn,execFileSync} from 'node:child_process';
@@ -64,7 +65,6 @@ try{
   const studio=one.locator('#phone-studio'),sheet=studio.locator('dialog'),files=one.locator('#phone-files');
   const art=studio.locator('.st-board canvas'),tray=studio.locator('.st-tray');
   const label=name=>studio.getByLabel(name,{exact:true});
-  const tab=key=>one.locator('#phone-tab-'+key).click();
   const ready=async()=>{await art.waitFor();await sheet.waitFor({state:'hidden'});};
   const field=async(name,v)=>label(name).fill(String(v));
   const value=name=>label(name).inputValue();
@@ -122,12 +122,12 @@ try{
   await one.goto('/phone-location.php');await two.goto('/phone-location.php');
   await launch(one);await launch(two);
   await studio.getByText(/Saved designs will appear/).waitFor();
-  pass('Templates','Home tile, Studio tab and paired dock',await geometry()&&await one.locator('#phone-app-dock button').count()===4);
+  pass('Templates','Home tile, Studio panel and paired dock',await geometry()&&await one.locator('#phone-app-dock button').count()===4);
   await snapshot(one,'gallery');
   const source=await photo(640,400),tag=Buffer.from('GPS-PRIVATE-MARKER-7714'),app=Buffer.from([255,254,0,tag.length+2]);
   const original=Buffer.concat([source.subarray(0,2),app,tag,source.subarray(2)]);
   const sunset=file('PrivateMesa.jpg',original,'image/jpeg');
-  await tab('files');await files.locator('.pf-tabs').waitFor();
+  await openPhoneApp(one,'files');await files.locator('.pf-tabs').waitFor();
   await click('New folder');await files.getByLabel('Folder name').fill('Artwork');await click('Create');await button('Open Artwork').waitFor();
   await click('Add files');await files.locator('input[data-source=photos]').setInputFiles(sunset);
   await click('Keep on this phone');await click('Open PrivateMesa.jpg');await click('Edit in Studio');await ready();
@@ -237,7 +237,7 @@ try{
   const style=()=>click('Home style'),dialog=one.locator('#phone-app-settings'),wall=one.locator('.phone-local-wall');
   const apply=async()=>{
     await style();await click('Set wallpaper');await dialog.waitFor();await dialog.locator('canvas').waitFor();
-    await click('Use wallpaper');await dialog.waitFor({state:'hidden'});await tab('home');await wall.waitFor();
+    await click('Use wallpaper');await dialog.waitFor({state:'hidden'});await openPhoneApp(one,'home');await wall.waitFor();
   };
   const wallPixels=()=>wall.evaluate(c=>c.toDataURL());
   await apply();
@@ -250,12 +250,12 @@ try{
   const custom=one.locator('[data-app=files] .st-custom-icon');
   await custom.waitFor({state:'attached'});
   pass('Home','Custom Files icon survives navigation',await custom.count()===1);
-  await style();await click('Folder cover');await click('Set cover');await sheet.waitFor({state:'hidden'});await tab('files');
+  await style();await click('Folder cover');await click('Set cover');await sheet.waitFor({state:'hidden'});await openPhoneApp(one,'files');
   await button('Open Artwork').locator('img').waitFor();
   pass('Home','Folder shows an independent cover in Files');
   await click('Options for Artwork');await click('Remove cover');await button('Open Artwork').locator('img').waitFor({state:'detached'});
   pass('Home','Remove cover without removing folder',await button('Open Artwork').isVisible());
-  await tab('studio');await ready();await style();await label('App icon').selectOption('files');await click('Reset icon');
+  await openPhoneApp(one,'studio');await ready();await style();await label('App icon').selectOption('files');await click('Reset icon');
   await custom.waitFor({state:'detached'});pass('Home','Restore built-in icon');
   await style();await click('Add to My wallpapers');await sheet.locator('img').first().waitFor();await click('Close');
   const template=async key=>{
@@ -268,15 +268,15 @@ try{
   await style();await click('Add to My wallpapers');await sheet.locator('img').nth(1).waitFor();
   pass('Home','Wallpaper gallery stores two independent flattened copies');
   await sheet.getByRole('checkbox').nth(0).check();await sheet.getByRole('checkbox').nth(1).check();
-  await click('Rotate on Home');await sheet.waitFor({state:'hidden'});await tab('home');await wall.waitFor();
+  await click('Rotate on Home');await sheet.waitFor({state:'hidden'});await openPhoneApp(one,'home');await wall.waitFor();
   await one.waitForFunction(previous=>document.querySelector('.phone-local-wall').toDataURL()!==previous,oldWall);
   const firstWall=await wallPixels();
-  await tab('studio');await tab('home');
+  await openPhoneApp(one,'studio');await openPhoneApp(one,'home');
   await one.waitForFunction(previous=>document.querySelector('.phone-local-wall').toDataURL()!==previous,firstWall);
   pass('Home','Opt-in rotation changes the wallpaper on the next visit');
-  await tab('studio');await style();await click('My wallpapers');await click('Reset to theme');await sheet.waitFor({state:'hidden'});
-  await tab('home');await wall.waitFor({state:'hidden'});pass('Home','Reset restores the built-in theme');
-  await tab('studio');await click('My designs');await button('Open Mesa Studio 7714').waitFor();
+  await openPhoneApp(one,'studio');await style();await click('My wallpapers');await click('Reset to theme');await sheet.waitFor({state:'hidden'});
+  await openPhoneApp(one,'home');await wall.waitFor({state:'hidden'});pass('Home','Reset restores the built-in theme');
+  await openPhoneApp(one,'studio');await click('My designs');await button('Open Mesa Studio 7714').waitFor();
   pass('Home','Wallpaper reset preserves editable projects',await two.locator('.phone-local-wall').isHidden()&&await two.locator('.st-custom-icon').count()===0);
   await template('Album');await click('Layers');
   pass('Templates','Album cover has eight editable layers',await tray.locator('.st-layer').count()===8);

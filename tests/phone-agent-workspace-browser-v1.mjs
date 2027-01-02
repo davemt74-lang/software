@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFileSync,mkdirSync} from 'node:fs';
@@ -277,11 +278,11 @@ try{
   await page.locator('#phone-home').waitFor({state:'visible',timeout:10000});
   assert.equal(await page.locator('#phone-chat').isVisible(),false,'Chat stays hidden on Home.');
   assert.equal(await page.locator('#phone-tab-home').getAttribute('aria-selected'),'true','The ready paired phone selects Home.');
-  assert.equal(await page.getByRole('tab',{name:'Home',exact:true}).count(),1);
-  assert.equal(await page.getByRole('tab',{name:'Phone',exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'VP3 Home',exact:true}).count(),1);
+  assert.equal(await page.locator('.phone-header').getByRole('tab').count(),0);
+  assert.equal(await page.locator('#phone-home-grid [data-app=agent]').isVisible(),true,'A paired phone can find the AGENT approval screen before private access is granted.');
   await page.locator('#phone-tab-connection').click();
   await page.getByRole('link',{name:'Sign in to your account'}).waitFor();
-  assert.equal(await page.locator('#phone-tab-agent').isVisible(),true,'A paired phone can find the AGENT approval screen before private access is granted.');
   assert.ok(requests.every(input=>input.action==='status'),'An unauthenticated holder never requests feed or detail.');
   assert.match(await page.getByRole('link',{name:'Sign in to your account'}).getAttribute('href'),/login\.php\?return_to=%2Fphone-location\.php/);
   signedIn=true;await page.getByRole('button',{name:'Check sign-in'}).click();
@@ -290,13 +291,18 @@ try{
   await screenshot('owner-enrollment-phone.png');
   await page.getByRole('checkbox',{name:/This is my phone/}).check();await page.getByRole('button',{name:'Connect my Agent'}).click();
   await card(id(1)).waitFor();assert.equal(await page.locator('#phone-tab-agent').getAttribute('aria-selected'),'true');
-  assert.equal(await page.locator('#phone-agent-unread').isVisible(),false,'Visiting Inbox clears its Canvas arrival badge.');
-  await page.locator('#phone-tab-chat').click();rows[3].receipt=emptyReceipt();rows[3].revision++;rows[3].state_version++;await wake();
+  assert.equal(await page.locator('#phone-agent-unread').evaluate(el=>el.hidden),true,'Visiting Inbox clears its Canvas arrival badge.');
+  await openPhoneApp(page,'chat');rows[3].receipt=emptyReceipt();rows[3].revision++;rows[3].state_version++;await wake();
   await page.waitForFunction(()=>document.getElementById('phone-agent-unread').textContent==='1');
   assert.match(await page.locator('#phone-tab-agent').getAttribute('aria-label'),/1 new canvas/);
+  await openPhoneApp(page,'home');
+  const badge=page.locator('#phone-home-grid [data-app=agent] .phone-tile-count');
+  await badge.waitFor();
+  assert.equal(await badge.textContent(),'1');
   assert.ok(rows[0].receipt.read_at===null,'Unread email does not inflate the Canvas arrival badge.');
-  await page.locator('#phone-tab-agent').click();await card(id(1)).waitFor();
-  await page.locator('#phone-agent-unread').waitFor({state:'hidden'});
+  await openPhoneApp(page,'agent');await card(id(1)).waitFor();
+  await page.waitForFunction(()=>document.getElementById('phone-agent-unread').hidden);
+  assert.equal(await badge.evaluate(el=>el.hidden),true);
   assert.equal(await page.locator('#phone-chat-form').isVisible(),false,'Agent has no guest-holder composer.');
   assert.equal(await agent().locator('article').count(),10);await bounds();await screenshot('agent-feed-phone.png');
   await agent().getByRole('button',{name:'Settings',exact:true}).click();
@@ -368,7 +374,7 @@ try{
   await nativeFrame().getByRole('button',{name:'Keep editing',exact:true}).click();assert.equal(await nativeFrame().getByLabel('Message',{exact:true}).inputValue(),original+'\nUnsaved phone edits.');
   await page.locator('#phone-tab-connection').click();await nativeFrame().getByRole('button',{name:'Discard edits',exact:true}).click();
   await page.waitForFunction(()=>document.getElementById('phone-tab-connection').getAttribute('aria-expanded')==='true');assert.equal(draft.body,original);
-  await page.locator('#phone-tab-agent').click();await card(id(1)).waitFor();assert.equal(await page.locator('.phone-agent-native-frame').count(),0,'Returning from a cleanly closed native view shows results, not a released blank composer.');
+  await openPhoneApp(page,'agent');await card(id(1)).waitFor();assert.equal(await page.locator('.phone-agent-native-frame').count(),0,'Returning from a cleanly closed native view shows results, not a released blank composer.');
   await agent().getByRole('button',{name:'Review email for this call',exact:true}).click();await nativeFrame().getByLabel('Message',{exact:true}).waitFor();
   assert.equal(new URL(await page.locator('.phone-agent-native-frame').getAttribute('src')).searchParams.get('item_ref'),id(1),'The call banner opens its exact current email item.');
   emailCall={...emailCall,revision:3,state:'ended',reason:'completed'};emailActiveCall=null;await wake();await agent().locator('[data-email-call-detail]').filter({hasText:/^Email call ended$/}).waitFor();
@@ -561,10 +567,11 @@ try{
   await agent().getByRole('heading',{name:'Your project brief is ready'}).waitFor();assert.equal(await page.locator('#phone-tab-agent').getAttribute('aria-selected'),'true');
   await back().click();await card(id(2)).getByRole('button',{name:'Read result'}).click();await agent().getByRole('button',{name:'Open original Chat'}).click();
   await page.getByRole('heading',{name:'Original private Chat'}).waitFor();assert.match(navigation.at(-1),/chat\.php\?agent=system&conversation_id=42$/);
-  await page.goto('https://phone-agent.test/phone-location.php');await page.locator('#phone-tab-agent').click();await card(id(3)).waitFor();await card(id(3)).getByRole('button',{name:'View image'}).click();await nativeFrame().getByRole('img',{name:'Color study'}).waitFor();
+  await page.goto('https://phone-agent.test/phone-location.php');await openPhoneApp(page,'agent');await card(id(3)).waitFor();await card(id(3)).getByRole('button',{name:'View image'}).click();await nativeFrame().getByRole('img',{name:'Color study'}).waitFor();
   signedIn=false;await wake();await page.locator('.phone-agent-approval').waitFor();await page.locator('#phone-tab-connection').click();await page.getByRole('link',{name:'Sign in to your account'}).waitFor();
-  assert.equal(await page.locator('#phone-tab-agent').isVisible(),true);assert.equal(await page.locator('.phone-agent-native-frame').count(),0);assert.equal(await agent().locator('article').count(),0);
-  assert.equal(await page.getByRole('tab',{name:'Chat',exact:true}).isVisible(),true,'Revoking owner workspace authority preserves the holder Chat surface.');
+  await openPhoneApp(page,'home');
+  assert.equal(await page.locator('#phone-home-grid [data-app=agent]').isVisible(),true);assert.equal(await page.locator('.phone-agent-native-frame').count(),0);assert.equal(await agent().locator('article').count(),0);
+  assert.equal(await page.locator('#phone-home-grid [data-app=chat]').isVisible(),true,'Revoking owner workspace authority preserves the holder Chat surface.');
   assert.ok(emailRequests.filter(input=>input.action.startsWith('preference')).every(input=>[id(101),id(102)].includes(input.draft_id)),'Every native writing preference action remains bound to its exact draft.');
   assert.deepEqual(errors,[]);console.log('Phone Agent browser: delayed paired landing, enrollment, privacy, explicit email-call settings, stable dirty forms, exact call review, explicit writing preference/management with dirty Back and unchanged voice review, filters, receipts, actual native bridge, dirty Gmail save/send, image, sandboxed canvas, push, scope races and phone/desktop layouts passed.');
 }catch(error){

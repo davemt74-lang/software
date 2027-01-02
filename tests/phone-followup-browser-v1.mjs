@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -112,11 +113,11 @@ try{
   await holder.locator('#phone-tab-connection').click();
   assert.equal(await recovery.isVisible(),false,'catch-up keeps the connection overview in place');
   assert.ok(await holder.locator('#phone-label').evaluate(el=>el.getBoundingClientRect().top<innerHeight*.35));
-  await holder.locator('#phone-tab-chat').click();
+  await openPhoneApp(holder,'chat');
   assert.equal(await recovery.isVisible(),false,'Chat keeps the conversation clear');
   await holder.getByRole('button',{name:'VP3 Home'}).click();
   await recovery.getByText('1 open request',{exact:true}).waitFor();
-  await holder.locator('#phone-tab-agent').click();
+  await openPhoneApp(holder,'agent');
   await phone.setOffline(true);await holder.waitForFunction(()=>!navigator.onLine);
   sql("require_once $argv[2].'/includes/paired-phone-agent-v1.php';"+
     "vp3_phone_sql_v1($pdo,'INSERT OR IGNORE INTO vp3_paired_phone_threads_v1(device_id,owner_user_id,agent_id,conversation_id) VALUES(?,1,0,8)',[$id]);"+
@@ -130,7 +131,7 @@ try{
   assert.equal(await holder.evaluate(()=>window.captures),0);
   await recovery.getByText('1 new reply',{exact:true}).click();
   await holder.locator('#phone-chat-turns').getByText('Private missed reply').waitFor();
-  await holder.locator('#phone-tab-agent').click();
+  await openPhoneApp(holder,'agent');
   await phone.setOffline(true);await holder.waitForFunction(()=>!navigator.onLine);
   await phone.setOffline(false);
   await recovery.getByText('1 open request',{exact:true}).waitFor();

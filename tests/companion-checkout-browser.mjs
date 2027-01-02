@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -61,7 +62,6 @@ async function options(row){
   await row.getByRole('dialog').waitFor();
 }
 const click=(p,name)=>p.getByRole('button',{name,exact:true}).click();
-const tab=(p,name)=>p.getByRole('tab',{name,exact:true}).click();
 const item=(p,id)=>p.locator('[data-shared-task="'+id+'"]');
 try{
   copyCompanionApp(server.tmp);
@@ -74,7 +74,7 @@ try{
   await click(home,'View current trip');
   check(await a.page.locator('#phone-location-page').isVisible(),'active trip shortcut opens the Location tab');
   for(const p of [a.page,b.page]){
-    await tab(p,'Lists');await click(p,'Open Grocery list');
+    await openPhoneApp(p,'lists');await click(p,'Open Grocery list');
     const footer=p.locator('.list-footer');
     await footer.waitFor();
     const fixed=await footer.boundingBox();
@@ -100,7 +100,7 @@ try{
   await a.page.reload();
   await home.getByText('Oat milk approved for Milk',{exact:true}).waitFor();
   check(await home.getByRole('button',{name:'Open Grocery list'}).isVisible(),'reopen restores named list and the phone’s own decision');
-  await tab(b.page,'Home');
+  await openPhoneApp(b.page,'home');
   await b.page.locator('#phone-companion-shortcuts').getByRole('button',{name:'Open Grocery list'}).waitFor();
   check(await b.page.locator('#phone-companion-shortcuts').getByRole('button',{name:'View item'}).count()===0,'the other phone does not get the decision shortcut');
   await click(home,'View item');
@@ -110,7 +110,7 @@ try{
   await click(a.page,'Mark picked up');await a.page.getByText('Picked up (1)',{exact:true}).click();
   await a.page.getByText('Oat milk',{exact:true}).waitFor();
   await click(a.page,'Finish my stop');await a.page.getByRole('status').filter({hasText:'Stop finished on this phone'}).waitFor();
-  await a.page.reload();await click(home,'View current trip');await tab(a.page,'Home');
+  await a.page.reload();await click(home,'View current trip');await openPhoneApp(a.page,'home');
   check(await home.getByRole('button',{name:'Open Grocery list'}).count()===0,'finishing clears that phone’s list bookmark across reopen');
   await click(b.page.locator('#phone-companion-shortcuts'),'Open Grocery list');
   await b.page.getByRole('button',{name:'List settings',exact:true}).click();await click(b.page,'Review before checkout');await b.page.getByText('Picked up (1)',{exact:true}).click();
@@ -118,10 +118,10 @@ try{
   await b.page.getByText('On this phone (1)',{exact:true}).click();await click(b.page,'Mark picked up');
   await b.page.getByText('Picked up (2)',{exact:true}).waitFor();
   check((await owner({action:'read',kind:'task',id:bread.id})).record.status==='completed','second phone keeps its claim and completes its pickup independently');
-  await tab(b.page,'Home');await share(list.id,false);
+  await openPhoneApp(b.page,'home');await share(list.id,false);
   await b.page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await b.page.locator('#phone-companion-shortcuts').getByRole('button',{name:'Open Grocery list'}).waitFor({state:'hidden'});
-  b.device.owner_location.trip.current.state='ended';await b.page.reload();await b.page.locator('#phone-tab-home[aria-selected="true"]').waitFor();
+  b.device.owner_location.trip.current.state='ended';await b.page.reload();await b.page.locator('#phone-home-grid').waitFor();
   check(await b.page.locator('#phone-companion-shortcuts').isHidden(),'revoked list and ended trip leave no shortcuts');
   for(const p of [a,b]){
     check(await p.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'landing fits '+p.page.viewportSize().width+'px');

@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
@@ -39,7 +40,6 @@ async function options(row){
   await row.getByRole('dialog').waitFor();
 }
 const click=(p,name)=>p.getByRole('button',{name,exact:true}).click();
-const tab=(p,name)=>p.getByRole('tab',{name,exact:true}).click();
 const item=(p,id)=>p.locator('[data-shared-task="'+id+'"]');
 try{
   copyCompanionApp(server.tmp);
@@ -47,7 +47,7 @@ try{
   const bread=await save('task','Bread',list.id),milk=await save('task','Milk',list.id);
   await share(list.id,true);
   const {page,errors}=await phone('a',390);
-  await page.getByRole('tab',{name:'Chat',exact:true}).click();
+  await openPhoneApp(page,'chat');
   await page.locator('#phone-apps-toggle').waitFor();
   check(await page.locator('#phone-share-open').count()===1 && await page.locator('#phone-share-open').isHidden(),'Chat has no standalone share action');
   await click(page,'Phone apps');
@@ -97,7 +97,7 @@ try{
   await dialog.getByRole('textbox',{name:'Shared text or recipe link'}).fill('Please check this recipe');
   await click(dialog,'Review message in Chat');
   check(await page.locator('#phone-chat-input').inputValue()==='Please check this recipe','shortcut opens a reviewable Chat draft');
-  await tab(page,'Lists');await click(page,'Open Groceries');
+  await openPhoneApp(page,'lists');await click(page,'Open Groceries');
   for(const entry of [milk,bread]){
     await options(item(page,entry.id));await click(item(page,entry.id),'I’ll get this');await options(item(page,entry.id));await item(page,entry.id).getByRole('button',{name:'Release claim'}).waitFor();await page.getByRole('button',{name:'Close dialog',exact:true}).click();
   }
@@ -119,7 +119,7 @@ try{
   check(await waiting.count()===2,'two offline pickups survive closing the document and reopening');
   // Finish the same checkout from a second online session while the first holds unsynced pickups.
   const second=(await phone('a',1280)).page;
-  await tab(second,'Lists');await click(second,'Open Groceries');await second.getByRole('button',{name:'List settings',exact:true}).click();await click(second,'Review before checkout');
+  await openPhoneApp(second,'lists');await click(second,'Open Groceries');await second.getByRole('button',{name:'List settings',exact:true}).click();await click(second,'Review before checkout');
   const finishRequest=second.waitForRequest(r=>r.postData()?.includes('"action":"task_list_finish"'));
   await click(second,'Finish my stop');const finishBody=(await finishRequest).postDataJSON();
   await second.getByText(/Recap sent to private Agent Chat/).waitFor();

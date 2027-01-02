@@ -8,7 +8,7 @@ const root=new URL('../',import.meta.url),html=execFileSync(process.env.PHP_BINA
 const statuses=JSON.parse(execFileSync(process.env.PHP_BINARY||'php',[fileURLToPath(new URL('tests/fixtures/phone-notification-status-v1.php',root))],{encoding:'utf8'}));
 const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 try{
- for(const width of [320,390,414,1280]){
+ for(const width of [390,320,414,1280]){
   const page=await browser.newPage({viewport:{width,height:width===320?640:width===414?896:844},hasTouch:true});page.setDefaultTimeout(5000);
   const errors=[],requests=[];page.on('pageerror',e=>errors.push(e.message));
   const now=()=>Math.floor(Date.now()/1000),id='d'.repeat(32),profile='a'.repeat(32);
@@ -38,20 +38,30 @@ try{
    return route.fulfill({status:409,json:{ok:false}});
   });
   await page.goto('https://phone-shell.test/phone-location.php');
-  await page.getByRole('tab',{name:'Chat',exact:true}).waitFor();
   await page.locator('#phone-home').waitFor();
   const tile=key=>page.locator('#phone-home-grid [data-app='+key+']');
   const logo=page.getByRole('button',{name:'VP3 Home'}),dialog=page.locator('#phone-app-settings');
   const done=()=>dialog.getByRole('button',{name:'Done'}).click();
   const first=()=>page.locator('#phone-home-grid button').first().getAttribute('data-app');
-  const layout=await page.locator('#phone-tabs').evaluate(strip=>{
-    const items=[...strip.querySelectorAll('button:not([hidden])')];
-    return {rows:new Set(items.map(b=>b.offsetTop)).size,icons:items.every(b=>b.querySelector('svg')&&b.ariaLabel),
-      width:strip.clientWidth,content:strip.scrollWidth,page:document.documentElement.scrollWidth};
-  });
-  assert.equal(layout.rows,1);assert.ok(layout.icons);
-  assert.equal(layout.width,width);assert.equal(layout.page,width);
-  if(width===320)assert.ok(layout.content>width,'narrow strip scrolls');
+  const noStrip=async()=>{
+    assert.equal(await page.locator('#phone-tabs').isVisible(),false,'No upper app strip');
+    assert.equal(await page.locator('.phone-header [role="tab"]:visible').count(),0);
+    assert.equal(await logo.isVisible(),true,'VP3 always returns to Home');
+    const header=await page.locator('.phone-header').evaluate(el=>({
+      home:el.closest('#phone-location').dataset.tab==='home',
+      background:getComputedStyle(el).backgroundColor
+    }));
+    assert.equal(header.background,header.home?'rgba(0, 0, 0, 0)':'rgb(255, 255, 255)','Only Home has a transparent header');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+  };
+  const go=async key=>{
+    if(!await page.locator('#phone-home').isVisible())await logo.click();
+    await tile(key).click();
+    await noStrip();
+  };
+  await noStrip();
+  assert.ok(await tile('chat').getAttribute('aria-label'));
+  await tile('chat').locator('svg').waitFor();
   assert.equal(await tile('editor').isVisible(),false);
   assert.equal(await tile('requests').locator('.phone-tile-count').textContent(),'1');
   await page.locator('#phone-home').getByRole('button',{name:'Open test list'}).waitFor();
@@ -61,12 +71,53 @@ try{
   }
   await tile('chat').dragTo(tile('agent'));
   assert.equal(await first(),'agent','drag reorders without launching Chat');
-  assert.equal(await page.locator('#phone-tabs button').nth(1).getAttribute('id'),'phone-tab-agent');
+  assert.equal(await tile('agent').isVisible(),true);
   await page.reload();await page.locator('#phone-home').waitFor();
   assert.equal(await first(),'agent','same phone and pairing retain order');
   await page.locator('#phone-arrange').tap();await tile('agent').tap();await tile('chat').tap();
   assert.equal(await first(),'chat','tap swap also supports touch and keyboard users');
   await page.locator('#phone-arrange').tap();
+  if(width===390){
+    // Exercise the real local wallpaper picker with synthetic solid colors.
+    for(const [tone,base,top] of [['light','#fff','#fff'],['dark','#000','#000'],['split','#000','#fff']]){
+      await tile('settings').click();
+      await dialog.getByRole('button',{name:'Choose or edit wallpaper'}).click();
+      const png=await page.evaluate(([base,top])=>{
+        const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+        canvas.width=390;canvas.height=844;
+        ctx.fillStyle=base;ctx.fillRect(0,0,390,844);
+        ctx.fillStyle=top;ctx.fillRect(0,0,390,80);
+        return canvas.toDataURL().split(',')[1];
+      },[base,top]);
+      await dialog.locator('[data-wallpaper-source=files]').setInputFiles({
+        name:'private-test.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')
+      });
+      await dialog.getByText(/Pinch to crop/).waitFor();
+      await dialog.getByRole('button',{name:'Use wallpaper'}).click();
+      const header=page.locator('.phone-header[data-wall-tone='+(top==='#fff'?'light':'dark')+']');
+      await header.waitFor();
+      await noStrip();
+      const contrast=await page.evaluate(()=>{
+        const luminance=channels=>{
+          const [r,g,b]=Array.from(channels,c=>c/255<=.04045?c/3294.6:((c/255+.055)/1.055)**2.4);
+          return .2126*r+.7152*g+.0722*b;
+        };
+        const canvas=document.querySelector('.phone-local-wall'),ctx=canvas.getContext('2d');
+        return ['.brand','#phone-current-app','#phone-tab-connection svg','#phone-menu-label','#phone-app-dock button svg'].map(selector=>{
+          const item=document.querySelector(selector),bounds=item.getBoundingClientRect();
+          const bg=luminance(ctx.getImageData(0,(bounds.top+bounds.bottom)*canvas.height/(2*innerHeight),1,1).data);
+          const fg=luminance(getComputedStyle(item).color.match(/\d+/g));
+          return [selector,(Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05)];
+        });
+      });
+      for(const [selector,ratio] of contrast)assert.ok(ratio>=4.5,selector+' contrast on '+tone+' wallpaper: '+ratio);
+      if(process.env.VP3_PHONE_SCREENSHOTS)await page.screenshot({path:process.env.VP3_PHONE_SCREENSHOTS+'/home-'+tone+'.png'});
+      await go('chat');await logo.click();await page.locator('#phone-home').waitFor();
+      await header.waitFor();
+    }
+    assert.doesNotMatch(JSON.stringify(requests),/private-test.png|data:image/);
+    console.log('PASS Adaptive Home header on light and dark local wallpapers, opaque in Chat');
+  }
   await tile('settings').click();await dialog.getByLabel('Wallpaper').selectOption('Sunset');
   await dialog.getByLabel('Open Chat on launch').check();await done();
   await page.reload();await page.locator('#phone-chat').waitFor();
@@ -82,15 +133,16 @@ try{
   assert.equal(await page.locator('#phone-camera-preview').isVisible(),false);
   await page.locator('#phone-camera-close').click();
   assert.ok(!requests.some(q=>['chat_send','camera_prepare','camera_start','start'].includes(q.action)));
-  await tile('chat').click();
+  await go('chat');
   assert.equal(await page.locator('#phone-chat-input').inputValue(),'My unsent draft');
   assert.equal(await page.locator('#phone-chat').isVisible(),true);assert.equal(await page.locator('#phone-dock').isVisible(),true);assert.equal(requests.filter(q=>q.action==='location_checkin'||q.action==='information_list').length,0);
   await page.locator('#phone-user-menu summary').click();await page.locator('#phone-user-menu').getByRole('button',{name:'Phone settings',exact:true}).waitFor();await page.locator('#phone-user-menu summary').press('Escape');assert.equal(await page.locator('#phone-user-menu').evaluate(e=>e.open),false);
-  await page.getByRole('tab',{name:/^Requests/}).click();await page.getByText('Can you review this?',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Delete request',exact:true}).count(),0,'holder has no owner delete control');
+  await go('requests');await page.getByText('Can you review this?',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Delete request',exact:true}).count(),0,'holder has no owner delete control');
   await page.locator('#phone-tab-connection').click();
+  await noStrip();
   await assert.match(await page.locator('#phone-push-test-state').textContent(),/worker has not run recently.*Last test:.*was opened/,'current blocker and past success remain visible together');
   assert.equal(await page.locator('#phone-connection #phone-checkins').count(),0,'location controls have moved out of settings');
-  await page.getByRole('tab',{name:'Location',exact:true}).click();
+  await go('location');
   await page.locator('#phone-location-controls summary').click();
   await page.getByLabel('Let the Location Specialist learn from this check-in').check();await page.getByRole('button',{name:'Check In Location',exact:true}).click();
   await page.getByText(/Checked in · 1h 1m/).waitFor();assert.equal(requests.filter(q=>q.action==='location_checkin').length,1);
@@ -100,12 +152,14 @@ try{
   device.holder_can_save_places=false;device.holder_place_version++;device.checkins.recent[0].reason='left_area';await page.evaluate(()=>window.dispatchEvent(new Event('online')));await page.getByText(/Automatically checked out after leaving/).waitFor();assert.equal(await page.getByRole('button',{name:'Save this location',exact:true}).isVisible(),false,'revoked saved-location permission removes the action');
   const geometry=await page.evaluate(()=>({width:innerWidth,body:document.documentElement.scrollWidth,bottom:document.getElementById('phone-location').getBoundingClientRect().bottom,height:innerHeight,overflowing:[...document.querySelectorAll('body *')].filter(n=>n.getBoundingClientRect().right>innerWidth+1&&n.getClientRects().length).slice(0,12).map(n=>({id:n.id,cls:String(n.className),right:n.getBoundingClientRect().right,scroll:n.scrollWidth,width:n.clientWidth})),nested:[...document.querySelectorAll('#phone-location-controls *')].filter(n=>['auto','scroll'].includes(getComputedStyle(n).overflowY)&&n.scrollHeight>n.clientHeight+2).map(n=>n.id)}));
   assert.ok(geometry.body<=geometry.width+1,JSON.stringify(geometry));assert.ok(geometry.bottom<=geometry.height+2,JSON.stringify(geometry));assert.deepEqual(geometry.nested,[]);
-  if(process.env.VP3_PHONE_SCREENSHOTS){mkdirSync(process.env.VP3_PHONE_SCREENSHOTS,{recursive:true});await page.screenshot({path:process.env.VP3_PHONE_SCREENSHOTS+'/phone-location-checkins-'+width+'.png'});await page.getByRole('tab',{name:'Chat',exact:true}).click();await page.screenshot({path:process.env.VP3_PHONE_SCREENSHOTS+'/phone-chat-'+width+'.png'});}
+  if(process.env.VP3_PHONE_SCREENSHOTS){mkdirSync(process.env.VP3_PHONE_SCREENSHOTS,{recursive:true});await page.screenshot({path:process.env.VP3_PHONE_SCREENSHOTS+'/phone-location-checkins-'+width+'.png'});await go('chat');await page.screenshot({path:process.env.VP3_PHONE_SCREENSHOTS+'/phone-chat-'+width+'.png'});}
   if(width===414){
     device.editor_access={enabled:true,revision:1};
     await page.reload();await tile('editor').waitFor();
     for(const key of ['agent','requests','lists','transcriptions','editor','location','connection']){
-      await page.locator('#phone-tab-'+key).click();
+      if(key==='connection')await page.locator('#phone-tab-connection').click();
+      else await go(key);
+      await noStrip();
       const dock=page.locator('#phone-app-dock');
       const box=await dock.boundingBox();
       assert.ok(box&&Math.abs(box.y+box.height-896)<2,key+' bottom dock');

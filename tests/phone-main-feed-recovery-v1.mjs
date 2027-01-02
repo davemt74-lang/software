@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -85,7 +86,7 @@ try{
   });
   await page.goto('/phone-location.php');
   const history=page.locator('#phone-chat-turns');
-  await page.locator('#phone-tab-chat').click();
+  await openPhoneApp(page,'chat');
   await history.getByText('Previous phone message',{exact:true}).waitFor();
   await page.locator('#phone-chat-input').fill('New message to Main Feed');
   await page.locator('#phone-chat-send').click();
@@ -95,7 +96,7 @@ try{
   await sent.dispose();assert.equal(writes.length,1);
   const feed=ok(await holder({action:'chat_status'}));
   assert.equal(feed.turns.length,2);assert.equal(feed.turns[1].request_id,writes[0]);
-  await page.locator('#phone-tab-agent').click();
+  await openPhoneApp(page,'agent');
   await page.locator('.phone-agent-item').first().waitFor();
   const status=()=>post(phone.request,endpoint+'?workspace=1',{action:'status',device_id:d.id},{'X-VP3-Phone':'1'});
   const repaired=ok(await status());

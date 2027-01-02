@@ -2,6 +2,7 @@
 
 Append --meals to also exercise a paired phone with the Food & Diet build,
 Playwright and Chromium (set CHROMIUM_PATH to use a system executable).
+Add --meal-camera alongside --meals for the companion build with the direct camera.
 Append --nutrition to exercise the opt-in summary and corrections across both sites.
 Optional VP3_TEST_FITNESS_SITE points to a locally assembled full site for this run.
 Requires PHP 8.2+ with curl, mbstring, openssl and pdo_sqlite.
@@ -61,7 +62,7 @@ def stage(root):
     shutil.copytree(CLOUD / "includes", cloud / "includes")
     for name in ("connected-sites.php", "connections.php", "connected-site-authorize.php", "fitness-specialist.php", "api/fitness-report-v1.php",
                  "connections-v1.css", "connections-settings-v1.js", "gmail-inbox-initial-v1.js", "chat-email-v1.css",
-                 "api/connected-site-token.php", "api/connected-site-me.php", "api/connected-site-revoke.php"):
+                 "api/fitness-chat-card-v1.php", "api/connected-site-token.php", "api/connected-site-me.php", "api/connected-site-revoke.php"):
         shutil.copyfile(CLOUD / name, cloud / name)
     shutil.copyfile(CLOUD / "tests/fitness-connect-bootstrap.php", cloud / "includes/bootstrap.php")
     (cloud / "includes/vp3-public.php").write_text("<?php function vp3_public_header(...$args){} function vp3_public_footer(){}")
@@ -122,6 +123,19 @@ def exercise(port, db, private, client, fit_db):
         row = db.execute("SELECT status, metadata_json FROM user_connected_sites WHERE user_id=7").fetchone()
         return (row[0], json.loads(row[1] or "{}").get("fitness_status")) if row else None
 
+    card_path = "/api/fitness-chat-card-v1.php"
+    sync = dict(action="sync", csrf_token="fixture", owner_id=7, agent_id=0, conversation_id=70)
+
+    def card():
+        data = json.loads(request(card_path, sync))
+        assert data["ok"] and data["owner_id"] == 7 and data["conversation_id"] == 70
+        for private_value in ("fitness_proof", "metadata_json", "approval", "email", "session_ref", "signature", "member@example.test"):
+            assert private_value not in json.dumps(data)
+        return data
+
+    def announcements():
+        return db.execute("SELECT id, message FROM chat_messages WHERE conversation_id=70 ORDER BY id").fetchall()
+
     def specialist():
         row = db.execute("SELECT preferences_json FROM agent_specialist_management_v1 WHERE owner_user_id=7").fetchone()
         return json.loads(row[0])["fitness"] if row else {"enabled": False}
@@ -164,17 +178,31 @@ def exercise(port, db, private, client, fit_db):
     form.hidden.pop("fitness_flow", None)
     callback = decision(path, form)
     assert grant() == ("active", "pending")
+    request(card_path, status=405)
+    request(card_path, dict(sync, owner_id=8), 403)
+    request(card_path, dict(sync, csrf_token="invalid"), 419)
+    request(card_path, dict(sync, conversation_id=71), 403)
+    request(card_path, dict(sync, conversation_id=72), 403)
+    assert card()["state"] == "pending" and not announcements()
     assert "Pending" in directory() and "Finish linking" in request(manager)
     assert complete(callback + "&state=expired", "expired") is None
     assert grant() == ("active", "pending")
     member = complete(callback, "signed-in")
     assert member["email"] == "member@example.test" and member["vp3"]
     assert grant() == ("active", "confirmed") and not specialist()["enabled"]
+    # No Chat poll after confirmation. The incoming signed callback delivers the marker itself.
+    posted = announcements()
+    assert len(posted) == 1 and posted[0][1] == "VP3 Fitness connected."
+    first = card()
+    assert first["linked"] and first["can_enable"] and not first["active"]
+    assert first["feed"]["message_id"] == posted[0][0] and not first["feed"]["created"]
+    assert not first["workouts_allowed"] and not first["nutrition_allowed"] and not first["activity"]
+    print("PASS first link with Chat closed, neutral private post and current owner only")
     if "--meals" in sys.argv[2:]:
         from fitness_phone_meal import exercise_meal
         def approve_meal_login(path):
             return decision(path, Inputs(request(path)))
-        exercise_meal(CLOUD, VFIT, port, db, client, fit_db, member, approve_meal_login)
+        exercise_meal(CLOUD, VFIT, port, db, client, fit_db, member, approve_meal_login, quick="--meal-camera" in sys.argv[2:])
     assert "Reports &amp; consent" in directory() and "Activate Fitness Specialist" in request(manager)
     assert complete(callback, "expired")["id"] == member["id"]
     code = parse_qs(urlsplit(callback).query)["code"][0]
@@ -203,6 +231,9 @@ def exercise(port, db, private, client, fit_db):
     assert complete(callback, "activated")["id"] == member["id"]
     assert specialist()["enabled"] and specialist()["activity_mode"] == "on_request"
     assert client.api("reports-status", account)["state"] == "consent"
+    current = card()
+    assert current["active"] and not current["workouts_allowed"] and not current["nutrition_allowed"]
+    assert announcements() == posted and current["feed"] == first["feed"]
     consent_page = "/fitness-specialist.php"
     old_form = Inputs(request(consent_page)).hidden
     request(consent_page, dict(old_form, choice="allow", fitness_owner="8"), 403)
@@ -240,6 +271,10 @@ def exercise(port, db, private, client, fit_db):
     summary = json.loads(saved[0][0])
     del summary["ref"]
     assert summary == preview["summary"] and "Bicycle" in request("/fitness-specialist.php")
+    result = card()
+    assert result["workouts_allowed"] and result["workouts"]["count"] == 1
+    assert result["workouts"]["latest"] == {"move": "Bicycle", "seconds": 60, "started": summary["started"]}
+    assert result["workouts"]["reps"] is None and not result["activity"] and announcements() == posted
     print("PASS encrypted Fitness journal, signed report, exact preview, deduplication and Cloud rendering")
 
     choose("allow-detail")
@@ -254,6 +289,7 @@ def exercise(port, db, private, client, fit_db):
     assert client.api("reports-status", account)["state"] == "consent"
     assert "Bicycle" not in request("/fitness-specialist.php")
     choose("allow")
+    assert card()["workouts"]["latest"]["move"] == "Bicycle"
     print("PASS changed consent blocks stale preview, details honor downgrade, pause hides history")
 
     if status.get("workoutRevisions"):
@@ -276,6 +312,7 @@ def exercise(port, db, private, client, fit_db):
         client.api("reports-preview", revised, 409)
         assert client.api("reports-withdraw", dict(revised, confirm=True))["state"] == "removed"
         assert not db.execute("SELECT 1 FROM vp3_fit_reports_v1 WHERE owner_id=7").fetchone()
+        assert card()["workouts"] is None
         print("PASS R30 signed correction, stale form, both owner withdrawals and replay denial")
 
     path, form = start("reconnect")
@@ -288,6 +325,8 @@ def exercise(port, db, private, client, fit_db):
     assert json.loads(request("/api/connected-site-revoke.php", {}, token=bearer))["ok"]
     request("/api/connected-site-me.php", status=401, token=bearer)
     assert grant()[0] == "revoked" and not specialist()["enabled"]
+    revoked = card()
+    assert revoked["state"] == "off" and not revoked["feed"] and not revoked["workouts"] and not revoked["nutrition"]
     assert "Revoked" in directory() and "Reports &amp; consent" not in directory()
     assert not db.execute("SELECT 1 FROM vp3_fit_consent_v1").fetchone()
     if "--nutrition" in sys.argv[2:]:
@@ -298,6 +337,7 @@ def exercise(port, db, private, client, fit_db):
     client.api("logout")
     assert complete(decision(*start()), "signed-in")["id"] == member["id"]
     assert not specialist()["enabled"] and fit_db.execute("SELECT count(*) FROM fit_users").fetchone()[0] == 1
+    assert len(announcements()) == 2 and card()["feed"]["message_id"] != first["feed"]["message_id"]
     print("PASS revoke invalidates token, consent, slot and access; relogin keeps the same member")
 
     form = Inputs(request(manager)).hidden

@@ -80,6 +80,15 @@ scope_check(vp3_fit_follow_user_v28($pdo,1,$weeklyAt)===1&&vp3_fit_follow_user_v
 $rows=$pdo->query("SELECT id,role,message,context_json,created_at FROM chat_messages WHERE conversation_id=170 AND context_json LIKE '%fitness_followup_v28%' ORDER BY id")->fetchAll();
 scope_check(count($rows)===2 && !str_contains(json_encode($rows),'Dumbbell')&&!str_contains(json_encode($rows),$session['ref']),
     'Posts persist no workout data or references in Chat');
+require_once dirname(__DIR__).'/includes/fitness-chat-card-v1.php';
+$card=static fn()=>vp3_fitness_chat_card_sync_v1($pdo,$one,17,170);
+$summary=$card();
+scope_check($summary['workouts']['seconds']===150 && $summary['workouts']['count']===2
+    && $summary['workouts']['sets']===2 && $summary['workouts']['reps']===6
+    && $summary['workouts']['latest']['move']==='Dumbbell curl'
+    && array_column($summary['activity'],'action')===['weekly_review','workout_review']
+    && $summary['nutrition']===null && !str_contains(json_encode($summary),$session['ref']),
+    'Connection card shows authorized detailed totals and only delivered reviews');
 $visible=vp3_agent_chat_history_content_v2160($pdo,$one,17,170,$rows);
 scope_check(str_contains($visible[0]['message'],'Dumbbell curl')&&str_contains($visible[1]['message'],'150 seconds')&&str_contains($visible[1]['message'],'America/Phoenix'),
     'Current authorized history displays matching workout and local calendar totals');
@@ -104,6 +113,9 @@ scope_check($send30($revision30)==='sent'&&str_contains($replay30(),'80 tracked 
 scope_check($send30(['op'=>'workout-remove','ref'=>$stable30,'revision'=>2,'legacyRef'=>$session['ref']])==='removed'&&
     $send30($revision30)==='stale'&&!str_contains($replay30(),'tracked seconds')&&
     !str_contains($ask('Compare my workouts',171)['answer'],'Bicycle'),'Withdrawal hides the Feed entry and keeps shared Chat private');
+$corrected=$card();
+scope_check($corrected['workouts']['count']===1 && !in_array('workout_review',array_column($corrected['activity'],'action'),true),
+    'Withdrawal removes the session and its review from the next card');
 scope_check($send30(['revision'=>3,'summary'=>['ref'=>$stable30]+$session]+$revision30)==='sent'&&
     vp3_fit_follow_user_v28($pdo,1,$weeklyAt+3600)===0,'Explicit reshare cannot duplicate an existing Feed post');
 
@@ -137,6 +149,9 @@ $pending=['ref'=>hash('sha256','withdrawn'),'started'=>time()-1]+$sample;
 $save($pending);
 vp3_fit_choice_v1($pdo,$one,'allow');
 $reduced=$turn();
+$basic=$card();
+scope_check($basic['workouts']['sets']===null && $basic['workouts']['reps']===null && !$basic['activity']
+    && !str_contains(json_encode($basic),'Dumbbell'),'Summary downgrade redacts prior details and invalidates old action receipts');
 scope_check(str_contains($reduced,'225 seconds')&&!str_contains($reduced,'Dumbbell')&&!str_contains($reduced,'detected reps'),
     'Ordinary Chat drops exercise-level details immediately after downgrade');
 scope_check(vp3_fit_follow_user_v28($pdo,1,$weeklyAt+120)===0

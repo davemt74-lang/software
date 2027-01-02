@@ -1,3 +1,4 @@
+import {openPhoneApp} from './fixtures/phone-navigation-v1.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -55,7 +56,7 @@ try{
   const open=async()=>{
     await phoneIdle();
     await holder.goto('/phone-location.php');
-    await holder.getByRole('tab',{name:'Requests',exact:true}).click();
+    await openPhoneApp(holder,'requests');
     await holder.locator('#phone-information > summary').waitFor();
   };
   const count=table=>Number(sql('echo $pdo->query("SELECT COUNT(*) FROM '+table+'")->fetchColumn();'));
