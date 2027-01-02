@@ -161,12 +161,12 @@ function initiative_work_marketing_save_v1(PDO $pdo, int $owner, array $scope, a
     if ($model) {
         $answer = $model($prompt);
     } else {
-        $route = vp3_agent_runtime_plan_v420($pdo,$asset['user'],(int)$scope['agent_id'],'chat');
-        if (($route['route']??'')!=='vp3_cloud' || !empty($route['blocked'])) {
-            throw new DomainException('Cloud drafting is unavailable under your Agent settings.',503);
-        }
-        $result = ai_generate_chat_response($prompt,[],[],$asset['user'],'main_ai',
-            ['surface'=>'tool_json','protocol'=>'vp3.product-marketing-draft.v1']);
+        require_once __DIR__.'/agent-specialist-cloud-job-v1.php';
+        $result = vp3_specialist_cloud_job_v1($pdo,$asset['user'],[
+            'stage'=>'vp3.product-marketing-draft.v1','agent_id'=>$scope['agent_id'],'conversation_id'=>$scope['conversation_id'],
+            'job_key'=>'marketing:'.$request,'background'=>false,'complexity'=>'complex',
+        ],static fn()=>ai_generate_chat_response($prompt,[],[],$asset['user'],'main_ai',
+            ['surface'=>'tool_json','protocol'=>'vp3.product-marketing-draft.v1']));
         if (empty($result['ok'])) throw new DomainException('Cloud AI could not prepare the marketing draft.',503);
         $answer = $result['answer']??'';
     }

@@ -79,14 +79,29 @@ function vp3_agent_runtime_cloud_state_v420(array $user, ?PDO $pdo = null, array
         // The same account entitlement and request-rate limits still apply.
         $connection=$pdo??(function_exists('db')?db():null);
         $explicit=!empty($policy['configured']);
-        $own=function_exists('ai_cloud_account_route')
-            ?ai_cloud_account_route($connection instanceof PDO?$connection:null,$user,$explicit)
-            :['route'=>'system'];
-        $funding=$own['route']??'system';
+        // Preflight the same permitted targets as the dispatcher. Never retain
+        // provider credentials or model inventory in the public runtime plan.
+        $automatic=$policy!==null&&$connection instanceof PDO&&function_exists('vp3_auto_cloud_plan_v1')
+            ?vp3_auto_cloud_plan_v1($connection,$user,$policy,$serviceContext,$serviceContext['complexity']??'routine')
+            :null;
+        if($automatic!==null){
+            $state['automatic']=true;
+            $funding=$automatic['funding'];
+        }else{
+            $own=function_exists('ai_cloud_account_route')
+                ?ai_cloud_account_route($connection instanceof PDO?$connection:null,$user,$explicit)
+                :['route'=>'system'];
+            $funding=$own['route']??'system';
+        }
         if($funding==='unavailable'){
             $state['reason']='user_key_unavailable';return $state;
         }
-        if($explicit){
+        if($automatic!==null&&empty($automatic['targets'])){
+            $state['reason']=($automatic['diagnostic']??null)==='provider_authentication'
+                ?'provider_authentication':'cloud_service_route_unavailable';
+            return $state;
+        }
+        if($automatic===null&&$explicit){
             $available=false;
             foreach(ai_v100_service_targets($policy,$funding,'',[]) as $target){
                 if(!isset(ai_v100_service_target_credential($target,$user,$connection)['failure'])){$available=true;break;}
@@ -132,7 +147,9 @@ function vp3_agent_runtime_plan_v420(PDO $pdo,array $user,int $agentId,string $s
     if($userId<1)throw new RuntimeException('A signed-in VP3 user is required for Agent runtime routing.');
     if(function_exists('agent_compute_v023_assert_owned_agent'))agent_compute_v023_assert_owned_agent($pdo,$userId,$agentId);
 
-    $rawPolicy=$observeOnly?vp3_agent_runtime_preference_readonly_v420($pdo,$userId,$agentId)
+    // A failed installer DDL must not turn an existing private account into Automatic.
+    $readOnlyPolicy=$observeOnly||in_array($serviceContext['service']??'',['conversation','initiative'],true);
+    $rawPolicy=$readOnlyPolicy?vp3_agent_runtime_preference_readonly_v420($pdo,$userId,$agentId)
         :vp3_agent_runtime_preference_v420($pdo,$userId,$agentId);
     $requested=(string)($rawPolicy['effective_preference']??'auto');
     if($observeOnly&&$requested!=='vp3_cloud'&&function_exists('homeserver_vp3_connection')){
@@ -190,10 +207,13 @@ function vp3_agent_runtime_plan_v420(PDO $pdo,array $user,int $agentId,string $s
     // HomeServer may delegate to VP3 Cloud only when Automatic routing is in
     // effect, the authenticated wrapper scope allows cloud, and VP3 confirms
     // current commercial/token capacity. HomeServer-only is always local/user-
-    // provider only and therefore receives cloud_allowed=false.
+    // provider only and therefore receives cloud_allowed=false. Automatic
+    // provider choice also stays in VP3 so a delegated Cloud request cannot
+    // bypass authentication holds or pick a different funding source.
     $homeCloudAllowed=$effective==='auto'
         && !empty($home['cloud_allowed'])
         && !empty($cloud['ready'])
+        && empty($cloud['automatic'])
         && empty($cloud['service_controlled'])
         && ($cloud['billing_source']??'')!=='user_provider';
 
@@ -256,8 +276,12 @@ function vp3_agent_runtime_public_plan_v420(array $plan): array
 
 function vp3_agent_runtime_block_message_v420(array $plan): string
 {
-    if(($plan['cloud']['reason']??'')==='cloud_service_disabled')return 'This AI service is unavailable under your current account policy.';
-    if(($plan['cloud']['reason']??'')==='cloud_service_route_unavailable')return 'No configured provider and model are available for this account. Check your AI service settings.';
+    if(($plan['effective_preference']??'auto')!=='homeserver_only'){
+        $cloudReason=$plan['cloud']['reason']??'';
+        if($cloudReason==='provider_authentication')return 'The provider rejected a saved API key. No other permitted Cloud model is available. Check the key and your AI service settings.';
+        if($cloudReason==='cloud_service_disabled')return 'This AI service is unavailable under your current account policy.';
+        if($cloudReason==='cloud_service_route_unavailable')return 'No configured provider and model are available for this account. Check your AI service settings.';
+    }
     $reason=(string)($plan['route_reason']??'no_route_ready');
     return match($reason){
         'homeserver_required_unpaired'=>'HomeServer-only compute is selected for this Agent, but this account is not connected to HomeServer. Connect HomeServer or change this Agent’s compute policy in My Account.',

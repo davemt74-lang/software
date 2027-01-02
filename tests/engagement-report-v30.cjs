@@ -28,6 +28,23 @@ assert.match(render({status:'unverified',saved:false}),/No matching background r
 assert.match(render({status:'failure',failures:{...receipt.failures,billing:1}}),/billing 1/);
 assert.doesNotMatch(render({delivery:'SECRET'}),/SECRET/);
 assert.match(render({status:'stale',saved:false}),/No recent background receipt/);
+const pending={selected_route:'pending',status:'blocked',saved:false,failures:{...receipt.failures,credential:8},
+  cloud_policy:{mode:'configured',primary:'openai',fallback:'anthropic',key:'SECRET'},
+  failure_provider:'anthropic',failure_operation_ref:'b'.repeat(24),last_failure_epoch:1798642500,
+  prior_cloud_response:{provider:'openai',at:1798642300,operation_ref:'c'.repeat(24),credential:'SECRET'},
+  account_cloud_history:{conversation:{provider:'openai',result:'success',at:1798642610,switched:true,key:'SECRET'},
+    initiative:{provider:'anthropic',result:'auth',at:1798642500,until:1798642800}}};
+assert.match(render(pending),/Route check pending/);
+assert.match(render(pending),/Previous background response in this Chat","OpenAI · /);
+assert.match(render(pending),/Initiative cloud policy","primary OpenAI · fallback Anthropic/);
+assert.match(render(pending),/Last automatic Chat cloud attempt on this account","OpenAI · response received · .*provider switched/);
+assert.match(render(pending),/Last automatic Initiative cloud attempt on this account","Anthropic · credential rejected · .*cooldown until/);
+assert.match(render(pending),/Last failed attempt","Anthropic · .*credential 8/);
+assert.doesNotMatch(render(pending),/SECRET|Cloud verification blocked|Route unavailable|response verified|post verified/);
+assert.match(render({cloud_policy:{mode:'inherit'}}),/Inherits the default route/);
+assert.doesNotMatch(render({cloud_policy:{mode:'configured',primary:'SECRET'},
+  account_cloud_history:{conversation:{provider:'openai',result:'SECRET',at:1798642610},
+    initiative:{provider:'SECRET',result:'success',at:1798642500}}}),/SECRET|cloud attempt on this account/);
 const holding=decision({reviewed:1,posted:0,private:0,held:1,rows:[{role:'mission',status:'held',reason:'composing',
   run_id:40,at:1798642651,next_eligible_at:1798642711,next_check_at:1798642711,pause:'composing',review_age_seconds:11,body:'SECRET'}]},time);
 assert.match(JSON.stringify(holding),/Last checked 11s ago/);

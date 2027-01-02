@@ -25,7 +25,7 @@ $before=$pdo->query('SELECT * FROM settings ORDER BY setting_key')->fetchAll(PDO
 foreach ([
  'admin/ai.php', 'admin/ai-service-rules.php', 'admin/_ai-service-controls-v1.php', 'api/admin-elevenlabs-v102.php',
  'includes/ai-credential-recovery.php', 'includes/agent-image-provider-v1.php', 'includes/ai-service-policy-v1.php',
- 'includes/ai-service-model-test-v1.php', 'includes/ai-runtime-v100.php', 'includes/ai-service-usage-v1.php',
+ 'includes/ai-service-model-test-v1.php', 'includes/ai-runtime-v100.php', 'includes/ai-automatic-routing-v1.php', 'includes/ai-service-usage-v1.php',
  'includes/chat-owner-history-v1.php', 'includes/ai-settings.php', 'includes/user-llm-v1.php', 'includes/coding-canvas-model-v1.php',
  'includes/fitness-client-v1.php','includes/agent-specialist-catalog-v1.php', 'includes/agent-specialist-management-schema-v1.php',
  'includes/agent-specialist-management-v1.php', 'includes/agent-specialist-runtime-v1.php',

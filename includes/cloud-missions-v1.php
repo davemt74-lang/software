@@ -133,7 +133,16 @@ function cloud_mission_execute_claim_v1(PDO $pdo,array $user,array $claim,?calla
         if(!agent_job_heartbeat_v1900($pdo,$user,(int)$run['id'],(int)$claim['action']['id'],$claim['lease_token'],20,'Analyzing approved Cloud evidence',240))throw new RuntimeException('Mission was paused or cancelled before inference.',409);
         $instruction="Mission objective:\n".$run['goal']."\nWorker: ".$run['action_label']."\nAssignment: ".$run['action_summary']."\nRequested output: ".$entry['output'];
         $specialistRuntime->assertCurrent();
-        $result=$model?$model($instruction,$context,$user):ai_generate_chat_response($instruction,[],$context,$user,'main_ai',['surface'=>'cloud_mission','_specialist_runtime'=>$specialistRuntime]);
+        if($model)$result=$model($instruction,$context,$user);
+        else{
+            require_once __DIR__.'/agent-specialist-cloud-job-v1.php';
+            $result=vp3_specialist_cloud_job_v1($pdo,$user,[
+                'stage'=>'mission_analysis','agent_id'=>(int)$m['agent_id'],'run_id'=>(int)$run['id'],
+                'conversation_id'=>(int)($config['thread_id']??0),'background'=>$scheduled!==null,'complexity'=>'deep',
+            ],static fn()=>ai_generate_chat_response($instruction,[],$context,$user,'main_ai',[
+                'surface'=>'cloud_mission','_specialist_runtime'=>$specialistRuntime,
+            ]));
+        }
         if(empty($result['ok']))throw new RuntimeException('Cloud inference did not return a confirmed result. Review the provider or quota, then retry explicitly.',503);
         $answer=trim((string)($result['answer']??''));if($answer==='')throw new RuntimeException('Cloud inference returned no output.',503);$m=cloud_mission_row_v1($pdo,$user,$m['mission_id']);cloud_mission_authority_v1($pdo,$user,$m,true);cloud_mission_result_authority_v1($pdo,$user,$m,['source_refs'=>$sourceRefs]);
         $specialistRuntime->assertCurrent();

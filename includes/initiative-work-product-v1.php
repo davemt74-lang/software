@@ -219,10 +219,13 @@ function initiative_work_product_prepare_v1(PDO $pdo,int $owner,array $scope,arr
     try{
         if($model){$answer=$model($prompt,$image);}
         else{
-            $route=vp3_agent_runtime_plan_v420($pdo,$source['user'],(int)$scope['agent_id'],'chat');
-            if(($route['route']??'')!=='vp3_cloud'||!empty($route['blocked']))throw new DomainException('Cloud drafting is unavailable under your Agent settings.',503);
-            $result=ai_generate_chat_response($prompt,[],[],$source['user'],'main_ai',
-                ['surface'=>'tool_json','protocol'=>$textSource?'vp3.product-text-draft.v1':'vp3.product-photo-draft.v1'],$image===null?[]:[$image]);
+            require_once __DIR__.'/agent-specialist-cloud-job-v1.php';
+            $protocol=$textSource?'vp3.product-text-draft.v1':'vp3.product-photo-draft.v1';
+            $result=vp3_specialist_cloud_job_v1($pdo,$source['user'],[
+                'stage'=>$protocol,'agent_id'=>$scope['agent_id'],'conversation_id'=>$scope['conversation_id'],
+                'job_key'=>$key,'background'=>false,'complexity'=>'routine',
+            ],static fn()=>ai_generate_chat_response($prompt,[],[],$source['user'],'main_ai',
+                ['surface'=>'tool_json','protocol'=>$protocol],$image===null?[]:[$image]));
             if(empty($result['ok']))throw new DomainException('Cloud AI could not prepare the listing draft.',503);
             $answer=$result['answer']??'';
         }

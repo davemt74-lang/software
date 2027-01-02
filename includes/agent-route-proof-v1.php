@@ -26,42 +26,68 @@ function vp3_background_failure_v1(string $error,array $detail):?string
 
 /** Resolve the current target from policy and public preference fields only.
  * A replacement key invalidates evidence predating that settings change. */
-function vp3_background_targets_v1(PDO $db,array $user):array
+function vp3_background_targets_v1(PDO $db,array $user,?array $service=null):array
 {
     if(!function_exists('ai_v100_service_policy')||!function_exists('ai_v100_service_targets'))return [];
     require_once __DIR__.'/user-llm-v1.php';
     $owner=(int)$user['id'];
-    $service=ai_v100_service_policy($db,$user,['service'=>'initiative','background'=>true]);
+    $service??=ai_v100_service_policy($db,$user,['service'=>'initiative','background'=>true]);
     if(empty($service['enabled']))return [];
     $preference=vp3_user_llm_v1_preference($db,$owner);
-    $funding=$preference['route'];$provider='';$models=[];$changed=[];
+    $funding=$preference['route'];$changed=[];$personal=[];
     if($funding==='own_key'){
-        $provider=$preference['provider'];
         $at=vp3_initiative_db_wall_epoch_sql_v1($db,'updated_at');
         $q=$db->prepare("SELECT provider,model,$at AS changed FROM user_llm_credentials WHERE user_id=?");
         $q->execute([$owner]);
         foreach($q as $row){
             if((int)$row['changed']<1)continue;
             $changed[$row['provider']]=(int)$row['changed'];
-            if($row['provider']===$provider)$models[]=$row['model'];
+            if($row['provider']===$preference['provider'])$personal[]=$row['model'];
         }
     }elseif($funding==='system'){
-        if(empty($service['configured'])){
-            $provider=ai_active_provider();
-            foreach(['routine','complex','deep'] as $level)$models=array_merge($models,ai_v100_model_candidates($provider,$level));
-        }
         foreach(['openai','anthropic'] as $name)$changed[$name]=(int)setting('ai_'.$name.'_changed_epoch','0');
     }else return [];
+    // An inherited policy may have answered on either provider. Filter the
+    // supported catalog through the service allow-list without opening a key.
+    if(!empty($service['configured'])){
+        $allowed=ai_v100_service_targets($service,$funding,'',[]);
+    }elseif($funding==='own_key'){
+        $allowed=ai_v100_service_targets($service,$funding,$preference['provider'],$personal);
+    }else{
+        $catalog=vp3_ai_service_models_v1($db,'initiative');
+        $allowed=[];
+        foreach(['openai','anthropic'] as $provider){
+            $allowed=array_merge($allowed,ai_v100_service_targets($service,$funding,$provider,array_keys($catalog[$provider]??[])));
+        }
+    }
     $targets=[];
-    foreach(ai_v100_service_targets($service,$funding,$provider,array_unique($models)) as $target){
+    foreach($allowed as $target){
         $name=$target['provider'];
         $primary=$service['primary']??null;
-        $fallback=!empty($service['configured'])&&is_array($primary)
-            &&($primary['provider']!==$name||$primary['model']!==$target['model']);
+        $fallback=!empty($service['configured'])&&(!is_array($primary)
+            ||$primary['provider']!==$name||$primary['model']!==$target['model']);
         if(isset($changed[$name]))$targets[$name][$target['model']]=['funding'=>$funding,'changed'=>$changed[$name],
             'fallback'=>$fallback];
     }
     return $targets;
+}
+
+/** Account-level Cloud attempts can come from another Chat. Only the scoped
+ * receipt and ledger check below can verify a particular background run. */
+function vp3_background_cloud_history_v1(PDO $db,int $owner,int $now):array
+{
+    if(!function_exists('vp3_auto_cloud_status_v1'))require_once __DIR__.'/ai-automatic-routing-v1.php';
+    $history=[];
+    foreach(['conversation','initiative'] as $name){
+        $row=vp3_auto_cloud_status_v1($db,$owner,$name);
+        $at=$row['at']??null;
+        if(!is_int($at)||$at<1||$at>$now||!in_array($row['provider']??null,['openai','anthropic'],true)
+            ||!in_array($row['result']??null,['success','auth','rate','credit','unavailable'],true))continue;
+        $history[$name]=['provider'=>$row['provider'],'result'=>$row['result'],'at'=>$at,
+            'switched'=>($row['switched']??false)===true,
+            'until'=>is_int($row['until']??null)&&$row['until']>$now?$row['until']:0];
+    }
+    return $history;
 }
 
 /** One bounded receipt batch plus one indexed service ledger batch for the
@@ -79,8 +105,23 @@ function vp3_background_route_proof_v1(PDO $db,array $user,int $agentId,array $p
         ||(int)($policy['owner_user_id']??$owner)!==$owner)return $proof;
     $route=$health['route']??null;
     if(in_array($route,['vp3_cloud','homeserver'],true))$proof['selected_route']=$route;
-    $ready=$route==='vp3_cloud'&&($health['execution_ready']??false)===true;
+    if(($health['reason']??null)==='route_check_required')$proof['selected_route']='pending';
+    $ready=$proof['selected_route']==='vp3_cloud'&&($health['execution_ready']??false)===true;
+    $checkHistory=$ready||$proof['selected_route']==='pending';
     if($ready)$proof['status']='unverified';
+    $service=function_exists('ai_v100_service_policy')
+        ?ai_v100_service_policy($db,$user,['service'=>'initiative','background'=>true]):null;
+    if($service){
+        $proof['cloud_policy']=['mode'=>empty($service['enabled'])?'unavailable':
+            (empty($service['configured'])?'inherit':'configured')];
+        if($proof['cloud_policy']['mode']==='configured'){
+            foreach(['primary','fallback'] as $slot){
+                $provider=$service[$slot]['provider']??null;
+                if(in_array($provider,['openai','anthropic'],true))$proof['cloud_policy'][$slot]=$provider;
+            }
+        }
+    }
+    $proof['account_cloud_history']=vp3_background_cloud_history_v1($db,$owner,$now);
     // Reuse DDD's scoped sample. If an entire page of new jobs arrived,
     // sample the most recent runs with receipts before applying the limit.
     if($runs===null||count($runs)>=25){
@@ -128,18 +169,20 @@ function vp3_background_route_proof_v1(PDO $db,array $user,int $agentId,array $p
             if(!$failed){
                 $failed=(int)$row['id'];
                 $proof['last_failure_epoch']=$epoch;
+                if(in_array($detail['model_provider']??null,['openai','anthropic'],true))
+                    $proof['failure_provider']=$detail['model_provider'];
                 $proof['failure_operation_ref']=vp3_job_operation_v30($owner,$run,(int)$row['action_id']);
             }
             continue;
         }
-        if(!$ready||$row['status']!=='completed'||$bound[$run]['status']!=='completed'||$row['action_status']!=='completed'
+        if(!$checkHistory||$row['status']!=='completed'||$bound[$run]['status']!=='completed'||$row['action_status']!=='completed'
             ||(int)$row['attempt_no']!==(int)$row['attempt_count']||$row['result_json']!==$row['action_json']
             ||!is_string($detail['model_attempt_ref']??null)||!vp3_initiative_credential_proof_v2($detail))continue;
         $candidates[hash('sha256','run:'.$run)]=[$row,$detail];
     }
     if($failed&&$ready)$proof['status']='failure';
     if(!$candidates||!schema_metadata_table_exists($db,'ai_execution_ledger'))return $proof;
-    $targets=vp3_background_targets_v1($db,$user);
+    $targets=vp3_background_targets_v1($db,$user,$service);
     if(!$targets)return $proof;
     $slots=implode(',',array_fill(0,count($candidates),'?'));
     $meter=$db->prepare("SELECT id,run_id,service_job_key,service_stage,credential_source,provider,model,created_at
@@ -166,6 +209,11 @@ function vp3_background_route_proof_v1(PDO $db,array $user,int $agentId,array $p
     if(!$matched)return $proof;
     $receipt=max(array_keys($matched));[$row,$detail,$fallback]=$matched[$receipt];
     $run=(int)$row['run_id'];
+    if(!$ready){
+        $proof['prior_cloud_response']=['provider'=>$detail['model_provider'],'at'=>(int)$row['recorded'],
+            'operation_ref'=>vp3_job_operation_v30($owner,$run,(int)$row['action_id'])];
+        return $proof;
+    }
     $proof['operation_ref']=vp3_job_operation_v30($owner,$run,(int)$row['action_id']);
     $proof['last_success_epoch']=(int)$row['recorded'];
     $proof['status']=$receipt>$failed?($fallback?'fallback':'verified'):'failure';

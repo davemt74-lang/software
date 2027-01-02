@@ -62,6 +62,13 @@ $reply=vp3_initiative_infer_v1($pdo,$user,0,'{"question":"Test source"}','vp3.to
 sr_check($reply==='{"draft":"Verified result"}'&&count($GLOBALS['runtimeProviderCalls'])===1,'the native Initiative executor dispatches one allowed local model request');
 $localPrompt=$GLOBALS['runtimeProviderCalls'][0][2]['messages'][0]['content'];
 sr_check(str_contains($localPrompt,'owner-one violet')&&$GLOBALS['vp3_initiative_inference_last_v1']['specialist_receipt']===$receipt,'native local dispatch uses the same Soul snapshot and records its exact version');
+$developer=Vp3SpecialistRuntimeV1::begin($pdo,sr_user(3),'development');
+vp3_initiative_infer_v1($pdo,sr_user(3),0,'{"request":"Propose a test"}','vp3.agent-development-outline.v1',false,null,
+    ['background'=>false,'_specialist_runtime'=>$developer]);
+sr_check(count($GLOBALS['runtimeProviderCalls'])===2&&str_contains($GLOBALS['runtimeProviderCalls'][1][2]['messages'][0]['content'],
+    'no repository, tools, credentials, or execution authority'),'development can use a local model with only its restricted outline contract');
+sr_reject(fn()=>vp3_initiative_infer_v1($pdo,$user,0,'{}','vp3.agent-development-outline.v1',false,null,
+    ['background'=>false,'_specialist_runtime'=>$runtime]),'a different specialist may not impersonate the development executor');
 
 $new=agent_brain_soul_profile_v1($user,'research');
 agent_brain_soul_update_v1($user,'research',$new['revision'],'save',"Updated owner-one turquoise notes.\n");

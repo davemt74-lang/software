@@ -80,9 +80,15 @@ function curl_exec(object $handle): string|bool {
     if(is_callable($GLOBALS['onProviderRequest']))($GLOBALS['onProviderRequest'])();
     $provider=str_contains($handle->endpoint,'openai.com')?'openai':'anthropic';
     $handle->status=$GLOBALS['providerStatuses'][$provider]??(!empty($payload['stream'])&&$GLOBALS['streamReplyStatus']!==null?$GLOBALS['streamReplyStatus']:$GLOBALS['replyStatus']);
+    if(!empty($GLOBALS['disconnected']))return false;
     if($handle->status!==200){
         $error=json_encode($GLOBALS['errorEnvelope']??['error'=>['message'=>'authentication failed']],JSON_THROW_ON_ERROR);
         if(!empty($payload['stream'])){
+            if(!empty($GLOBALS['emitBeforeError'])){
+                $handle->status=200;
+                ($handle->options[CURLOPT_WRITEFUNCTION])($handle,'data: {"type":"response.output_text.delta","delta":"started"}'."\n\n");
+                return false;
+            }
             ($handle->options[CURLOPT_WRITEFUNCTION])($handle,substr($error,0,32));
             ($handle->options[CURLOPT_WRITEFUNCTION])($handle,substr($error,32));
             return true;
@@ -121,7 +127,7 @@ function curl_exec(object $handle): string|bool {
 }
 require_once dirname(__DIR__).'/includes/schema-metadata.php';
 foreach(['fitness-client-v1.php','agent-specialist-catalog-v1.php','agent-specialist-management-schema-v1.php','agent-specialist-management-v1.php','agent-specialist-runtime-v1.php',
-    'chat-owner-history-v1.php','ai-settings.php','ai-runtime-v100.php','ai-stream-v121.php','recommendations.php','agent-brain-context-v99.php','chat-engine.php','chat-execution-v019.php','cognitive-turn-v2430.php',
+    'chat-owner-history-v1.php','ai-settings.php','ai-runtime-v100.php','ai-automatic-routing-v1.php','ai-stream-v121.php','recommendations.php','agent-brain-context-v99.php','chat-engine.php','chat-execution-v019.php','cognitive-turn-v2430.php',
     'ai-service-policy-v1.php','ai-service-usage-v1.php','ai-usage-accounting-v032.php','user-llm-v1.php','agent-runtime-routing-v420.php',
     'agent-tool-json-v1.php','coding-canvas-model-v1.php','coding-canvas-commands-v1.php','coding-canvas-checks-contract-v1.php','coding-canvas-response-schema-v1.php','coding-canvas-stream-v1.php','coding-canvas-image-areas-v1.php','coding-canvas-provider-v1.php'] as $file){
     $source=file_get_contents(dirname(__DIR__).'/includes/'.$file);
@@ -306,13 +312,84 @@ try {
     $direct=chat_execution_v019_provider_outcome($user,array_replace($typedResult,['duration_ms'=>55]));
     check(str_contains(chat_execution_v019_source($direct)['title'],'55 ms provider'),
         'A direct provider response labels provider latency correctly');
+    $history=vp3_auto_cloud_status_v1($pdo,7,'conversation');
+    check($history['provider']==='anthropic'&&$history['result']==='success'&&$history['switched']
+        &&vp3_auto_cloud_status_v1($pdo,8,'conversation')===[]&&!str_contains(json_encode($history),'fixture-'),
+        'Only the correct owner sees a successful automatic fallback without credentials');
+    $requests=[];
+    check($voice()['provider']==='anthropic'&&count($requests)===1,'SSE skips the credential already rejected during typed Chat');
+    // Each independent provider fixture starts after the previous cooldown.
+    $expire=static fn()=>$pdo->exec("DELETE FROM settings WHERE setting_key LIKE 'vp3_route_health_%'");
+    $expire();
+    $requests=[];$providerStatuses=['openai'=>429];
+    $rateFallback=$voice();
+    check($rateFallback['ok']&&$rateFallback['provider']==='anthropic'&&count($requests)===2
+        &&count($rateFallback['service_attempt_ids'])===2,'A confirmed stream rate limit falls back exactly once');
+    $requests=[];
+    check($typed()['provider']==='anthropic'&&count($requests)===1,'The typed adapter honors the stream rate limit');
+    $expire();
+    $requests=[];$providerStatuses=['openai'=>401];$emitBeforeError=true;
+    $stream=$voice();$emitBeforeError=false;
+    check(!empty($stream['partial'])&&$stream['answer']==='started'&&count($requests)===1,
+        'An interrupted stream after the first delta never resends the prompt');
+    $requests=[];$errorEnvelope=['usage'=>['input_tokens'=>5,'output_tokens'=>0]];
+    $failed=$typed();$errorEnvelope=null;
+    check(empty($failed['ok'])&&!empty($failed['stop_service_fallback'])&&count($requests)===1,
+        'An error with reported usage cannot be replayed on the other provider');
+    $requests=[];$errorEnvelope=['response'=>['usage'=>['input_tokens'=>5,'output_tokens'=>0]]];
+    $failed=$voice();$errorEnvelope=null;
+    check(empty($failed['ok'])&&!empty($failed['stop_service_fallback'])&&count($requests)===1,
+        'Usage in a non-SSE error envelope stops streaming replay');
+    $disconnected=true;
+    foreach([$typed,$voice] as $respond){
+        $requests=[];$failed=$respond();
+        check(empty($failed['ok'])&&!empty($failed['stop_service_fallback'])&&count($requests)===1,
+            'Disconnect with a 401 header cannot be treated as a settled rejection');
+    }
+    $disconnected=false;
+    $requests=[];$providerStatuses=['openai'=>401,'anthropic'=>401];
+    check(empty($voice()['ok'])&&count($requests)===2,'Rejection on both providers stops at two requests');
+    $requests=[];
+    check(($typed()['failure_code']??'')==='provider_authentication'&&$requests===[],
+        'All keys on hold gives a closed authentication result without another request');
+    $lastStatus=vp3_auto_cloud_status_v1($pdo,7,'conversation');
+    $target=$primary+['funding'=>'system'];
+    vp3_auto_cloud_observe_v1($pdo,$user,$target,'conversation','fixture-routed-openai',['ok'=>true],1);
+    check(vp3_auto_cloud_status_v1($pdo,7,'conversation')===$lastStatus
+        &&($voice()['failure_code']??'')==='provider_authentication'&&$requests===[],
+        'A late response from an older tab cannot clear a newer hold or replace the latest receipt');
+    $expire();
+    $pdo->exec('CREATE TABLE agent_compute_preferences(user_id INTEGER PRIMARY KEY,preference TEXT)');
+    foreach([$typed,$voice] as $respond){
+        $requests=[];$providerStatuses=['openai'=>401];
+        $onProviderRequest=static function()use($pdo):void{
+            $pdo->exec("INSERT INTO agent_compute_preferences VALUES(7,'homeserver_only')");
+            $GLOBALS['onProviderRequest']=null;
+        };
+        $stopped=$respond();
+        check(empty($stopped['ok'])&&count($requests)===1&&($stopped['failure_code']??'')==='service_route_unavailable',
+            'A simultaneous account change to HomeServer-only blocks provider failover');
+        $pdo->exec('DELETE FROM agent_compute_preferences');
+        $expire();
+    }
+    vp3_ai_service_save_route_v1($pdo,'initiative',$primary,$fallback);
+    $requests=[];$sourceChecks=0;
+    $checkSource=static function()use(&$sourceChecks):bool{++$sourceChecks;return false;};
+    $guarded=ai_v100_with_service_context(['service'=>'initiative','agent_id'=>11,'background'=>true],
+        static fn()=>ai_generate_chat_response('Check source',[],[],$user,'main_ai',['before_automatic_fallback'=>$checkSource]));
+    check(empty($guarded['ok'])&&count($requests)===1&&$sourceChecks===1,
+        'An expired source grant aborts automatic fallback before the next HTTP request');
+    vp3_ai_service_save_route_v1($pdo,'initiative',null,null);
+    $expire();
     $requests=[];$providerStatuses=['openai'=>503];
     check(($typed()['failure_code']??'')==='provider_attempt_unconfirmed'&&count($requests)===1,'An unconfirmed paid attempt does not start a second provider request');
+    $requests=[];
+    check(empty($voice()['ok'])&&count($requests)===1,'An unconfirmed stream does not start another attempt');
     $providerStatuses=[];$requests=[];
     vp3_ai_service_save_rule_v1($pdo,'user',7,'conversation',['daily_tokens'=>1]);
     check(!empty($typed()['quota_exhausted'])&&!empty($voice()['quota_exhausted'])&&$requests===[],'Conversation cap applies before both typed and streaming dispatch');
 
-    vp3_ai_service_save_rule_v1($pdo,'user',7,'conversation',['daily_tokens'=>30_000]);
+    vp3_ai_service_save_rule_v1($pdo,'user',7,'conversation',['daily_tokens'=>100_000]);
     $image='data:image/png;base64,'.str_repeat('A',300_000);
     $vision=ai_v100_with_service_context($context,static fn()=>ai_generate_chat_response($query,[],[],$user,null,null,[$image]));
     check(!empty($vision['ok'])&&count($requests)===1&&end($requests)['payload']['input'][0]['content'][1]['image_url']===$image,
@@ -364,6 +441,7 @@ try {
     vp3_ai_service_save_route_v1($pdo,'conversation',$customRoute,$fallback);
     $providerStatuses=['openai'=>401];
     foreach([$typed,$voice] as $respond){
+        $expire();
         fixture_funding('own_key','openai');
         $requests=[];
         $onProviderRequest=static function():void {
@@ -373,6 +451,7 @@ try {
         check(empty($respond()['ok'])&&count($requests)===1&&$preflightCalls===$previousPreflights,
             'Changing account funding during a request blocks further provider attempts');
     }
+    $expire();
     $providerStatuses=[];
     fixture_funding('own_key','openai');
     $pdo->exec("DELETE FROM user_llm_credentials WHERE user_id=7 AND provider='openai'");
@@ -437,6 +516,7 @@ try {
         'message'=>$balanceText.' Please go to Plans & Billing to upgrade or purchase credits.'],'request_id'=>'PRIVATE_PROVIDER_REQUEST'];
     $providerStatuses=['anthropic'=>400];$errorEnvelope=$balanceError;$creditObservations=[];
     foreach([$typed,$voice] as $respond){
+        $expire();
         $result=$respond();
         $row=$pdo->query('SELECT service_status,cost_rate_source FROM ai_execution_ledger ORDER BY id DESC LIMIT 1')->fetch(\PDO::FETCH_ASSOC);
         check(($result['failure_code']??null)==='anthropic_credit_balance_low'&&($result['status']??null)===400
@@ -449,6 +529,7 @@ try {
         &&array_slice($creditObservations[1],0,4)===array_slice($creditObservations[0],0,4)
         &&$creditObservations[0][4]>0&&$creditObservations[1][4]>=$creditObservations[0][4],
         'Text and streaming observe the exact system key with the physical request sequence');
+    $expire();
     $errorEnvelope['error']['message']='The workspace spending limit was reached. '.$balanceText;
     check(($typed()['failure_code']??null)!=='anthropic_credit_balance_low'&&($voice()['failure_code']??null)!=='anthropic_credit_balance_low'
         &&count($creditObservations)===2,'Generic spend-limit errors or embedded matching text never trigger a balance notice');
@@ -462,6 +543,7 @@ try {
     check(str_contains(chat_local_answer('Hello',[],$result),'your API key')&&str_contains(chat_local_answer('Hello',[],$result),'Anthropic Console')
         &&array_slice(end($creditObservations),0,4)===[7,'own_key',hash('sha256','fixture-current-claude-personal'),true],
         'An exhausted personal key identifies the owner’s Anthropic billing without mixing it with system tokens');
+    $expire();
     $participantScope=['participant_id'=>2];
     $seen=count($creditObservations);$result=$voice();
     check(count($creditObservations)===$seen&&!str_contains(chat_local_answer('Hello',[],$result),'Anthropic Console'),
@@ -479,6 +561,7 @@ try {
         'A confirmed no-charge Anthropic rejection records its own balance while preserving configured provider fallback');
     $providerStatuses=[];$errorEnvelope=null;
 
+    $expire();
     $signedIn=false;
     $providerStatuses=['anthropic'=>400];$errorEnvelope=$balanceError;
     vp3_ai_service_save_route_v1($pdo,'initiative',$fallback,null);
@@ -487,6 +570,7 @@ try {
         &&array_slice(end($creditObservations),0,4)===[7,'system',hash('sha256','fixture-routed-claude'),true],
         'The bound background Initiative worker can record the confirmed Anthropic credit rejection while the owner is away');
     vp3_ai_service_save_route_v1($pdo,'conversation',$fallback,null);
+    $expire();
     $seen=count($creditObservations);
     check(($typed()['failure_code']??null)==='anthropic_credit_balance_low'&&count($creditObservations)===$seen,
         'An inference callback without the owner session cannot publish a private Chat notice');

@@ -268,6 +268,10 @@ $GLOBALS['gmailSummaryScenario'] = 'rejected';
 $rejectedReply = $reply(static fn(): bool=>true);
 check_gmail_summary(empty($rejectedReply['ok']) && count($GLOBALS['gmailSummaryDispatch']) === $callCount+2,
     'a rejected Gmail reply draft makes no retry or fallback request');
+check_gmail_summary(end($GLOBALS['gmailSummaryDispatch'])['provider']==='anthropic',
+    'an isolated draft skips a rate-limited key before consuming its grant');
+// Both simulated keys are now rate limited. Start the independent compose scenarios after cooldown.
+$pdo->exec("DELETE FROM settings WHERE setting_key LIKE 'vp3_route_health_%'");
 
 $compose = static fn(Closure $guard): array => ai_v100_with_service_context(['service'=>'conversation',
     'stage'=>'vp3.email-draft.v1','job_key'=>'fixture-compose-'.bin2hex(random_bytes(8))],
@@ -293,6 +297,7 @@ $GLOBALS['gmailSummaryScenario'] = 'rejected';
 $rejectedCompose = $compose(static fn(): bool=>true);
 check_gmail_summary(empty($rejectedCompose['ok']) && count($GLOBALS['gmailSummaryDispatch'])===$callCount+2,
     'a rejected new-email drafting request makes no hidden retry or fallback');
+$pdo->exec("DELETE FROM settings WHERE setting_key LIKE 'vp3_route_health_%'");
 
 $GLOBALS['gmailSummaryScenario'] = 'thread';
 $callCount = count($GLOBALS['gmailSummaryDispatch']);
@@ -382,6 +387,7 @@ foreach([[],['service'=>'conversation'],['service'=>'initiative','background'=>f
 // Profile and Paired Phone also compose this real broker fixture. Preserve
 // their shared ledger, but finish Gmail's independent temporary admission
 // window before the next protocol suite starts. The real 30/min limit stays.
+$pdo->exec("DELETE FROM settings WHERE setting_key LIKE 'vp3_route_health_%'");
 $gmailRateWindow=ai_v100_runtime_dir().'/rate-'.(int)$owner['id'].'-chat.json';
 if(is_file($gmailRateWindow)&&!unlink($gmailRateWindow)){
     throw new RuntimeException('Unable to complete the Gmail fixture admission window.');

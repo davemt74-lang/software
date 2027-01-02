@@ -103,7 +103,7 @@ canvas_transport_check(($call['endpoint']??'')==='https://api.openai.com/v1/resp
     &&($call['target']['funding']??'')==='system'&&$call['personal_key']===null,
     'the configured Initiative model and system funding override the unrelated default conversation provider');
 canvas_transport_check(($call['service']??null)===['service'=>'initiative','agent_id'=>7,
-    'stage'=>'vp3.initiative-canvas.v1','background'=>true,'run_id'=>44,'conversation_id'=>11]
+    'stage'=>'vp3.initiative-canvas.v1','complexity'=>'complex','background'=>true,'run_id'=>44,'conversation_id'=>11]
     &&ai_v100_service_context()===[],
     'actual service attribution carries the exact owner run and restores the previous context');
 $row=$pdo->query('SELECT * FROM ai_execution_ledger ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);

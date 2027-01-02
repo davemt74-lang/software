@@ -133,7 +133,7 @@ function initiative_work_mission_sources_v1(PDO $pdo,int $owner,array $scope): a
     return $sources;
 }
 
-function initiative_work_mission_brief_v1(array $user,array $evidence,?callable $model): array
+function initiative_work_mission_brief_v1(array $user,array $evidence,callable $model): array
 {
     $instruction='Prepare a private decision brief for the Mission objective provided as data. '
         .'Use only the saved evidence provided. Return a single JSON object with findings, recommendation, uncertainty and next_step. '
@@ -147,8 +147,7 @@ function initiative_work_mission_brief_v1(array $user,array $evidence,?callable 
         $context[]=['source'=>$source['id'],'title'=>$source['title'],'text'=>'Captured '.$source['collected_at']
             .' from '.$source['url']."\nSaved excerpt:\n".$source['excerpt']];
     }
-    $result=$model?$model($instruction,$context,$user)
-        :ai_generate_chat_response($instruction,[],$context,$user,'main_ai',['surface'=>'cloud_mission']);
+    $result=$model($instruction,$context,$user);
     if(empty($result['ok'])||!is_string($result['answer']??null)||strlen($result['answer'])>6500)
         throw new DomainException('The decision brief could not be prepared. Try again.',503);
     $answer=trim($result['answer']);
@@ -234,6 +233,13 @@ function initiative_work_mission_create_v1(PDO $pdo,int $owner,array $scope,arra
     }
 
     try{
+        if($model===null){
+            require_once __DIR__.'/agent-specialist-cloud-job-v1.php';
+            $model=static fn($instruction,$context,$user)=>vp3_specialist_cloud_job_v1($pdo,$user,[
+                'stage'=>'mission_brief','agent_id'=>$scope['agent_id'],'conversation_id'=>$scope['conversation_id'],
+                'job_key'=>'mission-brief:'.$request,'background'=>false,'complexity'=>'deep',
+            ],static fn()=>ai_generate_chat_response($instruction,[],$context,$user,'main_ai',['surface'=>'cloud_mission']));
+        }
         $output=initiative_work_mission_brief_v1(initiative_work_mission_user_v1($owner,$scope),$evidence,$model)+['request_id'=>$request];
         initiative_work_mission_read_v1($pdo,$owner,$scope,$output);
         $save=$pdo->prepare('UPDATE agent_initiative_mission_briefs_v1 SET output_json=?,lease_until=0

@@ -9,12 +9,13 @@ require_once __DIR__.'/agent-initiative-errors-v1.php';
 require_once __DIR__.'/homeserver-executor-r7.php';
 
 /** Preserve the Agent's transport preference while applying the Initiative service policy. */
-function vp3_initiative_inference_health_v1(PDO $pdo,array $user,int $agentId,bool $background=true,bool $observeOnly=false): array
+function vp3_initiative_inference_health_v1(PDO $pdo,array $user,int $agentId,bool $background=true,bool $observeOnly=false,
+    string $complexity='routine'): array
 {
     $blocked=['ready'=>false,'route'=>'none','reason'=>'route_unavailable'];
     if($agentId<0||(int)($user['id']??0)<1)return $blocked;
     try{
-        $context=['service'=>'initiative','background'=>$background];
+        $context=['service'=>'initiative','background'=>$background,'complexity'=>$complexity];
         $policy=null;
         if(function_exists('ai_v100_service_policy')){
             $policy=ai_v100_service_policy($pdo,$user,$context);
@@ -31,6 +32,10 @@ function vp3_initiative_inference_health_v1(PDO $pdo,array $user,int $agentId,bo
         }
         $preference=$plan['effective_preference']??'auto';
         $cloudReason=$plan['cloud']['reason']??null;
+        if($preference!=='homeserver_only'&&$cloudReason==='provider_authentication'){
+            $blocked['reason']='model_unavailable';
+            $blocked['model_diagnostic']='provider_authentication';
+        }
         if(!empty($plan['blocked'])){
             if($preference==='vp3_cloud'&&$cloudReason==='cloud_balance_exhausted'){
                 $blocked['reason']='quota_exhausted';
@@ -49,7 +54,8 @@ function vp3_initiative_inference_health_v1(PDO $pdo,array $user,int $agentId,bo
         $cloudFallback=$preference!=='homeserver_only'
             &&!empty($plan['allow_vp3_fallback'])&&vp3_initiative_cloud_scope_allowed_v1($plan);
         $cloudAvailable=($cloudSelected||$cloudFallback)&&!empty($plan['cloud']['ready']);
-        $cloudDiagnostic=$cloudAvailable?vp3_initiative_cloud_model_diagnostic_v1($pdo,$user,$policy):null;
+        $cloudDiagnostic=$cloudAvailable&&empty($plan['cloud']['automatic'])
+            ?vp3_initiative_cloud_model_diagnostic_v1($pdo,$user,$policy):null;
         $cloudReady=$cloudAvailable&&$cloudDiagnostic===null;
         // agent.chat can read private HomeServer state or execute tools. Only the
         // already-governed, caller-context-only inference operation is suitable.
@@ -118,9 +124,10 @@ function vp3_initiative_infer_v1(PDO $pdo,array $user,int $agentId,string $promp
 }
 
 /** Recheck the actual selected transport after a live-source preflight. */
-function vp3_initiative_transient_route_current_v1(PDO $pdo,array $user,int $agentId,string $target,bool $background): void
+function vp3_initiative_transient_route_current_v1(PDO $pdo,array $user,int $agentId,string $target,bool $background,
+    string $complexity='routine'): void
 {
-    $current=vp3_initiative_inference_health_v1($pdo,$user,$agentId,$background);
+    $current=vp3_initiative_inference_health_v1($pdo,$user,$agentId,$background,false,$complexity);
     $allowed=($current['ready']??false)===true&&(
         $target==='homeserver'?($current['route']??'')==='homeserver'
             :(($current['route']??'')==='vp3_cloud'||($current['cloud_fallback_allowed']??false)===true));
@@ -130,11 +137,15 @@ function vp3_initiative_transient_route_current_v1(PDO $pdo,array $user,int $age
 function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string $prompt,string $protocol,bool $transientContext=false,?callable $beforeInference=null,array $job=[]): string
 {
     $GLOBALS['vp3_initiative_inference_last_v1']=[];
-    if(!in_array($protocol,['vp3.initiative-plan.v1','vp3.initiative-draft.v1',VP3_INITIATIVE_OFFICE_REPORT_PROTOCOL_V1,'vp3.initiative-reply.v1','vp3.initiative-canvas.v1','vp3.artist-research.v1','vp3.topic-research.v1','vp3.transcript-research-plan.v1','vp3.image-brainstorm.v1','vp3.operator-outreach-reason.v1','vp3.phone-agent-email-call-decision.v1','vp3.email-preference-suggestion.v1','vp3.phone-test-mode.v1','vp3.phone-test-conversation.v1'],true)
+    if(!in_array($protocol,['vp3.initiative-plan.v1','vp3.initiative-draft.v1',VP3_INITIATIVE_OFFICE_REPORT_PROTOCOL_V1,'vp3.initiative-reply.v1','vp3.initiative-canvas.v1','vp3.artist-research.v1','vp3.topic-research.v1','vp3.transcript-research-plan.v1','vp3.image-brainstorm.v1','vp3.operator-outreach-reason.v1','vp3.phone-agent-email-call-decision.v1','vp3.email-preference-suggestion.v1','vp3.phone-test-mode.v1','vp3.phone-test-conversation.v1','vp3.agent-development-outline.v1'],true)
         ||trim($prompt)===''||strlen($prompt)>200000){
         throw new InvalidArgumentException('Invalid initiative inference request.');
     }
     $background=!empty($job['background']);
+    if($protocol==='vp3.agent-development-outline.v1'&&($background
+        ||!(($job['_specialist_runtime']??null) instanceof Vp3SpecialistRuntimeV1))){
+        throw new InvalidArgumentException('A development outline requires its authorized foreground specialist.');
+    }
     if(in_array($protocol,['vp3.phone-test-mode.v1','vp3.phone-test-conversation.v1'],true)
         &&(!$transientContext||!$background||!($beforeInference instanceof Closure))){
         throw new InvalidArgumentException('A phone test requires its current one-shot background grant.');
@@ -156,6 +167,10 @@ function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string
         throw new InvalidArgumentException('An email writing suggestion requires its explicit owner dispatch claim.');
     }
     $guardedDispatch=$gmailFollowthrough||$phoneEmailCall||$emailPreference;
+    // A live source or one-use claim authorizes a single actual dispatch.
+    // Candidate health can affect selection before that dispatch only.
+    if($transientContext||$guardedDispatch)$job['single_dispatch']=true;
+    $repeatableSourceCheck=empty($job['single_dispatch'])?$beforeInference:null;
     $runtimeControl=['surface'=>'tool_json','protocol'=>$protocol,'gmail_followthrough_draft'=>$gmailFollowthrough];
     if(($job['_specialist_runtime']??null) instanceof Vp3SpecialistRuntimeV1)$runtimeControl['_specialist_runtime']=$job['_specialist_runtime'];
     $runtimeControl=vp3_specialist_runtime_control_v1($pdo,$user,$runtimeControl,$job);
@@ -166,7 +181,15 @@ function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string
     }
     unset($job['_specialist_runtime']);
     unset($job['gmail_followthrough_draft'],$job['phone_agent_email_call_decision'],$job['email_preference_suggestion']);
-    $route=vp3_initiative_inference_health_v1($pdo,$user,$agentId,$background);
+    // Classify the actual assignment. An evidence packet's JSON length is
+    // independent of whether its task is a short reply or a full review.
+    $complexity=match($protocol){
+        VP3_INITIATIVE_OFFICE_REPORT_PROTOCOL_V1,'vp3.artist-research.v1','vp3.topic-research.v1',
+        'vp3.transcript-research-plan.v1','vp3.agent-development-outline.v1'=>'deep',
+        'vp3.initiative-plan.v1','vp3.initiative-canvas.v1','vp3.image-brainstorm.v1'=>'complex',
+        default=>'routine',
+    };
+    $route=vp3_initiative_inference_health_v1($pdo,$user,$agentId,$background,false,$complexity);
     if(empty($route['ready']))throw vp3_initiative_inference_blocked_v1($route);
     $explicit=array_key_exists('execution_r7',$job);
     $exact=$explicit||!empty($route['private_local']);
@@ -179,9 +202,9 @@ function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string
         }
     }
     if($route['route']==='homeserver'){
-        if($guardedDispatch)vp3_initiative_transient_route_current_v1($pdo,$user,$agentId,'homeserver',$background);
+        if($guardedDispatch)vp3_initiative_transient_route_current_v1($pdo,$user,$agentId,'homeserver',$background,$complexity);
         if($beforeInference!==null)$beforeInference();
-        if($transientContext&&!$guardedDispatch)vp3_initiative_transient_route_current_v1($pdo,$user,$agentId,'homeserver',$background);
+        if($transientContext&&!$guardedDispatch)vp3_initiative_transient_route_current_v1($pdo,$user,$agentId,'homeserver',$background,$complexity);
         try{
             $run=homeserver_execution_v230_execute((int)$user['id'],'agent.infer.local',[
                 'messages'=>[
@@ -190,11 +213,13 @@ function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string
                 ],
             ]+($exact?['execution_r7'=>$execution]:[]),null,$transientContext);
             $result=is_array($run['result']??null)?$run['result']:[];
-            if($exact){
-                if(($result['stateless']??false)!==true||($result['tools_enabled']??true)!==false)
-                    throw new Vp3InitiativeModelDiagnosticV1('homeserver_unavailable');
-                $verified=homeserver_executor_r7_receipt($result,$execution);
-            }
+            // Automatic and explicitly local results must agree with the
+            // stateless capability selected before sending the request.
+            if(($result['stateless']??false)!==true||($result['tools_enabled']??true)!==false
+                ||($result['compute_source']??null)!=='homeserver_local'||($result['cloud_tokens_debited']??null)!==0
+                ||($result['fallback']??false)!==false)
+                throw new Vp3InitiativeModelDiagnosticV1('homeserver_unavailable');
+            if($exact)$verified=homeserver_executor_r7_receipt($result,$execution);
             $answer=is_string($result['reply']??null)?trim($result['reply']):'';
             if($answer==='')throw new Vp3InitiativeModelDiagnosticV1('response_empty');
             $GLOBALS['vp3_initiative_inference_last_v1']=[
@@ -208,38 +233,46 @@ function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string
             if($exact)$GLOBALS['vp3_initiative_inference_last_v1']=array_replace($GLOBALS['vp3_initiative_inference_last_v1'],$verified);
             if($specialistRuntime!==null)$GLOBALS['vp3_initiative_inference_last_v1']['specialist_receipt']=$specialistRuntime->receipt();
         }catch(Throwable $e){
-            $current=vp3_initiative_inference_health_v1($pdo,$user,$agentId,$background);
-            if($exact||$guardedDispatch||empty($route['cloud_fallback_allowed'])||empty($current['ready'])
-                ||($current['route']!=='vp3_cloud'&&empty($current['cloud_fallback_allowed']))){
-                if(empty($current['ready'])){
-                    throw vp3_initiative_inference_blocked_v1($current,$e);
-                }
-                $failure=function_exists('homeserver_execution_v230_failure_class')?homeserver_execution_v230_failure_class($e):'';
-                if($e instanceof Vp3InitiativeModelDiagnosticV1)throw $e;
-                if(in_array($failure,['timeout','homeserver_offline','relay_unreachable'],true)){
-                    throw new Vp3InitiativeTransientInferenceV1($e,$failure==='timeout'?'inference_timeout':'homeserver_unavailable');
-                }
-                throw new Vp3InitiativeModelDiagnosticV1('homeserver_unavailable',null,$e);
+            // Preflight above can choose Cloud for an unavailable or incapable
+            // HomeServer. Once dispatched, an interruption cannot prove the
+            // local request never ran. Never replay that prompt to a provider.
+            if($e instanceof Vp3InitiativeModelDiagnosticV1)throw $e;
+            if(!$exact)throw new Vp3InitiativeModelDiagnosticV1('attempt_unconfirmed',null,$e);
+            $failure=function_exists('homeserver_execution_v230_failure_class')?homeserver_execution_v230_failure_class($e):'';
+            if(in_array($failure,['timeout','homeserver_offline','relay_unreachable'],true)){
+                throw new Vp3InitiativeTransientInferenceV1($e,$failure==='timeout'?'inference_timeout':'homeserver_unavailable');
             }
-            $route['route']='vp3_cloud';
+            throw new Vp3InitiativeModelDiagnosticV1('homeserver_unavailable',null,$e);
         }
     }
     if($route['route']==='vp3_cloud'){
-        // A permitted fallback is another inference attempt. A stopped or
-        // revoked live source cannot travel to it on an old request snapshot.
+        // A stopped or revoked live source cannot travel on an old snapshot.
         if(!$guardedDispatch&&$beforeInference!==null)$beforeInference();
-        if($transientContext)vp3_initiative_transient_route_current_v1($pdo,$user,$agentId,'vp3_cloud',$background);
+        if($transientContext)vp3_initiative_transient_route_current_v1($pdo,$user,$agentId,'vp3_cloud',$background,$complexity);
         $control=['surface'=>'tool_json','protocol'=>$protocol];$dispatchFailure=null;
         if($specialistRuntime!==null)$control['_specialist_runtime']=$specialistRuntime;
+        if($repeatableSourceCheck!==null){
+            // Recheck the original source/lease alongside the transport's
+            // specialist check. Preserve its exception after meter settlement.
+            $control['before_automatic_fallback']=static function()use($repeatableSourceCheck,&$dispatchFailure):bool{
+                try{
+                    $repeatableSourceCheck();
+                    return true;
+                }catch(Throwable $error){
+                    $dispatchFailure=$error;
+                    throw $error;
+                }
+            };
+        }
         if($guardedDispatch){
             // Consume the persisted one-use claim after the usage reservation
             // lock, immediately before the single actual provider request.
             $flag=$emailPreference?'email_preference_suggestion':($phoneEmailCall?'phone_agent_email_call_decision':'gmail_followthrough_draft');
             $callback=$emailPreference?'before_email_preference_dispatch':($phoneEmailCall?'before_phone_agent_email_call_dispatch':'before_gmail_followthrough_dispatch');
             $control[$flag]=true;
-            $control[$callback]=static function()use($pdo,$user,$agentId,$background,$beforeInference,&$dispatchFailure):bool{
+            $control[$callback]=static function()use($pdo,$user,$agentId,$background,$complexity,$beforeInference,&$dispatchFailure):bool{
                 try {
-                    vp3_initiative_transient_route_current_v1($pdo,$user,$agentId,'vp3_cloud',$background);
+                    vp3_initiative_transient_route_current_v1($pdo,$user,$agentId,'vp3_cloud',$background,$complexity);
                     $beforeInference();
                     return true;
                 } catch (Throwable $error) {
@@ -253,7 +286,7 @@ function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string
         }
         $call=static fn()=>ai_generate_chat_response($prompt,[],[],$user,'main_ai',$control);
         $result=function_exists('ai_v100_with_service_context')
-            ?ai_v100_with_service_context(['service'=>'initiative','agent_id'=>$agentId,'stage'=>$protocol]+$job,$call)
+            ?ai_v100_with_service_context(['service'=>'initiative','agent_id'=>$agentId,'stage'=>$protocol,'complexity'=>$complexity]+$job,$call)
             :$call();
         if($dispatchFailure!==null)throw $dispatchFailure;
         if(empty($result['ok']))throw vp3_initiative_provider_failure_v1($result);

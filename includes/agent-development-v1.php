@@ -301,8 +301,17 @@ function vp3_dev_create_v1(PDO $pdo, array $user, string $request, int $expected
         try {
             $input = json_encode(['request'=>$request, 'repository'=>'davemt74-lang/software'], JSON_THROW_ON_ERROR);
             $specialist->assertCurrent();
-            $output = $generate ? $generate($input.$specialist->instructions()) : ai_generate_chat_response($input, [], [], $user, 'main_ai',
-                ['surface'=>'tool_json','protocol'=>'vp3.agent-development-outline.v1','_specialist_runtime'=>$specialist]);
+            if ($generate) {
+                $output = $generate($input.$specialist->instructions());
+            } else {
+                require_once __DIR__.'/agent-chat-boundary-v380.php';
+                require_once __DIR__.'/agent-initiative-model-v1.php';
+                $agent = $conversationId===null ? 0 : vp3_agent_chat_stream_scope_v380($pdo,$user,['conversation_id'=>$conversationId])['agent_id'];
+                $answer = vp3_initiative_infer_v1($pdo,$user,$agent,$input,'vp3.agent-development-outline.v1',false,null,[
+                    'conversation_id'=>$conversationId,'job_key'=>'development:'.$id,'background'=>false,'_specialist_runtime'=>$specialist,
+                ]);
+                $output = ['ok'=>true,'answer'=>$answer];
+            }
             $specialist->assertCurrent();
             if (empty($output['ok'])) throw new RuntimeException('Provider unavailable.');
             $draft = vp3_tool_json_object_v1((string)($output['answer'] ?? ''), ['summary','plan','checks'], 12000);

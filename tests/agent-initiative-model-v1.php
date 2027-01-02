@@ -11,6 +11,11 @@ function ai_v100_service_policy(PDO $pdo,array $user,array $context): ?array
 {
     return $GLOBALS['initiativeServicePolicy']??null;
 }
+function ai_v100_with_service_context(array $context,callable $call):mixed
+{
+    $GLOBALS['dispatchContext']=$context;
+    return $call();
+}
 function ai_cloud_account_route(?PDO $pdo,?array $user,bool $configured):array
 {
     return $GLOBALS['cloudFunding']??['route'=>'system'];
@@ -40,12 +45,16 @@ function homeserver_execution_v230_execute(int $owner,string $operation,array $p
     }
     $model=$GLOBALS['fixtureModel']??'fixture';
     return ['result'=>['reply'=>'{"jobs":[]}','provider'=>'ollama','model'=>$model,'requested_provider'=>'ollama','requested_model'=>$model,
-        'fallback'=>false,'cloud_tokens_debited'=>0,'compute_source'=>'homeserver_local','stateless'=>true,'tools_enabled'=>false,
+        'fallback'=>false,'cloud_tokens_debited'=>0,'compute_source'=>'homeserver_local','stateless'=>true,'tools_enabled'=>!empty($GLOBALS['unsafeLocal']),
         'usage'=>['prompt_tokens'=>1,'completion_tokens'=>2,'total_tokens'=>3]],'execution'=>['run_id'=>73,'status'=>'completed']];
 }
 function ai_generate_chat_response(string $prompt,array $history,array $context,array $user,string $module,array $options):array
 {
     $GLOBALS['cloudCalls'][]=[$prompt,$history,$context,$user,$module,$options];
+    if(!empty($GLOBALS['tryFallback'])){
+        try{$options['before_automatic_fallback']();}
+        catch(Throwable){return ['ok'=>false,'failure_code'=>'service_usage_unavailable'];}
+    }
     return $GLOBALS['cloudResult']??['ok'=>true,'answer'=>'{"jobs":[]}'];
 }
 function check_model(bool $ok,string $message):void
@@ -97,9 +106,25 @@ rejects_model(fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}','vp3.initiative-p
     'failed HomeServer-only inference never bypasses the configured transport');
 $auto=$home;$auto['effective_preference']='auto';$auto['allow_vp3_fallback']=true;
 $auto['homeserver_cloud_allowed']=true;$auto['cloud']=['ready'=>true];$GLOBALS['plan']=$auto;
+try{
+    vp3_initiative_infer_v1($pdo,$user,17,'{}','vp3.initiative-plan.v1');
+    throw new LogicException('An interrupted automatic local attempt was accepted.');
+}catch(Vp3InitiativeModelDiagnosticV1 $error){
+    check_model($error->diagnostic==='attempt_unconfirmed'&&!($error instanceof Vp3InitiativeTransientInferenceV1),
+        'an interrupted automatic local request has no confirmed outcome and cannot be retried by the worker');
+}
+check_model(count($GLOBALS['cloudCalls'])===1,'an unconfirmed HomeServer attempt is never replayed on Cloud');
+unset($GLOBALS['homeFailure']);
+$GLOBALS['unsafeLocal']=true;
+rejects_model(fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}','vp3.initiative-plan.v1'),
+    'automatic local inference rejects a tool-enabled receipt without a Cloud retry');
+unset($GLOBALS['unsafeLocal']);
+$GLOBALS['homeFailure']=true;
+$GLOBALS['safeHome']=false;
 vp3_initiative_infer_v1($pdo,$user,17,'{}','vp3.initiative-plan.v1');
 check_model(count($GLOBALS['cloudCalls'])===2&&$GLOBALS['vp3_initiative_inference_last_v1']['route']==='vp3_cloud',
-    'Automatic can fall back after stateless local failure only with explicit canonical permission');
+    'Automatic can choose Cloud before dispatch if HomeServer lacks the required stateless capability');
+$GLOBALS['safeHome']=true;
 $GLOBALS['replacePlan']=$home;$GLOBALS['plan']=$auto;
 rejects_model(fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}','vp3.initiative-plan.v1'),
     'route revocation during local inference prevents a later Cloud fallback');
@@ -124,6 +149,15 @@ $GLOBALS['configurationFailure']=['failure_code'=>'credential_empty'];
 check_model(vp3_initiative_inference_health_v1($pdo,$user,17)===['ready'=>false,'route'=>'vp3_cloud','reason'=>'model_unavailable',
         'model_diagnostic'=>'provider_configuration'],
     'Cloud entitlement and available tokens do not mark a missing provider credential ready');
+$GLOBALS['plan']['cloud']['automatic']=true;
+check_model(vp3_initiative_inference_health_v1($pdo,$user,17)['ready'],
+    'a healthy alternate route is not vetoed by the unrelated legacy default credential');
+$GLOBALS['plan']['cloud']=['ready'=>false,'automatic'=>true,'reason'=>'provider_authentication'];
+$GLOBALS['plan']['blocked']=true;
+$held=vp3_initiative_inference_health_v1($pdo,$user,17);
+check_model(!$held['ready']&&$held['model_diagnostic']==='provider_authentication',
+    'an authentication hold with no usable alternative preserves the actual cause');
+$GLOBALS['plan']=$cloud;
 try{
     vp3_initiative_infer_v1($pdo,$user,17,'{}','vp3.initiative-plan.v1');
     throw new LogicException('An unconfigured Cloud route was dispatched.');
@@ -205,6 +239,18 @@ $GLOBALS['plan']=$cloud;
 rejects_model(fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}','vp3.initiative-plan.v1',true,$deny),
     'a stopped live source cannot start Cloud inference');
 check_model($GLOBALS['cloudCalls']===[],'Cloud source refusal occurs before provider invocation');
+$GLOBALS['tryFallback']=true;
+$sourceChecks=0;
+try{
+    vp3_initiative_infer_v1($pdo,$user,17,'{}','vp3.initiative-plan.v1',false,static function()use(&$sourceChecks){
+        if(++$sourceChecks===2)throw new Vp3InitiativeSourcesChangedV1();
+    });
+    throw new LogicException('A revoked source was reused for an alternate Cloud target.');
+}catch(Vp3InitiativeSourcesChangedV1){
+    check_model($sourceChecks===2,'a repeatable source is checked before switching Cloud providers and retains its revocation cause');
+}
+unset($GLOBALS['tryFallback']);
+$GLOBALS['cloudCalls']=[];
 $GLOBALS['plan']=$auto;$GLOBALS['homeFailure']=true;$guardCalls=0;
 $homeBefore=count($GLOBALS['homeCalls']);$cloudBefore=count($GLOBALS['cloudCalls']);
 $singleGuard=static function()use(&$guardCalls):void{++$guardCalls;};
@@ -219,9 +265,9 @@ $GLOBALS['plan']=array_replace_recursive($home,['effective_preference'=>'auto','
 $GLOBALS['homeFailure']=true;$guardCalls=0;
 $guard=static function()use(&$guardCalls):void{if(++$guardCalls>1)throw new RuntimeException('Source stopped during local inference.',409);};
 rejects_model(fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}','vp3.initiative-plan.v1',true,$guard),
-    'source revocation during local work blocks a permitted later Cloud fallback');
-check_model($guardCalls===2&&count($GLOBALS['homeCalls'])===1&&$GLOBALS['cloudCalls']===[],
-    'each inference attempt rechecks the actual live source without silently reusing old context');
+    'an interrupted transient local request stops without another provider attempt');
+check_model($guardCalls===1&&count($GLOBALS['homeCalls'])===1&&$GLOBALS['cloudCalls']===[],
+    'an unconfirmed attempt does not reuse the live source grant or transmit to Cloud');
 unset($GLOBALS['homeFailure']);
 $GLOBALS['homeCalls']=$GLOBALS['cloudCalls']=[];$GLOBALS['plan']=$cloud;
 $changePolicy=static function()use($home):void{$GLOBALS['plan']=$home;};
@@ -249,6 +295,9 @@ foreach(['vp3.phone-test-mode.v1','vp3.phone-test-conversation.v1'] as $protocol
     $guardCalls=0;$guard=static function()use(&$guardCalls):void{$guardCalls++;};
     $answer=vp3_initiative_infer_v1($pdo,$user,17,'{"mode":"TEST MODE"}',$protocol,true,$guard,['background'=>true]);
     check_model(str_contains($answer,'responding')&&$guardCalls===1,'phone test protocol reaches governed Cloud inference with a current background source');
+    check_model(($GLOBALS['dispatchContext']['single_dispatch']??null)===true
+        &&!isset($GLOBALS['cloudCalls'][array_key_last($GLOBALS['cloudCalls'])][5]['before_automatic_fallback']),
+        'a phone test cannot replay its one-use grant against a second provider');
     rejects_model(fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}',$protocol),'phone test cannot bypass its current one-shot grant');
     rejects_model(fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}',$protocol,true,$guard),'phone test cannot claim foreground inference');
     $before=count($GLOBALS['cloudCalls']);

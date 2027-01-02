@@ -1340,7 +1340,14 @@ async function runStandard(){
       h.failure_detail={run_id:49,stage:'Private preparation',status:'failed',model_diagnostic:'provider_authentication',model_http_status:401};
       e.workflow_failures=[{...h.failure_detail,specialist:'brainstorm'},
         ...[48,47,45,42].map(run_id=>({run_id,specialist:'ob1',stage:'Assessment',status:'failed',reason_code:run_id===48?reason:'assessment_sources_changed',
-          ...(auth && run_id===48?{model_diagnostic:'provider_authentication',model_http_status:401}:{})}))];
+          ...(auth && run_id===48?{model_diagnostic:'provider_authentication',model_provider:'anthropic',
+            key_source:'installation',at,model_http_status:401}:{})}))];
+      if(auth){
+        h.failure_detail=e.workflow_failures[1];
+        e.provider_proof={selected_route:'pending',status:'blocked',window_seconds:2700,
+          cloud_policy:{mode:'configured',primary:'openai',fallback:'anthropic'},
+          account_cloud_history:{conversation:{provider:'openai',at:Math.floor(Date.now()/1000),result:'success',switched:true}}};
+      }
       e.specialist_jobs={ob1:{run_id:48,at,action:'Recheck changed inputs before coordinating',phase:'coordinating',state:'waiting'}};
       if (reason==='ok') {
         h.latest_assessment_run={run_id:50,status:'completed',at};
@@ -1363,9 +1370,21 @@ async function runStandard(){
     check((await row.innerText()).includes('Failed'),'model failure with no matching authentication evidence');
     auth=true;await refresh();
     check((await row.innerText()).includes('Key rejected') && await row.getAttribute('data-tone')==='bad','confirmed authentication failure');
+    assert.match(await row.innerText(),/Last review/);
     await row.click();
     check((await text('.ddd-inside')).includes('HTTP 401'),'provider status on the correct run');
-    await click('dismiss');reason='ok';await refresh();
+    const rejection=await text('.ddd-inside');
+    assert.match(rejection,/Anthropic rejected the credential for this assessment/);
+    assert.match(rejection,/primary OpenAI · fallback Anthropic/);
+    assert.match(rejection,/Last automatic Chat cloud attempt on this account/);
+    assert.doesNotMatch(rejection,/Later response · same provider and key source|Recovery verified/);
+    await click('dismiss');
+    await locator('[data-initiative-debug-copy]').click();
+    const history=await page.evaluate(()=>window.report);
+    assert.match(history,/Last failed run · recorded credential rejection/);
+    assert.match(history,/Route check pending/);
+    assert.doesNotMatch(history,/Current failure|Cloud verification blocked/);
+    reason='ok';await refresh();
     check((await row.innerText()).includes('Completed') && await row.getAttribute('data-tone')==='good','later assessment supersedes failure');
     await page.setViewportSize({width:390,height:844});reason='assessment_sources_changed';auth=false;await refresh();
     await row.tap();
@@ -1519,23 +1538,34 @@ async function runStandard(){
     const verified=async id=>{await issue(id);const value=await detailText();await dismiss();return value;};
     const ok={run_id:207,at:when(67),specialist:'brainstorm',step:denied.step,model_provider:'openai',key_source:'account',kind:'preparation'};
     proof=[{...ok,at:when(38)}];await refresh();
-    check(!(await verified(204)).includes('Credential verified'),'old receipt ignored');
+    check(!(await verified(204)).includes('Later response · same provider and key source'),'old receipt ignored');
     proof=[{...ok,key_source:'installation'}];await refresh();
-    check(!(await verified(204)).includes('Credential verified'),'different funding ignored');
+    check(!(await verified(204)).includes('Later response · same provider and key source'),'different funding ignored');
     proof=[{...ok,model_provider:'anthropic'}];await refresh();
-    check(!(await verified(204)).includes('Credential verified'),'different provider ignored');
+    check(!(await verified(204)).includes('Later response · same provider and key source'),'different provider ignored');
     proof=[{...ok,run_id:204}];await refresh();
-    check(!(await verified(204)).includes('Credential verified'),'same failed run ignored');
+    check(!(await verified(204)).includes('Later response · same provider and key source'),'same failed run ignored');
     proof=[ok];await refresh();
-    check((await verified(204)).includes('Credential verified'),'matched provider and key source');
-    check((await report()).includes('Credential verified: Run 207'),'proof in export');
+    check((await verified(204)).includes('Later response · same provider and key source'),'matched provider and key source');
+    check((await report()).includes('Later response · same provider and key source: Run 207'),'proof in export');
     check(!(await verified(202)).includes('Recovery verified'),'provider cannot clear stale assessment');
     const unrelated=await verified(204);
     assert.match(unrelated,/Later activity/);assert.doesNotMatch(unrelated,/Recovery verified/);
+    assert.match(unrelated,/Run 207 later succeeded with the same provider/);
+    assert.doesNotMatch(unrelated,/Check the key/);
+    proof=[{...ok,replaces_run_id:204,model_provider:'anthropic'}];await refresh();
+    const switched=await verified(204);
+    assert.match(switched,/Recovery verified/);
+    assert.doesNotMatch(switched,/Later response · same provider and key source|succeeded with the same provider/);
     proof=[{...ok,replaces_run_id:204}];await refresh();
     assert.match(await verified(204),/Recovery verified/);
     completedReview={run_id:208,at:when(72),outcome:'idle'};outcomeRun={...completedReview,status:'completed'};await refresh();
     check((await verified(202)).includes('Run 208'),'new verified assessment clears stale input');
+    reasonRows=[denied,{...denied,specialist:'ob1',stage:'Assessment',run_id:202,model_provider:'anthropic'}];await refresh();
+    const superseded=await verified(202);
+    assert.match(superseded,/Run 208 superseded this assessment/);
+    assert.doesNotMatch(superseded,/Later response · same provider and key source|Check the key|source changes/);
+    reasonRows=[denied,changed];await refresh();
     await click('recovery');
     check(await locator('.ddd-issue[data-level=good]').count()===2,'both verified history rows retained');
     await dismiss();fault=503;await refresh();await click('recovery');

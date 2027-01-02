@@ -634,6 +634,7 @@ if(empty($toolResult['handled'])&&array_key_exists('chat_model_v1',$input)){
     require_once dirname(__DIR__).'/includes/agent-chat-model-v1.php';
     $serviceContext+=vp3_chat_choice_v1($pdo,$user,$agentScopeId,$input['chat_model_v1'],$participantActor);
 }
+if(empty($toolResult['handled'])&&function_exists('ai_v100_complexity'))$serviceContext['complexity']=ai_v100_complexity($query);
 ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('route');
 $runtimePlan=!empty($toolResult['handled'])?vp3_agent_runtime_tool_plan_v420($userId,$agentScopeId,'chat'):vp3_agent_runtime_plan_v420($pdo,$user,$agentScopeId,'chat',$serviceContext);
 ($GLOBALS['vp3_conversation_trace_v1']??null)?->end('route','ok',['route'=>$runtimePlan['route']??null]);

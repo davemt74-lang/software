@@ -40,6 +40,12 @@ if(!function_exists('vp3_agent_memory_scope_set_current_v410')){
 function homeserver_https_v1300_status($uid): array {return ['connected'=>false];}
 function ai_active_provider(): string {return 'fixture';}
 function ai_provider_model($p): string {return 'fixture';}
+if(!function_exists('vp3_agent_runtime_plan_v420')){
+    function vp3_agent_runtime_plan_v420(PDO $pdo,array $user,int $agent,string $surface,array $service):array{
+        if(($service['service']??'')!=='initiative'||$agent!==$service['agent_id'])throw new RuntimeException('Wrong Mission policy.');
+        return ['route'=>'vp3_cloud','cloud'=>['ready'=>true]];
+    }
+}
 function ai_generate_chat_response($q,$history,$context,$user,$scope,$control): array {
     if(($control['surface']??'')!=='cloud_mission')throw new RuntimeException('Wrong inference surface.');
     $GLOBALS['modelContexts'][]=$context;

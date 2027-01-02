@@ -691,10 +691,12 @@ function ai_curl_json(string $endpoint,array $headers,array $payload,int $timeou
                 'duration_ms'=>(int)round((microtime(true)-$started)*1000)]);}
             catch(Throwable $observationError){error_log('VP3 legacy AI execution observation failed: '.$observationError->getMessage());}
         }
+        $usageEnvelope=$decoded['usage']??$decoded['response']['usage']??null;
+        $uncertainFailure=!$success&&(!is_array($decoded)||$usageEnvelope!==null);
         if($meter?->active){
-            $reported=is_array($decoded['usage']??null)?$decoded['usage']:[];
+            $reported=is_array($usageEnvelope)?$usageEnvelope:[];
             $known=vp3_ai_service_usage_tokens_v1($reported)!==null;
-            $rejected=!$success&&!$known&&in_array($status,[400,401,403,404,422,429],true);
+            $rejected=!$success&&!$uncertainFailure&&in_array($status,[400,401,403,404,422,429],true);
             $uncertain=!$known&&!$rejected;
             $details=['latency_ms'=>(int)round((microtime(true)-$started)*1000),
                 'provider_request_id'=>is_string($decoded['id']??null)?$decoded['id']:'',
@@ -705,6 +707,10 @@ function ai_curl_json(string $endpoint,array $headers,array $payload,int $timeou
                 return ai_v100_service_failure('The provider attempt could not be confirmed.','provider_attempt_unconfirmed')
                     + ['status'=>$status,'attempts'=>$attempt];
             }
+        }
+        if($singleAttempt&&$uncertainFailure){
+            return ai_v100_service_failure('The provider attempt could not be confirmed.','provider_attempt_unconfirmed')
+                + ['status'=>$status,'attempts'=>$attempt];
         }
         if(!is_string($response)){$last=['ok'=>false,'error'=>'The AI provider connection failed.','status'=>$status,'attempts'=>$attempt];error_log('Stonefellow AI transport '.$host.' status='.$status.' error='.mb_strimwidth($error,0,240,'…'));if($attempt<$maxAttempts){$pause=200000*(2**($attempt-1))+random_int(0,120000);if(function_exists('vp3_ai_budget_pause_v1')){if(!vp3_ai_budget_pause_v1($pause))return $budgetError($attempt);}else usleep($pause);continue;}return $last;}
         if(strlen($response)>2*1024*1024)return ['ok'=>false,'error'=>'The AI provider returned an oversized response.',
@@ -762,7 +768,7 @@ function ai_hosted_request_v2(string $query,array $context,?array $control,strin
     return [ai_v100_current_message($query,$context),$complexity==='deep'?3200:($complexity==='complex'?2200:1400)];
 }
 
-function ai_hosted_chat_response(string $provider,string $query,array $history,array $context,?array $user,?array $turnControl,?array $own,array $visionImages,?AiV100ServiceMeter $meter,?array $target,string $usageScope='provider_request',?array $usageOwner=null): array
+function ai_hosted_chat_response(string $provider,string $query,array $history,array $context,?array $user,?array $turnControl,?array $own,array $visionImages,?AiV100ServiceMeter $meter,?array $target,string $usageScope='provider_request',?array $usageOwner=null,?array $automatic=null): array
 {
     $apiKey=$own!==null?(string)($own['api_key']??''):ai_provider_api_key($provider);
     $openai=$provider==='openai';
@@ -835,6 +841,9 @@ function ai_hosted_chat_response(string $provider,string $query,array $history,a
         $gmailCapture=>$turnControl[$browserCapture?'before_browser_capture_dispatch':'before_gmail_capture_dispatch']??null,
         default=>null,
     };
+    if(!empty($automatic['retry'])&&isset($turnControl['before_automatic_fallback'])){
+        $beforeDispatch=$turnControl['before_automatic_fallback'];
+    }
     $beforeDispatch=vp3_specialist_runtime_before_dispatch_v1($turnControl??[],$beforeDispatch);
     if(($turnControl['surface']??'')==='paired_phone_chat')$budget=min($budget,900);
     if($gmailSummary)$budget=384;
@@ -877,12 +886,12 @@ function ai_hosted_chat_response(string $provider,string $query,array $history,a
             $result=ai_curl_json('https://api.openai.com/v1/responses',
                 ['Authorization: Bearer '.$apiKey,'Content-Type: application/json'],
                 ['model'=>$model,'instructions'=>$prompt,'input'=>$messages,'max_output_tokens'=>$budget]+(($gmailDocument||$gmailCapture||$chatSources||$productVision)?['store'=>false]:[]),
-                $complexity==='deep'?75:55,$meter,$target,$own!==null?$apiKey:null,$profileVoice||$gmailSummary||$gmailReply||$gmailAnalysis||$gmailFollowthrough||$phoneEmailCall||$emailPreference||$profileOwnerReply||$gmailDocument||$gmailCapture||$chatSources||$photographer||$productVision,$observer,$beforeDispatch);
+                $complexity==='deep'?75:55,$meter,$target,$own!==null?$apiKey:null,$profileVoice||$gmailSummary||$gmailReply||$gmailAnalysis||$gmailFollowthrough||$phoneEmailCall||$emailPreference||$profileOwnerReply||$gmailDocument||$gmailCapture||$chatSources||$photographer||$productVision||$automatic!==null,$observer,$beforeDispatch);
         }else{
             $result=ai_curl_json('https://api.anthropic.com/v1/messages',
                 ['x-api-key: '.$apiKey,'anthropic-version: 2023-06-01','Content-Type: application/json'],
                 ['model'=>$model,'max_tokens'=>$budget,'system'=>$prompt,'messages'=>$messages],
-                $complexity==='deep'?75:55,$meter,$target,$own!==null?$apiKey:null,$profileVoice||$gmailSummary||$gmailReply||$gmailAnalysis||$gmailFollowthrough||$phoneEmailCall||$emailPreference||$profileOwnerReply||$gmailDocument||$gmailCapture||$chatSources||$photographer||$productVision,$observer,$beforeDispatch);
+                $complexity==='deep'?75:55,$meter,$target,$own!==null?$apiKey:null,$profileVoice||$gmailSummary||$gmailReply||$gmailAnalysis||$gmailFollowthrough||$phoneEmailCall||$emailPreference||$profileOwnerReply||$gmailDocument||$gmailCapture||$chatSources||$photographer||$productVision||$automatic!==null,$observer,$beforeDispatch);
         }
         $usage=[];$answer='';
         if(!empty($result['ok'])){
@@ -909,6 +918,12 @@ function ai_hosted_chat_response(string $provider,string $query,array $history,a
         if(isset($GLOBALS['vp3_conversation_trace_v1'])){
             if(!empty($result['ok'])&&$answer==='')$GLOBALS['vp3_conversation_trace_v1']->end('provider','error',['reason'=>'empty_response']);
             else $GLOBALS['vp3_conversation_trace_v1']->providerEnd($result);
+        }
+        if($automatic!==null){
+            $outcome=$result;
+            $outcome['ok']=$answer!=='';
+            vp3_auto_cloud_observe_v1($automatic['pdo'],$user,$target,$automatic['service'],$apiKey,
+                $outcome,(int)($started*1000000),$automatic['switched']);
         }
         if($provider==='anthropic'&&$user!==null&&function_exists('ai_v100_observe_anthropic_credit_v1')){
             ai_v100_observe_anthropic_credit_v1($user,$own===null?'system':'own_key',$apiKey,$result,$answer!=='',
@@ -1040,7 +1055,8 @@ function ai_generate_chat_response(
     elseif($chatSources) $history=$context=$visionImages=[];
     elseif($gmailCapture) $history=$context=[];
     elseif($gmailSummary||$gmailReply||$gmailAnalysis||$gmailFollowthrough||$phoneEmailCall||$emailPreference||$profileOwnerReply||$gmailDocument) $history=$context=$visionImages=[];
-    elseif($developmentOutline) $context=[];
+    elseif($developmentOutline||(($turnControl['surface']??'')==='tool_json'
+        &&in_array($turnControl['protocol']??'',['vp3.reminder-plan.v1','vp3.operator-followthrough-plan.v1'],true))) $context=[];
     elseif($profileVoice) $visionImages=[]; // Only canonical, currently permitted Profile text and history.
     elseif(($turnControl['surface']??'')!=='cloud_mission'&&!$initiative
         && !$visionImages&&function_exists('chat_response_context'))$context=chat_response_context($query,$context);
@@ -1152,16 +1168,30 @@ function ai_generate_chat_response(
     $explicit=!empty($policy['configured']);
     $connection=$user&&function_exists('db')?db():null;
     $pdo=$connection instanceof PDO?$connection:null;
-    try{$own=ai_cloud_account_route($pdo,$user,$explicit);}
+    // An authorized one-use action can skip an unavailable provider before
+    // dispatch. Its grant must never be reused for a second provider.
+    $singleDispatch=!empty($serviceContext['single_dispatch'])||$profileVoice||$gmailSummary||$gmailReply
+        ||$gmailAnalysis||$gmailFollowthrough||$phoneEmailCall||$emailPreference||$profileOwnerReply
+        ||$gmailDocument||$gmailCapture||$chatSources||in_array($turnControl['surface']??'',['eyes_photographer','try_on_product'],true);
+    $isolated=in_array($turnControl['surface']??'',['paired_phone_chat','profile_agent','eyes_photographer','try_on_product'],true);
+    try{
+        $complexity=$visionImages?'routine':($serviceContext['complexity']??ai_v100_complexity($query,$context));
+        $auto=$policy!==null&&!$isolated
+            ?vp3_auto_cloud_plan_v1($pdo,$user,$policy,$serviceContext,$complexity):null;
+        $own=$auto===null?ai_cloud_account_route($pdo,$user,$explicit):['route'=>$auto['funding']];
+    }
     catch(Throwable $error){return ai_v100_service_budget_failure($error);}
     if(($own['route']??'system')==='unavailable')
         return ['ok'=>false,'provider'=>'own_key','error'=>'Your saved provider key is unavailable. Re-enter it or select VP3 system inference.',
             'failure_code'=>'personal_route_unavailable'];
+    if($auto!==null&&!$auto['targets'])return vp3_auto_cloud_failure_v1($auto);
+    $resolveTarget=$explicit||$auto!==null;
+    $provider=$auto['targets'][0]['provider']??$provider;
     $isOwn=($own['route']??'system')==='own_key';
     if($isOwn){
         if(function_exists('subscription_has_entitlement')&&!subscription_has_entitlement($user,'main_ai.access'))
             return ['ok'=>false,'provider'=>'own_key','error'=>'AI access is not included for this account.','failure_code'=>'service_disabled'];
-        if(!$explicit)$provider=(string)$own['provider'];
+        if(!$resolveTarget)$provider=(string)$own['provider'];
     }
     try{ai_v100_rate_limit('chat',$user);}
     catch(Throwable $e){
@@ -1169,7 +1199,7 @@ function ai_generate_chat_response(
             'failure_code'=>$e instanceof AiV100RequestRateLimit?'request_rate_limit':'request_admission_unavailable'];
     }
 
-    if ($provider === 'local' && !$explicit) {
+    if ($provider === 'local' && !$resolveTarget) {
         return [
             'ok' => false,
             'provider' => 'local',
@@ -1178,7 +1208,7 @@ function ai_generate_chat_response(
         ];
     }
 
-    if (!$isOwn && !$explicit) {
+    if (!$isOwn && !$resolveTarget) {
         $configurationFailure=ai_provider_configuration_failure($provider);
         if ($configurationFailure !== null) return $configurationFailure;
     }
@@ -1195,18 +1225,24 @@ function ai_generate_chat_response(
     }
 
     try{
-        $targets=[null];
-        if($policy!==null){
+        $targets=$auto['targets']??[null];
+        if($auto===null&&$policy!==null){
             $models=$explicit?[]:($isOwn?[(string)$own['model']]
                 :($visionImages?[ai_provider_model($provider)]:ai_v100_model_candidates($provider,ai_v100_complexity($query,$context))));
             $targets=ai_v100_service_targets($policy,$own['route'],$provider,$models);
         }
-        if($profileVoice)$targets=array_slice($targets,0,1);
+        if($profileVoice||($auto!==null&&$singleDispatch))$targets=array_slice($targets,0,1);
         $result=['ok'=>false,'error'=>'No allowed provider and model are available for this AI service.','failure_code'=>'service_route_unavailable'];
+        $rejected=[];$retry=false;
         foreach($targets as $target){
             $candidateProvider=(string)($target['provider']??$provider);
+            if(isset($rejected[$candidateProvider]))continue;
+            if($retry&&!vp3_auto_cloud_can_switch_v1($pdo,$user,$serviceContext,$target,$complexity)){
+                $result=ai_v100_service_failure('The authorized AI route changed. Please retry.','service_route_unavailable');
+                break;
+            }
             $candidateOwn=$isOwn?$own:null;
-            if($explicit){
+            if($resolveTarget){
                 $credential=ai_v100_service_target_credential($target,$user,$pdo);
                 if(isset($credential['failure'])){
                     $result=$credential['failure']+['provider'=>$candidateProvider];
@@ -1225,13 +1261,25 @@ function ai_generate_chat_response(
             if($gmailAnalysis&&($turnControl['before_gmail_analysis'])()!==true){
                 return ai_v100_service_failure('Gmail analysis access changed.','gmail_analysis_access_changed');
             }
-            $result=ai_hosted_chat_response($candidateProvider,$query,$history,$context,$user,$turnControl,$candidateOwn,$visionImages,$meter,$target,$scope);
-            $result['provider']=$candidateProvider;
+            $automatic=$auto===null?null:['pdo'=>$pdo,'service'=>$policy['service'],'retry'=>$retry,'switched'=>$candidateProvider!==$auto['preferred']];
+            $result=ai_hosted_chat_response($candidateProvider,$query,$history,$context,$user,$turnControl,$candidateOwn,$visionImages,$meter,$target,$scope,null,$automatic);
+            $provider=$result['provider']=$candidateProvider;
             if($candidateOwn!==null){
                 $result['compute_source']='user_provider';
                 $result['system_tokens_charged']=false;
             }
-            if(in_array($turnControl['surface']??'',['eyes_photographer','try_on_product'],true)||$profileVoice||$gmailSummary||$gmailReply||$gmailAnalysis||$gmailFollowthrough||$phoneEmailCall||$emailPreference||$profileOwnerReply||$gmailDocument||$gmailCapture||$chatSources||!empty($result['ok'])||!empty($result['stop_service_fallback']))break;
+            if($singleDispatch)break;
+            if($auto!==null){
+                if(!vp3_auto_cloud_retry_v1($result))break;
+                if($isOwn&&!$meter->personal_key_is_current($target,$candidateOwn['api_key'])){
+                    $result=ai_v100_service_failure('The personal provider credential changed. Check your AI provider settings.','personal_route_unavailable');
+                    break;
+                }
+                $retry=true;
+                if(($result['status']??0)!==404)$rejected[$candidateProvider]=true;
+                continue;
+            }
+            if(!empty($result['ok'])||!empty($result['stop_service_fallback']))break;
         }
 
         if(!$meter?->active&&!$isOwn&&!empty($result['ok'])&&function_exists('subscription_ai_commit_usage')){

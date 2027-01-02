@@ -165,6 +165,56 @@ function vp3_tool_json_object_v1(string $text,array $allowed,int $maxBytes=8000)
     return $object;
 }
 
+/** Owner-only planning happens before Chat selects a model for the final reply. */
+function vp3_private_chat_plan_v1(PDO $pdo,array $user,int $agent,int $conversation,string $job,string $protocol,
+    string $prompt,?callable $authority=null):array
+{
+    $failed=['ok'=>false];
+    if(!in_array($protocol,['vp3.reminder-plan.v1','vp3.operator-followthrough-plan.v1'],true)
+        ||$conversation<1||$agent<0||(int)($user['id']??0)<1
+        ||(function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null))return $failed;
+    $q=$pdo->prepare('SELECT user_agent_id FROM chat_conversations WHERE user_id=? AND id=?');
+    $q->execute([(int)$user['id'],$conversation]);
+    $stored=$q->fetchColumn();
+    if($stored===false||(int)$stored!==$agent)return $failed;
+    // Build a fresh service scope for both text and stream. A bottom-left
+    // model choice belongs to the final interactive answer, never this plan.
+    $service=['service'=>'conversation','background'=>false,'stage'=>$protocol,'agent_id'=>$agent,
+        'conversation_id'=>$conversation,'job_key'=>$job,'complexity'=>'routine'];
+    $plan=vp3_agent_runtime_plan_v420($pdo,$user,$agent,'chat',$service);
+    if(!empty($plan['blocked'])||($plan['cloud']['reason']??'')==='cloud_service_disabled')return $failed;
+    if(($plan['route']??'')==='homeserver'&&!empty($plan['home']['supported'])
+        &&function_exists('homeserver_execution_v230_execute')&&function_exists('homeserver_profile_v235_supported')
+        &&homeserver_profile_v235_supported((int)$user['id'])){
+        if($authority)$authority();
+        try{
+            $run=homeserver_execution_v230_execute((int)$user['id'],'agent.infer.local',['messages'=>[
+                ['role'=>'system','content'=>vp3_tool_json_contract_v1($protocol)],
+                ['role'=>'user','content'=>$prompt],
+            ]],null,true);
+            $result=$run['result']??[];
+            if(($result['stateless']??null)!==true||($result['tools_enabled']??null)!==false
+                ||($result['compute_source']??null)!=='homeserver_local'||($result['cloud_tokens_debited']??null)!==0
+                ||!is_string($result['reply']??null)||trim($result['reply'])==='')return $failed;
+            return ['ok'=>true,'answer'=>$result['reply']];
+        }catch(Throwable){
+            // A missing receipt cannot establish that the request never ran.
+            return $failed;
+        }
+    }
+    $fallback=($plan['effective_preference']??'')==='auto'&&!empty($plan['allow_vp3_fallback'])
+        &&!empty($plan['home']['cloud_allowed']);
+    if(($plan['effective_preference']??'')==='homeserver_only'||empty($plan['cloud']['ready'])
+        ||(($plan['route']??'')!=='vp3_cloud'&&!$fallback))return $failed;
+    if($authority)$authority();
+    $control=['surface'=>'tool_json','protocol'=>$protocol];
+    if($authority)$control['before_automatic_fallback']=static function()use($authority):bool{
+        $authority();
+        return true;
+    };
+    return ai_v100_with_service_context($service,static fn()=>ai_generate_chat_response($prompt,[],[],$user,'main_ai',$control));
+}
+
 /** Log schema diagnostics without request text, reminder titles, output values or credentials. */
 function vp3_tool_json_log_v1(string $protocol,int $attempt,Throwable $error,array $result): void
 {

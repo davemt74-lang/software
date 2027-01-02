@@ -25,6 +25,11 @@ function search_knowledge(...$args): array{return [['id'=>9,'title'=>'Dough evid
 function get_knowledge_item($id): ?array{return $id===9&&!($GLOBALS['deletedSource']??false)?['id'=>9,'knowledge_scope'=>'personal','created_by_user_id'=>1]:null;}
 function ai_active_provider(): string{return 'fixture';}
 function ai_provider_model($p): string{return 'fixture';}
+function vp3_agent_runtime_plan_v420(PDO $pdo,array $user,int $agent,string $surface,array $service):array{
+    if(($service['service']??'')!=='initiative'||$service['stage']!=='mission_analysis'||$service['background']!==false
+        ||$agent!==$service['agent_id']||$service['run_id']<1)throw new RuntimeException('Missing Mission policy context.');
+    return ['route'=>'vp3_cloud','cloud'=>['ready'=>true]];
+}
 $checks=0;function check($v,$label){if(!$v)throw new RuntimeException($label);$GLOBALS['checks']++;echo "PASS $label\n";}function rejects($fn,$label,$code=0){try{$fn();}catch(Throwable $e){check(!$code||$e->getCode()===$code,$label);return;}throw new RuntimeException('Expected rejection: '.$label);}
 cloud_mission_schema_v1($pdo);$u=['id'=>1];$request=['objective'=>'Compare the collected dough research','thread_id'=>11,'request_id'=>'00000000-0000-4000-8000-000000000001'];
 $m=cloud_mission_prepare_v1($pdo,$u,$request);$mid=$m['id'];check($m['execution_target']==='cloud'&&$m['status']==='planned'&&count($m['tasks'])===2,'Cloud Mission is prepared in the existing job engine without HomeServer');

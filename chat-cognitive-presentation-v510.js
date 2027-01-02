@@ -757,29 +757,51 @@
     return rows;
   }
 
-  function providerProofRows(proof,time){
+  function providerProofRows(proof,time,accountOnly=false){
     const status={verified:'Recent background response verified',unverified:'No matching background receipt',
       blocked:'Cloud verification blocked',fallback:'Fallback responded · Primary still unverified',
       failure:'Latest provider evidence shows a failure',stale:'No recent background receipt'};
-    const routes={vp3_cloud:'VP3 Cloud',homeserver:'HomeServer',unavailable:'Route unavailable'};
+    const routes={vp3_cloud:'VP3 Cloud',homeserver:'HomeServer',unavailable:'Route unavailable',pending:'Route check pending'};
     const delivery={assessment:'Assessment saved',posted:'Private Chat post verified',private:'Private work',pending:'Delivery pending',
       withheld:'Delivery withheld',unverified:'No linked Chat post verified'};
     if(!proof||!Object.hasOwn(status,proof.status)||!Object.hasOwn(routes,proof.selected_route)||proof.window_seconds!==2700)
-      return [['Background provider','Proof unavailable']];
+      return accountOnly?[]:[['Background provider','Proof unavailable']];
     const ref=v=>typeof v==='string'&&/^[a-f0-9]{24}$/.test(v);
     const stamp=v=>Number.isSafeInteger(v)&&v>0&&v<1e11?time(new Date(v*1000).toISOString()):'';
     const saved=proof.saved===true&&ref(proof.operation_ref)&&stamp(proof.last_success_epoch)&&
       ['openai','anthropic'].includes(proof.provider)&&proof.selected_route==='vp3_cloud';
     const state=['verified','fallback'].includes(proof.status)&&!saved?'unverified':proof.status;
-    const rows=[['Background provider',routes[proof.selected_route]+' · '+status[state]]];
+    const provider=value=>value==='openai'?'OpenAI':value==='anthropic'?'Anthropic':'';
+    const route=proof.selected_route;
+    const rows=accountOnly?[]:[['Background provider',routes[route]+' · '+(route==='pending'?'The next background run checks availability':
+      route==='homeserver'?'Cloud verification skipped':status[state])]];
+    const policy=proof.cloud_policy;
+    const slots=['primary','fallback'].filter(slot=>provider(policy?.[slot])).map(slot=>slot+' '+provider(policy[slot]));
+    const mode=policy?.mode==='inherit'?'Inherits the default route':policy?.mode==='unavailable'?'Unavailable':
+      policy?.mode==='configured'?slots.join(' · '):'';
+    if(mode)rows.push(['Initiative cloud policy',mode]);
+    // Account-level events cannot identify the credential used for this Chat,
+    // prove a specific job recovered or establish current key health.
+    const results={success:'response received',auth:'credential rejected',rate:'rate limited',credit:'credit exhausted',unavailable:'unavailable'};
+    for(const [service,label] of [['conversation','Chat'],['initiative','Initiative']]){
+      const event=proof.account_cloud_history?.[service];
+      if(!provider(event?.provider)||!stamp(event.at)||!Object.hasOwn(results,event.result))continue;
+      rows.push(['Last automatic '+label+' cloud attempt on this account',[provider(event.provider),results[event.result],
+        stamp(event.at),event.switched===true?'provider switched':'',stamp(event.until)?'recorded cooldown until '+stamp(event.until):'']
+        .filter(Boolean).join(' · ')]);
+    }
+    if(accountOnly)return rows;
+    const prior=proof.prior_cloud_response;
+    if(route==='pending'&&provider(prior?.provider)&&stamp(prior.at)&&ref(prior.operation_ref))
+      rows.push(['Previous background response in this Chat',[provider(prior.provider),stamp(prior.at),prior.operation_ref].join(' · ')]);
     if(saved&&Object.hasOwn(delivery,proof.delivery))rows.push(['Last confirmed response',
-      [proof.provider,stamp(proof.last_success_epoch),delivery[proof.delivery],proof.operation_ref].join(' · ')]);
+      [provider(proof.provider),stamp(proof.last_success_epoch),delivery[proof.delivery],proof.operation_ref].join(' · ')]);
     if(ref(proof.failure_operation_ref)&&stamp(proof.last_failure_epoch))rows.push(['Last failed attempt',
-      stamp(proof.last_failure_epoch)+' · '+proof.failure_operation_ref]);
+      [provider(proof.failure_provider),stamp(proof.last_failure_epoch),proof.failure_operation_ref].filter(Boolean).join(' · ')]);
     const categories=['credential','billing','access','model','quota','rate_limit','configuration','other'];
     const n=value=>Number.isSafeInteger(value)&&value>=0&&value<=100;
     if(n(proof.receipt_count)&&categories.every(code=>n(proof.failures?.[code])))
-      rows.push(['Provider failures · 45 min',proof.receipt_count+' receipts sampled · '+
+      rows.push(['Provider history · 45 min',proof.receipt_count+' receipts sampled · failures by cause · '+
         categories.map(code=>code.replaceAll('_',' ')+' '+proof.failures[code]).join(' · ')]);
     return rows;
   }
@@ -1826,11 +1848,11 @@
     // An operational provider, a newer review and a fulfilled assignment are independent proofs.
     const recovered=verified.find(proof=>match(proof)&&proof.replaces_run_id===run);
     const credential=auth&&key&&verified.find(proof=>later(proof)&&proof.model_provider===provider&&proof.key_source===key);
-    const assessment=changed&&failure.specialist==='ob1'&&failure.stage==='Assessment'&&later(health?.last_assessment)
+    const assessment=(changed||auth)&&failure.specialist==='ob1'&&failure.stage==='Assessment'&&later(health?.last_assessment)
       ?health.last_assessment:null;
     const activity=verified.find(match);
     const proofText=row=>'Run '+row.run_id+' · '+initiativeDebugTime(row.at);
-    if(credential)facts.push(['Credential verified',proofText(credential)]);
+    if(credential)facts.push(['Later response · same provider and key source',proofText(credential)]);
     if(recovered)facts.push(['Recovery verified',proofText(recovered)]);
     else if(assessment)facts.push(['New assessment',proofText(assessment)+' · earlier plan superseded']);
     else if(activity)facts.push(['Later activity',proofText(activity)+' · no confirmed link to this assignment']);
@@ -1838,7 +1860,7 @@
       facts.push(['Search route eligible',initiativeDebugTime(failure.search_retry_after)]);
     for(const field of ['report_schema','report_field'])if(/^[a-z][a-z0-9_.-]{0,60}$/.test(failure[field]||''))
       facts.push([field==='report_schema'?'Report schema':'Rejected field',failure[field]]);
-    return {facts,key,recovered:recovered?.run_id||assessment?.run_id||null,superseded:!!assessment&&!recovered};
+    return {facts,key,credentialRun:credential?.run_id,recovered:recovered?.run_id||assessment?.run_id||null,superseded:!!assessment&&!recovered};
   }
 
   function debugWorkflowFailureRows(failure,health) {
@@ -2268,7 +2290,8 @@
     }
     lines.push(...initiativeDeliverySummary(currentRows,snapshot?.engagement,browserVoice,browserCanvas));
     lines.push('','Current Initiative',...currentRows.map(format));
-    if (currentFailure) lines.push('','Current failure',...failureRows.map(format));
+    if (currentFailure) lines.push('',failure.model_diagnostic==='provider_authentication'?
+      'Last failed run · recorded credential rejection':'Current failure',...failureRows.map(format));
     if (snapshot) {
       const currentWork = debugSpecialists.map(([id,name]) => ({name,signal:signals?.get(id)}))
         .filter(({signal}) => signal?.details?.length);
@@ -3455,6 +3478,7 @@
       current.visual = mount(current.panel, {
         get conversationId() { return current.conversationId; }, agentId: pageAgent,
         specialists: debugSpecialists, live, recoveryEvidence, failureRows:debugWorkflowFailureRows, assessmentChanges, keySettings:cfg.debugKeySettings,
+        cloudHistory:proof=>providerProofRows(proof,initiativeDebugTime,true),
         openArcSimulator, connections:cfg.connections,csrf:cfg.csrf,connectionChanged:()=>{if(live())updateInitiativeDebug();},
         assetIssue(name) {
           if(!live()||!['portrait','icons'].includes(name))return;

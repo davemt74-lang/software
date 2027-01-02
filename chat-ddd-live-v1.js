@@ -104,8 +104,9 @@ function assessmentView(health,engagement,jobs,status) {
       extra:[count>1?count+' recent reviews ended for this reason.':'',prior].filter(Boolean).join(' ')};
   }
   if (latest.status==='failed' && reason==='model_unavailable' && matching?.model_diagnostic==='provider_authentication') {
-    return {run,at,label:'Key rejected',detail:'The AI provider rejected the saved credential'+
-      (matching.model_http_status===401?' (HTTP 401)':'')+'. Check the provider key used for Initiative.',extra:prior};
+    const provider=matching.model_provider==='openai'?'OpenAI':matching.model_provider==='anthropic'?'Anthropic':'The AI provider';
+    return {run,at,label:'Key rejected',detail:provider+' rejected the credential for this assessment'+
+      (matching.model_http_status===401?' (HTTP 401)':'')+'. DDD shows recorded attempts and does not retest keys.',extra:prior};
   }
   const states={
     completed:['Completed','The assessment was saved.'],queued:['Queued','Waiting for a worker to start the assessment.'],
@@ -131,7 +132,7 @@ function workflowIssues(health,engagement,byId,options) {
     const id=byId.has(failure.specialist)?failure.specialist:
       failure.stage==='Assessment'&&run===health.latest_assessment_run?.run_id?'ob1':'agent';
     const name=byId.get(id)?.name || 'Initiative';
-    const {facts,key,recovered,superseded}=options.recoveryEvidence(failure,health);
+    const {facts,key,credentialRun,recovered,superseded}=options.recoveryEvidence(failure,health);
     const provider=({openai:'OpenAI',anthropic:'Anthropic'})[failure.model_provider];
     const auth=failure.model_diagnostic==='provider_authentication';
     const changed=failure.reason_code==='assessment_sources_changed';
@@ -148,7 +149,8 @@ function workflowIssues(health,engagement,byId,options) {
       next='A new review must use the latest records.';
     } else if (auth) {
       detail=(typeof provider==='string'?provider:'The AI provider')+' rejected the saved credential.';
-      impact='This AI request stopped. A rejected credential is not retried automatically.';
+      impact='This AI request stopped. DDD shows recorded attempts and does not retest keys.';
+      facts.push(...(options.cloudHistory?.(engagement?.provider_proof)||[]));
       next=key==='account'?'Check the key for this provider in My API keys.':
         key==='installation'?(options.keySettings?.installation?'Test the installation key in the provider’s model registry.':'Ask the site administrator to test the installation key.'):
           'The key source was not recorded. Check Cloud API funding before replacing a key.';
@@ -162,13 +164,14 @@ function workflowIssues(health,engagement,byId,options) {
     if(!pending&&failure.reason_code==='source_changed')next='Recheck the changed source. Look for a linked fresh assignment.';
     if(superseded){
       detail='Run '+recovered+' superseded this assessment. '+detail;
-      next='Compare the newer assessment with the earlier source changes.';
+      next=auth?'The newer assessment completed. Check the recorded route for the provider used.':
+        'Compare the newer assessment with the earlier source changes.';
     }else if (recovered) {
-      next=auth?'A later request succeeded with the same provider and key source.':
-        'A later run completed with a verified result.';
+      next='A later run completed with a verified result.';
       detail='Run '+recovered+' verified recovery. '+detail;
       impact=changed?'The earlier plan was never assigned.':'The original failure remains in history.';
     }
+    if(auth&&credentialRun)next='Run '+credentialRun+' later succeeded with the same provider and key source.';
     const rows=[];
     if (clean(failure.stage)) rows.push(['Step',clean(failure.stage)]);
     if (clean(failure.phase)) rows.push(['Phase',clean(failure.phase)]);
@@ -187,7 +190,7 @@ function workflowIssues(health,engagement,byId,options) {
     else if(failure.phase&&!recovered)detail=clean(failure.phase)+' · '+detail;
     const state=superseded?'Superseded':recovered?'Recovered':pending?'Retry scheduled':changed?'Inputs changed':auth?'Key rejected':'Failed';
     result.push({key:'failure:'+run,type:id,run,at:date(failure.at),title:name+' · Run '+run,detail,impact,next,
-      facts:rows.concat(facts),settings:recovered?'':key,recovered,state,level:recovered?'good':changed||pending?'waiting':'error'});
+      facts:rows.concat(facts),settings:recovered||credentialRun?'':key,recovered,state,level:recovered?'good':changed||pending?'waiting':'error'});
   }
   return result;
 }
@@ -332,7 +335,7 @@ function project(input, options, roster, previous) {
   const voiceEvent = [voice?.reply,voice?.announcement,voice?.greeting,voice?.microphone]
     .filter(Boolean).sort((a,b) => date(b.at) - date(a.at))[0];
   const runtime = [
-    ['assessment',assessmentInfo.label],
+    ['assessment',assessmentInfo.label,assessmentInfo.label==='Key rejected'?'Last review':'Assessment'],
     ['delivery', failed ? status : pending ? nice(handoff.state) : post ? 'Verified' : 'Unverified',
       pending ? 'Chat delivery' : 'Last post'],
     ['canvas', canvas?.view === 'other' ? 'Other view' : canvas?.ready ? 'Ready' : canvas ? 'Loading' : 'Unverified'],

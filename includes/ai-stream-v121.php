@@ -32,7 +32,7 @@ function ai_v121_stream_provider(
     if(!is_string($encoded))return ['ok'=>false,'answer'=>'','error'=>'Could not encode the AI request.'];
 
     $answer='';$lineBuffer='';$eventData=[];$usage=[];
-    $providerError='';$sawTerminal=false;$incomplete=false;$anthropicRejection='';
+    $providerError='';$sawTerminal=false;$incomplete=false;$errorBody='';
 
     $processEvent=static function() use ($provider,$onDelta,&$answer,&$eventData,&$usage,&$providerError,&$sawTerminal,&$incomplete): void {
         if(!$eventData)return;
@@ -78,11 +78,11 @@ function ai_v121_stream_provider(
         CURLOPT_TIMEOUT=>max(10,min(120,$timeout)),CURLOPT_HTTPHEADER=>$headers,
         CURLOPT_POSTFIELDS=>$encoded,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
         CURLOPT_BUFFERSIZE=>4096,
-        CURLOPT_WRITEFUNCTION=>static function($curl,string $chunk) use ($provider,&$anthropicRejection,&$lineBuffer,&$eventData,$processEvent): int {
+        CURLOPT_WRITEFUNCTION=>static function($curl,string $chunk) use (&$errorBody,&$lineBuffer,&$eventData,$processEvent): int {
             if(connection_aborted())return 0;
-            if($provider==='anthropic'&&(int)curl_getinfo($curl,CURLINFO_HTTP_CODE)===400){
-                if($anthropicRejection!==null){
-                    $anthropicRejection=strlen($anthropicRejection)+strlen($chunk)<=4096?$anthropicRejection.$chunk:null;
+            if((int)curl_getinfo($curl,CURLINFO_HTTP_CODE)>=400){
+                if($errorBody!==null){
+                    $errorBody=strlen($errorBody)+strlen($chunk)<=4096?$errorBody.$chunk:null;
                 }
                 return strlen($chunk);
             }
@@ -111,14 +111,22 @@ function ai_v121_stream_provider(
     }
     $duration=(int)round((microtime(true)-$started)*1000);
 
-    if($provider==='anthropic'&&$result!==false&&$status===400&&is_string($anthropicRejection)
-        &&ai_anthropic_credit_rejection_v1($status,json_decode($anthropicRejection,true,16))){
+    // HTTP errors usually carry ordinary JSON, outside the SSE parser.
+    // A disconnect, a truncated envelope, or reported usage is never free proof.
+    $envelope=is_string($errorBody)&&$status>=400?json_decode($errorBody,true,16):null;
+    $uncertain=$result===false||($status>=400&&!is_array($envelope));
+    $reported=$envelope['usage']??$envelope['response']['usage']??null;
+    if($reported!==null){
+        $uncertain=true;
+        if(is_array($reported))$usage=array_intersect_key($reported,array_flip(['input_tokens','output_tokens','total_tokens']));
+    }
+    if($provider==='anthropic'&&!$uncertain&&ai_anthropic_credit_rejection_v1($status,$envelope)){
         return ['ok'=>false,'answer'=>'','error'=>'Anthropic reported that the API credit balance for this key is too low.',
             'failure_code'=>'anthropic_credit_balance_low','status'=>$status,'duration_ms'=>$duration,'usage'=>[],'terminal'=>false];
     }
     if($result===false||$status<200||$status>=300||$providerError!==''){
         error_log('Stonefellow v121 stream '.$provider.' status='.$status.' error='.mb_strimwidth($providerError!==''?$providerError:$error,0,300,'…'));
-        return ['ok'=>false,'answer'=>trim($answer),'partial'=>trim($answer)!=='','error'=>$providerError!==''?$providerError:'The AI streaming connection failed.','status'=>$status,'duration_ms'=>$duration,'usage'=>$usage,'terminal'=>$sawTerminal];
+        return ['ok'=>false,'answer'=>trim($answer),'partial'=>$answer!=='','error'=>$providerError!==''?$providerError:'The AI streaming connection failed.','status'=>$status,'duration_ms'=>$duration,'usage'=>$usage,'terminal'=>$sawTerminal||$reported!==null,'stop_service_fallback'=>$uncertain];
     }
     $answer=trim($answer);
     if($answer==='')return ['ok'=>false,'answer'=>'','error'=>'The AI provider returned an empty response.','status'=>$status,'duration_ms'=>$duration,'usage'=>$usage,'terminal'=>$sawTerminal];
@@ -155,33 +163,45 @@ function ai_v121_stream_chat_response(
     $explicit=!empty($policy['configured']);
     $connection=function_exists('db')?db():null;
     $pdo=$connection instanceof PDO?$connection:null;
-    try{$own=ai_cloud_account_route($pdo,$user,$explicit);}
+    $complexity=ai_v100_complexity($query,$context);
+    try{
+        $auto=$policy!==null?vp3_auto_cloud_plan_v1($pdo,$user,$policy,$serviceContext,$serviceContext['complexity']??$complexity):null;
+        $own=$auto===null?ai_cloud_account_route($pdo,$user,$explicit):['route'=>$auto['funding']];
+    }
     catch(Throwable $error){return ai_v100_service_budget_failure($error)+['answer'=>''];}
     if(($own['route']??'system')==='unavailable')
         return ['ok'=>false,'provider'=>'own_key','answer'=>'','error'=>'Saved personal provider credentials are unavailable.'];
     $isOwn=($own['route']??'system')==='own_key';
     if($isOwn&&function_exists('subscription_has_entitlement')&&!subscription_has_entitlement($user,'main_ai.access'))
         return ['ok'=>false,'provider'=>'own_key','answer'=>'','error'=>'AI access is not included for this account.'];
-    $provider=$isOwn&&!$explicit?(string)$own['provider']:ai_active_provider();
+    if($auto!==null&&!$auto['targets'])return vp3_auto_cloud_failure_v1($auto)+['answer'=>''];
+    $resolveTarget=$explicit||$auto!==null;
+    $provider=$auto['targets'][0]['provider']??($isOwn&&!$explicit?(string)$own['provider']:ai_active_provider());
     try{ai_v100_rate_limit('chat',$user);}catch(Throwable $e){return ['ok'=>false,'provider'=>$provider,'answer'=>'','error'=>ai_v100_safe_exception($e)];}
-    if($provider==='local'&&!$explicit)return ['ok'=>false,'provider'=>'local','answer'=>'','error'=>'Local retrieval mode is active.'];
-    if(!$isOwn&&!$explicit){
+    if($provider==='local'&&!$resolveTarget)return ['ok'=>false,'provider'=>'local','answer'=>'','error'=>'Local retrieval mode is active.'];
+    if(!$isOwn&&!$resolveTarget){
         $configurationFailure=ai_provider_configuration_failure($provider);
         if($configurationFailure!==null)return $configurationFailure+['answer'=>''];
     }
 
-    $complexity=ai_v100_complexity($query,$context);$budget=$complexity==='deep'?3200:($complexity==='complex'?2200:1400);
+    $budget=$complexity==='deep'?3200:($complexity==='complex'?2200:1400);
     $current=ai_v100_current_message($query,$context);
-    $models=$explicit?[]:($isOwn?[(string)$own['model']]:ai_v100_model_candidates($provider,$complexity));
+    $models=$resolveTarget?[]:($isOwn?[(string)$own['model']]:ai_v100_model_candidates($provider,$complexity));
     $last=['ok'=>false,'provider'=>$provider,'answer'=>'','error'=>'No allowed provider and model are available for this AI service.'];
 
-    $targets=$policy===null
+    $targets=$auto['targets']??($policy===null
         ?array_map(static fn(string $model):array=>['provider'=>$provider,'model'=>$model],$models)
-        :ai_v100_service_targets($policy,$own['route'],$provider,$models);
+        :ai_v100_service_targets($policy,$own['route'],$provider,$models));
+    $rejectedProviders=[];$retry=false;
     foreach($targets as $target){
         $provider=$target['provider'];$model=$target['model'];
+        if(isset($rejectedProviders[$provider]))continue;
+        if($retry&&!vp3_auto_cloud_can_switch_v1($pdo,$user,$serviceContext,$target,$serviceContext['complexity']??$complexity)){
+            $last=ai_v100_service_failure('The authorized AI route changed. Please retry.','service_route_unavailable')+['answer'=>''];
+            break;
+        }
         $candidateOwn=$isOwn?$own:null;
-        if($explicit){
+        if($resolveTarget){
             $credential=ai_v100_service_target_credential($target,$user,$pdo);
             if(isset($credential['failure'])){
                 $last=$credential['failure']+['answer'=>'','provider'=>$provider];
@@ -214,7 +234,7 @@ function ai_v121_stream_chat_response(
         }
 
         $service='ai-stream-'.$provider.'-'.$model;
-        $call=static function(int $attempt)use($provider,$model,$payload,$onDelta,$complexity,$candidateOwn,$meter,$target,$user,$serviceContext):array{
+        $call=static function(int $attempt)use($provider,$model,$payload,$onDelta,$complexity,$candidateOwn,$meter,$target,$user,$serviceContext,$auto,$pdo):array{
             $ticket=[];
             $credential=$candidateOwn!==null?(string)$candidateOwn['api_key']:null;
             $outputField=$provider==='openai'?'max_output_tokens':'max_tokens';
@@ -229,7 +249,7 @@ function ai_v121_stream_chat_response(
                 $payload[$outputField]=min($payload[$outputField],(int)($ticket['max_output_tokens']??$payload[$outputField]));
             }
             // Keep the observed fingerprint tied to the exact key dispatched.
-            if($provider==='anthropic'&&$credential===null)$credential=ai_provider_api_key($provider);
+            if($credential===null)$credential=ai_provider_api_key($provider);
             $startedAtMicros=(int)(microtime(true)*1000000);
             try{
                 ($GLOBALS['vp3_conversation_trace_v1']??null)?->begin('provider',['provider'=>$provider,'model'=>$model]);
@@ -247,12 +267,16 @@ function ai_v121_stream_chat_response(
                 $usage=$row['usage']??[];
                 $status=(int)($row['status']??0);
                 $known=!empty($row['terminal'])&&vp3_ai_service_usage_tokens_v1($usage)!==null;
-                $rejected=in_array($status,[400,401,403,404,422,429],true)&&empty($row['partial'])&&!$usage;
+                $rejected=in_array($status,[400,401,403,404,422,429],true)&&empty($row['stop_service_fallback'])&&empty($row['partial'])&&!$usage;
                 $state=$known?(!empty($row['ok'])?'completed':'failed'):($rejected?'failed':'unknown');
                 $details=['latency_ms'=>(int)($row['duration_ms']??0),'confirmed_no_charge'=>$rejected];
                 try{$meter->finish($ticket,$known?$usage:[],$state,$details);}
                 catch(Throwable $failure){return array_replace($row,ai_v100_service_budget_failure($failure));}
                 if(!$rejected)$row['stop_service_fallback']=true;
+            }
+            if($auto!==null){
+                vp3_auto_cloud_observe_v1($pdo,$user,$target,$serviceContext['service'],$credential,
+                    $row,$startedAtMicros,$provider!==$auto['preferred']);
             }
             if($provider==='anthropic'){
                 ai_v100_observe_anthropic_credit_v1($user,$candidateOwn===null?'system':'own_key',$credential,$row,
@@ -261,7 +285,7 @@ function ai_v121_stream_chat_response(
             return $row;
         };
         try{
-            if(function_exists('agent_runtime_v125_resilient_call')){
+            if($auto===null&&function_exists('agent_runtime_v125_resilient_call')){
                 $result=agent_runtime_v125_resilient_call(
                     $service,
                     $call,
@@ -298,6 +322,14 @@ function ai_v121_stream_chat_response(
         if($candidateOwn!==null){$result['compute_source']='user_provider';$result['system_tokens_charged']=false;}
         $result['provider']=$provider;$result['model']=$model;$result['complexity']=$complexity;$result['trace_id']=function_exists('agent_runtime_v125_trace_id')?agent_runtime_v125_trace_id():'';
         if(!empty($result['ok'])||!empty($result['partial'])||!empty($result['stop_service_fallback']))return $meter?->attach($result)??$result;
+        if($auto!==null){
+            if(!vp3_auto_cloud_retry_v1($result))return $meter?->attach($result)??$result;
+            if($isOwn&&!$meter->personal_key_is_current($target,$candidateOwn['api_key'])){
+                return $meter->attach(ai_v100_service_failure('The personal provider credential changed. Check your AI provider settings.','personal_route_unavailable')+['answer'=>'']);
+            }
+            $retry=true;
+            if(($result['status']??0)!==404)$rejectedProviders[$provider]=true;
+        }
         $last=$result;
     }
     return $meter?->attach($last)??$last;

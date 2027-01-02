@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . "/ai-automatic-routing-v1.php";
 
 /** Stonefellow v100/v120/v148 — shared AI safety, routing and observability. */
 function ai_v100_runtime_dir(): string{return STONEFELLOW_ROOT.'/private/ai-runtime-v100';}
