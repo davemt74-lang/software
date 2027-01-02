@@ -76,9 +76,37 @@ if($profileCanvasMode){
         http_response_code(503);exit('This Profile Canvas is temporarily unavailable.');
     }
 }
-if(!$preview){
-    try { profile_runtime_record_view($pdo,$profile,$viewer); }
-    catch (Throwable $e) { vp3_profile_optional_failure('view-telemetry',$e,$username); }
+$visitTicket='';
+if(!$preview&&!$isOwner){
+    require_once __DIR__.'/includes/profile-visit-confirmation-v1.php';
+    if(($_SERVER['REQUEST_METHOD']??'')==='POST'&&isset($_POST['vp3_music_visit'])){
+        require_once __DIR__.'/includes/profile-visit-music-v1.php';
+        try {
+            http_response_code(vp3_profile_visit_music_report_v1($pdo,$profile,$viewer,$_POST)?204:403);
+        } catch (Throwable $e) {
+            // A stale or blocked visit must not disclose the reason to the browser.
+            http_response_code(403);
+        }
+        exit;
+    }
+    if(($_SERVER['REQUEST_METHOD']??'')==='POST'&&isset($_POST['vp3_visit'])){
+        $ticket=is_string($_POST['vp3_visit'])?$_POST['vp3_visit']:'';
+        $page=vp3_profile_visit_receipt_v1($ticket,$profile,$viewer);
+        if(!$page){http_response_code(403);exit;}
+        try {
+            if(!isset($page['event_id'])){
+                $visit=profile_runtime_record_view($pdo,$profile,$viewer,$page['entry']);
+                $_SESSION['vp3_profile_visits_v1'][$ticket]['event_id']=(int)($visit['profile_view_event_id']??0);
+            }
+            http_response_code(204);
+        } catch (Throwable $e) {
+            vp3_profile_optional_failure('view-telemetry',$e,$username);
+            http_response_code(503);
+        }
+        exit;
+    }
+    try { $visitTicket=vp3_profile_visit_ticket_v1($pdo,$profile,$viewer); }
+    catch (Throwable $e) { vp3_profile_optional_failure('view-ticket',$e,$username); }
 }
 $catalogViewer=$preview?null:$viewer;
 $catalog=['workspace'=>null,'tracks'=>[],'albums'=>[],'photos'=>[],'posts'=>[],'merch'=>[],'shows'=>[]];
@@ -136,6 +164,17 @@ if(!$profileCanvasMode){
     }
 }
 $tracks=$musicPage['recordings']['items'];$albums=$musicPage['albums']['items'];
+$visitRecordings=[];
+if($visitTicket!==''&&$agent&&$tracks){
+    try {
+        require_once __DIR__.'/includes/profile-visit-music-v1.php';
+        if(vp3_profile_visit_music_ready_v1($pdo)){
+            $visitMusic=vp3_profile_visit_music_page_v1((int)$musicPage['artist']['workspace_id'],$tracks);
+            $_SESSION['vp3_profile_visits_v1'][$visitTicket]['music']=$visitMusic;
+            $visitRecordings=$visitMusic['recordings'];
+        }
+    } catch (Throwable $e) { vp3_profile_optional_failure('visit-music',$e,$username); }
+}
 $musicHref=static function(array $changes=[],string $anchor='music')use($username,$preview,$musicSelectors):string{
     $query=array_replace($musicSelectors,$changes);
     $query=array_filter($query,static fn(mixed $value):bool=>$value!==null);
@@ -269,6 +308,10 @@ if($webmcpResumeRequested){
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="<?= e(mb_strimwidth($bio!==''?$bio:$displayName.' on '.system_agent_name(),0,155,'…')) ?>">
 <meta name="theme-color" content="#f6f5f2">
+<?php if($visitTicket!==''): ?>
+<script defer src="<?= e(url('/profile-visit-v1.js?v='.substr(hash_file('sha256',__DIR__.'/profile-visit-v1.js'),0,12))) ?>"
+        data-vp3-visit="<?= e($visitTicket) ?>" data-endpoint="<?= e(url('/profile.php?username='.rawurlencode($username))) ?>"></script>
+<?php endif; ?>
 <link rel="canonical" href="<?= e(profile_public_url($username).($profileCanvasMode?'/canvas/'.rawurlencode((string)$profileCanvasRelease['slug']):'')) ?>">
 <title><?= $profileCanvasMode?e((string)$profileCanvasRelease['title']).' | ':'' ?><?= e($displayName) ?> | <?= e(system_agent_name()) ?></title>
 <link rel="stylesheet" href="<?= e(url('/profile.css?v=profile-live-text-pa3d-'.substr(hash_file('sha256',__DIR__.'/profile.css'),0,12))) ?>">
@@ -467,7 +510,7 @@ if($webmcpResumeRequested){
                     <?php if(!$track['available']): ?><p class="profile-music-unavailable"><?= e((string)($track['reason']?:'This recording is currently unavailable.')) ?></p><?php endif; ?>
                   </div>
                   <div class="profile-music-player">
-                    <?php if($track['audio_url']&&$track['available']): ?><audio controls preload="none" src="<?= e((string)$track['audio_url']) ?>" aria-label="<?= e('Play '.(string)$track['title']) ?>"></audio><?php endif; ?>
+                    <?php if($track['audio_url']&&$track['available']): ?><audio controls preload="none" src="<?= e((string)$track['audio_url']) ?>"<?php if(isset($visitRecordings[$track['catalog_track_id']])): ?> data-visit-recording="<?= (int)$track['catalog_track_id'] ?>"<?php endif; ?> aria-label="<?= e('Play '.(string)$track['title']) ?>"></audio><?php endif; ?>
                     <div class="profile-music-actions">
                       <a class="profile-music-link" data-profile-music-player href="<?= e((string)$track['track_url']) ?>">Open recording</a>
                       <?php if($track['album']&&!$musicPage['album']): ?><a class="profile-music-link" href="<?= e($musicHref(['music_album'=>(int)$track['album']['id'],'music_track'=>null,'music_tracks_after'=>null],'music-album-'.(int)$track['album']['id'])) ?>">View album</a><?php endif; ?>

@@ -37,7 +37,7 @@ require_once dirname(__DIR__,2).'/includes/profile-visitor-speech-pa4a.php';
 
 function ps_reset(): void
 {
-    $p=db();if($p->inTransaction())$p->rollBack();$p->beforeSql=null;$p->afterSql=null;$p->failSql='';foreach(['profile_speech_attempts_pa4a','profile_speech_items_pa4a','profile_visitor_voices_pa4a'] as $table)if(table_exists($table))$p->exec('DELETE FROM '.$table);
+    $p=db();if($p->inTransaction())$p->rollBack();$p->beforeSql=null;$p->afterSql=null;$p->failSql='';foreach(['profile_visit_turns_v1','profile_visit_music_v1','profile_speech_attempts_pa4a','profile_speech_items_pa4a','profile_visitor_voices_pa4a'] as $table)if(table_exists($table))$p->exec('DELETE FROM '.$table);
     pa3c_reset();vp3_profile_speech_ensure_schema_pa4a($p);
     if(!column_exists('team_user_presence','agent_voice_enabled'))$p->exec('ALTER TABLE team_user_presence ADD COLUMN agent_voice_enabled INTEGER NOT NULL DEFAULT 1');
     $p->exec("INSERT INTO role_permissions(role,permission_key) VALUES('member','voice_profile.access'),('member','voice.access')");

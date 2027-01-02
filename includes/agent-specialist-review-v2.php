@@ -389,7 +389,6 @@ function vp3_review_reserve_v2(PDO $pdo,array $user,array $policy,array $omit=[]
 {
     require_once __DIR__.'/agent-initiative-followthrough-v1.php';
     return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$omit,$capture,$firstPass,$targets){
-        vp3_initiative_owner_lock_v1($pdo,$user);
         $live=vp3_initiative_access_v1($pdo,$user,$policy);
         $agent=vp3_initiative_binding_agent_v1($policy);
         $now=time();
@@ -460,7 +459,7 @@ function vp3_review_reserve_v2(PDO $pdo,array $user,array $policy,array $omit=[]
         $cycle['next_review_epoch']=vp3_review_next_v2($cycle['specialists'],$now);
         vp3_review_save_v2($pdo,$live,$agent,$cycle);
         return $claims;
-    });
+    },$user,'review');
 }
 
 /** A coordination scan can serve an existing claim only if it ran during this pass and committed. */
@@ -573,7 +572,6 @@ function vp3_review_commit_v2(PDO $pdo,array $user,array $policy,array $claims,a
 {
     require_once __DIR__.'/agent-initiative-followthrough-v1.php';
     return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$claims,$results){
-        vp3_initiative_owner_lock_v1($pdo,$user);
         $live=vp3_initiative_access_v1($pdo,$user,$policy);
         $agent=vp3_initiative_binding_agent_v1($policy);
         $state=vp3_review_load_v2($pdo,(int)$live['id'],$agent);$changed=false;
@@ -637,7 +635,7 @@ function vp3_review_commit_v2(PDO $pdo,array $user,array $policy,array $claims,a
             vp3_review_save_v2($pdo,$live,$agent,$state);
         }
         return $accepted;
-    });
+    },$user,'review');
 }
 
 function vp3_review_discover_v2(PDO $pdo,array $user,array $policy,array $claims,array $observations,?array $coordinationFault=null):array

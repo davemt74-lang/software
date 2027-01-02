@@ -58,6 +58,8 @@ function vp3_initiative_adopt_activity_v1(PDO $pdo,array $user,array $context): 
     try{
         if($ownsTransaction)$pdo->beginTransaction();
         vp3_initiative_owner_lock_v1($pdo,$user);
+        if($ownsTransaction&&method_exists('Vp3CloudProcessV1','ownerHold'))
+            $release=Vp3CloudProcessV1::ownerHold((int)$user['id'],'adoption');
         // The conversation is authoritative; a posted Agent ID has no effect.
         $q=$pdo->prepare('SELECT user_agent_id FROM chat_conversations WHERE id=? AND user_id=? LIMIT 1');
         $q->execute([$cid,(int)$user['id']]);$conversation=$q->fetch(PDO::FETCH_ASSOC);
@@ -110,5 +112,5 @@ function vp3_initiative_adopt_activity_v1(PDO $pdo,array $user,array $context): 
         if($ownsTransaction&&$pdo->inTransaction())$pdo->rollBack();
         return $result+['reason'=>match($error->getCode()){
             403=>'context_unavailable',409=>'observation_not_current',default=>'storage_unavailable'}];
-    }
+    }finally{if(isset($release))$release();}
 }

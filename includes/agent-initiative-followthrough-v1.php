@@ -21,12 +21,18 @@ function vp3_initiative_followthrough_begin_v1(PDO $pdo): void
 
 /** Retry only a rolled-back serialization/deadlock once. Callers must supply
  * database writes/rechecks only, with already-computed model output. */
-function vp3_initiative_followthrough_transaction_v1(PDO $pdo,callable $write): mixed
+function vp3_initiative_followthrough_transaction_v1(PDO $pdo,callable $write,?array $lockOwner=null,string $source=''): mixed
 {
     if($pdo->inTransaction())throw new RuntimeException('Follow-through transaction is already active.',409);
     for($attempt=0;$attempt<2;$attempt++){
+        $release=null;
         try{
             vp3_initiative_followthrough_begin_v1($pdo);
+            if($lockOwner!==null){
+                vp3_initiative_owner_lock_v1($pdo,$lockOwner);
+                if(method_exists('Vp3CloudProcessV1','ownerHold'))
+                    $release=Vp3CloudProcessV1::ownerHold((int)$lockOwner['id'],$source);
+            }
             $value=$write();$pdo->commit();return $value;
         }catch(Throwable $error){
             if($pdo->inTransaction())$pdo->rollBack();
@@ -35,7 +41,7 @@ function vp3_initiative_followthrough_transaction_v1(PDO $pdo,callable $write): 
                 ||(string)$error->getCode()==='40001');
             if($attempt===0&&$retry)continue;
             throw $error;
-        }
+        }finally{if($release)$release();}
     }
     throw new RuntimeException('Follow-through transaction could not be verified.',503);
 }

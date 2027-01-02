@@ -17,7 +17,7 @@ $newTables=['vp3_hardware_prototypes_v1','vp3_hardware_lab_records_v1','vp3_stor
     'profile_reply_followthrough_v1','profile_reply_followthrough_operations_v1',
     'profile_calls_pa3c','profile_call_slots_pa3c','profile_call_operations_pa3c','profile_call_deliveries_pa3c',
     'profile_call_assistance_pa3c','profile_call_research_pa3c',
-    'profile_visitor_voices_pa4a','profile_speech_items_pa4a','profile_speech_attempts_pa4a',
+    'profile_visitor_voices_pa4a','profile_speech_items_pa4a','profile_speech_attempts_pa4a','profile_visit_turns_v1','profile_visit_music_v1',
     'profile_attention_operations_pa4b','profile_attention_deliveries_pa4b','profile_event_projections_pa4b','profile_event_clock_activation_v1',
     'profile_conversation_checkouts_pa5','agent_product_launches_v1',
     'agent_promotion_publications_v1','agent_promotion_clicks_v1','agent_promotion_orders_v1',
@@ -99,6 +99,8 @@ $partialSpeech=[
     'partial-conversation-checkout-review'=>['profile_conversation_checkouts_pa5','product_snapshot_hash'],
     'partial-speech-voice'=>['profile_visitor_voices_pa4a','assignment_revision'],
     'partial-speech-source'=>['profile_speech_items_pa4a','source_hash'],
+    'partial-visit-turn'=>['profile_visit_turns_v1','arrival_item_id'],
+    'partial-visit-recording'=>['profile_visit_music_v1','recording_id'],
     'partial-speech-ticket'=>['profile_speech_attempts_pa4a','ticket_hash'],
     'partial-speech-receipt'=>['profile_speech_attempts_pa4a','provider_attempted'],
     'partial-attention-state'=>['agent_attention_items','state_revision'],
@@ -277,6 +279,7 @@ require_once dirname(__DIR__).'/includes/profile-chat-attachments-v1.php';
 require dirname(__DIR__).'/includes/profile-calls-pa3c.php';
 require_once dirname(__DIR__).'/includes/profile-call-activity-pa3c.php';
 require dirname(__DIR__).'/includes/profile-visitor-speech-pa4a.php';
+require dirname(__DIR__).'/includes/profile-visit-music-v1.php';
 require dirname(__DIR__).'/includes/profile-attention-pa4b.php';
 require dirname(__DIR__).'/includes/profile-event-projection-pa4b.php';
 require dirname(__DIR__).'/includes/profile-event-clock-v1.php';
@@ -435,6 +438,7 @@ if($modern && !in_array($mode,['owner-phone-old-get','owner-phone-old-post'],tru
 }
 if($modern){vp3_task_phone_shares_schema_v3($fixture);vp3_video_export_install_v1($fixture);vp3_video_rough_cut_schema_v1($fixture,'');vp3_task_ft_schema_v4($fixture);vp3_phone_test_install_v1($fixture);vp3_motion_training_schema_v1($fixture);tv_schema_v1($fixture);reminder_schema_v1($fixture);if($mode!=='participants-only'){vp3_task_lists_schema_v1($fixture);vp3_task_place_list_schema_v1($fixture);}if($mode!=='lists-only')vp3_participant_updates_schema_v1($fixture);vp3_profile_handoff_ensure_schema_pa3($fixture);vp3_profile_call_ensure_schema_pa3c($fixture);vp3_profile_call_activity_ensure_schema_pa3c($fixture);vp3_profile_speech_ensure_schema_pa4a($fixture);profile_agent_ensure_schema($fixture);vp3_profile_attention_ensure_schema_pa4b($fixture);vp3_profile_projection_ensure_schema_pa4b($fixture);vp3_profile_event_clock_install_v1($fixture);}
 if($modern){
+    vp3_profile_visit_music_install_v1($fixture);
     vp3_phone_schema_v1($fixture);
     vp3_main_feed_install_v1($fixture);
     vp3_call_review_install_v1($fixture);

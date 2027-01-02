@@ -132,6 +132,7 @@ require_once __DIR__ . '/includes/profile-owner-drafts-v1.php';
 require_once __DIR__ . '/includes/profile-calls-pa3c.php';
 require_once __DIR__ . '/includes/profile-call-activity-pa3c.php';
 require_once __DIR__ . '/includes/profile-visitor-speech-pa4a.php';
+require_once __DIR__ . '/includes/profile-visit-music-v1.php';
 require_once __DIR__ . '/includes/profile-attention-pa4b.php';
 require_once __DIR__ . '/includes/profile-event-projection-pa4b.php';
 require_once __DIR__ . '/includes/profile-conversation-checkout-pa5.php';
@@ -348,6 +349,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null,bool $previousBuild=
         && table_exists('profile_visitor_voices_pa4a')
         && table_exists('profile_speech_items_pa4a')
         && table_exists('profile_speech_attempts_pa4a')
+        && table_exists('profile_visit_turns_v1')
+        && table_exists('profile_visit_music_v1')
         && table_exists('profile_attention_operations_pa4b')
         && table_exists('profile_attention_deliveries_pa4b')
         && table_exists('profile_event_projections_pa4b')
@@ -601,6 +604,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null,bool $previousBuild=
         && vp3_phone_posts_ready_v1($schemaConnection)
         && vp3_profile_owner_drafts_ready_v1($schemaConnection)
         && vp3_profile_speech_schema_ready_pa4a($schemaConnection)
+        && vp3_profile_visit_turns_ready_v1($schemaConnection)
+        && vp3_profile_visit_music_ready_v1($schemaConnection)
         && vp3_profile_attention_schema_ready_pa4b($schemaConnection)
         && vp3_profile_projection_schema_ready_pa4b($schemaConnection)
         && vp3_profile_event_clock_ready_v1($schemaConnection)
@@ -855,6 +860,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_profile_call_ensure_schema_pa3c($pdo);
             vp3_profile_call_activity_ensure_schema_pa3c($pdo);
             vp3_profile_speech_ensure_schema_pa4a($pdo);
+            vp3_profile_visit_music_install_v1($pdo);
             vp3_profile_attention_ensure_schema_pa4b($pdo);
             vp3_profile_projection_ensure_schema_pa4b($pdo);
             vp3_profile_checkout_ensure_schema_pa5($pdo);

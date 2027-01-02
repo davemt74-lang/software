@@ -757,7 +757,7 @@ function vp3_initiative_schedule_coordination_v1(PDO $pdo,array $live,array $pol
         $phase='owner_lock';
         $pdo->beginTransaction();
         vp3_initiative_owner_lock_v1($pdo,$live);
-        $ownerAt=hrtime(true);
+        if(method_exists('Vp3CloudProcessV1','ownerHold'))$release=Vp3CloudProcessV1::ownerHold((int)$live['id'],'coordination');
         $phase='chat_access';
         $live=vp3_initiative_access_v1($pdo,$live,$policy);
         $phase='specialist_scan';
@@ -779,10 +779,8 @@ function vp3_initiative_schedule_coordination_v1(PDO $pdo,array $live,array $pol
         }
         return false;
     }finally{
-        if(class_exists('Vp3CloudProcessV1',false)){
-            Vp3CloudProcessV1::duration('coordination',$scanStart);
-            if(isset($ownerAt))Vp3CloudProcessV1::duration('db.owner_hold',$ownerAt);
-        }
+        if(isset($release))$release();
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('coordination',$scanStart);
     }
 }
 
@@ -830,6 +828,7 @@ function vp3_initiative_schedule_office_entries_v1(PDO $pdo,array $live,array $p
         if(!vp3_initiative_office_entry_scan_due_v1($live,$policy))return;
         $pdo->beginTransaction();
         vp3_initiative_owner_lock_v1($pdo,$live);
+        if(method_exists('Vp3CloudProcessV1','ownerHold'))$release=Vp3CloudProcessV1::ownerHold((int)$live['id'],'office');
         $live=vp3_initiative_access_v1($pdo,$live,$policy);
         vp3_initiative_office_entry_schedule_v1($pdo,$live,$policy);
         $pdo->commit();
@@ -843,7 +842,7 @@ function vp3_initiative_schedule_office_entries_v1(PDO $pdo,array $live,array $p
                 ['user_id'=>(int)$live['id'],'error_class'=>get_class($error)]);}
             catch(Throwable $ignored){}
         }
-    }
+    }finally{if(isset($release))$release();}
 }
 
 function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selectedRefs=null,bool $discoverSpecialists=true,?array &$service=null,bool $reviewed=false): void
@@ -899,10 +898,9 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
         // Commit receipt independently. A busy planner or a later scheduling rollback cannot erase it.
         require_once __DIR__.'/agent-initiative-followthrough-v1.php';
         $reportKeys=vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$live,$policy,$reportAuthority){
-            vp3_initiative_owner_lock_v1($pdo,$live);
             $current=vp3_initiative_access_v1($pdo,$live,$policy);
             return vp3_role_stage_v3($pdo,$current,$policy,$reportAuthority,time());
-        });
+        },$live,'receipt');
         $receiptBatch=vp3_ob1_report_batch_v9($reportKeys,$reportAuthority['report_keys']);
         // Preserve the difference before subtracting in-flight reservations.
         // Only a current, scoped journal receipt can actually supply context.
@@ -927,7 +925,7 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
     $pdo->beginTransaction();
     try{
         vp3_initiative_owner_lock_v1($pdo,$live);
-        $ownerAt=hrtime(true);
+        if(method_exists('Vp3CloudProcessV1','ownerHold'))$release=Vp3CloudProcessV1::ownerHold((int)$live['id'],'assessment');
         $live=vp3_initiative_access_v1($pdo,$live,$policy);
         require_once __DIR__.'/agent-ob1-executive-v1.php';
         $pending=[];
@@ -1077,10 +1075,8 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
         $pdo->commit();
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     finally{
-        if(class_exists('Vp3CloudProcessV1',false)){
-            Vp3CloudProcessV1::duration('ob1',$assessmentStart);
-            if(isset($ownerAt))Vp3CloudProcessV1::duration('db.owner_hold',$ownerAt);
-        }
+        if(isset($release))$release();
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('ob1',$assessmentStart);
     }
 }
 
@@ -2993,9 +2989,9 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }elseif(!$planning){
             $stage('Checking the prepared result.',4);
         }
-        $commit=static function(int $saveRetry=0,?int &$ownerAt=null)use($nativePeers,$peerContext,$reviewInputs,$reviewChecks,$reviewTrace,$preservedVetoes,$suggestedLinks,$routeRevision,$reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$brief,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
+        $commit=static function(int $saveRetry=0,?Closure &$release=null)use($nativePeers,$peerContext,$reviewInputs,$reviewChecks,$reviewTrace,$preservedVetoes,$suggestedLinks,$routeRevision,$reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$brief,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
         vp3_initiative_owner_lock_v1($pdo,$live);
-        $ownerAt=hrtime(true);
+        if(method_exists('Vp3CloudProcessV1','ownerHold'))$release=Vp3CloudProcessV1::ownerHold((int)$live['id'],'assessment');
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
         // Re-enter with the original model result and source snapshot. Never

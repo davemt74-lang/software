@@ -62,18 +62,59 @@ function vp3_role_scope_v3(array $user,array $binding):array
 function vp3_role_record_v3(PDO $db,array $scope,string $role,string $kind,string $identity,string $authority,
     string $evidence,string $state,int $count,int $origin,int $now,int $expires,int $run=0,int $message=0):string
 {
+    [$key,$values]=vp3_role_values_v3($scope,$role,$kind,$identity,$authority,$evidence,$state,$count,$origin,$now,$expires,$run,$message);
+    vp3_role_insert_v3($db,[$values]);
+    return $key;
+}
+
+function vp3_role_values_v3(array $scope,string $role,string $kind,string $identity,string $authority,
+    string $evidence,string $state,int $count,int $origin,int $now,int $expires,int $run=0,int $message=0):array
+{
     if(!preg_match('/^[a-f0-9]{64}$/D',$authority)||!preg_match('/^[a-f0-9]{64}$/D',$evidence)
         ||!preg_match('/^[a-z_]{1,24}$/D',$state)||!preg_match('/^[a-z0-9-]{1,48}$/D',$role))
         throw new InvalidArgumentException('Invalid role record.');
     $key=vp3_role_hash_v3([$scope,$role,$kind,$identity,$authority]);
+    return [$key,[...$scope,$role,$kind,$key,$authority,$evidence,$state,$count,$origin,$now,$expires,$run,$message]];
+}
+
+function vp3_role_insert_v3(PDO $db,array $rows):void
+{
     $suffix=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
         ?' ON DUPLICATE KEY UPDATE entry_key=entry_key':' ON CONFLICT(entry_key) DO NOTHING';
+    $slots=implode(',',array_fill(0,count($rows),'(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'));
     $q=$db->prepare('INSERT INTO vp3_role_journal_v3
         (owner_id,agent_id,chat_id,policy_revision,role_id,kind,entry_key,authority,evidence,status,item_count,
          original_epoch,observed_epoch,expiry_epoch,run_id,message_id)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'.$suffix);
-    $q->execute([...$scope,$role,$kind,$key,$authority,$evidence,$state,$count,$origin,$now,$expires,$run,$message]);
-    return $key;
+        VALUES '.$slots.$suffix);
+    $q->execute(array_merge(...$rows));
+}
+
+/** The receipt transaction already owns users.id. Preserve each individual
+ * coverage observation, but avoid two round trips per specialist under that
+ * lock. Each role appears once. A replay can supersede only an older row. */
+function vp3_role_coverage_batch_v3(PDO $db,array $scope,array $samples,int $now):void
+{
+    foreach(array_chunk($samples,32,true) as $batch){
+        $keys=$rows=[];
+        foreach($batch as $id=>[$status,$epoch]){
+            [$keys[$id],$rows[]]=vp3_role_values_v3($scope,$id,'coverage',"$now/$status",$epoch,
+                vp3_role_hash_v3([$id,$status]),$status,0,$now,$now,$now+86400);
+        }
+        vp3_role_insert_v3($db,$rows);
+        if($db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'){
+            foreach($keys as $id=>$key)vp3_role_replace_v3($db,$scope,$id,'coverage',$key);
+            continue;
+        }
+        $slots=implode(',',array_fill(0,count($keys),'?'));
+        $q=$db->prepare("UPDATE vp3_role_journal_v3 past JOIN vp3_role_journal_v3 sample
+            ON past.owner_id=sample.owner_id AND past.agent_id=sample.agent_id AND past.chat_id=sample.chat_id
+            AND past.policy_revision=sample.policy_revision AND past.kind=sample.kind AND past.role_id=sample.role_id
+            SET past.superseded_by=sample.entry_key
+            WHERE sample.owner_id=? AND sample.agent_id=? AND sample.chat_id=? AND sample.policy_revision=?
+            AND sample.kind='coverage' AND sample.entry_key IN ($slots)
+            AND past.superseded_by IS NULL AND past.id<sample.id");
+        $q->execute([...$scope,...array_values($keys)]);
+    }
 }
 
 /** Only the latest version can inform the dashboard. Earlier observations remain evidence of historical work. */

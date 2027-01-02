@@ -44,9 +44,10 @@ foreach([false,true] as $open){
         pmf_check(($marker['profile_alert_v1']??null)==='queue_unavailable','Missing queue tables are diagnosed on the private card');
     }
     $timezone=date_default_timezone_get();
+    $sqlite=$p->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     try{
         date_default_timezone_set('America/Phoenix');
-        $p->exec('PRAGMA query_only=ON');
+        $p->exec($sqlite?'PRAGMA query_only=ON':'START TRANSACTION READ ONLY');
         $diagnostic=pmf_diagnostics();
         $at=$p->query('SELECT created_at FROM chat_messages WHERE id='.$arrivalId)->fetchColumn();
         pmf_check(array_column($diagnostic,'kind')===['conversation','announcement']
@@ -56,7 +57,7 @@ foreach([false,true] as $open){
             'Diagnostic cards preserve the exact UTC marker, including before any specialist review, without visitor content');
         pmf_check(!vp3_initiative_engagement_cards_v1($p,ps_owner(),8,11)
             &&!vp3_initiative_engagement_cards_v1($p,['id'=>4],7,11),'No Profile diagnostics across owner or agent boundaries');
-    }finally{$p->exec('PRAGMA query_only=OFF');date_default_timezone_set($timezone);}
+    }finally{$p->exec($sqlite?'PRAGMA query_only=OFF':'ROLLBACK');date_default_timezone_set($timezone);}
     pmf_check((int)$page['chat_message_id']===$arrivalId&&(int)$reloaded['chat_message_id']===$arrivalId,'Reloading a profile reuses the saved arrival');
     pmf_check(!str_contains(json_encode($cards),'schedule a tour')&&!str_contains(json_encode($cards),'Visitor A'),'Chat markers contain neither raw visitor text nor names');
     pmf_check($turn['state']===($open?'awaiting_delivery':'agent_ready')&&$turn['acknowledged_at_ms']===null&&$turn['pickup_deadline_ms']===null,'Posting never claims attention or starts a pickup timer');

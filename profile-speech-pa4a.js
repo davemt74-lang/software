@@ -152,7 +152,24 @@
       else if(message!==record.blocked.message)explainBlock(record,message,record.blocked.retry,record.blocked.automatic);
     }
   }
+  function renderVisit(record){
+    if(!record.activity)return;
+    const activity=record.item.visit_activity||{},parts=[];
+    const titles=Array.isArray(activity.songs)?activity.songs.filter(t=>typeof t==='string'&&t.trim()).slice(0,8):[];
+    if(titles.length)parts.push('Listened to '+titles.map(t=>'“'+t.slice(0,160)+'”').join(', '));
+    if(positive(activity.images))parts.push(activity.images===1?'Created an image':('Created '+activity.images+' images'));
+    const labels=new Map([
+      ['owner','Waiting for your reply'],['pending','Chat reply pending'],['agent','Waiting for the Profile Agent'],
+      ['answered','Chat answered'],['closed','Chat closed'],['sent','Sent a chat message']
+    ]);
+    if(labels.has(activity.chat))parts.push(labels.get(activity.chat));
+    const summary=parts.join('\n');
+    if(record.activity.textContent!==summary)record.activity.textContent=summary;
+    record.activity.hidden=!summary;
+    record.activity.dataset.waiting=String(activity.chat==='owner');
+  }
   function render(record){
+    renderVisit(record);
     record.text.textContent=record.item.display_text;record.label.textContent=(record.item.visitor_label||'Profile visitor')+' · '+(record.item.kind==='arrival'?'Agent announcement':'Visitor reading voice');
     const busy=player?.record===record,tapReady=busy&&player.awaitingGesture===true;
     const arrival=record.item.kind==='arrival';
@@ -266,12 +283,19 @@
     return matches.length===1?matches[0]:null;
   }
   function create(item,element,bound,snapshot,fresh,control=null){
+    // A hidden tab invalidates playback. Rebinding the same saved item must
+    // replace its old controls even when Chat kept the message in the DOM.
+    const previous=items.get(item.id);
+    if(previous?.node.isConnected)previous.node.remove();
     const card=node('section',control?'profile-speech-embedded':'profile-speech-card');card.dataset.speechItem=String(item.id);
     const label=node('h3','profile-speech-label'),text=node('p','profile-speech-text'),actions=node('div','profile-speech-controls'),playButton=node('button','','Play'),stopButton=node('button','','Stop'),retry=node('button','','Generate again'),notice=node('p','profile-speech-notice'),hold=node('small','profile-speech-hold');
-    playButton.type=stopButton.type=retry.type='button';playButton.dataset.speechAction='play';stopButton.dataset.speechAction='stop';retry.dataset.speechAction='retry';notice.setAttribute('role','status');actions.append(playButton,stopButton,retry);card.append(label,text,actions,notice,hold);
+    playButton.type=stopButton.type=retry.type='button';playButton.dataset.speechAction='play';stopButton.dataset.speechAction='stop';retry.dataset.speechAction='retry';notice.setAttribute('role','status');actions.append(playButton,stopButton,retry);card.append(label,text);
+    const activity=item.kind==='arrival'&&!control?node('p','profile-visit-activity'):null;
+    if(activity)card.appendChild(activity);
+    card.append(actions,notice,hold);
     const body=control?.host||element.querySelector('.message-body')||element;body.appendChild(card);const placeholder=element.querySelector('.message-text');if(placeholder&&!control)placeholder.hidden=true;
     if(control){label.hidden=text.hidden=playButton.hidden=stopButton.hidden=true;}
-    const record={item,node:card,element,label,text,play:control?.play||playButton,stop:control?.stop||stopButton,retry,notice,hold,binding:bound,snapshot,fresh,autoTried:false};items.set(item.id,record);
+    const record={item,node:card,element,label,text,activity,play:control?.play||playButton,stop:control?.stop||stopButton,retry,notice,hold,binding:bound,snapshot,fresh,autoTried:false};items.set(item.id,record);
     if(control)record.manualControl=control;
     playButton.addEventListener('click',()=>playFromControl(record));stopButton.addEventListener('click',()=>stop());retry.addEventListener('click',()=>void play(record,false,true));render(record);return record;
   }
@@ -285,7 +309,10 @@
       if(!data.ready&&player)stop('Visitor speech is no longer available.');
       const seen=new Set();
       for(const raw of data.items){const item=normalize(raw);if(!item)continue;seen.add(item.id);let record=items.get(item.id);
-        if(record?.node.isConnected&&current(record.snapshot)){
+        const sameDelivery=record?.snapshot.key===snapshot.key&&record.binding.chat_message_id===item.chat_message_id&&
+          record.binding.delivery_id===item.delivery_id&&record.item.revision===item.revision;
+        if(record?.node.isConnected&&(current(record.snapshot)||sameDelivery)){
+          record.node.hidden=false;
           if(item.revision>=record.item.revision){
             const session=player?.record===record?player:null;
             if(session&&(item.revision!==record.item.revision||item.voice_revision!==record.item.voice_revision||item.display_text!==session.sourceText||item.visitor_label!==session.sourceLabel||item.reason!==''||(session.playToken&&sequence>session.permitReadSequence&&((item.attempt_id??item.latest_attempt_id)!==session.attempt.attempt_id||!['granted','playing'].includes(item.playback_state)))))stop('This visitor speech changed.');
@@ -349,7 +376,7 @@
         const embedded=next.delivery_kind==='handoff';if(embedded&&(nativeControl(next)!==control||next.native_chat_message_id!==delivery.chat_message_id))throw new Error('The selected visitor card changed.');
         const element=embedded?control.host.closest('[data-chat-message-id="'+delivery.chat_message_id+'"]'):canonical().mountProfileSpeech?.(delivery);if(!element)throw new Error('Visitor speech could not be displayed.');
         record=create(next,element,{chat_conversation_id:delivery.chat_conversation_id,chat_agent_id:delivery.chat_agent_id,chat_message_id:delivery.chat_message_id,delivery_id:delivery.delivery_id},snapshot,false,embedded?control:null);
-      }else{record.item=item;record.snapshot=snapshot;render(record);}
+      }else{record.item=item;record.snapshot=snapshot;record.node.hidden=false;render(record);}
       if(!sameSource())return;record.manualControl=control;await play(record);
     }catch(_){if(sameSource())control.options.notice('Visitor speech is unavailable for this message. You can read it and reply in text.');}
     finally{control.loading=false;updateControls();}
@@ -408,7 +435,7 @@
     window.VP3ConversationControls?.cancelResponseWindow?.();updateControls();
   },true);
   function invalidate(reason='Visitor speech stopped because the current Chat changed.'){
-    stop(reason);cancelArm(reason);epoch++;for(const record of items.values()){record.item.can_play=false;render(record);}updateControls();
+    stop(reason);cancelArm(reason);epoch++;for(const record of items.values()){record.item.can_play=false;record.node.hidden=true;render(record);}updateControls();
   }
   window.VP3ProfileSpeechPa4a={attachOwnerCard,refresh,stop:()=>stop(),cancelDraft:()=>cancelArm()};
   window.dispatchEvent(new CustomEvent('vp3:profile-speech-ready'));

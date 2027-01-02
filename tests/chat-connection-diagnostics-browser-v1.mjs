@@ -10,7 +10,10 @@ const html=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="
 <button id="chatAgentBriefButton">Agent Brief</button><aside id="chatAgentBriefPopover" hidden><div data-agent-brief-content></div><footer></footer></aside>
 <section id="chatThread" data-view="chat"><div id="chatWelcome"></div><section id="chatLiveContext" hidden></section></section><form id="chatForm"><textarea id="chatInput"></textarea><button id="sendChatButton">Send</button></form>
 <script>window.STONEFELLOW_CHAT={userId:1,agentId:0,initialConversationId:42,initialView:'chat',endpoint:'/api/chat.php',csrf:'PRIVATE_CSRF_CANARY',workingAttentionBinding:'PRIVATE_BINDING_CANARY'};
-window.VP3_COGNITIVE_PRESENTATION_V510={specialistLabels:{advertising:'Advertising Specialist',location:'Location',future:'Future specialist'},agentId:0,workingAttentionBinding:'PRIVATE_BINDING_CANARY',initiativeRuntime:true,liveContext:true};</script>
+window.VP3_COGNITIVE_PRESENTATION_V510={cloudProcesses:{trace:'a'.repeat(16),rows:[{
+  trace:'b'.repeat(16),route:'api/agent-activity-v94.php',method:'POST',action:'heartbeat',
+  owner_wait_ms:27,owner_hold_ms:8,decisions:{'owner.heartbeat':1,'overlap.assessment':2,'owner.PRIVATE_UNKNOWN_KEY':1,'overlap.PRIVATE_UNKNOWN_KEY':1}
+}]},specialistLabels:{advertising:'Advertising Specialist',location:'Location',future:'Future specialist'},agentId:0,workingAttentionBinding:'PRIVATE_BINDING_CANARY',initiativeRuntime:true,liveContext:true};</script>
 <img alt="" src="/PRIVATE_LATE_PHOTO.jpg?token=PRIVATE_QUERY_CANARY"><script defer src="/chat-test-slow.js?token=PRIVATE_QUERY_CANARY"></script><script src="/chat-connection-diagnostics-v1.js"></script><script src="/chat.js"></script><script src="/chat-cognitive-presentation-v510.js"></script>`;
 try{
  for(const missingCore of [false,true]){
@@ -36,6 +39,7 @@ try{
     if(url.pathname==='/api/agent-activity-v94.php')return route.fulfill({status:409,
       headers:{'X-VP3-Activity-Issue':'activity_busy',
         'X-VP3-Auth-Decision':'session_missing,restored,PRIVATE_QUERY_CANARY',
+        'X-VP3-Owner-Overlap':'job','X-VP3-Owner-Source':'PRIVATE_WRONG_SOURCE',
         'Server-Timing':'vp3_total;dur=50, vp3_open;dur=1, vp3_held;dur=3, vp3_owner;dur=25, vp3_PRIVATE_CANARY;dur=10'},json:{code:'activity_busy'}});
     if(url.pathname==='/api/team-chat-v320.php')return route.fulfill({status:200,
       headers:{'Server-Timing':'vp3_total;dur=602, vp3_teamwrite;dur=452, vp3_teamread;dur=130'},json:{ok:true}});
@@ -195,6 +199,9 @@ try{
    assert.match(copied,/Location:.*Panel: loaded · HTTP 200 · 0 returned rows/);
    assert.match(copied,/Advertising Specialist:.*Panel: timed out/);
    if (!missingCore) assert.match(copied,/Card preparation by type \(slowest first\)\n  Top of Mind · 2014.1 ms\n  Priority Gmail · 2.5 ms/);
+   assert.match(copied,/Decisions · owner.heartbeat × 1 · overlap.assessment × 2/);
+   assert.match(copied,/Owner row lock · cumulative wait 27 ms · cumulative hold 8 ms/);
+   assert.match(copied,/overlapping local holder · job.*account row lock wait 25 ms/);
    assert.match(copied,/Navigation to DOM ready: \d+ ms/);
    assert.match(copied,/Shopping, replacements and trip recaps: agent-task-controls-v1.php · replacement_pending/);
    assert.match(copied,/Motion versions: pacing-metrics-v1.*Pinch 1.7.0.*human-3.3.6/);

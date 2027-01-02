@@ -66,9 +66,9 @@ function vp3_ob1_save_bounded_v30(PDO $pdo,callable $write,bool $serializable,?c
         $pdo->beginTransaction();
         $began=hrtime(true);
         $committing=false;
-        $ownerAt=null;
+        $release=null;
         try{
-            $value=$write($retry,$ownerAt);
+            $value=$write($retry,$release);
             $committing=true;
             $at=hrtime(true);
             try{
@@ -96,10 +96,7 @@ function vp3_ob1_save_bounded_v30(PDO $pdo,callable $write,bool $serializable,?c
             if($trace&&($victim||$statementConflict))Vp3CloudProcessV1::decision('job',
                 $victim?'deadlock':($number===1205?'timeout':'conflict'));
             if($committing&&!$victim){
-                if($trace&&$ownerAt!==null){
-                    Vp3CloudProcessV1::duration('db.owner_hold',$ownerAt);
-                    $ownerAt=null;
-                }
+                if($release){$release();$release=null;}
                 if($trace)Vp3CloudProcessV1::decision('job','ambiguous');
                 try{
                     if($reconcile!==null&&$reconcile($value)){
@@ -116,10 +113,8 @@ function vp3_ob1_save_bounded_v30(PDO $pdo,callable $write,bool $serializable,?c
             }
             if($trace)Vp3CloudProcessV1::decision('job','retry');
         }finally{
-            if($trace){
-                Vp3CloudProcessV1::duration('db.job_save',$began);
-                if($ownerAt!==null)Vp3CloudProcessV1::duration('db.owner_hold',$ownerAt);
-            }
+            if($release)$release();
+            if($trace)Vp3CloudProcessV1::duration('db.job_save',$began);
         }
         usleep(random_int(10000,30000)*($retry+1));
     }

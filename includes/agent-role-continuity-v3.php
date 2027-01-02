@@ -138,13 +138,13 @@ function vp3_role_stage_v3(PDO $db,array $user,array $policy,array $authority,in
     vp3_attention_revisit_v8($db,$scope,$live,$authority['report_keys'],$now);
     // This is the persistent Top of Mind projection, not a claim that the owner saw a report.
     vp3_role_accept_v3($db,$scope,$project,'mind',$now);
+    $samples=[];
     foreach($coverage as $id=>$status){
         if(empty($access[$id]['allowed']))continue;
         $epochs[$id]??=vp3_role_epoch_v3($user,$id,$access[$id]);
-        $key=vp3_role_record_v3($db,$scope,$id,'coverage',"$now/$status",$epochs[$id],
-            vp3_role_hash_v3([$id,$status]),$status,0,$now,$now,$now+86400);
-        vp3_role_replace_v3($db,$scope,$id,'coverage',$key);
+        $samples[$id]=[$status,$epochs[$id]];
     }
+    vp3_role_coverage_batch_v3($db,$scope,$samples,$now);
     // Bound maintenance to a short batch. Native delivery receipts and open obligations never age out here.
     $expired=$db->prepare('SELECT id FROM vp3_role_journal_v3 WHERE expiry_epoch>0 AND expiry_epoch<=? ORDER BY expiry_epoch,id LIMIT 64');
     $expired->execute([$now]);

@@ -25,7 +25,7 @@ assert.match(crm, /contact_ref/, 'owner receives a stable pseudonymous contact r
 assert.match(crm, /STONEFELLOW_PROFILE_CONTACT_REF_HEX_V243\s*=\s*16/, 'CRM display references must use 64 bits of the owner-scoped hash');
 assert.match(crm, /G-' \. strtoupper\(substr\(\$key, 0, STONEFELLOW_PROFILE_CONTACT_REF_HEX_V243\)\)/, 'contact reference must derive from the owner-scoped hash');
 
-assert.match(profile, /profile_runtime_record_view\(\$pdo,\$profile,\$viewer\)/, 'public profile must use the canonical visitor runtime');
+assert.match(profile, /profile_runtime_record_view\(\$pdo,\$profile,\$viewer,\$page\['entry'\]\)/, 'public profile must use the canonical visitor runtime');
 assert.doesNotMatch(profile, /profile_record_view\(\$pdo,\$profile,\$viewer\)/, 'public profile must not use the legacy session-only visit path');
 assert.match(runtime, /visitor_user_id=COALESCE\(VALUES\(visitor_user_id\),visitor_user_id\)/, 'anonymous returns must preserve an established signed-in contact association');
 assert.match(runtime, /CASE WHEN VALUES\(visitor_user_id\) IS NULL THEN identity_disclosed ELSE VALUES\(identity_disclosed\) END/, 'anonymous returns must not silently erase established disclosure while signed-in visits remain authoritative');

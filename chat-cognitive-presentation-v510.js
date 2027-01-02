@@ -1270,8 +1270,13 @@
         Number.isInteger(row.status)?'HTTP '+row.status:'','session wait '+ms(row.session),'held '+held(row),'startup '+ms(row.setup),
         row.ms===null?'in progress':'total '+ms(row.ms),row.trace].filter(Boolean).join(' · '));
       const decisions=Object.entries(row.decisions||{}).filter(([k,v])=>
-        /^(auth|job)\.[a-z_]{2,22}$/.test(k)&&Number.isSafeInteger(v)&&v>0&&v<=1000000);
+        (/^(auth|job)\.[a-z_]{2,22}$/.test(k)
+          ||/^(owner|overlap)\.(heartbeat|adoption|cleanup|coordination|office|receipt|assessment|review|recovery|job)$/.test(k))
+        &&Number.isSafeInteger(v)&&v>0&&v<=1000000);
       if(decisions.length)out.push('  Decisions · '+decisions.map(([k,v])=>k+' × '+v).join(' · '));
+      const timing=[['owner_wait_ms','cumulative wait'],['owner_hold_ms','cumulative hold']]
+        .filter(([key])=>ms(row[key])!=='unknown').map(([key,label])=>label+' '+ms(row[key]));
+      if(timing.length)out.push('  Owner row lock · '+timing.join(' · '));
       const prior=row.overlap;
       if(route(prior)&&prior.ms>0&&prior.ms<=row.session){
         out.push('  Session overlap · '+operation(prior)+' · '+ms(prior.ms)+' of '+ms(row.session)+' · held '+held(prior)+

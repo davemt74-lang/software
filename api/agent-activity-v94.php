@@ -53,14 +53,17 @@ try{
       (int)($context['conversation_id']??0),(int)($context['agent_id']??-1),'',0,'',
       ['tab'=>$context['activity_tab']??'','seq'=>$context['activity_sequence']??null]);
   }
-  $record=static fn()=>agent_activity_v94_record($user,$surface,$state,$context,(string)($input['reason']??'heartbeat'));
+  $saved=false;
+  $record=static function()use($user,$surface,$state,$context,$input,&$saved){
+    return agent_activity_v94_record($user,$surface,$state,$context,(string)($input['reason']??'heartbeat'),saved:$saved);
+  };
   try{$activity=$pdo instanceof PDO?request_performance_poll_transaction_v1($pdo,$record):$record();}
   catch(Throwable $failure){
     if($surface==='chat'&&$pageBinding!==''&&function_exists('vp3_ddd_observe_v10'))
       vp3_ddd_observe_v10((int)$user['id'],'save_failed',(int)($context['conversation_id']??0),(int)($context['agent_id']??-1));
     throw $failure;
   }
-  if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('activity_saved');
+  if($saved&&class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('activity_saved');
   $GLOBALS['STONEFELLOW_BACKGROUND_DRAIN_V125']=true;
   agent_runtime_v125_trace('activity.heartbeat',['user_id'=>(int)$user['id'],'surface'=>$surface,'state'=>$state]);
   $core=[];
@@ -78,8 +81,11 @@ try{
       if(!$pdo instanceof PDO)throw new RuntimeException('Core storage is unavailable.',503);
       require_once dirname(__DIR__).'/includes/agent-initiative-runtime-v1.php';
       require_once dirname(__DIR__).'/includes/agent-initiative-lifecycle-v1.php';
-      $adoption=request_performance_poll_transaction_v1($pdo,
-        static fn()=>vp3_initiative_adopt_activity_v1($pdo,$user,['surface'=>$surface]+$context));
+      // Do not acquire a second owner lock for an ignored observation.
+      // Preserve the existing storage error on a partial installation.
+      $adoption=$saved?request_performance_poll_transaction_v1($pdo,
+        static fn()=>vp3_initiative_adopt_activity_v1($pdo,$user,['surface'=>$surface]+$context))
+        :['reason'=>!empty($activity['tracking_ready'])?'observation_not_current':'storage_unavailable'];
       if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('adoption');
       if(!empty($adoption['accepted'])){
         // Health already loads the optional clock. A partial deployment must
@@ -113,7 +119,7 @@ try{
     }
   }
   if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('notices');
-  echo json_encode(['ok'=>true,'activity'=>$activity,'server_time_ms'=>(int)floor(microtime(true)*1000),
+  echo json_encode(['ok'=>true,'activity'=>$activity,'activity_saved'=>$saved,'server_time_ms'=>(int)floor(microtime(true)*1000),
     'owner_user_id'=>(int)$user['id'],'trace_id'=>agent_runtime_v125_trace_id()]+$core,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
 }catch(Throwable $e){
   if($e instanceof PDOException&&request_performance_poll_busy_v1($e)){

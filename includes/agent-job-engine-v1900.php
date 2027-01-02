@@ -208,6 +208,7 @@ function agent_job_claim_run_bounded_v30(PDO $pdo,array $user,int $runId,string 
     if(method_exists('Vp3CloudProcessV1','claim'))Vp3CloudProcessV1::claim($runId);
     try{
         agent_job_begin_owner_v1900($pdo,$uid,$runId);
+        if(method_exists('Vp3CloudProcessV1','ownerHold'))$release=Vp3CloudProcessV1::ownerHold($uid,'job');
         $run=agent_workflow_row_v1400($pdo,$uid,$runId,true);if(!$run||agent_workflow_owner_chat_action_v1400($run)||!in_array((string)$run['status'],['approved','executing'],true)||(int)($run['current_action_id']??0)>0){$pdo->rollBack();return null;}
         if(agent_job_control_ready_v1900($pdo)&&agent_job_pause_requested_v1900($run)){$pdo->rollBack();return null;}
         if(!agent_work_dependencies_satisfied_v174($pdo,$uid,$runId)){$pdo->rollBack();return null;}
@@ -230,7 +231,10 @@ function agent_job_claim_run_bounded_v30(PDO $pdo,array $user,int $runId,string 
         if(method_exists('Vp3CloudProcessV1','decision'))Vp3CloudProcessV1::decision('job','claimed');
         return ['run_id'=>$runId,'action'=>agent_workflow_public_action_v1400($action),'lease_token'=>$leaseId,'lease_expires_at'=>$expires,'worker_id'=>$workerId,'executor'=>$executor,'build'=>VP3_AGENT_JOB_ENGINE_V1900];
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
-    finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.job_claim',$claimAt);}
+    finally{
+        if(isset($release))$release();
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.job_claim',$claimAt);
+    }
 }
 /** A per-host search hint, never a claim or a permission. A missing hint always restarts at the front. */
 function agent_job_window_v2(string $scope,?int $next=null):int
@@ -401,6 +405,7 @@ function agent_job_record_result_bounded_v30(PDO $pdo,array $user,int $runId,int
     try{
         if($ownsTransaction){
             agent_job_begin_owner_v1900($pdo,$uid,$runId,$success);
+            if(method_exists('Vp3CloudProcessV1','ownerHold'))$release=Vp3CloudProcessV1::ownerHold($uid,'job');
         }
         // The run serializes every transition. A currently leased, single-action
         // Initiative attempt has never committed this attempt-specific key:
@@ -428,6 +433,7 @@ function agent_job_record_result_bounded_v30(PDO $pdo,array $user,int $runId,int
         if(is_array($receipt)){
             if(method_exists('Vp3CloudProcessV1','decision'))Vp3CloudProcessV1::decision('job','duplicate');
             if($ownsTransaction)$pdo->commit();
+            if(isset($release)){$release();$release=null;}
             return ['duplicate'=>true,'receipt_id'=>(int)$receipt['id'],'run'=>$run?agent_job_public_run_v1900($pdo,$run,true):null,'build'=>VP3_AGENT_JOB_ENGINE_V1900];
         }
         if($run)agent_workflow_assert_generic_v1400($run);if(!$run||(string)$run['status']!=='executing'||(int)($run['current_action_id']??0)!==$actionId)throw new RuntimeException('Durable job action is not the active execution.');if(!hash_equals((string)($run['lease_token']??''),$leaseToken))throw new RuntimeException('Durable job lease is invalid.');if(agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)<time())throw new RuntimeException('Durable job lease expired before result commit.');
@@ -462,6 +468,7 @@ function agent_job_record_result_bounded_v30(PDO $pdo,array $user,int $runId,int
         if(function_exists('agent_objective_verification_after_result_v176')){$verification=agent_objective_verification_after_result_v176($pdo,$user,$run,$action,$success,$summary,$safe,$receiptId,$receiptStatus);if(!empty($verification['reopened']))$terminal='';}
         if($ownsTransaction)$pdo->commit();
     }catch(Throwable $e){if($ownsTransaction&&$pdo->inTransaction())$pdo->rollBack();throw $e;}
+    finally{if(isset($release))$release();}
     $row=agent_workflow_row_v1400($pdo,$uid,$runId);
     if($row&&$ownsTransaction){
         agent_job_brain_memory_v1900($user,$row,$terminal!==''?$terminal:'progress');
@@ -485,7 +492,9 @@ function agent_job_recover_expired_bounded_v30(PDO $pdo,array $user,int $limit=2
     foreach($s->fetchAll()?:[] as $item){
         if(hrtime(true)+1_000_000_000>=$until)break;
         $runId=(int)$item['id'];$terminal=false;try{
+        $release=null;
         agent_job_begin_owner_v1900($pdo,$uid,$runId,false);
+        if(method_exists('Vp3CloudProcessV1','ownerHold'))$release=Vp3CloudProcessV1::ownerHold($uid,'recovery');
         $run=agent_workflow_row_v1400($pdo,$uid,$runId,true);if(!$run||agent_workflow_owner_chat_action_v1400($run)||(string)$run['status']!=='executing'||agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)>=time()){$pdo->rollBack();continue;}$control=agent_job_control_ready_v1900($pdo);$pauseAfterCurrent=$control&&agent_job_pause_requested_v1900($run);$actionId=(int)($run['current_action_id']??0);$q=$pdo->prepare('SELECT * FROM agent_workflow_actions WHERE id=? AND run_id=? AND owner_user_id=? LIMIT 1 FOR UPDATE');$q->execute([$actionId,$runId,$uid]);$action=$q->fetch();if(!$action){$pdo->rollBack();continue;}$attempt=(int)($action['attempt_count']??1);$max=max(1,(int)($action['max_attempts']??$run['max_attempts']??3));
         // A lease may expire after a provider accepted work, including when
         // BOTH the save and the failure receipt were rolled back. An intent
@@ -506,8 +515,11 @@ function agent_job_recover_expired_bounded_v30(PDO $pdo,array $user,int $limit=2
             else{$pdo->prepare("UPDATE agent_workflow_runs SET status='approved',".agent_job_release_sql_v1900().",last_error_class='lease_expired',next_attempt_at=?,progress_percent=0,progress_message='Recovered after expired lease' WHERE id=? AND owner_user_id=?")->execute([$when,$runId,$uid]);agent_workflow_event_v1400($pdo,$uid,$runId,'lease_recovered','executing','approved','system','Expired execution lease recovered and retry scheduled.',['action_id'=>$actionId,'retry_at'=>$when]);}}
         else{$pdo->prepare("UPDATE agent_workflow_actions SET status='failed',error_class='lease_expired',completed_at=UTC_TIMESTAMP(),progress_message='Lease expired' WHERE id=? AND owner_user_id=?")->execute([$actionId,$uid]);$pdo->prepare("UPDATE agent_workflow_runs SET status='failed',".agent_job_release_sql_v1900().",last_error_class='lease_expired',next_attempt_at=NULL,progress_message='Lease expired' WHERE id=? AND owner_user_id=?")->execute([$runId,$uid]);if($control)agent_job_clear_control_state_v1900($pdo,$uid,$runId);agent_workflow_event_v1400($pdo,$uid,$runId,'failed','executing','failed','system','Execution lease expired after the maximum attempt count.',['action_id'=>$actionId]);$terminal=true;}
         $pdo->commit();
+        if($release){$release();$release=null;}
         if($terminal)++$failed;else ++$recovered;
-        $row=agent_workflow_row_v1400($pdo,$uid,$runId);if($row){agent_job_brain_memory_v1900($user,$row,$terminal?'failed':'recovered');if($terminal)agent_job_brain_outcome_v1900($user,$row,'failed');}}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();}}
+        $row=agent_workflow_row_v1400($pdo,$uid,$runId);if($row){agent_job_brain_memory_v1900($user,$row,$terminal?'failed':'recovered');if($terminal)agent_job_brain_outcome_v1900($user,$row,'failed');}}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();}
+        finally{if($release)$release();}
+    }
     return ['recovered'=>$recovered,'failed'=>$failed,'build'=>VP3_AGENT_JOB_ENGINE_V1900];
 }
 function agent_job_cancel_v1900(PDO $pdo,array $user,int $runId,string $actorKind='user'): array

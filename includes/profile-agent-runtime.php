@@ -24,7 +24,7 @@ function profile_runtime_session(PDO $pdo,int $ownerUserId,?array $visitor,bool 
     return $get->fetch()?:throw new RuntimeException('Profile visit session could not be created.');
 }
 
-function profile_runtime_record_view(PDO $pdo,array $profile,?array $visitor): ?array
+function profile_runtime_record_view(PDO $pdo,array $profile,?array $visitor,array $entry=[]): ?array
 {
     $owner=(int)$profile['user_id'];
     if((int)($visitor['id']??0)===$owner)return null;
@@ -56,7 +56,7 @@ function profile_runtime_record_view(PDO $pdo,array $profile,?array $visitor): ?
         $recentRow=$recent->fetch(PDO::FETCH_ASSOC);$recentProof=$recentRow?json_decode((string)$recentRow['metadata_json'],true):null;
         if($recentRow&&(!$authority||!function_exists('vp3_profile_attention_capture_source_pa4b')||hash_equals($principal,(string)($recentProof['source_authority']['credential_hash']??'')))){
             if(function_exists('vp3_profile_speech_page_entry_pa4a'))vp3_profile_speech_page_entry_pa4a($pdo,$profile,$visitor,$session,(int)$recentRow['id']);
-            return $session;
+            return $session+['profile_view_event_id'=>(int)$recentRow['id']];
         }
     }
 
@@ -68,6 +68,8 @@ function profile_runtime_record_view(PDO $pdo,array $profile,?array $visitor): ?
     $metadata=function_exists('profile_visitor_request_context_v243')
         ? profile_visitor_request_context_v243($session)
         : [];
+    // Use the original GET attribution, never a client-supplied URL or actor.
+    $metadata=array_replace($metadata,array_intersect_key($entry,array_flip(['entry_path','referrer_host','utm_source','utm_medium','utm_campaign'])));
     if(function_exists('profile_visitor_session_visit_count_v243')){
         $metadata['visit_number']=profile_visitor_session_visit_count_v243($pdo,$owner,(int)$session['id'])+1;
         $metadata['returning']=$metadata['visit_number']>1;
@@ -77,7 +79,7 @@ function profile_runtime_record_view(PDO $pdo,array $profile,?array $visitor): ?
         if(function_exists('vp3_profile_speech_page_entry_pa4a'))vp3_profile_speech_page_entry_pa4a($pdo,$profile,$visitor,$session,(int)$event['id']);
         profile_attention_from_event($pdo,$event,$eventSession,$agent);
     }
-    return $session;
+    return $session+['profile_view_event_id'=>(int)($event['id']??0)];
 }
 
 /**

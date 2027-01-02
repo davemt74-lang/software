@@ -79,9 +79,9 @@ async function fixture({visitor=false,nativeSpeech=false,arrival=false,playFailu
       if(['owner_delivery','owner_claim'].includes(input.action)&&(!item||input.action==='owner_claim'&&item.can_play===false)){await route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({ok:false,contract,code:'PROFILE_SPEECH_UNAVAILABLE'})});return;}
       if(input.action==='owner_state')Object.assign(result,{contract,items:[...items.values()].map(projected),ready:true,reason:'',server_now_ms:Date.now()});
       else if(input.action==='owner_delivery'){
-        const native=item.delivery_kind==='handoff',messageId=native?item.native_chat_message_id:981;Object.assign(item,{chat_conversation_id:42,chat_agent_id:7,chat_message_id:messageId,delivery_id:'e'.repeat(32)});
+        const native=item.delivery_kind==='handoff',messageId=native?item.native_chat_message_id:900+item.id;Object.assign(item,{chat_conversation_id:42,chat_agent_id:7,chat_message_id:messageId,delivery_id:'e'.repeat(32)});
         if(native)assert.ok(messages.some(message=>message.id===messageId&&JSON.parse(message.context_json).profile_handoff?.turn_id===item.turn_id),'native speech requires its exact existing handoff marker');
-        else if(!messages.some(message=>message.id===messageId))messages.push({id:messageId,role:'assistant',message:'Profile visitor announcement.',context_json:JSON.stringify({profile_speech:{contract,item_id:81,revision:item.revision,kind:item.kind,public_conversation_id:item.public_conversation_id}})});
+        else if(!messages.some(message=>message.id===messageId))messages.push({id:messageId,role:'assistant',message:'Profile visitor announcement.',context_json:JSON.stringify({profile_speech:{contract,item_id:item.id,revision:item.revision,kind:item.kind,public_conversation_id:item.public_conversation_id}})});
         Object.assign(result,{contract,item:projected(item),delivery_kind:item.delivery_kind,chat_conversation_id:42,chat_agent_id:7,chat_message_id:messageId,delivery_id:'e'.repeat(32),server_now_ms:Date.now()});
       }else if(input.action==='owner_claim'){
         let attempt=claimRequests.get(input.request_id);if(!attempt){const cached=[...attempts.values()].some(row=>row.itemId===item.id&&row.ready);attempt={id:++attemptId,itemId:item.id,ready:cached,until:0};attempts.set(attempt.id,attempt);claimRequests.set(input.request_id,attempt);}
@@ -110,6 +110,41 @@ async function fixture({visitor=false,nativeSpeech=false,arrival=false,playFailu
 }
 try{
   browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
+  {
+    const f=await fixture({arrival:true});
+    const cycle=async()=>{
+      await f.page.evaluate(()=>{
+        for(const hidden of [true,false]){
+          Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+          document.dispatchEvent(new Event('visibilitychange'));
+        }
+      });
+      await f.speech().first().waitFor();
+    };
+    for(let i=0;i<4;i++)await cycle();
+    check(await f.speech().count()===1&&f.messages.filter(row=>row.id===981).length===1,'four hide/restore cycles keep a single visitor card for the saved marker');
+    check(f.requests.filter(r=>r.action==='owner_delivery'&&r.path.includes('speech')).length===1,'unchanged binding does not reacquire delivery on every visibility change');
+    const original=f.items.get(81);
+    original.delivery_id='d'.repeat(32);original.revision++;
+    original.visit_activity={songs:['Bamboo','<b>test</b>'],images:1,chat:'owner'};
+    await cycle();
+    const label=f.speech().locator('.profile-visit-activity');
+    check(await f.speech().count()===1&&(await label.textContent()).includes('Waiting for your reply')&&
+      (await label.textContent()).includes('Created an image')&&(await label.textContent()).includes('Bamboo')&&await label.locator('b').count()===0,
+      'a fresh delivery replaces stale controls with safe, current activity');
+    original.visit_activity={songs:[],images:1,chat:'answered'};
+    f.items.set(82,{...copy(original),id:82,chat_message_id:0,delivery_id:'',visit_activity:null});
+    await f.page.evaluate(()=>VP3ProfileSpeechPa4a.refresh());
+    await f.speech().nth(1).waitFor();
+    check((await label.first().textContent())==='Created an image\nChat answered'&&await f.speech().count()===2,'same caption from a distinct visit survives and the original card clears stale activity');
+    for(const width of [390,1280]){
+      await f.page.setViewportSize({width,height:844});
+      const bounds=await f.speech().evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));
+      check(bounds[1].top-bounds[0].bottom>=6&&bounds.every(box=>box.left>=0&&box.right<=width),width+'px layout separates consecutive cards without horizontal overflow');
+    }
+    check(f.providerCalls===0,'refreshing activity makes no provider calls');
+    await f.close();
+  }
   {
     const f=await fixture({arrival:true}),play=f.speech().locator('[data-speech-action=play]');
     await f.page.evaluate(async()=>{

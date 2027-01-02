@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 /** Source-bound Profile narration. No browser text or provider voice ID is an authority. */
 require_once __DIR__.'/profile-agent-handoff-pa3.php';
+require_once __DIR__.'/profile-visit-activity-v1.php';
 
 const VP3_PROFILE_SPEECH_PA4A='vp3.profile-speech.v1';
 const VP3_PROFILE_SPEECH_ARRIVAL_MS_PA4A=1800000;
@@ -71,7 +72,9 @@ function vp3_profile_speech_ensure_schema_pa4a(PDO $pdo): void
     $pdo->exec("CREATE TABLE IF NOT EXISTS profile_visitor_voices_pa4a(id $auto,owner_user_id BIGINT NOT NULL,principal_hash CHAR(64) NOT NULL,visitor_user_id BIGINT NOT NULL DEFAULT 0,credential_hash CHAR(64) NOT NULL,style VARCHAR(12) NOT NULL DEFAULT 'preset',preset_key CHAR(64) NOT NULL DEFAULT '',choice_origin VARCHAR(20) NOT NULL DEFAULT 'default',assignment_revision BIGINT NOT NULL DEFAULT 1,voice_json TEXT NULL,arrival_generation BIGINT NOT NULL DEFAULT 0,arrival_started_at_ms BIGINT NOT NULL DEFAULT 0,last_activity_at_ms BIGINT NOT NULL DEFAULT 0,created_at_ms BIGINT NOT NULL,updated_at_ms BIGINT NOT NULL,UNIQUE(owner_user_id,principal_hash))".$suffix);
     $pdo->exec("CREATE TABLE IF NOT EXISTS profile_speech_items_pa4a(id $auto,owner_user_id BIGINT NOT NULL,voice_assignment_id BIGINT NOT NULL,kind VARCHAR(20) NOT NULL,source_key CHAR(64) NOT NULL,profile_agent_id BIGINT NOT NULL,profile_session_id BIGINT NOT NULL,visitor_user_id BIGINT NOT NULL DEFAULT 0,credential_hash CHAR(64) NOT NULL,authority_json TEXT NOT NULL,binding_hash CHAR(64) NOT NULL DEFAULT '',public_conversation_id BIGINT NOT NULL DEFAULT 0,turn_id BIGINT NOT NULL DEFAULT 0,visitor_message_id BIGINT NOT NULL DEFAULT 0,source_event_id BIGINT NULL,arrival_generation BIGINT NOT NULL DEFAULT 0,arrival_context VARCHAR(8) NOT NULL DEFAULT 'page',source_hash CHAR(64) NOT NULL,revision BIGINT NOT NULL DEFAULT 1,voice_revision BIGINT NOT NULL DEFAULT 1,state VARCHAR(24) NOT NULL DEFAULT 'available',auto_consumed INTEGER NOT NULL DEFAULT 0,automatic_expires_at_ms BIGINT NOT NULL,delivery_id CHAR(32) NOT NULL DEFAULT '',chat_conversation_id BIGINT NOT NULL DEFAULT 0,chat_agent_id BIGINT NOT NULL DEFAULT 0,chat_message_id BIGINT NOT NULL DEFAULT 0,tab_id CHAR(32) NOT NULL DEFAULT '',client_hash CHAR(64) NOT NULL DEFAULT '',last_reason VARCHAR(48) NOT NULL DEFAULT '',created_at_ms BIGINT NOT NULL,updated_at_ms BIGINT NOT NULL,UNIQUE(owner_user_id,source_key))".$suffix);
     $pdo->exec("CREATE TABLE IF NOT EXISTS profile_speech_attempts_pa4a(id $auto,owner_user_id BIGINT NOT NULL,item_id BIGINT NOT NULL,attempt_no BIGINT NOT NULL,request_id CHAR(32) NOT NULL,request_hash CHAR(64) NOT NULL,mode VARCHAR(12) NOT NULL,retry_of BIGINT NULL,cache_of BIGINT NULL,item_revision BIGINT NOT NULL,voice_revision BIGINT NOT NULL,text_hash CHAR(64) NOT NULL,voice_json TEXT NOT NULL,config_fingerprint CHAR(64) NOT NULL,model_id VARCHAR(80) NOT NULL,output_format VARCHAR(40) NOT NULL,scope_json TEXT NOT NULL,ticket_hash CHAR(64) NOT NULL,provider_state VARCHAR(24) NOT NULL DEFAULT 'reserved',delivery_state VARCHAR(20) NOT NULL DEFAULT 'available',execution_token CHAR(32) NOT NULL DEFAULT '',lease_until_ms BIGINT NOT NULL,provider_attempted INTEGER NULL,input_characters INTEGER NOT NULL,provider_character_cost DECIMAL(20,6) NULL,provider_request_id VARCHAR(128) NULL,provider_trace_id VARCHAR(128) NULL,result_json TEXT NULL,audio_key CHAR(64) NULL,audio_bytes BIGINT NOT NULL DEFAULT 0,audio_sha256 CHAR(64) NULL,audio_expires_at_ms BIGINT NULL,audio_removed_at_ms BIGINT NULL,play_request_id CHAR(32) NOT NULL DEFAULT '',play_token CHAR(32) NOT NULL DEFAULT '',playback_state VARCHAR(24) NOT NULL DEFAULT 'none',play_lease_until_ms BIGINT NOT NULL DEFAULT 0,play_started_at_ms BIGINT NOT NULL DEFAULT 0,play_absolute_until_ms BIGINT NOT NULL DEFAULT 0,report_sequence BIGINT NOT NULL DEFAULT 0,last_reason VARCHAR(48) NOT NULL DEFAULT '',created_at_ms BIGINT NOT NULL,updated_at_ms BIGINT NOT NULL,UNIQUE(owner_user_id,request_id),UNIQUE(item_id,attempt_no))".$suffix);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS profile_visit_turns_v1(turn_id BIGINT PRIMARY KEY,arrival_item_id BIGINT NOT NULL,kind VARCHAR(8) NOT NULL)$suffix");
     foreach([
+        ['profile_visit_turns_v1','idx_profile_visit_arrival_turn','arrival_item_id,turn_id'],
         ['profile_speech_items_pa4a','idx_profile_speech_owner','owner_user_id,state,id'],
         ['profile_speech_items_pa4a','idx_profile_speech_chat','owner_user_id,chat_conversation_id,chat_agent_id,id'],
         ['profile_speech_items_pa4a','idx_profile_speech_public','owner_user_id,public_conversation_id,kind,id'],
@@ -160,6 +163,21 @@ function vp3_profile_speech_arrival_pa4a(PDO $pdo,array $ctx,string $arrivalCont
     $ctx=vp3_profile_speech_native_pa4a($pdo,$ctx);return vp3_profile_handoff_atomic_pa3($pdo,function()use($pdo,$ctx,$arrivalContext,$cid,$visitEventId){
         $ctx=vp3_profile_speech_native_pa4a($pdo,$ctx,true);if($cid>0)vp3_profile_agent_public_bound_conversation_v1($pdo,$ctx,$cid,true);$voice=vp3_profile_speech_assignment_pa4a($pdo,$ctx);$now=vp3_profile_speech_now_pa4a();
         $item=$visitEventId>0?vp3_profile_speech_visit_item_pa4a($pdo,$ctx,$voice,$visitEventId):null;
+        // A fast first message can be admitted before the visible-page POST.
+        // Bind that exact unlinked chat arrival, never a prior confirmed visit.
+        if($visitEventId>0&&!$item&&(int)$voice['arrival_generation']>0){
+            $q=$pdo->prepare("SELECT * FROM profile_speech_items_pa4a WHERE owner_user_id=? AND voice_assignment_id=?
+                AND arrival_generation=? AND kind='arrival' AND arrival_context='chat' AND source_event_id IS NULL
+                AND created_at_ms BETWEEN ? AND ? LIMIT 1".vp3_profile_handoff_lock_pa3($pdo));
+            $q->execute([(int)$voice['owner_user_id'],(int)$voice['id'],(int)$voice['arrival_generation'],$now-VP3_PROFILE_SPEECH_ARRIVAL_MS_PA4A+1,$now]);
+            $chat=$q->fetch(PDO::FETCH_ASSOC);
+            if($chat&&json_decode($chat['authority_json'],true)===vp3_profile_speech_snapshot_pa4a($ctx)){
+                vp3_profile_speech_source_pa4a($pdo,$chat,true,false);
+                vp3_profile_speech_link_event_pa4a($pdo,$chat,$visitEventId);
+                $item=vp3_profile_speech_item_pa4a($pdo,(int)$chat['id'],true);
+                if((int)($item['source_event_id']??0)!==$visitEventId)vp3_profile_speech_error_pa4a();
+            }
+        }
         $newArrival=$visitEventId>0?!$item:((int)$voice['arrival_generation']<1||(int)$voice['last_activity_at_ms']>$now||$now-(int)$voice['last_activity_at_ms']>=VP3_PROFILE_SPEECH_ARRIVAL_MS_PA4A);
         if($newArrival){$pdo->prepare('UPDATE profile_visitor_voices_pa4a SET arrival_generation=arrival_generation+1,arrival_started_at_ms=?,last_activity_at_ms=?,updated_at_ms=? WHERE id=?')->execute([$now,$now,$now,(int)$voice['id']]);}
         else $pdo->prepare('UPDATE profile_visitor_voices_pa4a SET last_activity_at_ms=?,updated_at_ms=? WHERE id=?')->execute([$now,$now,(int)$voice['id']]);
@@ -184,7 +202,7 @@ function vp3_profile_speech_arrival_pa4a(PDO $pdo,array $ctx,string $arrivalCont
             }
         }
         vp3_profile_speech_native_pa4a($pdo,$ctx,true);
-        if($arrivalContext==='page'&&$item['arrival_context']==='page'&&(int)$item['chat_message_id']===0){
+        if($arrivalContext==='page'&&($item['arrival_context']==='page'||$visitEventId>0)&&(int)$item['chat_message_id']===0){
             require_once __DIR__.'/profile-main-feed-v1.php';
             vp3_profile_main_feed_post_v1($pdo,'speech',$item);
         }
@@ -370,7 +388,7 @@ function vp3_profile_speech_automatic_delivery_pa4a(PDO $pdo,array $item,array $
     }
     return ['allowed'=>true,'reason'=>''];
 }
-function vp3_profile_speech_projection_pa4a(PDO $pdo,array $item,array $source,array $scope): array
+function vp3_profile_speech_projection_pa4a(PDO $pdo,array $item,array $source,array $scope,?array $available=null): array
 {
     $visual=vp3_profile_speech_automatic_delivery_pa4a($pdo,$item,$source,$scope);
     $native=vp3_profile_speech_native_destination_pa4a($pdo,$item,$scope,false,(int)$item['chat_message_id']===0);$deliveryKind=$native>0&&((int)$item['chat_message_id']===0||(int)$item['chat_message_id']===$native)?'handoff':'speech';
@@ -386,14 +404,16 @@ function vp3_profile_speech_projection_pa4a(PDO $pdo,array $item,array $source,a
         $retry=$can&&!in_array($attempt['provider_state'],['reserved','sending'],true)&&($state==='expired'||in_array($attempt['provider_state'],['outcome_unverified','rejected'],true)||($attempt['provider_state']==='blocked'&&$attempt['provider_attempted']!==0&&$attempt['provider_attempted']!=='0'));
     }
     $canPlay=$can&&!in_array($state,['pending','granted','playing','outcome_unverified','expired'],true)&&!$retry;
-    return ['id'=>(int)$item['id'],'revision'=>(int)$item['revision'],'kind'=>$item['kind'],'public_conversation_id'=>(int)$item['public_conversation_id'],'turn_id'=>(int)$item['turn_id'],'visitor_message_id'=>(int)$item['visitor_message_id'],'visitor_label'=>$source['label'],'display_text'=>$source['text'],'arrival_context'=>$source['arrival_context'],'voice_assignment_id'=>(int)$item['voice_assignment_id'],'voice_revision'=>(int)$item['voice_revision'],'voice_label'=>$item['kind']==='arrival'?'Agent voice':'Visitor voice','state'=>$state,'playback_state'=>$playback,'can_play'=>$canPlay,'can_retry'=>$retry,'automatic_allowed'=>$can&&$visual['allowed']&&!$attempt,'automatic_delivery_allowed'=>$visual['allowed'],'delivery_reason'=>$visual['reason'],'delivery_kind'=>$deliveryKind,'native_chat_message_id'=>$deliveryKind==='handoff'?$native:0,'reason'=>$reason,'chat_conversation_id'=>(int)$item['chat_conversation_id'],'chat_agent_id'=>(int)$item['chat_agent_id'],'chat_message_id'=>(int)$item['chat_message_id'],'delivery_id'=>(string)$item['delivery_id'],'attempt_id'=>$attempt?(int)$attempt['id']:0,'latest_attempt_id'=>$attempt?(int)$attempt['id']:null,'latest_attempt_state'=>$attempt?$attempt['provider_state']:null,'latest_attempt_reason'=>$attempt?$attempt['last_reason']:null];
+    $activity=$item['kind']==='arrival'?vp3_profile_visit_activity_v1($pdo,$item,$source,$available):null;
+    return ['visit_activity'=>$activity,'id'=>(int)$item['id'],'revision'=>(int)$item['revision'],'kind'=>$item['kind'],'public_conversation_id'=>(int)$item['public_conversation_id'],'turn_id'=>(int)$item['turn_id'],'visitor_message_id'=>(int)$item['visitor_message_id'],'visitor_label'=>$source['label'],'display_text'=>$source['text'],'arrival_context'=>$source['arrival_context'],'voice_assignment_id'=>(int)$item['voice_assignment_id'],'voice_revision'=>(int)$item['voice_revision'],'voice_label'=>$item['kind']==='arrival'?'Agent voice':'Visitor voice','state'=>$state,'playback_state'=>$playback,'can_play'=>$canPlay,'can_retry'=>$retry,'automatic_allowed'=>$can&&$visual['allowed']&&!$attempt,'automatic_delivery_allowed'=>$visual['allowed'],'delivery_reason'=>$visual['reason'],'delivery_kind'=>$deliveryKind,'native_chat_message_id'=>$deliveryKind==='handoff'?$native:0,'reason'=>$reason,'chat_conversation_id'=>(int)$item['chat_conversation_id'],'chat_agent_id'=>(int)$item['chat_agent_id'],'chat_message_id'=>(int)$item['chat_message_id'],'delivery_id'=>(string)$item['delivery_id'],'attempt_id'=>$attempt?(int)$attempt['id']:0,'latest_attempt_id'=>$attempt?(int)$attempt['id']:null,'latest_attempt_state'=>$attempt?$attempt['provider_state']:null,'latest_attempt_reason'=>$attempt?$attempt['last_reason']:null];
 }
 function vp3_profile_speech_state_pa4a(PDO $pdo,array $user,array $input): array
 {
     vp3_profile_speech_require_pa4a($pdo);$scope=vp3_profile_speech_scope_pa4a($input);$user=vp3_profile_speech_owner_pa4a($pdo,$user,$scope);$owner=(int)$user['id'];$public=vp3_profile_speech_id_pa4a($input['public_conversation_id']??0,true);$params=[$owner,$scope['chat_conversation_id'],$scope['chat_agent_id']];$where='';if($public>0){try{vp3_profile_handoff_conversation_pa3($pdo,$owner,$public);}catch(VP3ProfileHandoffException $e){vp3_profile_speech_error_pa4a('PROFILE_SPEECH_UNAVAILABLE',403);}$where=' AND public_conversation_id=?';$params[]=$public;}
     $q=$pdo->prepare('SELECT * FROM profile_speech_items_pa4a WHERE owner_user_id=? AND (chat_message_id=0 OR (chat_conversation_id=? AND chat_agent_id=?))'.$where.' ORDER BY id DESC LIMIT 40');$q->execute($params);$candidates=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $item){try{$source=vp3_profile_speech_source_pa4a($pdo,$item);if($item['kind']==='visitor_message'&&!$source['automatic']&&(int)$item['chat_message_id']===0&&$public<1)continue;$candidates[]=$item;}catch(VP3ProfileSpeechException $e){continue;}}
-    $items=[];foreach($candidates as $item){try{$fresh=vp3_profile_speech_item_pa4a($pdo,(int)$item['id']);if(!$fresh||!hash_equals($fresh['binding_hash'],$item['binding_hash']))continue;$source=vp3_profile_speech_source_pa4a($pdo,$fresh);$projection=vp3_profile_speech_projection_pa4a($pdo,$fresh,$source,$scope);$final=vp3_profile_speech_source_pa4a($pdo,$fresh);if(!hash_equals($source['text_hash'],$final['text_hash']))continue;$items[]=$projection;}catch(VP3ProfileSpeechException $e){continue;}}
+    $activity=vp3_profile_visit_activity_index_v1($pdo,$candidates);
+    $items=[];foreach($candidates as $item){try{$fresh=vp3_profile_speech_item_pa4a($pdo,(int)$item['id']);if(!$fresh||!hash_equals($fresh['binding_hash'],$item['binding_hash']))continue;$source=vp3_profile_speech_source_pa4a($pdo,$fresh);$projection=vp3_profile_speech_projection_pa4a($pdo,$fresh,$source,$scope,$activity[(int)$fresh['id']]??[]);$final=vp3_profile_speech_source_pa4a($pdo,$fresh);if(!hash_equals($source['text_hash'],$final['text_hash']))continue;$items[]=$projection;}catch(VP3ProfileSpeechException $e){continue;}}
     vp3_profile_speech_owner_pa4a($pdo,$user,$scope);return ['contract'=>VP3_PROFILE_SPEECH_PA4A,'items'=>array_reverse($items),'ready'=>true,'reason'=>'','server_now_ms'=>vp3_profile_speech_now_pa4a()];
 }
 function vp3_profile_speech_delivery_pa4a(PDO $pdo,array $user,array $input,?callable $verify=null): array

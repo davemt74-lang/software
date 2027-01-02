@@ -23,7 +23,11 @@ try{
             if(!is_array($ready)){stream_set_blocking($pipes[2],false);throw new RuntimeException('Speech race process did not report readiness: '.substr($line.stream_get_contents($pipes[2],4096),0,1500));}return [$process,$pipes,$ready];
         };
         [$firstProcess,$firstPipes,$firstReady]=$start(0,true);ps_race_check(($firstReady['phase']??'')==='locked',$scenario.': first operation holds canonical owner call slot');
-        [$secondProcess,$secondPipes,$secondReady]=$start(1,false);$waiting=false;$q=$pdo->prepare('SELECT 1 FROM performance_schema.data_lock_waits w INNER JOIN performance_schema.threads t ON t.THREAD_ID=w.REQUESTING_THREAD_ID WHERE t.PROCESSLIST_ID=? LIMIT 1');
+        [$secondProcess,$secondPipes,$secondReady]=$start(1,false);$waiting=false;
+        $maria=stripos((string)$pdo->getAttribute(PDO::ATTR_SERVER_VERSION),'MariaDB')!==false;
+        $q=$pdo->prepare($maria
+            ? 'SELECT 1 FROM information_schema.INNODB_LOCK_WAITS w JOIN information_schema.INNODB_TRX t ON t.trx_id=w.requesting_trx_id WHERE t.trx_mysql_thread_id=? LIMIT 1'
+            : 'SELECT 1 FROM performance_schema.data_lock_waits w INNER JOIN performance_schema.threads t ON t.THREAD_ID=w.REQUESTING_THREAD_ID WHERE t.PROCESSLIST_ID=? LIMIT 1');
         for($i=0;$i<500;$i++){$q->execute([(int)($secondReady['connection']??0)]);if($q->fetchColumn()){$waiting=true;break;}usleep(10000);}
         if(!$waiting){$diagnostic=['scenario'=>$scenario,'first'=>$firstReady,'second'=>$secondReady];foreach([['first',$firstProcess,$firstPipes],['second',$secondProcess,$secondPipes]] as [$name,$process,$pipes]){$diagnostic[$name.'_process']=proc_get_status($process);foreach([1=>'stdout',2=>'stderr'] as $index=>$label){stream_set_blocking($pipes[$index],false);$diagnostic[$name.'_'.$label]=(string)stream_get_contents($pipes[$index],8192);}}fwrite(STDERR,'SPEECH_MYSQL_RACE_DIAGNOSTIC='.json_encode($diagnostic,JSON_INVALID_UTF8_SUBSTITUTE)."\n");}
         ps_race_check($waiting,$scenario.': competing operation waits on actual MySQL row lock');fwrite($firstPipes[0],"continue\n");fclose($firstPipes[0]);fclose($secondPipes[0]);

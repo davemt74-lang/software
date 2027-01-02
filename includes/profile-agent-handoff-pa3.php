@@ -289,6 +289,13 @@ function vp3_profile_handoff_admit_pa3(PDO $pdo,array $ctx,array $conversation,i
         try{$speechItem=vp3_profile_speech_message_pa4a($pdo,$ctx,$savedTurn);}catch(VP3ProfileSpeechException $e){if($e->httpStatus!==403)throw $e;}
     }
     if(!$voiceAdmitted&&$savedTurn['transport']==='native'){
+        if(function_exists('vp3_profile_visit_link_turn_v1')){
+            try{vp3_profile_visit_link_turn_v1($pdo,$savedTurn,isset($ctx['profile_image_edit_fingerprint']));}
+            catch(PDOException $e){
+                // A missing optional table during upgrade must not reject an accepted turn.
+                if(!$pdo->inTransaction()||((string)$e->getCode()!=='42S02'&&($e->errorInfo[1]??0)!==1))throw $e;
+            }
+        }
         require_once __DIR__.'/profile-main-feed-v1.php';
         $agentOnly=!$ownerRequired&&($savedTurn['chat_mode']==='agent'||$thread['requested_mode']==='agent');
         vp3_profile_main_feed_post_v1($pdo,$agentOnly?'agent_message':'handoff',$savedTurn,$speechItem??null);

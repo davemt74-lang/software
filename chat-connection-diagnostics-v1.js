@@ -41,7 +41,10 @@
   const panelReaders=new Set(('notifications brain history eyes summary session workingContext turnState continuity followthrough supervision autonomy portfolio forecast optimization resourceBudget replanning commitmentProtection economics budgetGovernance valueRoi decisionCalibration currentState currentStatePresentation entityGraph entityGraphPresentation priorities operations events eyes_events context video worker discovery catchup owner_review music specialists calendar youtube media research planning curiosity annotation hardware location operator profile transcripts tasks checkpoints engagements cycle coordination image gmail connected-sites opportunities').split(' '));
   const panelCodes=new Set(('storage_schema storage_contention storage_collation storage_duplicate storage_error invalid_internal_type invalid_data verification_unavailable code_error unconfirmed reader_error source_missing access_restricted source_unverified more_items scan_limit').split(' '));
   const heartbeatConflicts={activity_changed:0,activity_busy:0,unclassified:0};
+  const ownerSources=new Set(['heartbeat','adoption','cleanup','coordination','office','receipt','assessment','review','recovery','job']);
+  let heartbeat=null,heartbeatScope=0;
   function resetPanels(){
+    heartbeat=null;heartbeatScope++;
     latestFeature.clear();panelGood.clear();panelErrors.clear();
     for(const code of Object.keys(heartbeatConflicts))heartbeatConflicts[code]=0;
   }
@@ -64,7 +67,7 @@
   const authCodes=new Set(('signed_in restored session_missing credential_missing session_unavailable '+
     'lookup_unavailable invalid revoked disabled expired logout logout_pending changed login_required retry active').split(' '));
   const phaseNames={open:'PHP session open',held:'PHP session held',restore:'session restore',account:'account check',
-    device:'device write',teamread:'Team Chat read',teamwrite:'Team Chat presence write',hold:'owner hold',
+    device:'device write',teamread:'Team Chat read',teamwrite:'Team Chat presence write',hold:'cumulative owner hold',
     commit:'commit',rollback:'rollback',claim:'job claim',save:'job save'};
   function recordHeaders(row,response){
     try{
@@ -76,7 +79,11 @@
         const issue=response.headers.get('X-VP3-Activity-Issue');
         row.heartbeatIssue=['activity_changed','activity_busy'].includes(issue)?issue:'unclassified';
         heartbeatConflicts[row.heartbeatIssue]++;
+        const overlap=response.headers.get('X-VP3-Owner-Overlap');
+        if(row.heartbeatIssue==='activity_busy'&&ownerSources.has(overlap))row.ownerOverlap=overlap;
       }
+      const holder=response.headers.get('X-VP3-Owner-Source');
+      if(ownerSources.has(holder))row.ownerSource=holder;
       const codes=(response.headers.get('X-VP3-Auth-Decision')||'').split(',').filter(k=>authCodes.has(k));
       if(codes.length)row.auth=[...new Set(codes)].join(' + ');
       const stage=response.headers.get('X-VP3-Work-Stage');
@@ -174,7 +181,7 @@
       const view=new URL(input instanceof Request?input.url:String(input),location.href).searchParams.get('view');
       action=['gmail','media','tasks','annotation','planning','research','curiosity','operator','profile','coding','marketing','transcripts','location'].includes(view)?view:'overview';
     }
-    const start=performance.now(),signal=init?.signal||input?.signal;
+    const start=performance.now(),signal=init?.signal||input?.signal,scope=heartbeatScope;
     const row={id:++sequence,endpoint:name,action,method:String(init?.method||input?.method||'GET').toUpperCase()==='POST'?'POST':'GET',
       at:new Date().toISOString(),status:null,reason:'pending',durationMs:null};
     if(name==='cognitive-presentation-v510.php'&&action==='initiative_diagnostics'){
@@ -195,7 +202,7 @@
     if(['chat.php','chat-v236.php'].includes(name)&&openingHistory)historyRequest=row;
     requests.push(row);if(requests.length>40)requests.shift();changed();
     try{return previousFetch.apply(this,arguments).then(response=>{
-      if(current())recordHeaders(row,response);
+      if(current()&&(name!=='agent-activity-v94.php'||scope===heartbeatScope))recordHeaders(row,response);
       if(panelRow&&panelRow.state==='loading'&&reports.get(panel)===panelRow){
         for(const key of ['stage','fault','trace','session'])if(row[key]!==undefined)panelRow[key]=row[key];
       }
@@ -361,6 +368,34 @@
       deferred:elapsed(nav.domInteractive,nav.domContentLoadedEventEnd),chatReady:firstChatReady,dom:elapsed(nav.startTime,nav.domContentLoadedEventEnd),
       load:elapsed(nav.startTime,nav.loadEventEnd),loadPending:nav.loadEventEnd===0};
   }
+  // A 200 may be a fenced snapshot. The sender confirms the observation
+  // only after checking its response, binding and current availability.
+  const outcomes=new Set(['saved','skipped','unconfirmed','timeout','connection_failed','activity_busy','activity_unavailable','activity_changed']);
+  function beginHeartbeat(cid){
+    const valid=()=>current()&&cid>0&&cid===window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.();
+    if(!valid())return;
+    if(heartbeat?.cid!==cid)heartbeat={cid,failures:0,streak:0,peak:0};
+    const entry=heartbeat;
+    return (outcome,delay,foreground)=>{
+      if(entry!==heartbeat||!valid()||!outcomes.has(outcome))return;
+      entry.outcome=outcome;
+      entry.next=Number.isFinite(delay)&&delay>0&&delay<=305000?performance.now()+delay:0;
+      if(outcome==='saved')entry.streak=0;
+      if(outcome==='saved'&&foreground===true){
+        entry.saved=new Date().toISOString();
+        if(entry.failures){
+          entry.recovery=duration(entry.firstFailure);
+          entry.recoveredAt=entry.saved;
+          entry.failures=0;
+        }
+      }else if(!['saved','skipped','unconfirmed'].includes(outcome)){
+        if(!entry.failures)entry.firstFailure=performance.now();
+        entry.failures++;
+        entry.streak++;entry.peak=Math.max(entry.peak,entry.streak);
+      }
+      changed();
+    };
+  }
   function processLines(log){
     const lines=['Process log · '+log.total+' started · '+log.pending+' pending · '+log.succeeded+' HTTP OK · '+log.failed+' errors · '+log.cancelled+' cancelled · '+log.peak+' peak concurrent'];
     for(const id of ['top-of-mind','activity-center']){
@@ -377,6 +412,14 @@
     }
     if(Object.values(heartbeatConflicts).some(Boolean))lines.push('Chat heartbeat HTTP 409 · '+
       Object.entries(heartbeatConflicts).map(([key,value])=>key+' '+value).join(' · '));
+    if(heartbeat?.outcome&&heartbeat.cid===window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.()){
+      const h=heartbeat;
+      lines.push(['Chat heartbeat · this tab',h.outcome,'consecutive failures '+h.streak,
+        'peak '+h.peak,h.failures?'waiting '+duration(h.firstFailure)+' ms':'',
+        h.next?'next check in '+Math.max(0,Math.ceil(h.next-performance.now()))+' ms':'stopped',
+        'last foreground save '+(h.saved||'unconfirmed'),
+        h.recoveredAt?'last recovery '+h.recovery+' ms at '+h.recoveredAt:''].filter(Boolean).join(' · '));
+    }
     if(log.entries.length<log.total)lines.push('Bounded request history · '+log.entries.length+' of '+log.total+
       ' detail rows retained. Totals include earlier requests.');
     const measured=log.entries.filter(r=>Number.isFinite(r.total)&&Number.isFinite(r.durationMs));
@@ -390,8 +433,10 @@
     for(const row of log.entries){
       lines.push([row.at,row.method,row.endpoint,row.action,row.scope,row.status?'HTTP '+row.status:row.reason,
         (row.durationMs??row.waitMs)+' ms',row.heartbeatIssue,row.stage,row.component?'Partial · '+row.component+(row.fault?' · '+row.fault:''):'',
-        ...['session','recheck','owner','init','total'].filter(key=>Number.isFinite(row[key])&&(row[key]||!['recheck','owner'].includes(key)))
-          .map(key=>(key==='owner'?'account row lock':key==='recheck'?'session recheck':key)+' '+row[key]+' ms'),
+        row.ownerSource?'first owner lock in this request · '+row.ownerSource:'',
+        row.heartbeatIssue==='activity_busy'?(row.ownerOverlap?'overlapping local holder · '+row.ownerOverlap:'blocker unconfirmed'):'',
+        ...['session','recheck','owner','init','total'].filter(key=>Number.isFinite(row[key])&&(row[key]||(key==='owner'&&row.action==='heartbeat')||!['recheck','owner'].includes(key)))
+          .map(key=>(key==='owner'?'account row lock wait':key==='recheck'?'session recheck':key)+' '+row[key]+' ms'),
         ...Object.entries(phaseNames).filter(([k])=>Number.isFinite(row[k])).map(([k,v])=>v+' '+row[k]+' ms'),
         row.auth?'account decision '+row.auth:'',
         Number.isFinite(row.total)&&row.durationMs-row.total>=250?(row.durationMs-row.total)+' ms outside measured PHP':'',
@@ -451,5 +496,5 @@
   window.addEventListener('vp3:participant-selection-changed',()=>{clear();changed();});
   window.addEventListener('vp3:participant-task-context',event=>{participant=Math.max(0,Number(event.detail?.participant_id)||0);clear();changed();});
   for(const event of ['stonefellow:session-expired','stonefellow:logout','pagehide'])window.addEventListener(event,()=>{disposed=true;clear();changed();});
-  window.VP3ChatConnectionDiagnosticsV1=Object.freeze({snapshot,startTurn,beginReport,historyLoad,historyProgress:()=>current()&&history?{...history}:null});
+  window.VP3ChatConnectionDiagnosticsV1=Object.freeze({snapshot,startTurn,beginReport,beginHeartbeat,historyLoad,historyProgress:()=>current()&&history?{...history}:null});
 })();

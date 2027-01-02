@@ -335,23 +335,34 @@ function request_performance_poll_owner_v1(PDO $pdo,int $owner,bool $canYield,bo
     $lock=$pdo->prepare('SELECT id FROM users WHERE id=?'.$clause);
     $trace=class_exists('Vp3CloudProcessV1',false);
     if($trace)Vp3CloudProcessV1::stage('owner_lock');
+    $acquired=$busy=false;
+    $began=hrtime(true);
     try{
         // A short worker commit can collide with the heartbeat's first
         // NOWAIT read. Retry this read only, before any observation write.
         // Never replay a transaction, a deadlock or a real lock timeout.
         $retry=$heartbeat&&str_ends_with($clause,' NOWAIT')&&$pdo->inTransaction();
-        $began=hrtime(true);
         for($attempt=0;;$attempt++){
             try{
                 $lock->execute([$owner]);
-                return (int)$lock->fetchColumn()===$owner&&$owner>0;
+                $acquired=(int)$lock->fetchColumn()===$owner&&$owner>0;
+                return $acquired;
             }catch(PDOException $error){
-                if(!$retry||$attempt>=2||!in_array((int)($error->errorInfo[1]??0),[1205,3572],true)
-                    ||!$pdo->inTransaction()||hrtime(true)-$began>25000000)throw $error;
+                if(!$retry||!in_array((int)($error->errorInfo[1]??0),[1205,3572],true)||!$pdo->inTransaction())throw $error;
+                if($attempt>=2||hrtime(true)-$began>25000000){
+                    $busy=true;
+                    throw $error;
+                }
                 usleep($attempt===0?8000:16000);
             }
         }
-    }finally{if($trace)Vp3CloudProcessV1::stage('owner_locked');}
+    }finally{
+        if($trace){
+            Vp3CloudProcessV1::duration('db.owner_lock',$began);
+            if($acquired)Vp3CloudProcessV1::stage('owner_locked');
+            if($busy&&method_exists('Vp3CloudProcessV1','ownerOverlap'))Vp3CloudProcessV1::ownerOverlap($owner);
+        }
+    }
 }
 
 function request_performance_poll_busy_v1(Throwable $error):bool

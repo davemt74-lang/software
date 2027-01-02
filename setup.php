@@ -38,6 +38,7 @@ require_once __DIR__ . '/includes/profile-owner-drafts-v1.php';
 require_once __DIR__ . '/includes/profile-calls-pa3c.php';
 require_once __DIR__ . '/includes/profile-call-activity-pa3c.php';
 require_once __DIR__ . '/includes/profile-visitor-speech-pa4a.php';
+require_once __DIR__ . '/includes/profile-visit-music-v1.php';
 require_once __DIR__ . '/includes/profile-attention-pa4b.php';
 require_once __DIR__ . '/includes/profile-event-projection-pa4b.php';
 require_once __DIR__ . '/includes/profile-conversation-checkout-pa5.php';
@@ -185,6 +186,7 @@ try {
     vp3_profile_call_ensure_schema_pa3c($pdo);
     vp3_profile_call_activity_ensure_schema_pa3c($pdo);
     vp3_profile_speech_ensure_schema_pa4a($pdo);
+    vp3_profile_visit_music_install_v1($pdo);
     vp3_profile_attention_ensure_schema_pa4b($pdo);
     vp3_profile_projection_ensure_schema_pa4b($pdo);
     agent_commerce_ensure_schema_v800($pdo);

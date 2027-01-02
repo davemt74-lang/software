@@ -309,34 +309,56 @@ function vp3_live_context_snapshot_v1(PDO $pdo,array $user,array $principal,int 
             'checked_at_ms'=>$clock,'ttl_ms'=>VP3_LIVE_CONTEXT_TTL_MS_V1]];
 }
 
+/** Return only the canonical replacement, or null when no scrub is needed. */
+function vp3_live_context_scrub_v1(array $row,int $uid,bool $ownerExists,int $clock):?string
+{
+    $malformed=false;
+    try{$details=json_decode((string)$row['details_json'],true,32,JSON_THROW_ON_ERROR);}
+    catch(Throwable $error){$details=[];$malformed=true;}
+    if(!is_array($details)){$details=[];$malformed=true;}
+    if(!$malformed&&!array_key_exists('live_context',$details))return null;
+    $raw=$details['live_context']??null;$agent=is_array($raw)&&is_int($raw['agent_id']??null)?$raw['agent_id']:-1;
+    $cid=$details['conversation_id']??null;$packet=null;
+    if($ownerExists&&is_int($cid)&&$cid>0&&$agent>=0){
+        try{$packet=vp3_live_context_row_v1($row,$uid,$agent,$cid,null,$clock);}catch(Throwable $ignored){}
+    }
+    if($packet===null)unset($details['live_context']);else $details['live_context']=$packet;
+    $encoded=$details===[]?'{}':json_encode($details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+    return $encoded===(string)$row['details_json']?null:$encoded;
+}
+
 /** Scrub only the current ephemeral packet. Owner-lock/CAS never commits a caller's transaction. */
 function vp3_live_context_expire_v1(PDO $pdo,array $user,?DateTimeImmutable $now=null): bool
 {
     $uid=(int)($user['id']??0);if($uid<1)return false;
     $clock=$now===null?(int)floor(microtime(true)*1000):(int)$now->format('U')*1000+(int)$now->format('v');
-    $owns=!$pdo->inTransaction();if($owns)$pdo->beginTransaction();
+    $owns=!$pdo->inTransaction();
+    if($owns){
+        // Most sweeps have no packet or a fresh canonical packet. Only an
+        // autocommit read may skip the lock. Its result never authorizes a
+        // write or opens the read snapshot of a caller-owned transaction.
+        $q=$pdo->prepare('SELECT a.*,u.id AS current_owner FROM agent_activity_state a
+            LEFT JOIN users u ON u.id=a.user_id WHERE a.user_id=? LIMIT 1');
+        $q->execute([$uid]);$candidate=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$candidate||vp3_live_context_scrub_v1($candidate,$uid,isset($candidate['current_owner']),$clock)===null)return false;
+        $pdo->beginTransaction();
+    }
     try{
         $q=$pdo->prepare('SELECT id FROM users WHERE id=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' FOR UPDATE'));
-        $q->execute([$uid]);$ownerExists=$q->fetchColumn()!==false;
+        $start=hrtime(true);
+        try{$q->execute([$uid]);$ownerExists=$q->fetchColumn()!==false;}
+        finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.owner_lock',$start);}
+        if($owns&&$ownerExists&&method_exists('Vp3CloudProcessV1','ownerHold'))
+            $release=Vp3CloudProcessV1::ownerHold($uid,'cleanup');
         $q=$pdo->prepare('SELECT * FROM agent_activity_state WHERE user_id=? LIMIT 1');$q->execute([$uid]);$row=$q->fetch(PDO::FETCH_ASSOC);
-        if(!$row){if($owns)$pdo->commit();return false;}
-        $malformed=false;
-        try{$details=json_decode((string)$row['details_json'],true,32,JSON_THROW_ON_ERROR);}
-        catch(Throwable $error){$details=[];$malformed=true;}
-        if(!is_array($details)){$details=[];$malformed=true;}
-        if(!$malformed&&!array_key_exists('live_context',$details)){if($owns)$pdo->commit();return false;}
-        $raw=$details['live_context']??null;$agent=is_array($raw)&&is_int($raw['agent_id']??null)?$raw['agent_id']:-1;
-        $cid=$details['conversation_id']??null;$packet=null;
-        if($ownerExists&&is_int($cid)&&$cid>0&&$agent>=0){
-            try{$packet=vp3_live_context_row_v1($row,$uid,$agent,$cid,null,$clock);}catch(Throwable $ignored){}
-        }
-        if($packet===null)unset($details['live_context']);else $details['live_context']=$packet;
-        $encoded=$details===[]?'{}':json_encode($details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
-        if($encoded===(string)$row['details_json']){if($owns)$pdo->commit();return false;}
+        if($now===null)$clock=(int)floor(microtime(true)*1000);
+        $encoded=$row?vp3_live_context_scrub_v1($row,$uid,$ownerExists,$clock):null;
+        if($encoded===null){if($owns)$pdo->commit();return false;}
         $q=$pdo->prepare('UPDATE agent_activity_state SET details_json=? WHERE user_id=? AND details_json=?');
         $q->execute([$encoded,$uid,(string)$row['details_json']]);$changed=$q->rowCount()===1;
         if($owns)$pdo->commit();return $changed;
     }catch(Throwable $error){if($owns&&$pdo->inTransaction())$pdo->rollBack();throw $error;}
+    finally{if(isset($release))$release();}
 }
 
 /** Existing worker cleanup also covers crashed clients and inactive/paused owners. */

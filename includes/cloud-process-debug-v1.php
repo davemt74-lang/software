@@ -13,7 +13,10 @@ final class Vp3CloudProcessV1
     private static float $jobFloor=0;
     private static int $claimId=0;
     private static float $claimStart=0;
+    private const OWNER_SOURCES=['heartbeat','adoption','cleanup','coordination','office','receipt','assessment','review','recovery','job'];
+    private static array $ownerHeaders=[];
     private const CODES=[
+        'owner'=>self::OWNER_SOURCES,'overlap'=>self::OWNER_SOURCES,
         'auth'=>['signed_in','restored','session_missing','credential_missing','session_unavailable',
             'lookup_unavailable','invalid','revoked','disabled','expired','logout','logout_pending','changed','login_required','retry','active'],
         'job'=>['claim','claimed','stale','conflict','busy','deadlock','rollback','retry','timeout','committed','ambiguous',
@@ -73,6 +76,7 @@ final class Vp3CloudProcessV1
             // Schema reports are deliberately read-only, even for diagnostics.
             if(PHP_SAPI==='cli'&&str_starts_with($route,'scripts/music-')&&!in_array('--migrate',$GLOBALS['argv']??[],true))return;
             self::$route=$route;self::$id=bin2hex(random_bytes(8));self::$start=hrtime(true);self::$startedAt=(int)round(microtime(true)*1000);
+            self::$ownerHeaders=[];
             if(PHP_SAPI!=='cli'&&!headers_sent())header_register_callback([self::class,'headers']);
             if(!self::$registered){
                 register_shutdown_function([self::class,'finish']);
@@ -109,6 +113,60 @@ final class Vp3CloudProcessV1
     {
         if(count(self::$jobEvents)>=128)self::$jobFloor=array_shift(self::$jobEvents)[0];
         self::$jobEvents[]=[microtime(true),$key,$value];
+    }
+    /** Zero-byte local markers only. A lock on a marker never grants authority,
+     * queues work or participates in database locking. An unlocked remnant of
+     * a crashed worker is not evidence. Never emit the path or an account key. */
+    private static function ownerMarker(int $owner,string $source):?string
+    {
+        $dir=dirname(self::path('jobs'));
+        if(!is_dir($dir)||is_link($dir)||is_link(dirname($dir))||is_link(dirname($dir,2)))return null;
+        $path=$dir.'/hold-'.hash('sha256',$source.'|'.$owner).'.lock';
+        return is_link($path)?null:$path;
+    }
+    /** Call only after locking users.id, and release in the transaction's
+     * finally block. A missing or read-only process directory loses only the
+     * local overlap sample. Durations and request attribution still work. */
+    public static function ownerHold(int $owner,string $source):?Closure
+    {
+        if(!self::$start||$owner<1||!in_array($source,self::OWNER_SOURCES,true))return null;
+        $since=hrtime(true);
+        self::decision('owner',$source);
+        self::$ownerHeaders['Source']??=$source;
+        $handle=$file=null;
+        try{
+            $file=self::ownerMarker($owner,$source);
+            if($file&&(!file_exists($file)||is_file($file))&&($fp=@fopen($file,'c'))){
+                if(@flock($fp,LOCK_EX|LOCK_NB))$handle=$fp;
+                else fclose($fp);
+            }
+        }catch(Throwable){}
+        return static function()use($since,$handle,$file):void{
+            self::duration('db.owner_hold',$since);
+            if(is_resource($handle)){
+                try{@unlink($file);}catch(Throwable){}
+                fclose($handle);
+            }
+        };
+    }
+    /** Sample only a failed users.id NOWAIT read. Local overlap is evidence
+     * of a competing section, never proof of which DB session blocked us. */
+    public static function ownerOverlap(int $owner):void
+    {
+        if(!self::$start||$owner<1)return;
+        try{
+            foreach(self::OWNER_SOURCES as $source){
+                $file=self::ownerMarker($owner,$source);
+                if(!$file||!is_file($file)||!($fp=@fopen($file,'rb')))continue;
+                try{
+                    if(!@flock($fp,LOCK_SH|LOCK_NB,$busy)&&$busy){
+                        self::decision('overlap',$source);
+                        self::$ownerHeaders['Overlap']=$source;
+                        return;
+                    }
+                }finally{fclose($fp);}
+            }
+        }catch(Throwable){}
     }
     /** Workers can process different owners in one PHP invocation. A request-wide
      * aggregate must never be treated as evidence for a single workflow attempt. */
@@ -155,7 +213,7 @@ final class Vp3CloudProcessV1
             if($count<1000000)self::$durations[$key]=[$count+1,min(86400000000,$total+$us),max($max,$us)];
         }catch(Throwable){}
     }
-    private static function durationDetails(mixed $values):array
+    private static function durationDetails(mixed $values,array &$ownerTimes):array
     {
         if(!is_array($values))return [];
         $details=[];
@@ -169,6 +227,8 @@ final class Vp3CloudProcessV1
         uasort($details,static fn($a,$b)=>$b[1]<=>$a[1]);
         $lines=[];
         foreach($details as $key=>[$count,$total,$max]){
+            if($key==='db.owner_lock')$ownerTimes['owner_wait_ms']=(int)round($total/1000);
+            if($key==='db.owner_hold')$ownerTimes['owner_hold_ms']=(int)round($total/1000);
             $lines[]=$key.' · '.round($total/1000,2).' ms total · '.$count.' calls · '.round($max/1000,2).' ms longest';
         }
         return $lines;
@@ -253,6 +313,8 @@ final class Vp3CloudProcessV1
         }
         if(isset(self::$clock['owner_lock'],self::$clock['owner_locked']))
             $latency.=', vp3_owner;dur='.max(0,self::$clock['owner_locked']-self::$clock['owner_lock']);
+        elseif(isset(self::$durations['db.owner_lock']))
+            $latency.=', vp3_owner;dur='.(int)round(self::$durations['db.owner_lock'][1]/1000);
         if(isset(self::$clock['account_read'],self::$clock['session_rechecked']))
             $latency.=', vp3_recheck;dur='.max(0,self::$clock['session_rechecked']-self::$clock['account_read']);
         if(self::$route==='chat.php'||self::$route==='upgrade.php'||str_starts_with(self::$route,'admin/')){
@@ -272,6 +334,7 @@ final class Vp3CloudProcessV1
         try{
             $latency=self::$bufferedTiming??self::timing();
             header('X-VP3-Process: '.self::$id);
+            foreach(self::$ownerHeaders as $key=>$source)header('X-VP3-Owner-'.$key.': '.$source);
             $auth=self::$bufferedAuth?:self::authCodes();
             if($auth!=='')header('X-VP3-Auth-Decision: '.$auth);
             $action=self::action();
@@ -411,7 +474,8 @@ final class Vp3CloudProcessV1
                 }
                 asort($marks,SORT_NUMERIC);
                 foreach($marks as $stage=>$ms)$stages[]=$stage.' +'.$ms.' ms';
-                array_push($stages,...self::durationDetails($v['durations']??null));
+                $ownerTimes=[];
+                array_push($stages,...self::durationDetails($v['durations']??null,$ownerTimes));
                 $decisions=self::safeDecisions($v['decisions']??null);
                 foreach($decisions as $code=>$n)$stages[]=$code.' × '.$n;
                 foreach(['annotation','image','initiative'] as $part){
@@ -422,7 +486,7 @@ final class Vp3CloudProcessV1
                 $prior=$v['prior']??null;
                 $held=$v['timing']['held']??$v['timing']['held_min']??null;
                 $started=$v['started_ms']??null;
-                $rows[]=array_intersect_key($v,array_flip(['at','route','action','trace','method','phase','issue','status','ms']))+
+                $rows[]=$ownerTimes+array_intersect_key($v,array_flip(['at','route','action','trace','method','phase','issue','status','ms']))+
                     ['stages'=>$stages,'decisions'=>$decisions,'prior'=>is_string($prior)&&preg_match('/\A[a-f0-9]{16}\z/D',$prior)?$prior:'',
                      'held'=>is_int($held)&&$held>=0&&$held<=$v['ms']?$held:null,
                      'minimum'=>isset($v['timing']['held_min']),'marks'=>$marks,
@@ -495,7 +559,7 @@ final class Vp3CloudProcessV1
                     ||!in_array($row['method'],['GET','POST','PUT','PATCH','DELETE','HEAD'],true))return null;
                 if(!isset($allowed[$row['action']]))$row['action']='';
                 return array_intersect_key($row,array_flip(['at','trace','route','action','method','prior','status','session',
-                    'held','minimum','setup','ms','total','build','marks','decisions']));
+                    'held','minimum','setup','ms','total','build','marks','decisions','owner_wait_ms','owner_hold_ms']));
             };
             foreach(self::recent() as $row){
                 if(!in_array($row['trace'],$ids,true)||!($safe=$clean($row)))continue;

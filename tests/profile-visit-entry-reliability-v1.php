@@ -35,6 +35,13 @@ pvisit_check(!str_contains($source['projection']['speaker_label'],'visitor-a'),'
 profile_runtime_record_view($pdo,$ctx['profile'],null);
 pvisit_check(pa3_count('profile_events')===1&&pa3_count('profile_speech_items_pa4a')===1,'same anonymous principal reload stays deduplicated');
 
+// A fast first chat must not create another arrival when the visible page confirms.
+pvisit_reset();$ctx=ps_context();ps_message('I sent this before the page confirmation.','agent',$ctx);
+$fast=(int)$pdo->query("SELECT id FROM profile_speech_items_pa4a WHERE kind='arrival'")->fetchColumn();
+$visit=profile_runtime_record_view($pdo,$ctx['profile'],null);
+pvisit_check($fast>0&&pa3_count('profile_speech_items_pa4a',"kind='arrival'")===1,'first message before page receipt keeps one arrival');
+pvisit_check((int)vp3_profile_speech_item_pa4a($pdo,$fast)['source_event_id']===$visit['profile_view_event_id'],'confirmation attaches the actual page event to the fast message arrival');
+
 pvisit_reset();$ctx=ps_context(2);profile_runtime_record_view($pdo,$ctx['profile'],$ctx['visitor']);$first=pvisit_last();
 pa3_login(0);profile_runtime_record_view($pdo,$ctx['profile'],null);$second=pvisit_last();
 pvisit_check((int)$second['id']!==(int)$first['id']&&(int)($second['visitor_user_id']??0)===0,'an account change cannot suppress a new principal arrival within the old visit window');

@@ -41,6 +41,46 @@
   for (const player of audio) player.addEventListener('play', () => {
     for (const other of audio) if (other !== player && !other.paused) other.pause();
   });
+  // Only the native inline player belongs to this visit. Preloads, seeks,
+  // muted playback and an "Open recording" click are not listening evidence.
+  const visit = document.querySelector('script[data-vp3-visit]');
+  if (visit?.dataset.vp3Visit && window.vp3ConfirmProfileVisit) {
+    const report = async player => {
+      try {
+        if (!await window.vp3ConfirmProfileVisit()) return;
+        const body = new URLSearchParams({
+          vp3_music_visit: visit.dataset.vp3Visit, catalog_track_id: player.dataset.visitRecording
+        });
+        await fetch(visit.dataset.endpoint, {method:'POST', mode:'same-origin', credentials:'same-origin',
+          cache:'no-store', redirect:'error', keepalive:true, body});
+      } catch (_) { /* Optional visit details cannot interrupt playback. */ }
+    };
+    for (const player of audio) {
+      if (!player.dataset.visitRecording) continue;
+      let last, position, elapsed = 0;
+      const sample = () => { last = performance.now(); position = player.currentTime; };
+      const reset = () => { last = undefined; };
+      const breaks = ['seeking', 'pause', 'waiting', 'ratechange', 'volumechange'];
+      const progress = event => {
+        if (!event.isTrusted || player.paused || player.seeking || player.muted || player.volume <= 0 || player.playbackRate <= 0) {
+          reset(); return;
+        }
+        const wall = (performance.now() - last) / 1000;
+        const media = (player.currentTime - position) / player.playbackRate;
+        // Ignore jumps. Bound credited progress by both media and elapsed time.
+        if (wall > 0 && wall < 2 && media > 0 && media <= wall + 0.2) elapsed += Math.min(wall, media);
+        sample();
+        if (elapsed < 3) return;
+        player.removeEventListener('timeupdate', progress);
+        player.removeEventListener('playing', sample);
+        for (const name of breaks) player.removeEventListener(name, reset);
+        void report(player);
+      };
+      player.addEventListener('playing', sample);
+      player.addEventListener('timeupdate', progress);
+      for (const name of breaks) player.addEventListener(name, reset);
+    }
+  }
   for (const image of panel.querySelectorAll('.profile-music-cover')) {
     const remove = () => image.remove(); image.addEventListener('error', remove, {once:true});
     if (image.complete && !image.naturalWidth) remove();

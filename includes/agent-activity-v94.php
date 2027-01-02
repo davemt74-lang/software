@@ -79,8 +79,11 @@ function agent_activity_v94_task_title(string $surface,array $context=[]): strin
     return $surface==='chat'?'Agent Chat':'';
 }
 
-function agent_activity_v94_record(array $user,string $surface,string $state,array $context=[],string $reason='heartbeat',?array $memberPage=null): array
+function agent_activity_v94_record(array $user,string $surface,string $state,array $context=[],string $reason='heartbeat',?array $memberPage=null,?bool &$saved=null): array
 {
+    // A successful snapshot may also mean an ignored, stale or fenced beat.
+    // A caller-owned transaction cannot be reported committed here.
+    $saved=false;
     $uid=(int)($user['id']??0);$pdo=db();
     $surface=preg_replace('/[^a-z0-9_-]/','',strtolower($surface))?:'chat';
     $state=in_array($state,['working','paused','idle','logged_out'],true)?$state:'idle';
@@ -94,6 +97,14 @@ function agent_activity_v94_record(array $user,string $surface,string $state,arr
     // with report delivery, including the first activity row for this owner.
     if(!request_performance_poll_owner_v1($pdo,$uid,$ownsTransaction,$surface==='chat'&&$state!=='logged_out'))
         throw new RuntimeException('Activity owner is unavailable.',403);
+    $release=null;
+    if($ownsTransaction&&$surface==='chat'&&$state!=='logged_out'&&method_exists('Vp3CloudProcessV1','ownerHold'))
+        $release=Vp3CloudProcessV1::ownerHold($uid,'heartbeat');
+    $ignored=static function()use($ownsTransaction,$pdo,$user,$surface,$context,&$release){
+        if($ownsTransaction)$pdo->commit();
+        if($release){$release();$release=null;}
+        return agent_activity_v94_snapshot($user,$surface,$context);
+    };
     $s=$pdo->prepare('SELECT *,CURRENT_TIMESTAMP AS checked_at FROM agent_activity_state WHERE user_id=? LIMIT 1');$s->execute([$uid]);$prev=$s->fetch()?:null;
     $prevDetails=json_decode((string)($prev['details_json']??''),true);if(!is_array($prevDetails))$prevDetails=[];
     // The UI may have signed out while another browser was becoming active.
@@ -103,8 +114,7 @@ function agent_activity_v94_record(array $user,string $surface,string $state,arr
             AND expires_at>? AND password_revision=? AND id<>? LIMIT 1');
         $others->execute([$uid,time(),$_SESSION['auth_password_fingerprint'] ?? '',$_SESSION['vp3_web_login']]);
         if ($others->fetchColumn()) {
-            if ($ownsTransaction) $pdo->commit();
-            return agent_activity_v94_snapshot($user,$surface,$context);
+            return $ignored();
         }
     }
     $tab=is_string($context['activity_tab']??null)&&preg_match('/\A[a-f0-9]{32}\z/D',$context['activity_tab'])?$context['activity_tab']:'';
@@ -120,16 +130,14 @@ function agent_activity_v94_record(array $user,string $surface,string $state,arr
     $stale=$validObservation&&$previousFresh&&is_int($previousObserved)
         &&($sameTab&&is_int($previousSequence)?$sequence<=$previousSequence:$observed<=$previousObserved);
     if($state!=='logged_out'&&(($newSignal&&(!$validObservation||$tab===''||$focused===null))||$stale)){
-        if($ownsTransaction)$pdo->commit();
-        return agent_activity_v94_snapshot($user,$surface,$context);
+        return $ignored();
     }
     // A different background tab (including an older cached client) cannot
     // replace a fresh focused tab's busy/identity state. Its heartbeat also
     // cannot keep that focused tab alive after it disappears.
     if($state!=='logged_out'&&($prevDetails['focused']??null)===true&&!empty($prevDetails['visible'])
         &&$previousFresh&&$focused!==true&&!$sameTab){
-        if($ownsTransaction)$pdo->commit();
-        return agent_activity_v94_snapshot($user,$surface,$context);
+        return $ignored();
     }
     $conversationId=max(0,(int)($context['conversation_id']??0));if($conversationId<1)$conversationId=max(0,(int)($prevDetails['conversation_id']??0));
     $context['conversation_id']=$conversationId;$contextKey=agent_activity_v94_context_key($surface,$context);
@@ -189,8 +197,9 @@ function agent_activity_v94_record(array $user,string $surface,string $state,arr
         $e=$pdo->prepare('INSERT INTO agent_activity_events (user_id,surface,context_key,task_kind,task_title,previous_state,activity_state,reason,details_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,NOW())');
         $e->execute([$uid,$surface,$contextKey,$taskKind,$taskTitle,(string)($prev['activity_state']??''),$state,mb_substr($reason,0,120),json_encode($historyDetails,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);
     }
-    if($ownsTransaction)$pdo->commit();
+    if($ownsTransaction)$saved=$pdo->commit();
     }catch(Throwable $e){if($ownsTransaction&&$pdo->inTransaction())$pdo->rollBack();throw $e;}
+    finally{if(isset($release))$release();}
     // The legacy live-session bridge owns its transaction; never let it commit
     // or roll back a caller's still-active transaction.
     if(!$pdo->inTransaction()&&function_exists('vp3_live_session_record_activity_v2370')){
