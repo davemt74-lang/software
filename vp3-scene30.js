@@ -1,4 +1,4 @@
-// VP3 shared scene v2 (R31). Image coordinates are raw (unmirrored), clocks are seconds.
+// VP3 shared scene v3 (R32). Image coordinates are raw (unmirrored), clocks are seconds.
 // No camera access, account identity or persistence in this module.
 (function(root){
 'use strict'
@@ -46,17 +46,61 @@ function calibrate({width,depth,points,aspect,roomId='local',revision=1}){
  if(!finite(error)||error>Math.min(.13,.06*Math.min(width,depth)))throw Error('Center check failed. Verify all five marks')
  return {roomId,revision,version:2,unit:'m',up:'Y',origin:'far-left',width,depth,points:points.map(p=>p.slice()),aspect,h,error}
 }
-function foot(view,map){
- if(!map||!view||!finite(view.aspect)||Math.abs(view.aspect/map.aspect-1)>.015)return null
- const feet=[0,1].map(i=>{
-  const [ankle,heel,toe]=[27,29,31].map(j=>view.landmarks[j+i])
-  if(![ankle,heel,toe].every(p=>visible(p)))return null
-  const a=project(map.h,[(heel.x+toe.x)/2,(heel.y+toe.y)/2])
-  if(!(a[0]>=0&&a[0]<=map.width&&a[1]>=0&&a[1]<=map.depth))return null
-  return a
+// An image projection is a ground measurement only if the shoe has support.
+// Keep raw observations separate from settled contact. Never extrapolate a
+// missing foot from body height, the partner, or the renderer's ground plane.
+function ground32(view,map,prior){
+ const unknown={state:'unknown',position:null,uncertainty:null,feet:[null,null],observed:[null,null],settling:[null,null]}
+ if(!map?.h||!view?.landmarks||view.rescue32||!finite(view.aspect)||Math.abs(view.aspect/map.aspect-1)>.015)return unknown
+ const cam=lens(map)
+ const clear=j=>visible(view.landmarks[j])&&(view.landmarks[j].presence??1)>.5&&
+  !['unknown','estimate'].includes(view.joint31?.[j]?.source)&&xyz(view.world?.[j]).every(finite)
+ const height=v=>cam?cam.toRoom(v)[1]:-v[1]
+ const lift=[0,1].map(k=>{
+  const ids=[29+k,31+k]
+  return ids.every(clear)?height(mean(...ids.map(j=>xyz(view.world[j])))):null
  })
- if(feet.includes(null)||dist(...feet)>1.5)return null
- return feet[0].map((x,i)=>(x+feet[1][i])/2)
+ const observed=[0,1].map(i=>{
+  const [heel,toe]=[29,31].map(j=>view.landmarks[j+i])
+  if(!clear(27+i)||lift[i]==null)return null
+  if(lift[1-i]!=null){
+   if(lift[i]-lift[1-i]>.075)return null
+  }else if(clear(28-i)&&height(xyz(view.world[27+i]))-height(xyz(view.world[28-i]))>.10)return null
+  const a=project(map.h,[(heel.x+toe.x)/2,(heel.y+toe.y)/2])
+  return inside(map,a)?a:null
+ })
+ if(observed.every(Boolean)&&dist(...observed)>1.5)return unknown
+ // Release promptly on a slide. Reacquire after two stable measurements.
+ // A small dead band at rest prevents detector jitter from moving the plant.
+ const dt=view.t-prior?.t
+ const old=dt>0&&dt<=.30&&prior?.floor===map?prior.support32:null
+ const settling=[null,null]
+ const feet=observed.map((p,i)=>{
+  if(!p)return null
+  const point=old?.feet[i],raw=old?.observed[i]
+  if(point&&dist(p,point)<=.025)return point.slice()
+  if(old&&(!point||!raw||dist(p,point)>.065)){
+   const still=raw&&dist(raw,p)<.035
+   settling[i]=still?(old.settling[i]??prior.t):view.t
+   if(view.t-settling[i]<.085)return null
+  }
+  return p
+ })
+ const state=feet.every(Boolean)?'both':feet[0]?'left':feet[1]?'right':'unknown'
+ const position=state==='both'?mean(...feet):feet[0]||feet[1]
+ const uncertainty=position?Math.hypot(map.error,state==='both'?.035:.14):null
+ return {feet,observed,settling,state,position,uncertainty}
+}
+// Legacy alignment requires two feet. The tracker also exposes one-foot
+// support with a wider uncertainty interval, never as a two-foot midpoint.
+function foot(view,map){
+ const s=ground32(view,map)
+ return s.state==='both'?s.position:null
+}
+function settle32(view,prior){
+ if(!view)return null
+ const support32=ground32(view,view.floor,prior)
+ return {...view,rawXZ32:view.xz,xz:support32.position,support32}
 }
 // Compare fixed high-contrast patches outside visible bodies. A covered or
 // featureless background is not evidence that the camera remained stationary.
@@ -181,7 +225,7 @@ function checkHeight(map,pixel,target){
 }
 const sameRoom=(a,b)=>!!a&&!!b&&['roomId','revision','width','depth'].every(k=>a[k]===b[k])
 function readiness(a,b){
- const floor=!!a,depth=!!lens(a),result={floor,depth,hands:false,reason:'Mark the main floor.'}
+ const floor=!!a,depth=!!lens(a),result={floor,depth,body:false,hands:false,reason:'Mark the main floor.'}
  if(!floor)return result
  if(!depth)return {...result,reason:'Floor only. Main camera needs a clearer angle.'}
  if(!b)return {...result,reason:'One camera. Hand distance needs a second angle.'}
@@ -196,8 +240,8 @@ function readiness(a,b){
  // Shared calibration contributes once per view, never once per participant.
  const handError=Math.hypot(a.error,b.error,a.heightError,b.heightError)
  const expected=handError+.012*Math.max(dist(ca.origin,target),dist(cb.origin,target))/Math.sqrt(1-cos*cos)
- const hands=expected<=.14
- return {...result,hands,handError,reason:hands?'Height checked. Hand distance is an estimate.':'Improve the floor and height marks for hand distance.'}
+ const body=expected<=.22,hands=expected<=.14
+ return {...result,body,hands,handError,reason:hands?'Height checked. Hand distance is an estimate.':'Improve the floor and height marks for hand distance.'}
 }
 
 const torso=[11,12,23,24]
@@ -213,7 +257,7 @@ function candidates(input,t){
   const height=dist(mid(world,11),mid(world,23))
   const shape=[11,23].map(j=>dist(xyz(world[j]),xyz(world[j+1]))/Math.max(.1,height))
   const p={t,aspect,size,x:avg('x'),y:avg('y'),confidence:avg('visibility'),state:'person',landmarks,world,shape}
-  p.xz=foot(p,map)
+  p.floor=map;p.support32=ground32(p,map);p.xz=p.support32.position
   return p
  }).filter(Boolean)
 }
@@ -252,7 +296,7 @@ function assess(candidates,prior,reverse){
  if(!scores[i][0].valid||!scores[1-i][1].valid||Math.abs(direct-swapped)<.075)return fail
  const dt=Math.max(...pair.map((p,j)=>p.t-prior[j].t))
  const changed=(pair[0].x-pair[1].x)*(prior[0].x-prior[1].x)<=0
- const depth=pair.every((a,i)=>a.xz&&prior[i].xz&&dist(a.xz,prior[i].xz)<.17+2.5*dt)&&
+ const depth=pair.every((a,i)=>a.xz&&prior[i].xz&&a.support32.state==='both'&&dist(a.xz,prior[i].xz)<.17+2.5*dt)&&
   Math.min(Math.abs(pair[0].xz[1]-pair[1].xz[1]),Math.abs(prior[0].xz[1]-prior[1].xz[1]))>.43&&
   (pair[0].xz[1]-pair[1].xz[1])*(prior[0].xz[1]-prior[1].xz[1])>0
  // On an unmarked single camera only a *continuous*, well separated
@@ -265,6 +309,18 @@ function assess(candidates,prior,reverse){
   pair.every((p,j)=>Math.abs(Math.log(p.size/prior[j].size))<.15)&&
   prior.every(q=>q.count>=3)
  if((changed||overlap)&&(gap||!depth&&!visual))return fail
+ // If both physically feasible paths end in the same two lanes, detector
+ // order and stationary velocity cannot prove that nobody crossed between
+ // samples. Preserve both hypotheses pending a second view or reconfirmation.
+ const spacing=rows=>Math.abs(rows[0].x-rows[1].x)*pair[0].aspect
+ const travelLimit=.026+1.36*dt
+ const near=Math.max(spacing(pair),spacing(prior))<=travelLimit
+ const similar=pair.every((v,k)=>Math.abs(Math.log(v.size/prior[1-k].size))<.22&&
+  Math.abs(v.y-prior[1-k].y)<.115&&dist(v.shape,prior[1-k].shape)<.55)
+ const possible=pair.every((v,k)=>Math.hypot((v.x-prior[1-k].x)*v.aspect,v.y-prior[1-k].y)<=travelLimit)
+ const farOnFloor=pair.every(p=>p.support32.state==="both")&&dist(pair[0].xz,pair[1].xz)>.22+dt*3.8
+ if(!farOnFloor&&!gap&&near&&similar&&possible&&!visual&&!depth&&!changed&&!overlap)
+  return {out:none,reason:'Possible exchange',alternatives:[pair,[pair[1],pair[0]]]}
  const possibleExchange=Math.abs(prior[0].x-prior[1].x)*pair[0].aspect<.18+1.35*dt
  if(gap&&(possibleExchange||dt>.34))return fail
  return {out:pair,ok:true}
@@ -278,7 +334,7 @@ function remember(p,prev){
   vy=limit(.4*prev.vy+.6*(p.y-prev.y)/dt,1.1)
   if(p.xz&&prev.xz)vel=sub(p.xz,prev.xz).map((v,i)=>limit(.4*prev.vel[i]+.6*v/dt,3))
  }
- return {t:p.t,count:dt>0&&dt<.26&&!prev.hidden?prev.count+1:1,x:p.x,y:p.y,xz:p.xz,size:p.size,vx,vy,vel,aspect:p.aspect,shape:p.shape}
+ return {t:p.t,count:dt>0&&dt<.26&&!prev.hidden?prev.count+1:1,x:p.x,y:p.y,xz:p.rawXZ32||p.xz,floor:p.floor,support32:p.support32,size:p.size,vx,vy,vel,aspect:p.aspect,shape:p.shape}
 }
 // Compare corresponding positions on the floor or, if a foot is hidden,
 // independent torso rays. Neither appearance nor detector order can establish
@@ -287,11 +343,11 @@ function crossMatch(p,q,cal){
  if(p.length!==2||q.length!==2||!p.every(Boolean)||!q.every(Boolean))return null
  const {ca,cb,margin,ready}=cal
  const costs=p.map(a=>q.map(b=>{
-  if(a.xz&&b.xz){
+  if(a.support32?.state==='both'&&b.support32?.state==='both'){
    const d=dist(a.xz,b.xz)
    return d+margin<.40?d:Infinity
   }
-  if(!ready.hands)return Infinity
+  if(!ready.body)return Infinity
   const rays=torso.map(i=>triangulate(ca(a.landmarks[i]),cb(b.landmarks[i])))
   if(rays.some(v=>!v||v.p[1]<.12||v.p[1]>2.6))return Infinity
   const size=dist(mean(rays[0].p,rays[1].p),mean(rays[2].p,rays[3].p))
@@ -314,18 +370,25 @@ function calibration(a,b){
  return {ca,cb,timeError,native:a.native!==false&&b.native!==false,ready:readiness(a.map,b.map),margin:.06+Math.hypot(a.map.error,b.map.error)}
 }
 function pairedRows(p,q,cal){
+ const body=cal.ready.body&&cal.timeError<=.06
  const rows=p.map((a,i)=>{
   const b=q[i],x=a.xz,y=b.xz
-  return {primary:a,secondary:b,position:x&&y?mean(x,y):x||y,error:cal.margin+(x&&y?dist(x,y)/2:.09)}
+  const useMain=x&&a.support32.state==='both',useSide=y&&b.support32.state==='both'
+  // Two partial views can disagree about the supporting foot. Neither
+  // ground point can resolve that disagreement on its own.
+  const conflict=x&&y&&!useMain&&!useSide&&a.support32.state!==b.support32.state
+  const position=conflict?null:useMain&&useSide?mean(x,y):useMain?x:useSide?y:x||y
+  const support=position?(useMain||!useSide&&x?a:b).support32:ground32(null,null)
+  return {primary:a,secondary:b,body,support,position,error:cal.margin+(useMain&&useSide?dist(x,y)/2:.14)}
  })
- return Object.assign(rows,{timeError:cal.timeError,hands:cal.native&&cal.ready.hands&&cal.timeError<=.06,handError:cal.ready.handError})
+ return Object.assign(rows,{body,timeError:cal.timeError,hands:cal.native&&cal.ready.hands&&cal.timeError<=.06,handError:cal.ready.handError})
 }
 const measured=(v,i)=>visible(v?.landmarks[i],.5)&&xyz(v.world[i]).every(finite)
 // Pose measurements stay relative to this person's own hips. Convert the
 // side camera's measured vector into main-camera axes before mixing sources.
 function fuseView(a,b,cal,last,source){
  const landmarks=a.landmarks.map(p=>({...p})),world=a.world.map(p=>({...p}))
- const cameras=cal?.ca&&cal.cb&&cal.ready.hands&&b
+ const cameras=cal?.ca&&cal.cb&&cal.ready.body&&b
  const ca=cal?.ca,cb=cal?.cb,hip=mid(world,23)
  let anchor=null,ratio=1,valid=false
  if(cameras){
@@ -366,7 +429,7 @@ function fuseView(a,b,cal,last,source){
    last[i]={t:a.t,landmark:landmarks[i],world:world[i],source}
   }else{
    const old=last[i],age=old?a.t-old.t:Infinity
-   if(old&&old.source===source&&age>=0&&age<.16){
+   if(old&&old.source===source&&age>=0&&age<.16-1e-8){
     evidence.source='estimate';evidence.age=age
     landmarks[i]={...old.landmark,visibility:0};world[i]={...old.world,visibility:0}
    }else{
@@ -378,9 +441,59 @@ function fuseView(a,b,cal,last,source){
  })
  return {...a,landmarks,world,source31:source,joint31}
 }
+// One resolver for the DDD finger solver and Fitness gestures. A wrist may
+// have exactly one current observation. Assignment is independent of CSS,
+// handedness labels and the order returned by the detector.
+function wrists32(out,detected,aspect){
+ const found=detected?.landmarks
+ const matches=new Map()
+ if(out?.length!==2||!out.every(Boolean)||!Array.isArray(found)||!found.length||found.length>4||!(aspect>0&&finite(aspect)))return []
+ const valid=row=>Array.isArray(row)&&row.length===21&&row.every(p=>xyz(p).every(finite))
+ for(const [i,hand] of found.entries()){
+  const world=detected.worldLandmarks?.[i]
+  if(!valid(hand)||(detected.worldLandmarks&&!valid(world)))continue
+  const [first,next]=out.flatMap((v,actor)=>[0,1].map(j=>{
+   const k=15+j,w=v.landmarks?.[k]
+   const present=visible(w,.6)&&(w.presence??1)>.5&&!['unknown','estimate'].includes(v.joint31?.[k]?.source)
+   return {actor,j,d:present?Math.hypot((hand[0].x-w.x)*aspect,hand[0].y-w.y):Infinity}
+  })).sort((a,b)=>a.d-b.d)
+  if(!(first.d<.09&&next.d-first.d>.045))continue
+  const key=first.actor*2+first.j
+  matches.set(key,matches.has(key)?null:{actor:first.actor,j:first.j,hand,world})
+ }
+ return [...matches.values()].filter(Boolean)
+}
+// Transform the trusted side observation into the primary camera's axes.
+// This view is for display only. It cannot attest a rep, a transfer, an
+// interaction, a learned pose or a new physical identity.
+function rescuePose32(v,cal,aspect){
+ const {ca,cb}=cal
+ if(!cal.ready.body||!v.xz||!ca||!cb)return null
+ const hip=mid(v.world,23)
+ const offsets=v.world.map(p=>cb.toRoom(sub(xyz(p),hip)))
+ const shoes=v.support32.feet.flatMap((p,k)=>p?[mean(offsets[29+k],offsets[31+k])]:[])
+ if(!shoes.length)return null
+ const ground=shoes.length===2?mean(...shoes):shoes[0]
+ const anchor=sub([v.xz[0],0,v.xz[1]],ground)
+ if(!anchor.every(finite)||anchor[1]<.1||anchor[1]>2)return null
+ const world=offsets.map((d,i)=>{
+  const [x,y,z]=ca.toCamera(d)
+  return {...v.world[i],x,y,z}
+ })
+ const landmarks=v.landmarks.map((p,i)=>{
+  const pixel=ca.image(add(anchor,offsets[i]))
+  if(!pixel||!pixel.every(finite))return {...p,visibility:0}
+  return {...p,x:pixel[0],y:pixel[1],z:world[i].z}
+ })
+ if(!torso.every(j=>visible(landmarks[j],.35)))return null
+ const center=k=>torso.reduce((s,j)=>s+landmarks[j][k]/4,0)
+ return {...v,aspect,x:center('x'),y:center('y'),world,landmarks,rescue32:true}
+}
 function tracking31(strict=false){
+ let uncertain32,rescueStart
  let epoch=0,swap,mainTracks,sideTracks,pairedFrames,last,reason,seq,source,sideKey,lastMain,lastSide,gap,lostSince,history,lastSource
  function reset(reverse=false){
+  uncertain32=rescueStart=null
   epoch++;swap=!!reverse;seq=pairedFrames=0;mainTracks=sideTracks=null;reason=''
   lostSince=null;last=lastMain=lastSide=-Infinity;source=sideKey=lastSource=null;gap=false;history=[[],[]]
  }
@@ -402,6 +515,17 @@ function tracking31(strict=false){
   last=t;source=a.camera
   const p=candidates(a,t)
   let main=assess(p,mainTracks,swap),primary=main.out
+  if(main.alternatives&&!uncertain32){
+   uncertain32={since:t,paths:main.alternatives.map(row=>row.map((v,i)=>remember(v,mainTracks[i])))}
+  }else if(uncertain32){
+   // Retain both role histories without allowing either to increment credit.
+   // A later low-cost match alone cannot resolve a hidden exchange.
+   for(const path of uncertain32.paths){
+    const next=assess(p,path,false)
+    if(next.ok)next.out.forEach((v,i)=>{path[i]=remember(v,path[i])})
+   }
+   main={ok:false,out:[null,null],reason:'Possible exchange'};primary=main.out
+  }
   let cal=b?calibration(a,b):null,secondary=null,aligned=null,sideOnly=false
   if(cal){
    const key=JSON.stringify([b.camera,a.map.roomId,a.map.revision,b.map.revision,b.map.points])
@@ -420,12 +544,14 @@ function tracking31(strict=false){
     // Rejoin via physical correspondence to the trusted view rather than
     // sorting the people back into their old lanes.
     const recovered=separatedPair(p)?crossMatch(side.out,p,{...cal,ca:cal.cb,cb:cal.ca}):null
-    if(recovered){primary=recovered;secondary=side.out}
+    if(recovered){primary=recovered;secondary=side.out;uncertain32=null}
     else{sideOnly=true;secondary=side.out}
    }
    if(secondary){
+    secondary=secondary.map((v,i)=>settle32(v,sideTracks?.[i]))
+    if(!sideOnly)primary=primary.map((v,i)=>settle32(v,mainTracks?.[i]))
     if(!sideOnly)aligned=pairedRows(primary,secondary,cal)
-    pairedFrames=side?.ok&&side.out[0]===secondary[0]?pairedFrames+1:1
+    pairedFrames=side?.ok&&side.out[0].landmarks===secondary[0].landmarks?pairedFrames+1:1
     sideTracks=secondary.map((v,i)=>remember(v,sideTracks?.[i]))
    }else if(!side?.ok){
     sideTracks=null;pairedFrames=0
@@ -435,6 +561,20 @@ function tracking31(strict=false){
    gap=true
    return wait('Recheck both camera views',!sideTracks||t-sideTracks[0].t>.25)
   }
+  if(uncertain32&&!sideOnly){
+   gap=true
+   const lock=strict||t-uncertain32.since>=.20
+   return {...wait('Possible exchange. Confirm both people',lock),alternatives32:2}
+  }
+  if(sideOnly){
+   rescueStart??=t
+   if(t-rescueStart>.60)return wait('Primary view obscured')
+   secondary=secondary.map(v=>rescuePose32(v,cal,a.aspect))
+   if(!secondary.every(Boolean))return wait('Cannot align the side camera')
+  }else{
+   rescueStart=null
+   if(!aligned)primary=primary.map((v,i)=>settle32(v,mainTracks?.[i]))
+  }
   if(!sideOnly&&!primary.every(Boolean)){
    const dt=mainTracks?t-Math.min(...mainTracks.map(v=>v.t)):0
    if(mainTracks)lostSince??=t-dt
@@ -443,7 +583,10 @@ function tracking31(strict=false){
     gap=true
     mainTracks=mainTracks.map((v,i)=>primary[i]?remember(primary[i],v):{...v,hidden:true})
    }
-   return wait(main.reason,lock,primary.map((v,i)=>v&&{...v,track:i?'B':'A',epoch,seq:seq+1,source31:'main'}))
+   const partial=wait(main.reason,lock,primary.map((v,i)=>v&&{...v,track:i?'B':'A',epoch,seq:seq+1,source31:'main'}))
+   partial.positions=partial.out.map(v=>v?.xz||null)
+   partial.support32=partial.out.map(v=>v?.support32||null)
+   return partial
   }
   const view=sideOnly?secondary:primary,which=sideOnly?'side':'main'
   const recovered=gap||!!lastSource&&lastSource!==which
@@ -455,13 +598,22 @@ function tracking31(strict=false){
    const row=strict?v:fuseView(v,aligned?.[i].secondary,cal,history[i],which)
    return {...row,track:i?'B':'A',epoch,seq,v:mainTracks[i].vx}
   })
-  return {out,uncertain:false,blocked:false,reason:'',epoch,partial:false,recovered,aligned,
-   positions:out.map((v,i)=>aligned?.[i].position||v.xz||null)}
+  const support32=out.map((v,i)=>{
+   const m=aligned?.[i]
+   if(!m)return v.support32
+   const support=m.support
+   return {...support,position:m.position,uncertainty:m.position?Math.max(m.error,support.uncertainty):null}
+  })
+  return {out,support32,rescue32:sideOnly,uncertain:false,blocked:false,reason:'',epoch,partial:false,recovered,aligned,
+   positions:support32.map(row=>row.position)}
  }
  return {reset,update}
 }
 function separatedPair(p){return p.length===2&&separated(p)}
-const api={tracker,calibrate,foot,guard,align,project,visible,tracking31,checkHeight,readiness,lens,triangulate}
+function support32(view,map,previous){
+ return ground32(view,map,previous&&{...previous,floor:previous.floor||map,support32:previous.support32||ground32(previous,map)})
+}
+const api={support32,wrists32,tracker,calibrate,foot,guard,align,project,visible,tracking31,checkHeight,readiness,lens,triangulate}
 if(typeof module==='object'&&module.exports)module.exports=api
 root.VP3Scene30=api
 })(globalThis)

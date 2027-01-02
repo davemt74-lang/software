@@ -113,8 +113,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: davemt74-lang/vfit
-          ref: d9fc9bdc091f3e826e6100dba2334c9e6c9f5644
-          path: .fitness-r31
+          ref: 9965e82ddc0dc6832415b8f042c7187b7edd601c
+          path: .fitness-r32
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -128,15 +128,22 @@ jobs:
         run: |
           python -m pip install playwright==1.57.0
           python -m playwright install --with-deps chromium
-          python3 .fitness-r31/scripts/build.py --verify-r31
-          node .fitness-r31/tests/scene30.cjs .fitness-r31/dist/site .
-          node .fitness-r31/tests/scene31.cjs .fitness-r31/dist/site .
-          node .fitness-r31/tests/interaction31.cjs .fitness-r31/dist/site
-          python3 .fitness-r31/tests/score31.py
+          python3 .fitness-r32/scripts/build.py --verify-r32
+          node .fitness-r32/tests/scene30.cjs .fitness-r32/dist/site .
+          node .fitness-r32/tests/scene31.cjs .fitness-r32/dist/site .
+          node .fitness-r32/tests/interaction31.cjs .fitness-r32/dist/site
+          node .fitness-r32/tests/scene32.cjs .fitness-r32/dist/site .
+          node .fitness-r32/tests/interaction32.cjs .fitness-r32/dist/site
+          node .fitness-r32/tests/rooms32.cjs .fitness-r32/dist/site
+          node .fitness-r32/tests/calibration32.cjs .fitness-r32/dist/site
+          php .fitness-r32/tests/calibration32.php .fitness-r32/dist/site
+          node .fitness-r32/tests/learning32.cjs .fitness-r32/dist/site
+          python3 .fitness-r32/tests/check_learning32.py .fitness-r32/dist/site
+          python3 .fitness-r32/tests/score31.py
           node tests/ddd-pair-r30.mjs
-          php .fitness-r31/tests/reporting.php .fitness-r31/dist/site .
-          php .fitness-r31/tests/nutrition29.php .fitness-r31/dist/site .
-          VP3_TEST_FITNESS_SITE="$PWD/.fitness-r31/dist/site" python3 tests/fitness-connect-http.py .fitness-r31 --meals --nutrition
+          php .fitness-r32/tests/reporting.php .fitness-r32/dist/site .
+          php .fitness-r32/tests/nutrition29.php .fitness-r32/dist/site .
+          VP3_TEST_FITNESS_SITE="$PWD/.fitness-r32/dist/site" python3 tests/fitness-connect-http.py .fitness-r32 --meals --nutrition
   policy-and-runtime:
     concurrency:
       group: vp3-cloud-test-${{ matrix.php == '8.1' && '15' || '16' }}

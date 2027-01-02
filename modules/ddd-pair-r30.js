@@ -10,25 +10,10 @@ const [{humanRig,mixPose},{openPairPose},{openHands}]=await Promise.all([
 // single-body finger solver choose the anatomical side. Reject duplicates too.
 export function assignHands(views,hands,aspect){
  const result=[0,1].map(()=>({landmarks:[],worldLandmarks:[]}));
- if(!hands?.landmarks?.length||hands.landmarks.length>4||!views.every(Boolean))return result;
- const matches=new Map();
- for(const [i,hand] of hands.landmarks.entries()){
-  const w=hands.worldLandmarks?.[i];
-  if(hand?.length!==21||w?.length!==21)continue;
-  const choices=views.flatMap((v,actor)=>[15,16].map(j=>{
-   const wrist=v.landmarks[j];
-   const distance=(wrist?.visibility??0)>.6&&(wrist.presence??1)>.5?
-    Math.hypot((hand[0]?.x-wrist.x)*aspect,hand[0]?.y-wrist.y):Infinity;
-   return {distance,actor,j};
-  })).sort((a,b)=>a.distance-b.distance);
-  const [first,next]=choices;
-  if(!(first.distance<.09&&next.distance-first.distance>.045))continue;
-  const key=first.actor*2+first.j;
-  matches.set(key,matches.has(key)?null:{actor:first.actor,hand,w});
- }
- for(const m of matches.values())if(m){
-  result[m.actor].landmarks.push(m.hand);
-  result[m.actor].worldLandmarks.push(m.w);
+ for(const {actor,hand,world} of globalThis.VP3Scene30.wrists32(views,hands,aspect)){
+  if(!world)continue;
+  result[actor].landmarks.push(hand);
+  result[actor].worldLandmarks.push(world);
  }
  return result;
 }
@@ -332,9 +317,12 @@ export async function pairView({raw,lease,current,life}){
     const id=i?'B':'A',pos=positions[i];
     const view=views[i],position=pos?pos.map(x=>x.toFixed(2)).join(', ')+' m':map?'Position unknown':view?'Camera '+(view.x<views[1-i]?.x?'left':views[1-i]?'right':side):'';
     const partial=rows[i]?.visibility31?.some(x=>x<1);
+    const support=update.support32?.[i];
+    const contact=pos&&support&&support.state!=='unknown'?
+     ' · '+support.state+' support · estimated uncertainty '+Math.round(100*support.uncertainty)+' cm':'';
     const height=heights[i].valueAsNumber;
     const figure=Number.isFinite(height)?' · '+height+' cm figure':'';
-    set($('#legend').children[i],id+' · '+(!view?'Obscured':position+(partial?' · partial':'')+figure));
+    set($('#legend').children[i],id+' · '+(!view?'Obscured':position+contact+(partial?' · partial':'')+figure));
    });
    say(update.uncertain?'Tracking paused · '+update.reason:layout?'Shared floor · '+map.width+' × '+map.depth+' m':map?'Comparison only · Keep both feet inside the marked floor.':'Comparison only · Separate lanes',
     ['One camera · '+views.filter(Boolean).length+'/2 visible.',update.recovered?'Both in view again.':'',layout?'Estimated X, Z from far left · Center error '+Math.round(map.error*100)+' cm. Heights are display only. No hand distance.':'No physical distance or contact inferred.',handWarning].filter(Boolean).join(' '));
