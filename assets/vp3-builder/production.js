@@ -2,6 +2,8 @@
 // inventory receipts, analytics and browser storage. PDFs contain secrets.
 'use strict';
 (() => {
+    // Use the asset's install path for the inert sample QR on either host.
+    const sampleClaimURL=new URL('../../vp3-claim.php',document.currentScript.src).href;
     const $ = (root, name) => root.querySelector('[data-prod="'+name+'"]');
     const escape = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const hex = bytes => Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
@@ -166,7 +168,7 @@
 
     async function checkBytes(file,expected) {
         if (file.size!==expected.bytes) return {digest:'',bytes:file.size};
-        const {streamHash}=await import('/assets/vp3m/stream-hash.mjs');
+        const {streamHash}=await import('../vp3m/stream-hash.mjs');
         const hash=streamHash(file.size);
         for(let at=0;at<file.size;at+=1048576) {
             hash.update(new Uint8Array(await file.slice(at,at+1048576).arrayBuffer()));
@@ -202,7 +204,9 @@
 
     async function mount(container,ctx) {
         const root=document.createElement('section');
-        container.replaceChildren(root);
+        const loading=document.createElement('div');
+        loading.setAttribute('role','status');
+        container.replaceChildren(loading);
         root.classList.add('vp-prod');
         const stationKey='vp3-test-production-station';
         let station;
@@ -210,7 +214,7 @@
             station=sessionStorage.getItem(stationKey)||request();
             sessionStorage.setItem(stationKey,station);
         } catch {
-            root.textContent='Enable private tab storage to resume active card jobs.';
+            loading.textContent='Enable private tab storage to resume active card jobs.';
             return;
         }
         let selected=null, pending=null, prepared=null, designArt=null, busy=false;
@@ -229,7 +233,7 @@
             field('result').classList.toggle('prod-bad',error);
             ctx.status(msg,error);
         };
-        const proofBase=ctx.claimBase||location.origin+'/vp3-claim.php';
+        const proofBase=ctx.claimBase||sampleClaimURL;
         const specimen=i=>({serial:'SAMPLE-'+serial(i+1),insert:'NONVALID00',
             code:'SAMPLE-ONLY'.padEnd(65,'X'),url:proofBase+'#'+'proof'.padEnd(65,'X'),
             voucher:(selected?.run.kind||value('kind'))==='usb'?'TEST-VOUCHER':null});
@@ -298,7 +302,29 @@
             field('checked').checked=false;
             sample();
         }
+        // Render offscreen until both the list and any selected run are ready.
+        // A late response must never erase an approval the operator just gave.
         async function load(id) {
+            loading.textContent='Loading print runs…';
+            try {
+                await readStock(id);
+            } catch (error) {
+                // A failed refresh must not leave stale stock or approvals usable.
+                root.replaceWith(loading);
+                loading.textContent='Print runs are unavailable. ';
+                const retry=document.createElement('button');
+                retry.type='button';
+                retry.textContent='Retry loading stock';
+                retry.onclick=()=>work(async()=>{
+                    await load(id);
+                    info('Stock refreshed. Check the selected run before continuing.');
+                });
+                loading.append(retry);
+                throw error;
+            }
+            loading.replaceWith(root);
+        }
+        async function readStock(id) {
             const {runs}=await ctx.api('runs');
             field('runs').innerHTML=runs.length?choice('Resume a run','resume-run',Object.fromEntries(runs.map(r=>
                 [r.id,slug(r)+' · '+formats[r.kind]+' · '+r.quantity+' reserved positions'])))
@@ -599,6 +625,7 @@
         root.onchange=event=>{
             const k=event.target.dataset.prod;
             if(k==='kind'||k==='quantity'){terms();changedDesign();}
+            if(k==='numbered') field('approved').checked=false;
             if(k==='resume-run') work(()=>load(value(k)));
             if(k==='art') work(async()=>{
                 designArt=null;changedDesign();
@@ -612,6 +639,7 @@
             });
         };
         root.oninput=event=>{
+            if(event.target.dataset.prod==='quantity') field('approved').checked=false;
             if(['paper','up','album','artist','color','side','instruction'].includes(event.target.dataset.prod)) changedDesign();
         };
         await load();

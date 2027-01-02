@@ -35,6 +35,14 @@ on:
       - 'includes/stem-mp3-metadata-v1.php'
       - 'stem-media-v34.php'
       - 'tests/music-*'
+      - 'includes/vp3-builder-*.php'
+      - 'includes/main-sidebar.php'
+      - 'includes/member-header.php'
+      - 'vp3-builder*.js'
+      - 'vp3-builder.php'
+      - 'assets/vp3-builder/**'
+      - 'tests/vp3-builder-*'
+      - 'tests/member-shell-v1320-contract.mjs'
       - 'tests/fixtures/music-catalog-review-*'
       - 'tests/fixtures/music-intake-authority-*'
       - 'docs/music-listening/SONG-INTAKE-RECOVERY.md'
@@ -135,6 +143,11 @@ jobs:
         run: |
           npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
           npx playwright install --with-deps chromium webkit
+      - name: Private Builder workspace, keyboard and phone navigation
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
+        run: |
+          node tests/member-shell-v1320-contract.mjs
+          node tests/vp3-builder-navigation.mjs
       - name: Native MySQL reviewed contributor transactions and retries
         env:
           MUSIC_CATALOG_REVIEW_RESET_TEST_DB: "1"

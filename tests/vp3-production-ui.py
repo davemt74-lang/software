@@ -37,12 +37,13 @@ try {
   echo vp3b_encode(['error'=>$e->getMessage()]);
 }
 """
-HTML = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="/assets/vp3-builder/builder.css">
-<link rel="stylesheet" href="/assets/vp3-builder/production.css">
-<script src="/assets/vendor/qrcode-generator-2.0.4.js"></script>
-<script src="/assets/vp3-builder/production.js"></script>
-<script src="/decoder.js"></script></head><body><main class="wrap"></main></body></html>"""
+HTML = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/vp3-builder/builder.css">
+<link rel="stylesheet" href="assets/vp3-builder/production.css">
+<script src="assets/vendor/qrcode-generator-2.0.4.js"></script>
+<script src="assets/vp3-builder/production.js"></script>
+<script src="assets/vp3-builder/dispatch.js"></script>
+<script src="/decoder.js"></script></head><body><div id="vp3-builder"><div id="notice"></div><main id="desk" class="wrap"></main></div></body></html>"""
 APP = """async () => {
   window.attempts=0;
   window.written=null;
@@ -84,6 +85,69 @@ DECODE = """async bytes=>{
 }"""
 
 
+def check_stock_readiness(page):
+    """Control both responses explicitly so the mobile approval race is deterministic."""
+    size=page.viewport_size
+    page.set_viewport_size({'width':390,'height':860})
+    page.evaluate("""async () => {
+        window.actions=[];
+        const request=async (op,{action})=>{
+            if(op==='orders' && action==='list') return {catalog:[],registers:[],orders:[],stock:[]};
+            actions.push(action);
+            return new Promise((resolve,reject)=>{window.stock={action,resolve,reject};});
+        };
+        await Vp3Desk.open(document.querySelector('main'),{
+            request,info:{offer:{title:'Test',artist:'Artist',tracks:1,bytes:32,amount:999}},
+            status:(text)=>document.querySelector('#notice').textContent=text,escape:String
+        });
+    }""")
+    approved=page.locator('[data-prod=approved]')
+    retry=page.get_by_role('button',name='Retry loading stock')
+
+    def pending(action):
+        page.wait_for_function('action=>window.stock?.action===action',arg=action)
+        expect(approved).to_have_count(0)
+        expect(page.locator('[data-do=create]')).to_have_count(0)
+
+    def fail():
+        page.evaluate("stock.reject(new Error('Stock offline'));window.stock=null")
+        expect(retry).to_be_visible()
+        expect(approved).to_have_count(0)
+        retry.click()
+        pending('runs')
+
+    page.click('[data-tab=production]')
+    pending('runs')
+    fail()
+    page.evaluate("stock.resolve({runs:[{id:'run1',quantity:1,kind:'qr'}]});window.stock=null")
+    pending('get')
+    fail()
+    page.evaluate("stock.resolve({runs:[]});window.stock=null")
+    expect(approved).to_be_visible()
+    quantity=page.locator('[data-prod=quantity]')
+    quantity.fill('100')
+    approved.check()
+    expect(approved).to_be_checked()
+    quantity.fill('99')
+    expect(approved).not_to_be_checked()
+    approved.check()
+    page.locator('[data-prod=kind]').select_option('usb')
+    expect(approved).not_to_be_checked()
+    approved.check()
+    page.locator('[data-prod=numbered]').check()
+    expect(approved).not_to_be_checked()
+    approved.check()
+    page.click('[data-do=reload]')
+    page.wait_for_function("window.stock?.action==='runs'")
+    expect(page.locator('.vp-prod')).to_have_attribute('inert','')
+    fail()
+    page.evaluate("stock.resolve({runs:[]});window.stock=null")
+    expect(approved).to_be_visible()
+    expect(approved).not_to_be_checked()
+    assert page.evaluate('actions')==['runs','runs','get','runs','runs','runs']
+    page.set_viewport_size(size)
+
+
 def exercise(browser, repo, engine):
     with tempfile.TemporaryDirectory() as directory:
         def server(action, data):
@@ -97,21 +161,28 @@ def exercise(browser, repo, engine):
         page.expose_function('runTest', server)
         errors=[]
         page.on('pageerror',lambda e: errors.append(str(e)))
+        # Only serve the installed asset path, including the lazy USB module.
+        prefix='cloud/' if repo==ROOT else ''
+        site='https://private.example.invalid/'+prefix
         def handle(route):
             path = route.request.url.split('.invalid/',1)[-1]
-            if path == '':
+            if path == prefix:
                 route.fulfill(body=HTML,content_type='text/html')
             elif path.startswith('fixture/'):
                 assert all(route.request.headers.get('x-vp3-'+key) for key in ('station','job','signature'))
                 route.fulfill(body=path.split('/')[1],content_type='application/octet-stream')
             elif path == 'decoder.js':
                 route.fulfill(path=ROOT/'assets/vendor/jsQR-1.4.0.js',content_type='text/javascript')
-            elif path.startswith('assets/'):
-                route.fulfill(path=repo/path,content_type='text/css' if path.endswith('.css') else 'text/javascript')
+            elif path.startswith(prefix+'assets/'):
+                route.fulfill(path=repo/path[len(prefix):],content_type='text/css' if path.endswith('.css') else 'text/javascript')
             else:
                 route.abort()
         page.route('**/*',handle)
-        page.goto('https://private.example.invalid/')
+        page.goto(site)
+        check_stock_readiness(page)
+        assert not errors,errors
+        print('PASS',repo.name,engine,'mobile stock readiness, failed reads, retry and approval invalidation',flush=True)
+        page.reload()
         page.evaluate(APP)
         def control(key):
             return page.locator(f'[data-prod="{key}"]')
@@ -168,7 +239,7 @@ def exercise(browser, repo, engine):
                 assert len(pdf)==1 and len(pdf[0].get_images())==up
                 assert round(pdf[0].rect.width)==(612 if paper=='letter' else 595)
                 if up in [4,8]:
-                    assert '#proof' in decoded(pdf[0],pdf[0].get_images()[0])
+                    assert decoded(pdf[0],pdf[0].get_images()[0]).startswith(site+'vp3-claim.php#proof')
                 pdf.close()
             assert server('runs',{})=={'runs':[]}
             for up in ([] if args.usb_only else [4,8] if engine=='chromium' else [8]):

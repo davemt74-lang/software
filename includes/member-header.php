@@ -41,7 +41,16 @@ if ($memberHeaderRenderAgentVoiceAssets) $GLOBALS['VP3_MEMBER_AGENT_VOICE_MENU_A
 
   <div class="chat-topbar-actions member-header-actions">
     <?= $memberHeaderActions ?>
-    <?= function_exists('vp3_phone_workspace_button_v1') ? vp3_phone_workspace_button_v1($memberHeaderUser) : '' ?>
+    <?php if (empty($memberHeaderPhoneWindowOnly)): ?>
+      <?= function_exists('vp3_phone_workspace_button_v1') ? vp3_phone_workspace_button_v1($memberHeaderUser) : '' ?>
+    <?php elseif (function_exists('vp3_phone_workspace_available_v1') && ($memberPhoneDb=db()) instanceof PDO
+                  && vp3_phone_workspace_available_v1($memberPhoneDb,$memberHeaderUser)): ?>
+      <a class="chat-notification-link" data-phone-window-only target="_blank" rel="noopener noreferrer"
+         href="<?= e(url('/phone-call-window-v1.php?owner='.(int)$memberHeaderUser['id'])) ?>"
+         aria-label="Open Phone in a new window" title="Open Phone in a new window">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a13 13 0 0 1-7-7l2-2-2-5Z"/></svg>
+      </a>
+    <?php endif; ?>
 
     <div class="chat-top-menu" id="chatNotificationMenu">
       <button class="chat-notification-link" id="chatNotificationButton" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="chatNotificationDropdown">
@@ -67,7 +76,7 @@ if ($memberHeaderRenderAgentVoiceAssets) $GLOBALS['VP3_MEMBER_AGENT_VOICE_MENU_A
     <?php $memberMenuUser = $memberHeaderUser; require __DIR__ . '/member-user-menu.php'; ?>
   </div>
 </header>
-<?= function_exists('vp3_phone_workspace_runtime_v1') ? vp3_phone_workspace_runtime_v1($memberHeaderUser) : '' ?>
+<?= empty($memberHeaderPhoneWindowOnly) && function_exists('vp3_phone_workspace_runtime_v1') ? vp3_phone_workspace_runtime_v1($memberHeaderUser) : '' ?>
 <?php
 $memberHeaderRuntimeRendered = !empty($GLOBALS['VP3_MEMBER_HEADER_RUNTIME_RENDERED']) || !empty($GLOBALS['STONEFELLOW_MEMBER_HEADER_RUNTIME_RENDERED']);
 if (!$memberHeaderRuntimeRendered):
@@ -102,7 +111,7 @@ if (!$memberHeaderRuntimeRendered):
 ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;window.STONEFELLOW_NOTIFICATION_DRAWER=window.VP3_NOTIFICATION_DRAWER;</script>
 <script data-chat-notification-drawer src="<?= e(url('/chat-notifications-drawer-v240.js?v=' . $memberHeaderNotificationBuild)) ?>"></script>
 <?php endif; ?>
-<?php if(has_permission('artist_listening.access',$memberHeaderUser)){require_once __DIR__.'/member-transcriptions-v1.php';echo vp3_member_transcriptions_runtime_v1($memberHeaderUser);} ?>
+<?php if(($memberHeaderShowTranscriptions ?? true) && has_permission('artist_listening.access',$memberHeaderUser)){require_once __DIR__.'/member-transcriptions-v1.php';echo vp3_member_transcriptions_runtime_v1($memberHeaderUser);} ?>
 <?php endif;
 
 if ($memberHeaderShowAgentOrb ?? true) require __DIR__.'/agent-orb.php';

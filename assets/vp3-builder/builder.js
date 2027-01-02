@@ -1,6 +1,7 @@
 'use strict';
 (() => {
-const $ = id => document.getElementById(id);
+const root = document.getElementById('vp3-builder');
+const $ = id => root.querySelector('#'+CSS.escape(id));
 const config = JSON.parse(document.body.dataset.config);
 const params = new URLSearchParams(location.search);
 const release = params.get('release') || '';
@@ -10,7 +11,13 @@ const uuid = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 const digest = async data => hex(await crypto.subtle.digest('SHA-256',data));
 const trackCount = n => n+(n===1?" track":" tracks");
 const size = n => n<1048576 ? Math.ceil(n/1024)+' KiB' : (n/1048576).toFixed(2)+' MiB';
-let state, draft, dirty=false, working=false, section=0, items=[], requestId;
+let state, draft, dirty=false, task=null, section=0, items=[], requestId;
+window.addEventListener('beforeunload', event => {
+    // Saving the fields before upload or preparation clears dirty while work continues.
+    if (!dirty && !task?.protectNavigation) return;
+    event.preventDefault();
+    event.returnValue = true;
+});
 const sections = [...$('sections').children];
 function status(text='',error=false) {
     $('notice').textContent=text;
@@ -34,16 +41,16 @@ async function api(op,data,query={}) {
     }
     return body;
 }
-async function run(action) {
-    if(working) return;
-    working=true;
+async function run(action,{protectNavigation=false}={}) {
+    if(task) return;
+    task={protectNavigation};
     const nodes=[$('dashboard'),$('editor'),$('library'),$('save'),$('home')];
     nodes.forEach(n=>n.inert=true);
     $('notice').classList.add('busy');
     status('Working…');
     try { await action(); if($('notice').textContent==='Working…') status(); }
     catch(e) { status(e.message || 'Could not complete this step.',true); $('notice').scrollIntoView({block:'nearest'}); }
-    finally { working=false; nodes.forEach(n=>n.inert=false); $('notice').classList.remove('busy'); }
+    finally { task=null; nodes.forEach(n=>n.inert=false); $('notice').classList.remove('busy'); }
 }
 const localKey=()=> 'vp3-builder/'+config.identity+'/'+draft.id;
 function remember() {
@@ -493,7 +500,7 @@ cueTrial.addEventListener('toggle',async()=>{
     if(!cueTrial.open || cueTrial.dataset.mounted) return;
     cueTrial.dataset.mounted='pending';
     try {
-        const module=await import('/assets/vp3-builder/cue-panel.mjs');
+        const module=await import('./cue-panel.mjs');
         if(!cueTrial.open) {delete cueTrial.dataset.mounted;return;}
         await module.mountCue(cueTrial,()=>draft?.tracks.map(t=>({
             id:t.source,digest:draft.files[t.source].digest,prepared:draft.files[t.source].preview?.digest
@@ -525,7 +532,7 @@ $('panel').onchange=e=>{
             for(const [i,file] of files.entries()) await uploadOne(file,(i+1)+' of '+files.length+' · '+file.name);
             status('Private files saved.');
         } finally {render();}
-    });
+    },{protectNavigation:true});
 };
 $('panel').onclick=e=>{
     const button=e.target.closest('button');
@@ -626,9 +633,9 @@ $('panel').onclick=e=>{
             if(!$('confirm').checked) throw Error('Confirm this specific edition to freeze it.');
             await update('freeze',{confirm:true,digest:draft.candidate.digest});
             render();status('Frozen privately. No changes to the public catalog.');
-            document.querySelector('.download')?.scrollIntoView({block:'center'});
+            root.querySelector('.download')?.scrollIntoView({block:'center'});
         }
-    });
+    },{protectNavigation:Boolean(a.prepare || a.snapshot || ['prepareAll','build','freeze','refreshOrder'].includes(button.id))});
 };
 $('close').onclick=()=>$('library').close();
 $('attach').onclick=()=>{
@@ -641,7 +648,7 @@ $('attach').onclick=()=>{
             await update('import-list',{listing,selection});
             status('Imported '+trackCount(selection.length)+'. Check the position list in Review.');
         } finally {render();}
-    });
+    },{protectNavigation:true});
 };
 $('save').onclick=()=>run(async()=>{await save();render();status('Draft saved.');});
 $('home').onclick=()=>run(async()=>{
